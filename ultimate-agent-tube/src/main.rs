@@ -1,15 +1,21 @@
 //! ut-agent : API home lab pour ultimate-smart-tube.
 //!
 //! Multi-comptes : chaque TV s'identifie par `dev=<id>` (généré au premier lancement).
-//! Un appareil est lié à un compte YouTube (connexion par code, à venir) ; sans compte, mode anonyme.
+//! Une TV est liée à un compte YouTube (connexion par code) ; sans compte, lecture anonyme.
 //!
 //! GET /health
 //! GET /v1/play?id=<videoId>[&dev=..][&c=av01,vp9,avc1][&h=2160][&fps=60][&hdr=0]
 //!     -> texte, une ligne par champ (aucun parseur JSON côté TV) :
-//!        t <titre>
-//!        d <durée ms>
+//!        t <titre> / d <durée ms>
 //!        v <itag> <mime> <codec> <w> <h> <fps> <clen> <url>
 //!        a <itag> <mime> <codec> <clen> <url>
+//! GET /v1/login/start?dev=..   -> "c <code>", "u <url>", "x <secondes>" (code à saisir sur l'URL)
+//! GET /v1/login/status?dev=..  -> "s pending <code> <url>" | "s ok <nom>" | "s fail <raison>" | "s none"
+//! GET /v1/logout?dev=..
+//! GET /v1/subs?dev=..[&n=100]  -> une ligne par vidéo : f TAB id TAB unix TAB vues TAB chaîne TAB titre
+//! Erreur : "e <message>"
+mod acct;
+mod feed;
 mod yt;
 
 use std::collections::HashMap;
@@ -21,6 +27,17 @@ use std::time::Instant;
 fn query(path: &str) -> (&str, HashMap<&str, &str>) {
     let (p, q) = path.split_once('?').unwrap_or((path, ""));
     (p, q.split('&').filter_map(|kv| kv.split_once('=')).collect())
+}
+
+fn dev<'a>(q: &HashMap<&str, &'a str>) -> Result<&'a str, String> {
+    q.get("dev")
+        .copied()
+        .filter(|d| !d.is_empty() && d.len() <= 64 && d.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .ok_or_else(|| "dev manquant".to_owned())
+}
+
+fn clean(s: &str) -> String {
+    s.replace(['\t', '\n', '\r'], " ")
 }
 
 fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
@@ -47,7 +64,7 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
     );
     Ok(format!(
         "t {}\nd {}\nv {} {} {} {} {} {} {} {}\na {} {} {} {} {}\n",
-        p.title.replace('\n', " "),
+        clean(&p.title),
         p.dur_ms,
         v.itag,
         v.mime,
@@ -63,6 +80,20 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         a.clen,
         a.url
     ))
+}
+
+fn subs(q: &HashMap<&str, &str>) -> Result<String, String> {
+    let d = dev(q)?;
+    let a = acct::account_of(d).ok_or("TV non connectée à un compte")?;
+    let n: usize = q.get("n").and_then(|s| s.parse().ok()).unwrap_or(100);
+    let t = Instant::now();
+    let v = feed::get(&a)?;
+    let mut o = String::with_capacity(n * 120);
+    for x in v.iter().take(n) {
+        o.push_str(&format!("f\t{}\t{}\t{}\t{}\t{}\n", x.id, x.ts, x.views, clean(&x.ch), clean(&x.title)));
+    }
+    println!("subs dev={d} « {} » : {} vidéos ({} ms)", a.name, v.len().min(n), t.elapsed().as_millis());
+    Ok(o)
 }
 
 fn handle(mut s: TcpStream) {
@@ -81,6 +112,13 @@ fn handle(mut s: TcpStream) {
     let r = match path {
         "/health" => Ok("ok".to_owned()),
         "/v1/play" => play(&q),
+        "/v1/login/start" => dev(&q).and_then(acct::login_start).map(|(c, u, x)| format!("c {c}\nu {u}\nx {x}\n")),
+        "/v1/login/status" => dev(&q).map(|d| format!("s {}\n", acct::login_status(d))),
+        "/v1/logout" => dev(&q).map(|d| {
+            acct::logout(d);
+            "s none\n".to_owned()
+        }),
+        "/v1/subs" => subs(&q),
         _ => Err("route inconnue".to_owned()),
     };
     let (code, body) = match r {
@@ -98,6 +136,7 @@ fn main() {
     let l = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|e| panic!("bind port {port}: {e}"));
     println!("ut-agent {} ({})", env!("CARGO_PKG_VERSION"), env!("UT_RUSTC"));
     thread::spawn(yt::warm);
+    thread::spawn(feed::background);
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {
         thread::spawn(move || handle(s));
