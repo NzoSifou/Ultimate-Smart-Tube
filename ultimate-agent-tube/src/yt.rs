@@ -89,6 +89,7 @@ pub struct Player {
     pub dur_ms: u64,
     pub fmts: Vec<Fmt>,
     pub exp: Instant,
+    pub live: bool,
 }
 
 static CACHE: OnceLock<Mutex<HashMap<String, Player>>> = OnceLock::new();
@@ -123,13 +124,9 @@ fn parse(v: &Value) -> Result<Player, String> {
     if ps["status"] != "OK" {
         return Err(format!("{} : {}", ps["status"].as_str().unwrap_or("?"), ps["reason"].as_str().unwrap_or("")));
     }
-    if v["videoDetails"]["isLive"].as_bool() == Some(true) {
-        return Err("direct en cours : pas encore pris en charge".into());
-    }
+    // direct en cours : la TV rejoint le bord du direct ; rediffusion non traitée (segments) : elle part du début
+    let live = v["videoDetails"]["isLive"].as_bool() == Some(true);
     let sd = &v["streamingData"];
-    if sd["adaptiveFormats"].as_array().into_iter().flatten().any(|f| f["url"].as_str().is_some_and(|u| u.contains("&live=1"))) {
-        return Err("rediffusion d'un direct pas encore traitée par YouTube (réessayez plus tard)".into());
-    }
     let exp = sd["expiresInSeconds"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(21600);
     let mut fmts = Vec::new();
     for f in sd["adaptiveFormats"].as_array().into_iter().flatten() {
@@ -161,7 +158,8 @@ fn parse(v: &Value) -> Result<Player, String> {
         title: v["videoDetails"]["title"].as_str().unwrap_or("").to_owned(),
         dur_ms: sd["adaptiveFormats"][0]["approxDurationMs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
         fmts,
-        exp: Instant::now() + Duration::from_secs(exp.saturating_sub(600)),
+        exp: Instant::now() + Duration::from_secs(if live { 60 } else { exp.saturating_sub(600) }),
+        live,
     })
 }
 

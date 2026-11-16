@@ -49,6 +49,8 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool) -> Vec<JoinHan
     let tun = tun && a.is_some();
     SID.store(0, Relaxed);
     *CLOCK.lock().unwrap() = (0, 0, false);
+    *SEQ0.lock().unwrap() = None;
+    LIVE.store(v.contains("&live=1"), Relaxed);
     HASCLK.store(false, Relaxed);
     PAUSE.store(false, Relaxed);
     VREADY.store(false, Relaxed);
@@ -266,7 +268,168 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
     }
 }
 
+/// Direct : premier segment commun à la vidéo et à l'audio (pour qu'elles restent synchrones).
+static SEQ0: Mutex<Option<u64>> = Mutex::new(None);
+/// Lecture d'un direct (segments) : seuils de tampon réduits.
+static LIVE: AtomicBool = AtomicBool::new(false);
+
+/// Avant-dernier segment du direct (≈ 5-10 s de retard, démarrage immédiat), via une requête HEAD.
+fn first_seq(c: &mut Option<net::Conn>, host: &str, path: &str) -> u64 {
+    let mut g = SEQ0.lock().unwrap();
+    if let Some(s) = *g {
+        return s;
+    }
+    let (mut host, mut path, mut head) = (host.to_owned(), format!("{path}&sq=0"), None);
+    for _ in 0..4 {
+        if c.as_ref().is_none_or(|x| x.host != host) {
+            *c = net::Conn::open(&host).ok();
+        }
+        let Some(cc) = c.as_mut() else { break };
+        match cc.req("HEAD", &path) {
+            Ok(r) if r.head.is_some() => {
+                head = r.head;
+                break;
+            }
+            Ok(r) => match r.loc {
+                Some(loc) => {
+                    (host, path) = net::split(&loc);
+                    *c = None;
+                }
+                None => break,
+            },
+            Err(_) => *c = None,
+        }
+    }
+    let s = head.map(|h| h.saturating_sub(1)).unwrap_or(0);
+    l!("direct : dernier segment {head:?}, départ au segment {s} ({} ms)", ms());
+    *g = Some(s);
+    s
+}
+
+enum Seg {
+    Ok,
+    Missing,
+    Fail,
+}
+
+/// Télécharge le segment `seq` vers le tuyau. `done` = octets déjà poussés lors d'un essai précédent (on les saute).
+fn seg_once(c: &mut Option<net::Conn>, host0: &str, path0: &str, seq: u64, done: &mut u64, head: &mut u64, p: &Pipe, tmp: &mut [u8]) -> Seg {
+    let (mut host, mut path) = (host0.to_owned(), format!("{path0}&sq={seq}"));
+    for _ in 0..4 {
+        if c.as_ref().is_none_or(|x| x.host != host) {
+            match net::Conn::open(&host) {
+                Ok(x) => *c = Some(x),
+                Err(_) => return Seg::Fail,
+            }
+        }
+        let cc = c.as_mut().unwrap();
+        let Ok(r) = cc.get(&path) else {
+            *c = None;
+            return Seg::Fail;
+        };
+        if let Some(h) = r.head {
+            *head = h;
+        }
+        if (300..400).contains(&r.status) {
+            // redirection valable pour ce segment uniquement
+            let Some(loc) = r.loc else { return Seg::Fail };
+            (host, path) = net::split(&loc);
+            *c = None;
+            continue;
+        }
+        if r.status != 200 {
+            if r.len.is_none_or(|n| cc.drain(n).is_err()) {
+                *c = None;
+            }
+            return if matches!(r.status, 204 | 404 | 410) { Seg::Missing } else { Seg::Fail };
+        }
+        let Some(n) = r.len else {
+            *c = None;
+            return Seg::Fail;
+        };
+        let mut off = 0u64;
+        while off < n {
+            if STOP.load(Relaxed) {
+                return Seg::Fail;
+            }
+            let w = (n - off).min(tmp.len() as u64) as usize;
+            let k = match cc.body(&mut tmp[..w]) {
+                Ok(k) => k,
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => 0,
+                Err(_) => {
+                    *c = None;
+                    return Seg::Fail;
+                }
+            };
+            // ne pousser que ce qui ne l'a pas déjà été
+            let a = (*done).saturating_sub(off).min(k as u64) as usize;
+            if a < k {
+                p.push(&tmp[a..k]);
+                *done += (k - a) as u64;
+            }
+            off += k as u64;
+        }
+        return Seg::Ok;
+    }
+    Seg::Fail
+}
+
+/// Direct / rediffusion : segments numérotés `&sq=N` (chacun autonome : ftyp+moov+moof+mdat).
+/// Direct : on part de l'avant-dernier segment ; `hang=1` fait attendre googlevideo au bord du direct.
+fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
+    let live = url.ends_with("#L");
+    let (host0, path0) = net::split(url.trim_end_matches("#L"));
+    let mut c: Option<net::Conn> = None;
+    let mut seq = if live { first_seq(&mut c, &host0, &path0) } else { 0 };
+    let (mut tmp, mut fails, mut head) = (vec![0u8; 1 << 16], 0, u64::MAX);
+    l!("{tag} {} à partir du segment {seq}", if live { "direct" } else { "rediffusion" });
+    while !STOP.load(Relaxed) && p.wait_room(48 << 20) {
+        if !live && seq > head {
+            l!("{tag} fin de la rediffusion (segment {head})");
+            break;
+        }
+        let mut done = 0u64;
+        let t = now_ns();
+        match seg_once(&mut c, &host0, &path0, seq, &mut done, &mut head, &p, &mut tmp) {
+            Seg::Ok => {
+                if seq % 12 == 0 || done >= 1 << 20 && (now_ns() - t) > 2_000_000_000 {
+                    l!("{tag} segment {seq} : {} Ko en {} ms (tête {head})", done >> 10, (now_ns() - t) / 1_000_000);
+                }
+                seq += 1;
+                fails = 0;
+            }
+            Seg::Missing if !live => {
+                l!("{tag} fin de la rediffusion au segment {seq}");
+                break;
+            }
+            Seg::Missing => sleep(Duration::from_millis(500)),
+            Seg::Fail => {
+                fails += 1;
+                if fails > 10 {
+                    l!("{tag} abandon au segment {seq}");
+                    break;
+                }
+                // reprise du même segment : les octets déjà poussés sont sautés
+                let mut again = 0;
+                while again < 5 && !STOP.load(Relaxed) {
+                    sleep(Duration::from_millis(150));
+                    if let Seg::Ok = seg_once(&mut c, &host0, &path0, seq, &mut done, &mut head, &p, &mut tmp) {
+                        seq += 1;
+                        fails = 0;
+                        break;
+                    }
+                    again += 1;
+                }
+            }
+        }
+    }
+    p.end();
+}
+
 fn dl(url: String, p: Arc<Pipe>, max: usize, tag: &'static str) {
+    if url.contains("&live=1") {
+        return dl_seg(url, p, tag);
+    }
     let total: u64 = net::param(&url, "clen").and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
     let sh = Arc::new(Sh { pushed: Mutex::new(0), cv: Condvar::new(), next: Mutex::new((0, 256 << 10)), dead: AtomicBool::new(false), eof: std::sync::atomic::AtomicU64::new(u64::MAX) });
     let url = Arc::new(url);
@@ -615,7 +778,8 @@ fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
         if started > 0 && now_ns() - started > 3_000_000_000 && inp && p.len() == 0 && !p.ended() {
             PAUSE.store(true, Relaxed);
             let t = now_ns();
-            while !STOP.load(Relaxed) && !p.ended() && p.len() < 8 << 20 {
+            let want = if LIVE.load(Relaxed) { 2 << 20 } else { 8 << 20 };
+            while !STOP.load(Relaxed) && !p.ended() && p.len() < want {
                 sleep(Duration::from_millis(10));
             }
             l!("v REBUFFER {} ms", (now_ns() - t) / 1_000_000);

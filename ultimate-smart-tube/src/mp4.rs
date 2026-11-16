@@ -45,6 +45,7 @@ pub struct Mp4 {
     pub nal: u8,
     pub rate: i32,
     pub ch: i32,
+    dbg: u8,
     pub mime: &'static str,
     pub w: i32,
     pub h: i32,
@@ -285,6 +286,10 @@ impl Mp4 {
             // les échantillons ne sont servis qu'une fois l'en-tête mdat consommé
             if self.in_mdat {
                 if let Some(f) = self.q.pop_front() {
+                    if self.dbg < 3 {
+                        self.dbg += 1;
+                        crate::l!("mp4 {} : trame {} o pts {} µs clé {} (ts {})", self.mime, f.size, f.pts, f.key, self.ts);
+                    }
                     return Some(f);
                 }
                 self.in_mdat = false;
@@ -297,6 +302,7 @@ impl Mp4 {
                     self.q.clear();
                     self.moof(st, &v);
                 }
+                // direct : chaque segment répète ftyp/moov/emsg (ignorés, codec inchangé)
                 b"mdat" => {
                     if self.skip_to > s.pos {
                         s.skip(self.skip_to - s.pos)?;

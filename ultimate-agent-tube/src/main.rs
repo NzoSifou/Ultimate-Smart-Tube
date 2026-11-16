@@ -64,8 +64,10 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         t.elapsed().as_millis(),
         if cached { ", cache" } else { "" }
     );
+    // « #L » (jamais envoyé à googlevideo) : direct en cours, la TV démarre au bord du direct
+    let tag = if p.live { "#L" } else { "" };
     Ok(format!(
-        "t {}\nd {}\nv {} {} {} {} {} {} {} {}\na {} {} {} {} {}\n",
+        "t {}\nd {}\nv {} {} {} {} {} {} {} {}{tag}\na {} {} {} {} {}{tag}\n",
         clean(&p.title),
         p.dur_ms,
         v.itag,

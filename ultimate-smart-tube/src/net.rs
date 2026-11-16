@@ -40,6 +40,8 @@ pub struct Resp {
     pub status: u16,
     pub len: Option<u64>,
     pub loc: Option<String>,
+    /// direct : numéro du dernier segment disponible (X-Head-Seqnum)
+    pub head: Option<u64>,
 }
 
 pub struct Conn {
@@ -67,8 +69,13 @@ impl Conn {
     }
 
     pub fn get(&mut self, path: &str) -> io::Result<Resp> {
+        self.req("GET", path)
+    }
+
+    /// Requête HTTP/1.1 ; pour HEAD, aucun corps ne suit les en-têtes.
+    pub fn req(&mut self, m: &str, path: &str) -> io::Result<Resp> {
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
+            "{m} {path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
             self.host
         );
         self.s.write_all(req.as_bytes())?;
@@ -83,7 +90,7 @@ impl Conn {
         let t = String::from_utf8_lossy(&h);
         let mut ls = t.split("\r\n");
         let status = ls.next().and_then(|l| l.split(' ').nth(1)).and_then(|s| s.parse().ok()).ok_or_else(|| io::Error::other("status"))?;
-        let (mut len, mut loc) = (None, None);
+        let (mut len, mut loc, mut head) = (None, None, None);
         for l in ls {
             if let Some((k, v)) = l.split_once(':') {
                 let v = v.trim();
@@ -91,10 +98,12 @@ impl Conn {
                     len = v.parse().ok();
                 } else if k.eq_ignore_ascii_case("location") {
                     loc = Some(v.to_owned());
+                } else if k.eq_ignore_ascii_case("x-head-seqnum") {
+                    head = v.parse().ok();
                 }
             }
         }
-        Ok(Resp { status, len, loc })
+        Ok(Resp { status, len, loc, head })
     }
 
     #[inline]
@@ -116,6 +125,16 @@ impl Conn {
         let b = self.rb[self.rp];
         self.rp += 1;
         Ok(b)
+    }
+
+    /// Lit et jette n octets de corps (pour garder la connexion réutilisable).
+    pub fn drain(&mut self, mut n: u64) -> io::Result<()> {
+        let mut t = [0u8; 4096];
+        while n > 0 {
+            let k = self.body(&mut t[..n.min(4096) as usize])?;
+            n -= k as u64;
+        }
+        Ok(())
     }
 
     pub fn body(&mut self, dst: &mut [u8]) -> io::Result<usize> {
