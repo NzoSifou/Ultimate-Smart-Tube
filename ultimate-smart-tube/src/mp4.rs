@@ -41,7 +41,10 @@ impl<'a> Iterator for Bx<'a> {
 #[derive(Default)]
 pub struct Mp4 {
     pub ts: u32,
-    pub csd: Vec<u8>,
+    pub csd: Vec<Vec<u8>>,
+    pub nal: u8,
+    pub rate: i32,
+    pub ch: i32,
     pub mime: &'static str,
     pub w: i32,
     pub h: i32,
@@ -51,6 +54,44 @@ pub struct Mp4 {
     q: VecDeque<Frame>,
     skip_to: u64,
     in_mdat: bool,
+}
+
+/// Descripteurs MPEG-4 de esds : renvoie l'AudioSpecificConfig (tag 0x05) = csd-0 de l'AAC.
+fn esds_asc(mut d: &[u8]) -> Option<Vec<u8>> {
+    while d.len() >= 2 {
+        let tag = d[0];
+        let (mut len, mut i) = (0usize, 1);
+        loop {
+            let b = *d.get(i)?;
+            len = len << 7 | (b & 0x7f) as usize;
+            i += 1;
+            if b & 0x80 == 0 || i > 4 {
+                break;
+            }
+        }
+        let body = d.get(i..i + len)?;
+        match tag {
+            0x05 => return Some(body.to_vec()),
+            0x03 => {
+                // ES_ID(2) + drapeaux(1) + champs optionnels, puis sous-descripteurs
+                let fl = *body.get(2)?;
+                let mut o = 3;
+                if fl & 0x80 != 0 {
+                    o += 2;
+                }
+                if fl & 0x40 != 0 {
+                    o += 1 + *body.get(o)? as usize;
+                }
+                if fl & 0x20 != 0 {
+                    o += 2;
+                }
+                return esds_asc(body.get(o..)?);
+            }
+            0x04 => return esds_asc(body.get(13..)?),
+            _ => d = &d[i + len..],
+        }
+    }
+    None
 }
 
 fn hdr(s: &mut Src) -> Option<(u64, u64, [u8; 4])> {
@@ -81,6 +122,41 @@ impl Mp4 {
         }
     }
 
+    /// avcC -> csd-0 (SPS) et csd-1 (PPS) en Annex B ; mémorise la taille des préfixes de NAL.
+    fn avcc(&mut self, c: &[u8]) {
+        let Some(&b4) = c.get(4) else { return };
+        self.nal = (b4 & 3) + 1;
+        let mut o = 5;
+        let mut out = Vec::new();
+        for mask in [0x1f, 0xff] {
+            let Some(&n) = c.get(o) else { return };
+            o += 1;
+            let mut ps = Vec::new();
+            for _ in 0..(n & mask) {
+                let Some(l) = c.get(o..o + 2).map(|x| u16::from_be_bytes([x[0], x[1]]) as usize) else { return };
+                let Some(d) = c.get(o + 2..o + 2 + l) else { return };
+                ps.extend_from_slice(&[0, 0, 0, 1]);
+                ps.extend_from_slice(d);
+                o += 2 + l;
+            }
+            out.push(ps);
+        }
+        self.csd = out;
+    }
+
+    /// H.264 : remplace en place les préfixes de longueur (4 octets) par des codes de début Annex B.
+    pub fn annexb(&self, d: &mut [u8]) {
+        if self.nal != 4 {
+            return;
+        }
+        let mut i = 0;
+        while i + 4 <= d.len() {
+            let l = u32be(&d[i..]) as usize;
+            d[i..i + 4].copy_from_slice(&[0, 0, 0, 1]);
+            i += 4 + l;
+        }
+    }
+
     fn walk(&mut self, d: &[u8]) {
         for (t, p) in Bx(d) {
             match t {
@@ -93,6 +169,18 @@ impl Mp4 {
                 }
                 b"stsd" => {
                     for (e, ep) in Bx(&p[8..]) {
+                        if e == b"mp4a" && ep.len() >= 28 {
+                            // AudioSampleEntry : canaux @16, fréquence 16.16 @24, puis boîtes filles (esds)
+                            self.mime = "audio/mp4a-latm";
+                            self.ch = u16::from_be_bytes([ep[16], ep[17]]) as i32;
+                            self.rate = u16::from_be_bytes([ep[24], ep[25]]) as i32;
+                            if let Some((_, es)) = Bx(&ep[28..]).find(|(t, _)| *t == b"esds") {
+                                if let Some(asc) = esds_asc(es.get(4..).unwrap_or(&[])) {
+                                    self.csd = vec![asc];
+                                }
+                            }
+                            continue;
+                        }
                         if ep.len() < 78 {
                             continue;
                         }
@@ -107,7 +195,9 @@ impl Mp4 {
                         self.mime = mime;
                         if let Some((_, c)) = Bx(&ep[78..]).find(|(t, _)| *t == ck) {
                             if e == b"av01" {
-                                self.csd = c.to_vec();
+                                self.csd = vec![c.to_vec()];
+                            } else if e == b"avc1" {
+                                self.avcc(c);
                             }
                         }
                     }

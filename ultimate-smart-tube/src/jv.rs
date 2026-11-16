@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+static M: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
 
-const SIG: [(&str, &str); 5] = [("ao", "(II)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V")];
+const SIG: [(&str, &str); 6] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -59,11 +59,20 @@ fn mid(i: usize) -> jmethodID {
     M[i].load(Relaxed) as jmethodID
 }
 
-/// Crée l'AudioTrack HW_AV_SYNC, renvoie l'audio session id.
-pub fn ao(rate: i32, ch: i32) -> i32 {
+/// Réserve un audio session id (la vidéo tunneled s'y attache avant que l'audio soit prêt).
+pub fn sid() -> i32 {
     unsafe {
         let e = env();
-        let a = [jvalue { i: rate }, jvalue { i: ch }];
+        let r = ((**e).CallStaticIntMethodA.unwrap())(e, CLS.load(Relaxed), mid(5), [].as_ptr());
+        if exc(e) { -1 } else { r }
+    }
+}
+
+/// Crée l'AudioTrack HW_AV_SYNC sur la session `sid`.
+pub fn ao(rate: i32, ch: i32, sid: i32) -> i32 {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: rate }, jvalue { i: ch }, jvalue { i: sid }];
         let r = ((**e).CallStaticIntMethodA.unwrap())(e, CLS.load(Relaxed), mid(0), a.as_ptr());
         if exc(e) { -1 } else { r }
     }

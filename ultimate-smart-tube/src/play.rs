@@ -61,11 +61,12 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool) -> Vec<JoinHan
     }
     let au = a.is_some();
     if let Some(a) = a {
+        let amp4 = net::param(&a, "mime").is_some_and(|m| m.contains("mp4"));
         let ap = Arc::new(Pipe::new());
         let ap2 = ap.clone();
         h.push(spawn("dl-a", move || dl(a, ap2, 2 << 20, "a")));
         h.push(spawn("adec", move || {
-            if (if tun { audio_t(ap) } else { audio(ap) }).is_none() {
+            if (if tun { audio_t(ap, amp4) } else { audio(ap) }).is_none() {
                 l!("a: fin/erreur");
             }
         }));
@@ -91,6 +92,8 @@ struct Sh {
     /// (prochain octet à attribuer, taille du prochain bloc)
     next: Mutex<(u64, u64)>,
     dead: AtomicBool,
+    /// fin réelle du fichier si découverte en cours de route (taille absente de l'URL)
+    eof: std::sync::atomic::AtomicU64,
 }
 
 /// Bloc en cours : ce qui est téléchargé mais pas encore poussé.
@@ -123,6 +126,9 @@ impl Blk {
     fn finish(&mut self, sh: &Sh, p: &Pipe) -> bool {
         let mut g = sh.pushed.lock().unwrap();
         while *g != self.flushed {
+            if self.acc.is_empty() && self.flushed >= sh.eof.load(Relaxed) {
+                return true; // bloc entièrement au-delà de la fin du fichier
+            }
             if STOP.load(Relaxed) || sh.dead.load(Relaxed) {
                 return false;
             }
@@ -149,11 +155,21 @@ fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u6
         *c = None;
         return Ok(Some(r.loc.unwrap_or_default()));
     }
+    if r.status == 416 {
+        // au-delà de la fin (taille du fichier inconnue) : on termine ce bloc et tout le flux
+        sh.eof.fetch_min(b.got, Relaxed);
+        b.got = end + 1;
+        return Ok(None);
+    }
     if r.status != 200 && r.status != 206 {
         *c = None;
         return Err(io::Error::other(format!("http {}", r.status)));
     }
     let n = r.len.ok_or_else(|| io::Error::other("pas de content-length"))?;
+    if n < end + 1 - b.got {
+        // fichier plus court que la plage demandée : c'est la fin
+        sh.eof.fetch_min(b.got + n, Relaxed);
+    }
     let mut left = n;
     let t0 = now_ns();
     while left > 0 {
@@ -175,6 +191,9 @@ fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u6
             return Err(io::Error::new(io::ErrorKind::Interrupted, format!("lent ({} Ko en {} ms)", (n - left) >> 10, dt / 1_000_000)));
         }
     }
+    if b.got < end + 1 && b.got >= sh.eof.load(Relaxed) {
+        b.got = end + 1;
+    }
     Ok(None)
 }
 
@@ -189,7 +208,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
         }
         let (off, end) = {
             let mut g = sh.next.lock().unwrap();
-            if g.0 >= total {
+            if g.0 >= total.min(sh.eof.load(Relaxed)) {
                 break;
             }
             let (o, e) = (g.0, (g.0 + g.1).min(total) - 1);
@@ -249,7 +268,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
 
 fn dl(url: String, p: Arc<Pipe>, max: usize, tag: &'static str) {
     let total: u64 = net::param(&url, "clen").and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
-    let sh = Arc::new(Sh { pushed: Mutex::new(0), cv: Condvar::new(), next: Mutex::new((0, 256 << 10)), dead: AtomicBool::new(false) });
+    let sh = Arc::new(Sh { pushed: Mutex::new(0), cv: Condvar::new(), next: Mutex::new((0, 256 << 10)), dead: AtomicBool::new(false), eof: std::sync::atomic::AtomicU64::new(u64::MAX) });
     let url = Arc::new(url);
     let nw = if tag == "v" { 2 } else { 1 };
     let hs: Vec<_> = (0..nw)
@@ -344,16 +363,20 @@ unsafe fn feed(c: *mut AMediaCodec, dm: &mut Dm, s: &mut Src) -> bool {
                 AMediaCodec_queueInputBuffer(c, i, 0, 0, f.pts as u64, 0);
                 continue;
             }
-            if s.fill(std::slice::from_raw_parts_mut(b, f.size)).is_none() {
+            let d = std::slice::from_raw_parts_mut(b, f.size);
+            if s.fill(d).is_none() {
                 AMediaCodec_queueInputBuffer(c, i, 0, 0, 0, 4);
                 return false;
+            }
+            if let Dm::M(m) = dm {
+                m.annexb(d);
             }
             AMediaCodec_queueInputBuffer(c, i, 0, f.size, f.pts as u64, if f.key { 1 } else { 0 });
         }
     }
 }
 
-fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, Vec<u8>)> {
+fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, Vec<Vec<u8>>)> {
     let mut s = Src::new(p.clone());
     let (dm, mime, w, h, csd) = if mp4 {
         let m = Mp4::open(&mut s)?;
@@ -371,7 +394,7 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
                 return None;
             }
         };
-        let (n, w, h, csd) = (t.num, t.w, t.h, if mime == "video/av01" { t.private.clone() } else { vec![] });
+        let (n, w, h, csd) = (t.num, t.w, t.h, if mime == "video/av01" { vec![t.private.clone()] } else { vec![] });
         wb.want = n;
         (Dm::W(wb), mime, w, h, csd)
     };
@@ -381,7 +404,7 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
 fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
     l!("v en-tête {mime} {w}x{h} {} ms", ms());
-    let cs: Vec<&[u8]> = if csd.is_empty() { vec![] } else { vec![&csd] };
+    let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
     let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0)? };
     l!("v décodeur prêt {} ms", ms());
     let mut info = BufInfo::default();
@@ -573,7 +596,7 @@ fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
         sleep(Duration::from_millis(1));
     }
     let sid = SID.load(Relaxed);
-    let cs: Vec<&[u8]> = if csd.is_empty() { vec![] } else { vec![&csd] };
+    let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
     let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, sid)? };
     l!("v décodeur TUNNELED prêt {} ms (session {sid})", ms());
     let mut info = BufInfo::default();
@@ -623,34 +646,50 @@ fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
 }
 
 /// Audio pour le mode tunneled : AudioTrack HW_AV_SYNC, écritures horodatées.
-fn audio_t(p: Arc<Pipe>) -> Option<()> {
-    let sid = jv::ao(48000, 2);
-    l!("a AudioTrack HW_AV_SYNC session {sid} {} ms", ms());
+fn audio_t(p: Arc<Pipe>, mp4: bool) -> Option<()> {
+    // la session audio est réservée tout de suite (la vidéo en a besoin pour se configurer),
+    // l'AudioTrack n'est créé qu'une fois la fréquence connue (48 kHz Opus / 44,1 kHz AAC)
+    let sid = jv::sid();
     if sid <= 0 {
         jv::detach();
         return None;
     }
     SID.store(sid, Relaxed);
-    let r = audio_t2(p);
+    let r = audio_t2(p, mp4, sid);
     jv::ar();
     jv::detach();
     r
 }
 
-fn audio_t2(p: Arc<Pipe>) -> Option<()> {
+fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
     let mut s = Src::new(p);
-    let mut wb = Webm::open(&mut s)?;
-    let t = wb.tracks.iter().find(|t| t.codec == "A_OPUS")?;
-    wb.want = t.num;
-    let (rate, ch) = (if t.rate > 0 { t.rate } else { 48000 }, t.ch.max(1));
-    let pre = if t.private.len() >= 12 { u16::from_le_bytes([t.private[10], t.private[11]]) as u64 } else { 312 };
-    let delay = if t.delay > 0 { t.delay } else { pre * 1_000_000_000 / 48000 };
-    let preroll = if t.preroll > 0 { t.preroll } else { 80_000_000 };
-    let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
-    let private = t.private.clone();
-    l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
-    let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
-    let mut dm = Dm::W(wb);
+    let (c, mut dm) = if mp4 {
+        let m = Mp4::open(&mut s)?;
+        let (rate, ch) = (if m.rate > 0 { m.rate } else { 44100 }, m.ch.max(1));
+        l!("a en-tête {} {rate} Hz {ch} can. {} ms", m.mime, ms());
+        let cs: Vec<&[u8]> = m.csd.iter().map(|x| x.as_slice()).collect();
+        let c = unsafe { codec(m.mime, 0, 0, &cs, (rate, ch), null_mut(), 0)? };
+        if jv::ao(rate, ch, sid) <= 0 {
+            return None;
+        }
+        (c, Dm::M(m))
+    } else {
+        let mut wb = Webm::open(&mut s)?;
+        let t = wb.tracks.iter().find(|t| t.codec == "A_OPUS")?;
+        wb.want = t.num;
+        let (rate, ch) = (if t.rate > 0 { t.rate } else { 48000 }, t.ch.max(1));
+        let pre = if t.private.len() >= 12 { u16::from_le_bytes([t.private[10], t.private[11]]) as u64 } else { 312 };
+        let delay = if t.delay > 0 { t.delay } else { pre * 1_000_000_000 / 48000 };
+        let preroll = if t.preroll > 0 { t.preroll } else { 80_000_000 };
+        let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
+        let private = t.private.clone();
+        l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
+        let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
+        if jv::ao(rate, ch, sid) <= 0 {
+            return None;
+        }
+        (c, Dm::W(wb))
+    };
     let mut info = BufInfo::default();
     let (mut inp, mut started, mut primed) = (true, false, 0i64);
     while !STOP.load(Relaxed) {

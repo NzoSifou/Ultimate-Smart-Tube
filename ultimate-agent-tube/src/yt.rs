@@ -123,7 +123,13 @@ fn parse(v: &Value) -> Result<Player, String> {
     if ps["status"] != "OK" {
         return Err(format!("{} : {}", ps["status"].as_str().unwrap_or("?"), ps["reason"].as_str().unwrap_or("")));
     }
+    if v["videoDetails"]["isLive"].as_bool() == Some(true) {
+        return Err("direct en cours : pas encore pris en charge".into());
+    }
     let sd = &v["streamingData"];
+    if sd["adaptiveFormats"].as_array().into_iter().flatten().any(|f| f["url"].as_str().is_some_and(|u| u.contains("&live=1"))) {
+        return Err("rediffusion d'un direct pas encore traitée par YouTube (réessayez plus tard)".into());
+    }
     let exp = sd["expiresInSeconds"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(21600);
     let mut fmts = Vec::new();
     for f in sd["adaptiveFormats"].as_array().into_iter().flatten() {
@@ -185,6 +191,7 @@ pub struct Caps {
     pub max_h: i64,
     pub max_fps: i64,
     pub hdr: bool,
+    pub audio: Vec<String>, // ordre de préférence : opus, mp4a
 }
 
 fn fam(codec: &str) -> &'static str {
@@ -211,7 +218,7 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
         .fmts
         .iter()
         .filter(|f| f.mime.starts_with("audio/"))
-        .max_by_key(|f| (f.def_audio, !f.drc, f.codec == "opus", f.br));
+        .max_by_key(|f| (f.def_audio, !f.drc, c.audio.iter().rev().position(|x| f.codec.starts_with(x.as_str())), f.br));
     (v, a)
 }
 

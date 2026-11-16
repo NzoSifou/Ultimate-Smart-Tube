@@ -133,8 +133,8 @@ impl Conn {
     }
 }
 
-/// GET HTTP clair vers le serveur ut-agent (réseau local). Corps de la réponse si 200.
-pub fn http(srv: &str, path: &str) -> Option<Vec<u8>> {
+/// GET HTTP clair vers le serveur ut-agent (réseau local). Corps si 200, sinon le message d'erreur du serveur.
+pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
     let r = (|| -> io::Result<Vec<u8>> {
         let mut s = TcpStream::connect(srv)?;
         s.set_nodelay(true)?;
@@ -148,21 +148,22 @@ pub fn http(srv: &str, path: &str) -> Option<Vec<u8>> {
         Ok(b) => b,
         Err(e) => {
             crate::l!("serveur {srv} : {e}");
-            return None;
+            return Err(format!("serveur injoignable ({e})"));
         }
     };
-    let i = b.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let i = b.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse invalide")?;
     if !b.starts_with(b"HTTP/1.1 200") {
-        crate::l!("serveur {path} : {}", String::from_utf8_lossy(&b[i + 4..]).trim());
-        return None;
+        let m = String::from_utf8_lossy(&b[i + 4..]).trim().trim_start_matches("e ").to_owned();
+        crate::l!("serveur {path} : {m}");
+        return Err(m);
     }
-    Some(b[i + 4..].to_vec())
+    Ok(b[i + 4..].to_vec())
 }
 
 /// Demande au serveur les URL de la vidéo. Renvoie (titre, url vidéo, url audio).
-pub fn resolve(srv: &str, id: &str, dev: &str) -> Option<(String, String, String)> {
-    // capacités de cette TV (MT9632) : AV1 puis VP9 en matériel, 4K60, pas de HDR
-    let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&c=av01,vp9&h=2160&fps=60&hdr=0"))?;
+pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<(String, String, String), String> {
+    // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR
+    let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&{caps}"))?;
     let body = String::from_utf8_lossy(&b);
     let (mut t, mut v, mut a) = (String::new(), None, None);
     for l in body.lines() {
@@ -173,5 +174,5 @@ pub fn resolve(srv: &str, id: &str, dev: &str) -> Option<(String, String, String
             _ => {}
         }
     }
-    Some((t, v?, a?))
+    Ok((t, v.ok_or("pas de vidéo")?, a.ok_or("pas d'audio")?))
 }

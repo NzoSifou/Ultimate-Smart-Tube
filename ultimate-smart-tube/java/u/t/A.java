@@ -25,7 +25,7 @@ import java.nio.ByteBuffer;
  */
 public final class A extends Activity {
     static { System.loadLibrary("ut"); }
-    static native void i(String files, String srv, String dev, String auto);
+    static native void i(String files, String srv, String dev, String auto, String caps);
     static native void us(Surface s, int w, int h);
     static native void ug();
     static native void vs(Surface s);
@@ -60,7 +60,7 @@ public final class A extends Activity {
         setContentView(f);
         Intent it = getIntent();
         String srv = it.getStringExtra("srv");
-        i(getFilesDir().getPath(), srv != null ? srv : "192.168.1.124:47820", dev(), it.getStringExtra("id"));
+        i(getFilesDir().getPath(), srv != null ? srv : "192.168.1.124:47820", dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
@@ -78,9 +78,10 @@ public final class A extends Activity {
     }
 
     // --- AudioTrack HW_AV_SYNC (lecture tunneled), appelé depuis Rust ---
-    static int ao(int rate, int ch) {
-        AudioManager am = (AudioManager) me.getSystemService(Context.AUDIO_SERVICE);
-        int sid = am.generateAudioSessionId();
+    static int sid() {
+        return ((AudioManager) me.getSystemService(Context.AUDIO_SERVICE)).generateAudioSessionId();
+    }
+    static int ao(int rate, int ch, int sid) {
         int mask = ch == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
         AudioAttributes aa = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)

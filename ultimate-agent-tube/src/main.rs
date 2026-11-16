@@ -4,7 +4,7 @@
 //! Une TV est liée à un compte YouTube (connexion par code) ; sans compte, lecture anonyme.
 //!
 //! GET /health
-//! GET /v1/play?id=<videoId>[&dev=..][&c=av01,vp9,avc1][&h=2160][&fps=60][&hdr=0]
+//! GET /v1/play?id=<videoId>[&dev=..][&c=av01,vp9,avc1][&h=2160][&fps=60][&hdr=0][&ac=opus,mp4a]
 //!     -> texte, une ligne par champ (aucun parseur JSON côté TV) :
 //!        t <titre> / d <durée ms>
 //!        v <itag> <mime> <codec> <w> <h> <fps> <clen> <url>
@@ -48,6 +48,7 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         max_h: q.get("h").and_then(|s| s.parse().ok()).unwrap_or(2160),
         max_fps: q.get("fps").and_then(|s| s.parse().ok()).unwrap_or(60),
         hdr: q.get("hdr") == Some(&"1"),
+        audio: q.get("ac").unwrap_or(&"opus,mp4a").split(',').map(str::to_owned).collect(),
     };
     let t = Instant::now();
     let (p, cached) = yt::player(id)?;

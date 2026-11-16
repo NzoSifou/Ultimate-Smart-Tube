@@ -38,6 +38,8 @@ pub struct Cfg {
     pub srv: String,
     pub dev: String,
     pub auto: Option<String>,
+    /// capacités envoyées au serveur pour le choix des formats
+    pub caps: String,
 }
 
 static TX: OnceLock<Mutex<Sender<Ev>>> = OnceLock::new();
@@ -81,7 +83,7 @@ fn boot(c: Cfg) {
         l!("fil en cache disque : {} vidéos ({} ms)", v.len(), ms());
         send(Ev::Feed(v, false));
     }
-    let st = |p: &str| net::http(&c.srv, &format!("{p}?dev={}", c.dev)).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let st = |p: &str| net::http(&c.srv, &format!("{p}?dev={}", c.dev)).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
     loop {
         match st("/v1/login/status") {
             Some(s) if s.starts_with("s ok") => break,
@@ -102,7 +104,7 @@ fn boot(c: Cfg) {
         thread::sleep(Duration::from_secs(3));
     }
     loop {
-        if let Some(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=200", c.dev)) {
+        if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=200", c.dev)) {
             let s = String::from_utf8_lossy(&b);
             if s.starts_with('f') {
                 let _ = std::fs::write(&path, s.as_bytes());
@@ -119,7 +121,7 @@ fn boot(c: Cfg) {
 fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
     loop {
         let Ok(id) = rx.lock().unwrap().recv() else { return };
-        let Some(b) = net::http(&srv, &format!("/v1/thumb?id={id}")) else { continue };
+        let Ok(b) = net::http(&srv, &format!("/v1/thumb?id={id}")) else { continue };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { continue };
         let Some(i) = d.info() else { continue };
@@ -199,10 +201,12 @@ impl St {
         if !go && !self.asked.insert(id.clone()) {
             return;
         }
-        let (srv, dev) = (self.c.srv.clone(), self.c.dev.clone());
+        let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.c.caps.clone());
         thread::spawn(move || {
-            if let Some((_, v, a)) = net::resolve(&srv, &id, &dev) {
-                send(Ev::Resolved(id, v, a, go));
+            match net::resolve(&srv, &id, &dev, &caps) {
+                Ok((_, v, a)) => send(Ev::Resolved(id, v, a, go)),
+                Err(e) if go => send(Ev::Err(format!("Lecture impossible : {e}"))),
+                Err(_) => {}
             }
         });
     }
@@ -217,9 +221,10 @@ impl St {
             }
             return false;
         }
+        let had_err = self.err.take().is_some();
         let n = self.items.len();
         if n == 0 {
-            return false;
+            return had_err;
         }
         let f = self.focus;
         self.focus = match k {
@@ -241,7 +246,7 @@ impl St {
             self.top = row - 1;
         }
         self.focus_at = Instant::now();
-        self.focus != f
+        self.focus != f || had_err
     }
 
     fn sync_thumbs(&mut self, gl: &Gl, tx: &Sender<String>) {
