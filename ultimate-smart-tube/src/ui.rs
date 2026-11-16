@@ -162,12 +162,16 @@ fn boot(c: Cfg) {
         match st("/v1/login/status") {
             Some(s) if s.starts_with("s ok") => break,
             Some(s) if s.starts_with("s pending") => {
+                let _ = std::fs::remove_file(&fs);
+                let _ = std::fs::remove_file(&fh);
                 let mut w = s.split_whitespace().skip(2);
                 if let (Some(code), Some(url)) = (w.next(), w.next()) {
                     send(Ev::Login(code.into(), url.into()));
                 }
             }
             Some(_) => {
+                let _ = std::fs::remove_file(&fs);
+                let _ = std::fs::remove_file(&fh);
                 if let Some(s) = st("/v1/login/start") {
                     let g = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
                     send(Ev::Login(g("c "), g("u ")));
@@ -765,6 +769,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
                 Ev::Login(code, url) => {
+                    // TV non connectée : le fil en cache ne doit pas masquer l'écran de code
+                    st.home.clear();
+                    st.subs.clear();
+                    st.rail = false;
                     st.login = Some((code, url));
                     dirty = true;
                 }
