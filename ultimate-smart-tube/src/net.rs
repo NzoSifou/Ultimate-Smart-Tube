@@ -42,6 +42,8 @@ pub struct Resp {
     pub loc: Option<String>,
     /// direct : numéro du dernier segment disponible (X-Head-Seqnum)
     pub head: Option<u64>,
+    /// corps en « chunked » (segment de direct envoyé au fil de sa production)
+    pub chunked: bool,
 }
 
 pub struct Conn {
@@ -50,6 +52,8 @@ pub struct Conn {
     rb: Box<[u8]>,
     rp: usize,
     rl: usize,
+    /// nombre de délais de 300 ms tolérés en attendant les en-têtes (20 = 6 s ; plus long au bord d'un direct)
+    pub wait: u32,
 }
 
 impl Conn {
@@ -65,7 +69,7 @@ impl Conn {
         }
         let sn = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
         let c = ClientConnection::new(cfg(), sn).map_err(io::Error::other)?;
-        Ok(Self { s: StreamOwned::new(c, t), host: host.to_owned(), rb: vec![0; 1 << 16].into_boxed_slice(), rp: 0, rl: 0 })
+        Ok(Self { s: StreamOwned::new(c, t), host: host.to_owned(), rb: vec![0; 1 << 16].into_boxed_slice(), rp: 0, rl: 0, wait: 20 })
     }
 
     pub fn get(&mut self, path: &str) -> io::Result<Resp> {
@@ -90,7 +94,7 @@ impl Conn {
         let t = String::from_utf8_lossy(&h);
         let mut ls = t.split("\r\n");
         let status = ls.next().and_then(|l| l.split(' ').nth(1)).and_then(|s| s.parse().ok()).ok_or_else(|| io::Error::other("status"))?;
-        let (mut len, mut loc, mut head) = (None, None, None);
+        let (mut len, mut loc, mut head, mut chunked) = (None, None, None, false);
         for l in ls {
             if let Some((k, v)) = l.split_once(':') {
                 let v = v.trim();
@@ -100,10 +104,12 @@ impl Conn {
                     loc = Some(v.to_owned());
                 } else if k.eq_ignore_ascii_case("x-head-seqnum") {
                     head = v.parse().ok();
+                } else if k.eq_ignore_ascii_case("transfer-encoding") && v.eq_ignore_ascii_case("chunked") {
+                    chunked = true;
                 }
             }
         }
-        Ok(Resp { status, len, loc, head })
+        Ok(Resp { status, len, loc, head, chunked })
     }
 
     #[inline]
@@ -113,7 +119,7 @@ impl Conn {
             let mut tries = 0;
             self.rl = loop {
                 match self.s.read(&mut self.rb) {
-                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) && tries < 20 => tries += 1,
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) && tries < self.wait => tries += 1,
                     r => break r?,
                 }
             };
@@ -125,6 +131,32 @@ impl Conn {
         let b = self.rb[self.rp];
         self.rp += 1;
         Ok(b)
+    }
+
+    /// Une ligne d'en-tête de morceau (sans CR/LF).
+    fn line(&mut self) -> io::Result<String> {
+        let mut l = Vec::with_capacity(16);
+        loop {
+            match self.byte()? {
+                10 => break,
+                13 => {}
+                b => l.push(b),
+            }
+        }
+        Ok(String::from_utf8_lossy(&l).into_owned())
+    }
+
+    /// Taille du prochain morceau d'un corps « chunked » (0 = fin, trailers consommés).
+    pub fn chunk(&mut self) -> io::Result<u64> {
+        let mut h = self.line()?;
+        if h.trim().is_empty() {
+            h = self.line()?; // fin de ligne du morceau précédent
+        }
+        let n = u64::from_str_radix(h.trim().split(';').next().unwrap_or(""), 16).map_err(|_| io::Error::other("taille de morceau invalide"))?;
+        if n == 0 {
+            while !self.line()?.is_empty() {}
+        }
+        Ok(n)
     }
 
     /// Lit et jette n octets de corps (pour garder la connexion réutilisable).

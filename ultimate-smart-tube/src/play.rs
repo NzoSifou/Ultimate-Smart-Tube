@@ -309,7 +309,7 @@ fn first_seq(c: &mut Option<net::Conn>, host: &str, path: &str) -> u64 {
 enum Seg {
     Ok,
     Missing,
-    Fail,
+    Fail(String),
 }
 
 /// Télécharge le segment `seq` vers le tuyau. `done` = octets déjà poussés lors d'un essai précédent (on les saute).
@@ -319,20 +319,25 @@ fn seg_once(c: &mut Option<net::Conn>, host0: &str, path0: &str, seq: u64, done:
         if c.as_ref().is_none_or(|x| x.host != host) {
             match net::Conn::open(&host) {
                 Ok(x) => *c = Some(x),
-                Err(_) => return Seg::Fail,
+                Err(e) => return Seg::Fail(format!("connexion {e}")),
             }
         }
         let cc = c.as_mut().unwrap();
-        let Ok(r) = cc.get(&path) else {
-            *c = None;
-            return Seg::Fail;
+        // hang=1 : googlevideo garde la requête ouverte jusqu'à ce que le segment existe (parfois > 5 s)
+        cc.wait = 100;
+        let r = match cc.get(&path) {
+            Ok(r) => r,
+            Err(e) => {
+                *c = None;
+                return Seg::Fail(format!("en-têtes {e}"));
+            }
         };
         if let Some(h) = r.head {
             *head = h;
         }
         if (300..400).contains(&r.status) {
             // redirection valable pour ce segment uniquement
-            let Some(loc) = r.loc else { return Seg::Fail };
+            let Some(loc) = r.loc else { return Seg::Fail("redirection sans adresse".into()) };
             (host, path) = net::split(&loc);
             *c = None;
             continue;
@@ -341,37 +346,56 @@ fn seg_once(c: &mut Option<net::Conn>, host0: &str, path0: &str, seq: u64, done:
             if r.len.is_none_or(|n| cc.drain(n).is_err()) {
                 *c = None;
             }
-            return if matches!(r.status, 204 | 404 | 410) { Seg::Missing } else { Seg::Fail };
+            return if matches!(r.status, 204 | 404 | 410) { Seg::Missing } else { Seg::Fail(format!("http {}", r.status)) };
         }
-        let Some(n) = r.len else {
-            *c = None;
-            return Seg::Fail;
-        };
+        // corps à taille connue, ou « chunked » au bord du direct (segment envoyé pendant sa production)
         let mut off = 0u64;
-        while off < n {
-            if STOP.load(Relaxed) {
-                return Seg::Fail;
-            }
-            let w = (n - off).min(tmp.len() as u64) as usize;
-            let k = match cc.body(&mut tmp[..w]) {
-                Ok(k) => k,
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => 0,
-                Err(_) => {
-                    *c = None;
-                    return Seg::Fail;
+        let mut read = |cc: &mut net::Conn, n: u64, off: &mut u64| -> Result<(), String> {
+            let end = *off + n;
+            while *off < end {
+                if STOP.load(Relaxed) {
+                    return Err("arrêt".into());
                 }
-            };
-            // ne pousser que ce qui ne l'a pas déjà été
-            let a = (*done).saturating_sub(off).min(k as u64) as usize;
-            if a < k {
-                p.push(&tmp[a..k]);
-                *done += (k - a) as u64;
+                let w = (end - *off).min(tmp.len() as u64) as usize;
+                let k = match cc.body(&mut tmp[..w]) {
+                    Ok(k) => k,
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => 0,
+                    Err(e) => return Err(format!("corps {e} à {}", *off)),
+                };
+                // ne pousser que ce qui ne l'a pas déjà été (reprise après coupure)
+                let a = (*done).saturating_sub(*off).min(k as u64) as usize;
+                if a < k {
+                    p.push(&tmp[a..k]);
+                    *done += (k - a) as u64;
+                }
+                *off += k as u64;
             }
-            off += k as u64;
-        }
-        return Seg::Ok;
+            Ok(())
+        };
+        let r2 = match (r.len, r.chunked) {
+            (Some(n), false) => read(cc, n, &mut off),
+            (_, true) => loop {
+                match cc.chunk() {
+                    Ok(0) => break Ok(()),
+                    Ok(n) => {
+                        if let Err(e) = read(cc, n, &mut off) {
+                            break Err(e);
+                        }
+                    }
+                    Err(e) => break Err(format!("morceau {e}")),
+                }
+            },
+            (None, false) => Err("ni taille ni chunked".into()),
+        };
+        return match r2 {
+            Ok(()) => Seg::Ok,
+            Err(e) => {
+                *c = None;
+                Seg::Fail(e)
+            }
+        };
     }
-    Seg::Fail
+    Seg::Fail("trop de redirections".into())
 }
 
 /// Direct / rediffusion : segments numérotés `&sq=N` (chacun autonome : ftyp+moov+moof+mdat).
@@ -403,22 +427,34 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
                 break;
             }
             Seg::Missing => sleep(Duration::from_millis(500)),
-            Seg::Fail => {
+            Seg::Fail(e) => {
                 fails += 1;
-                if fails > 10 {
+                l!("{tag} segment {seq} : {e} (essai {fails})");
+                if !live && fails > 10 {
                     l!("{tag} abandon au segment {seq}");
                     break;
                 }
-                // reprise du même segment : les octets déjà poussés sont sautés
-                let mut again = 0;
-                while again < 5 && !STOP.load(Relaxed) {
-                    sleep(Duration::from_millis(150));
-                    if let Seg::Ok = seg_once(&mut c, &host0, &path0, seq, &mut done, &mut head, &p, &mut tmp) {
-                        seq += 1;
-                        fails = 0;
+                // reprise du même segment (octets déjà poussés sautés), de plus en plus espacée ; en direct on n'abandonne jamais
+                loop {
+                    if STOP.load(Relaxed) {
                         break;
                     }
-                    again += 1;
+                    sleep(Duration::from_millis((150 * fails as u64).min(2000)));
+                    match seg_once(&mut c, &host0, &path0, seq, &mut done, &mut head, &p, &mut tmp) {
+                        Seg::Ok => {
+                            seq += 1;
+                            fails = 0;
+                            break;
+                        }
+                        Seg::Missing => break,
+                        Seg::Fail(e) => {
+                            fails += 1;
+                            l!("{tag} segment {seq} : {e} (essai {fails})");
+                            if !live && fails > 10 {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
