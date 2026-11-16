@@ -2,7 +2,7 @@
 //! Pas de boucle de rendu : on ne dessine que lorsque l'écran change.
 #![allow(non_snake_case, dead_code)]
 use core::ffi::{c_char, c_int, c_uint, c_void};
-use fontdue::{Font, FontSettings};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::ptr::null_mut;
@@ -88,7 +88,7 @@ pub struct Gl {
     vbo: c_uint,
     verts: Vec<f32>,
     calls: Vec<(i32, c_uint, i32, i32)>,
-    fonts: [Font; 2],
+    fonts: [FontRef<'static>; 2],
     atlas: c_uint,
     ax: i32,
     ay: i32,
@@ -154,7 +154,8 @@ impl Gl {
             glEnable(0x0BE2);
             glBlendFunc(1, 0x0303); // alpha prémultiplié
             glPixelStorei(0x0CF5, 1);
-            let font = |p: &str| Font::from_bytes(std::fs::read(p).unwrap_or_default(), FontSettings::default()).ok();
+            // police lue telle quelle (aucune analyse préalable) ; mémoire gardée pour toute la vie du processus
+            let font = |p: &str| FontRef::try_from_slice(Box::leak(std::fs::read(p).unwrap_or_default().into_boxed_slice())).ok();
             let (Some(f0), Some(f1)) = (font("/system/fonts/Roboto-Regular.ttf"), font("/system/fonts/Roboto-Medium.ttf")) else {
                 crate::l!("polices Roboto introuvables");
                 return None;
@@ -248,11 +249,24 @@ impl Gl {
         let k = (ch, px, f);
         if !self.glyphs.contains_key(&k) {
             let font = &self.fonts[f as usize];
-            if font.lookup_glyph_index(ch) == 0 && !ch.is_whitespace() {
+            let id = font.glyph_id(ch);
+            if id.0 == 0 && !ch.is_whitespace() {
                 return None;
             }
-            let (m, bmp) = font.rasterize(ch, px as f32);
-            let (gw, gh) = (m.width as i32, m.height as i32);
+            // taille en pixels par em (comme une taille de police CSS)
+            let sc = PxScale::from(px as f32 * font.height_unscaled() / font.units_per_em().unwrap_or(2048.0));
+            let adv = font.as_scaled(sc).h_advance(id);
+            let (mut gw, mut gh, mut ox, mut oy, mut bmp) = (0i32, 0i32, 0.0f32, 0.0f32, Vec::new());
+            if let Some(og) = font.outline_glyph(id.with_scale_and_position(sc, point(0.0, 0.0))) {
+                let b = og.px_bounds();
+                (gw, gh, ox, oy) = (b.width() as i32, b.height() as i32, b.min.x, b.min.y);
+                bmp = vec![0u8; (gw * gh) as usize];
+                og.draw(|x, y, c| {
+                    if let Some(p) = bmp.get_mut((y as i32 * gw + x as i32) as usize) {
+                        *p = (c * 255.0) as u8;
+                    }
+                });
+            }
             if self.ax + gw + 1 > AT {
                 self.ax = 1;
                 self.ay += self.arow + 1;
@@ -276,9 +290,9 @@ impl Gl {
                 uv: [self.ax as f32 / s, self.ay as f32 / s, (self.ax + gw) as f32 / s, (self.ay + gh) as f32 / s],
                 w: gw as f32,
                 h: gh as f32,
-                xmin: m.xmin as f32,
-                ymin: m.ymin as f32,
-                adv: m.advance_width,
+                xmin: ox,
+                ymin: oy,
+                adv,
             };
             self.ax += gw + 1;
             self.arow = self.arow.max(gh);
@@ -304,12 +318,12 @@ impl Gl {
                 let Some(e) = self.glyph('…', px, f) else { break };
                 let (ew, eh, ex, ey, euv) = (e.w, e.h, e.xmin, e.ymin, e.uv);
                 let a = self.atlas;
-                self.quad(2, a, (cx + ex).round(), (by - ey - eh).round(), ew, eh, euv, c);
+                self.quad(2, a, (cx + ex).round(), (by + ey).round(), ew, eh, euv, c);
                 return cx + ell - x;
             }
             if gw > 0.0 {
                 let a = self.atlas;
-                self.quad(2, a, (cx + gx).round(), (by - gy - gh).round(), gw, gh, uv, c);
+                self.quad(2, a, (cx + gx).round(), (by + gy).round(), gw, gh, uv, c);
             }
             cx += adv;
         }

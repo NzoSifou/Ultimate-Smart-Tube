@@ -356,6 +356,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         for ev in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())) {
             match ev {
                 Ev::Surf(w, ww, hh) => {
+                    l!("surface interface reçue ({} ms)", ms());
                     if let Some(g) = gl.as_mut() {
                         unsafe { crate::ffi::ANativeWindow_release(w as _) };
                         g.resize(ww, hh);
