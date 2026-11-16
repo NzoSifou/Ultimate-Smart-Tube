@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+static M: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
 
-const SIG: [(&str, &str); 6] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I")];
+const SIG: [(&str, &str); 7] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -111,6 +111,16 @@ pub fn ar() {
     unsafe {
         let e = env();
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(4), [].as_ptr());
+        exc(e);
+    }
+}
+
+/// Garder l'écran allumé (lecture) ou laisser la veille de la TV se déclencher.
+pub fn keep_on(on: bool) {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: on as i32 }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(6), a.as_ptr());
         exc(e);
     }
 }

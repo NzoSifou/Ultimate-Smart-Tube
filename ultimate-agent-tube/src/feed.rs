@@ -19,6 +19,7 @@ pub struct Vid {
     pub views: u64,
     pub ch: String,
     pub title: String,
+    pub short: bool,
 }
 
 #[derive(Default)]
@@ -32,6 +33,56 @@ struct Feed {
 }
 
 static FEEDS: Mutex<Option<HashMap<String, Feed>>> = Mutex::new(None);
+/// Short ou pas, par vidéo (définitif : vérifié une seule fois)
+static SHORTS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+
+/// youtube.com/shorts/<id> répond 200 pour un Short, redirige (303) vers /watch sinon.
+fn is_short(id: &str) -> Option<bool> {
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let a = A.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .ip_family(ureq::config::IpFamily::Ipv4Only)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(8)))
+            .build()
+            .into()
+    });
+    let r = a.head(&format!("https://www.youtube.com/shorts/{id}")).header("Cookie", "SOCS=CAI").call().ok()?;
+    match r.status().as_u16() {
+        200 => Some(true),
+        300..400 => Some(false),
+        _ => None,
+    }
+}
+
+/// Marque les Shorts (nouvelles vidéos seulement, 16 vérifications en parallèle).
+fn mark_shorts(v: &mut [Vid]) {
+    let todo: Vec<String> = {
+        let mut g = SHORTS.lock().unwrap();
+        let m = g.get_or_insert_default();
+        v.iter().filter(|x| !m.contains_key(&x.id)).map(|x| x.id.clone()).collect()
+    };
+    if !todo.is_empty() {
+        let next = AtomicUsize::new(0);
+        thread::scope(|sc| {
+            for _ in 0..16 {
+                sc.spawn(|| {
+                    while let Some(id) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if let Some(b) = is_short(id) {
+                            SHORTS.lock().unwrap().get_or_insert_default().insert(id.clone(), b);
+                        }
+                    }
+                });
+            }
+        });
+    }
+    let g = SHORTS.lock().unwrap();
+    let m = g.as_ref().unwrap();
+    for x in v.iter_mut() {
+        x.short = m.get(&x.id).copied().unwrap_or(false);
+    }
+}
 
 fn subs(a: &Acct) -> Result<Vec<(String, String)>, String> {
     let tok = acct::token(a)?;
@@ -92,6 +143,7 @@ fn rss(ch: &str, name: &str) -> Vec<Vid> {
                 views: e.split("views=\"").nth(1).and_then(|s| s.split('"').next()).and_then(|s| s.parse().ok()).unwrap_or(0),
                 ch: name.to_owned(),
                 title: unesc(tag(e, "title").unwrap_or("")),
+                short: false,
             })
         })
         .collect()
@@ -128,6 +180,7 @@ fn refresh(a: &Acct) -> Result<(), String> {
     let mut v = all.into_inner().unwrap();
     v.sort_unstable_by(|a, b| b.ts.cmp(&a.ts));
     v.truncate(KEEP);
+    mark_shorts(&mut v);
     println!("fil « {} » : {} chaînes, {} vidéos en {} ms", a.name, list.len(), v.len(), t.elapsed().as_millis());
     let mut g = FEEDS.lock().unwrap();
     let f = g.get_or_insert_default().entry(a.id.clone()).or_default();

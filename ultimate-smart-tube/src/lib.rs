@@ -113,6 +113,7 @@ pub fn play_pos_ms() -> Option<i64> {
 }
 
 fn play_from(v: String, a: String, jump: [Option<(u64, u64)>; 2]) {
+    jv::keep_on(true);
     T0.store(now_ns(), Relaxed);
     stop();
     STOP.store(false, Relaxed);
@@ -128,6 +129,7 @@ fn play_from(v: String, a: String, jump: [Option<(u64, u64)>; 2]) {
 
 pub fn play_stop() {
     stop();
+    jv::keep_on(false);
     l!("lecture arrêtée");
 }
 

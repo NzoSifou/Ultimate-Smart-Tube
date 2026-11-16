@@ -95,7 +95,8 @@ fn subs(q: &HashMap<&str, &str>) -> Result<String, String> {
     let v = feed::get(&a)?;
     let mut o = String::with_capacity(n * 120);
     for x in v.iter().take(n) {
-        o.push_str(&format!("f\t{}\t{}\t{}\t{}\t{}\n", x.id, x.ts, x.views, clean(&x.ch), clean(&x.title)));
+        // dernière colonne : 1 = Short
+        o.push_str(&format!("f\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, x.ts, x.views, clean(&x.ch), clean(&x.title), x.short as u8));
     }
     println!("subs dev={d} « {} » : {} vidéos ({} ms)", a.name, v.len().min(n), t.elapsed().as_millis());
     Ok(o)

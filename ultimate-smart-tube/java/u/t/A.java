@@ -35,13 +35,13 @@ public final class A extends Activity {
 
     static A me;
     static AudioTrack at;
+    SurfaceView vid;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         me = this;
         FrameLayout f = new FrameLayout(this);
-        SurfaceView vid = new SurfaceView(this);
-        vid.setKeepScreenOn(true);
+        vid = new SurfaceView(this);
         vid.getHolder().addCallback(new SurfaceHolder.Callback() {
             public void surfaceCreated(SurfaceHolder h) { vs(h.getSurface()); }
             public void surfaceChanged(SurfaceHolder h, int fm, int w, int hh) {}
@@ -78,6 +78,14 @@ public final class A extends Activity {
         String d = p.getString("dev", null);
         if (d == null) { d = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16); p.edit().putString("dev", d).apply(); }
         return d;
+    }
+
+    /** Écran gardé allumé pendant la lecture uniquement (la veille de la TV reste possible sur l'accueil). */
+    static void ko(final int on) {
+        final A a = me;
+        if (a != null) a.runOnUiThread(new Runnable() {
+            public void run() { if (a.vid != null) a.vid.setKeepScreenOn(on == 1); }
+        });
     }
 
     // --- AudioTrack HW_AV_SYNC (lecture tunneled), appelé depuis Rust ---

@@ -37,6 +37,7 @@ pub struct Item {
     pub dur: String,
     pub live: bool,
     pub ts: i64,
+    pub short: bool,
 }
 
 #[derive(Clone)]
@@ -112,7 +113,9 @@ fn parse_subs(s: &str) -> Vec<Item> {
                 return None;
             }
             let (id, ts, vw, ch) = (f.next()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?);
-            Some(Item { id: id.into(), ts, ch: ch.into(), meta: format!("{} • {}", views(vw), age(ts)), title: f.next().unwrap_or("").into(), ..Default::default() })
+            let title = f.next().unwrap_or("").into();
+            let short = f.next() == Some("1");
+            Some(Item { id: id.into(), ts, ch: ch.into(), meta: format!("{} • {}", views(vw), age(ts)), title, short, ..Default::default() })
         })
         .collect()
 }
@@ -125,7 +128,7 @@ fn parse_home(s: &str) -> Vec<Row> {
             Some(&"s") => rows.push(Row { title: f.get(1).unwrap_or(&"").to_string(), items: vec![] }),
             Some(&"h") if f.len() >= 7 => {
                 if let Some(r) = rows.last_mut() {
-                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0 });
+                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false });
                 }
             }
             _ => {}
@@ -135,13 +138,13 @@ fn parse_home(s: &str) -> Vec<Row> {
     rows
 }
 
-/// Abonnements regroupés par ancienneté, en rangées comme l'appli TV.
+/// Abonnements regroupés par ancienneté, en rangées comme l'appli TV ; les Shorts à part, en dernier.
 fn subs_rows(v: &[Item]) -> Vec<Row> {
     let now = now_unix();
-    let mut rows: Vec<Row> = ["Aujourd'hui", "Hier", "Cette semaine", "Plus ancien"].iter().map(|t| Row { title: t.to_string(), items: vec![] }).collect();
+    let mut rows: Vec<Row> = ["Aujourd'hui", "Hier", "Cette semaine", "Plus ancien", "Shorts"].iter().map(|t| Row { title: t.to_string(), items: vec![] }).collect();
     for it in v {
         let d = now - it.ts;
-        let k = if d < 86400 { 0 } else if d < 2 * 86400 { 1 } else if d < 7 * 86400 { 2 } else { 3 };
+        let k = if it.short { 4 } else if d < 86400 { 0 } else if d < 2 * 86400 { 1 } else if d < 7 * 86400 { 2 } else { 3 };
         rows[k].items.push(it.clone());
     }
     rows.retain(|r| !r.items.is_empty());

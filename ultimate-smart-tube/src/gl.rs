@@ -53,6 +53,7 @@ unsafe extern "C" {
     fn glTexSubImage2D(t: c_uint, l: c_int, x: c_int, y: c_int, w: c_int, h: c_int, f: c_uint, ty: c_uint, d: *const c_void);
     fn glPixelStorei(p: c_uint, v: c_int);
     fn glActiveTexture(t: c_uint);
+    fn glGenerateMipmap(t: c_uint);
     fn glDrawArrays(m: c_uint, f: c_int, n: c_int);
 }
 
@@ -66,7 +67,7 @@ const FS: &str = "#version 300 es
 precision highp float; uniform sampler2D x; uniform int m; in vec2 vt; in vec4 vc; in vec4 vq; in vec2 vr; out vec4 o;
 float msk(){ if(vr.x<=0.0 && vr.y<=0.0) return 1.0; vec2 h=vq.zw*0.5; vec2 d=abs(vq.xy-h)-h+vr.x;
  float e=length(max(d,0.0))+min(max(d.x,d.y),0.0)-vr.x; float a=clamp(0.5-e,0.0,1.0); if(vr.y>0.0) a*=clamp(e+vr.y+0.5,0.0,1.0); return a; }
-void main(){ float k=msk(); if(m==0) o=vc*k; else if(m==1) o=vec4(texture(x,vt).rgb,1.0)*vc.a*k; else o=vc*texture(x,vt).r; }";
+void main(){ float k=msk(); if(m==0) o=vc*k; else if(m==1) o=vec4(texture(x,vt).rgb,1.0)*vc.a*k; else if(m==3) o=texture(x,vt)*vc.a*k; else o=vc*texture(x,vt).r; }";
 
 pub type Rgba = [f32; 4];
 
@@ -84,6 +85,8 @@ struct Glyph {
     xmin: f32,
     ymin: f32,
     adv: f32,
+    /// emoji couleur (atlas RGBA) plutôt que glyphe de contour (atlas alpha)
+    col: bool,
 }
 
 pub struct Gl {
@@ -101,7 +104,13 @@ pub struct Gl {
     vbo: c_uint,
     verts: Vec<f32>,
     calls: Vec<(i32, c_uint, i32, i32)>,
-    fonts: [FontRef<'static>; 2],
+    /// 0 Roboto, 1 Roboto Medium, puis secours : CJK, emoji
+    fonts: Vec<FontRef<'static>>,
+    emoji: Option<usize>,
+    catlas: c_uint,
+    cx: i32,
+    cy: i32,
+    crow: i32,
     atlas: c_uint,
     ax: i32,
     ay: i32,
@@ -170,8 +179,9 @@ impl Gl {
             glBlendFunc(1, 0x0303); // alpha prémultiplié
             glPixelStorei(0x0CF5, 1);
             // police lue telle quelle (aucune analyse préalable) ; mémoire gardée pour toute la vie du processus
-            let font = |p: &str| FontRef::try_from_slice(Box::leak(std::fs::read(p).unwrap_or_default().into_boxed_slice())).ok();
-            let (Some(f0), Some(f1)) = (font("/system/fonts/Roboto-Regular.ttf"), font("/system/fonts/Roboto-Medium.ttf")) else {
+            // polices système projetées en mémoire : rien n'est lu au démarrage, seules les pages utilisées sont chargées
+            let font = |p: &str, i: u32| map(p).and_then(|d| FontRef::try_from_slice_and_index(d, i).ok());
+            let (Some(f0), Some(f1)) = (font("/system/fonts/Roboto-Regular.ttf", 0), font("/system/fonts/Roboto-Medium.ttf", 0)) else {
                 crate::l!("polices Roboto introuvables");
                 return None;
             };
@@ -196,13 +206,32 @@ impl Gl {
                 vbo,
                 verts: Vec::with_capacity(1 << 16),
                 calls: Vec::new(),
-                fonts: [f0, f1],
+                fonts: vec![f0, f1],
+                emoji: None,
+                catlas: 0,
+                cx: 1,
+                cy: 1,
+                crow: 0,
                 atlas,
                 ax: 1,
                 ay: 1,
                 arow: 0,
                 glyphs: HashMap::new(),
             };
+            if let Some(f) = font("/system/fonts/NotoSansCJK-Regular.ttc", 0) {
+                g.fonts.push(f);
+            }
+            if let Some(f) = font("/system/fonts/NotoColorEmoji.ttf", 0) {
+                g.emoji = Some(g.fonts.len());
+                g.fonts.push(f);
+            }
+            glGenTextures(1, &mut g.catlas);
+            glBindTexture(0x0DE1, g.catlas);
+            for (p, v) in [(0x2801, 0x2703), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)] {
+                glTexParameteri(0x0DE1, p, v);
+            }
+            glTexImage2D(0x0DE1, 0, 0x1908, AT, AT, 0, 0x1908, 0x1401, null_mut());
+            glGenerateMipmap(0x0DE1);
             g.resize(w, h);
             Some(g)
         }
@@ -321,16 +350,87 @@ impl Gl {
         self.quad2(1, t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], [a; 4], [a; 4], rad, 0.0);
     }
 
+    /// Emoji couleur (image PNG embarquée dans la police) -> atlas couleur avec mipmaps (net à toute taille).
+    fn color_glyph(&mut self, data: &[u8], ppem: f32, px: u16, adv_px: f32) -> Option<Glyph> {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(data));
+        dec.set_transformations(png::Transformations::EXPAND);
+        let mut rd = dec.read_info().ok()?;
+        let mut buf = vec![0u8; rd.output_buffer_size()];
+        let info = rd.next_frame(&mut buf).ok()?;
+        let (iw, ih) = (info.width as i32, info.height as i32);
+        let n = (iw * ih) as usize;
+        let mut rgba = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            let (r, g, b, a) = match info.color_type {
+                png::ColorType::Rgba => (buf[i * 4], buf[i * 4 + 1], buf[i * 4 + 2], buf[i * 4 + 3]),
+                png::ColorType::Rgb => (buf[i * 3], buf[i * 3 + 1], buf[i * 3 + 2], 255),
+                png::ColorType::GrayscaleAlpha => (buf[i * 2], buf[i * 2], buf[i * 2], buf[i * 2 + 1]),
+                _ => (buf[i], buf[i], buf[i], 255),
+            };
+            let m = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8; // alpha prémultiplié
+            rgba.extend_from_slice(&[m(r), m(g), m(b), a]);
+        }
+        if self.cx + iw + 2 > AT {
+            self.cx = 1;
+            self.cy += self.crow + 2;
+            self.crow = 0;
+        }
+        if self.cy + ih + 2 > AT {
+            self.glyphs.clear();
+            (self.cx, self.cy, self.crow) = (1, 1, 0);
+        }
+        unsafe {
+            glBindTexture(0x0DE1, self.catlas);
+            glPixelStorei(0x0CF5, 4);
+            glTexSubImage2D(0x0DE1, 0, self.cx, self.cy, iw, ih, 0x1908, 0x1401, rgba.as_ptr() as _);
+            glPixelStorei(0x0CF5, 1);
+            glGenerateMipmap(0x0DE1);
+        }
+        let s = AT as f32;
+        let k = px as f32 * 1.15 / ppem; // à l'œil : un emoji un peu plus grand que les lettres, comme Android
+        let g = Glyph {
+            uv: [self.cx as f32 / s, self.cy as f32 / s, (self.cx + iw) as f32 / s, (self.cy + ih) as f32 / s],
+            w: iw as f32 * k,
+            h: ih as f32 * k,
+            xmin: 0.0,
+            ymin: -(ih as f32 * k) * 0.86,
+            adv: adv_px.max(iw as f32 * k) + px as f32 * 0.08,
+            col: true,
+        };
+        self.cx += iw + 2;
+        self.crow = self.crow.max(ih);
+        Some(g)
+    }
+
     fn glyph(&mut self, ch: char, px: u16, f: u8) -> Option<&Glyph> {
         let k = (ch, px, f);
         if !self.glyphs.contains_key(&k) {
-            let font = &self.fonts[f as usize];
-            let id = font.glyph_id(ch);
-            if id.0 == 0 && !ch.is_whitespace() {
-                return None;
+            let cp = ch as u32;
+            // sélecteurs de variante, liants (ZWJ…), modificateurs de teinte : invisibles (pas de mise en forme complexe)
+            if matches!(cp, 0xFE0E | 0xFE0F | 0x200B..=0x200D | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F) {
+                self.glyphs.insert(k, Glyph { uv: [0.0; 4], w: 0.0, h: 0.0, xmin: 0.0, ymin: 0.0, adv: 0.0, col: false });
+                return self.glyphs.get(&k);
             }
+            // police demandée, sinon CJK, sinon emoji
+            let mut fi = f as usize;
+            if self.fonts[fi].glyph_id(ch).0 == 0 && !ch.is_whitespace() {
+                fi = (2..self.fonts.len()).find(|&i| self.fonts[i].glyph_id(ch).0 != 0)?;
+            }
+            let font = self.fonts[fi].clone(); // FontRef : simple référence vers les données projetées
+            let id = font.glyph_id(ch);
             // taille en pixels par em (comme une taille de police CSS)
             let sc = PxScale::from(px as f32 * font.height_unscaled() / font.units_per_em().unwrap_or(2048.0));
+            if Some(fi) == self.emoji {
+                let adv = font.as_scaled(sc).h_advance(id);
+                if let Some(img) = font.glyph_raster_image2(id, 136) {
+                    let (data, ppem) = (img.data, img.pixels_per_em as f32);
+                    if let Some(g) = self.color_glyph(data, ppem, px, adv) {
+                        self.glyphs.insert(k, g);
+                    }
+                    return self.glyphs.get(&k);
+                }
+            }
+            let font = &self.fonts[fi];
             let adv = font.as_scaled(sc).h_advance(id);
             let (mut gw, mut gh, mut ox, mut oy, mut bmp) = (0i32, 0i32, 0.0f32, 0.0f32, Vec::new());
             if let Some(og) = font.outline_glyph(id.with_scale_and_position(sc, point(0.0, 0.0))) {
@@ -369,6 +469,7 @@ impl Gl {
                 xmin: ox,
                 ymin: oy,
                 adv,
+                col: false,
             };
             self.ax += gw + 1;
             self.arow = self.arow.max(gh);
@@ -389,7 +490,7 @@ impl Gl {
         let mut cx = x;
         for ch in s.chars() {
             let Some(g) = self.glyph(ch, px, f) else { continue };
-            let (adv, gw, gh, gx, gy, uv) = (g.adv, g.w, g.h, g.xmin, g.ymin, g.uv);
+            let (adv, gw, gh, gx, gy, uv, col) = (g.adv, g.w, g.h, g.xmin, g.ymin, g.uv, g.col);
             if full > max_w && cx + adv > x + max_w - ell {
                 let Some(e) = self.glyph('…', px, f) else { break };
                 let (ew, eh, ex, ey, euv) = (e.w, e.h, e.xmin, e.ymin, e.uv);
@@ -398,8 +499,8 @@ impl Gl {
                 return cx + ell - x;
             }
             if gw > 0.0 {
-                let a = self.atlas;
-                self.quad(2, a, (cx + gx).round(), (by + gy).round(), gw, gh, uv, c);
+                let (m, a) = if col { (3, self.catlas) } else { (2, self.atlas) };
+                self.quad(m, a, (cx + gx).round(), (by + gy).round(), gw, gh, uv, if col { [1.0, 1.0, 1.0, c[3]] } else { c });
             }
             cx += adv;
         }
@@ -452,4 +553,16 @@ impl Gl {
         self.verts.clear();
         self.calls.clear();
     }
+}
+
+/// Projection mémoire d'un fichier en lecture seule (gardée pour toute la vie du processus).
+fn map(path: &str) -> Option<&'static [u8]> {
+    use std::os::fd::AsRawFd;
+    let f = std::fs::File::open(path).ok()?;
+    let n = f.metadata().ok()?.len() as usize;
+    let p = unsafe { libc::mmap(null_mut(), n, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0) };
+    if p == libc::MAP_FAILED {
+        return None;
+    }
+    Some(unsafe { std::slice::from_raw_parts(p as *const u8, n) })
 }
