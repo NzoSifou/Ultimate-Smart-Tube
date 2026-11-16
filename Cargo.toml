@@ -1,0 +1,14 @@
+# Racine : seul le serveur (ultimate-agent-tube) fait partie du workspace,
+# pour que `cargo run --release` (egg Pelican) lance directement le serveur.
+# L'appli TV (ultimate-smart-tube) se construit à part via son build.sh.
+[workspace]
+resolver = "3"
+members = ["ultimate-agent-tube"]
+exclude = ["ultimate-smart-tube"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

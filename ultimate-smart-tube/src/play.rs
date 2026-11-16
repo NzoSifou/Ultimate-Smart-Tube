@@ -1,0 +1,690 @@
+use crate::buf::{Pipe, Src};
+use crate::ffi::*;
+use crate::mp4::Mp4;
+use crate::webm::{Frame, Webm};
+use crate::{STOP, ms, net, now_ns};
+use std::ffi::{CStr, CString};
+use std::io;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, AtomicI32};
+use crate::jv;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{JoinHandle, sleep};
+fn spawn<F: FnOnce() + Send + 'static>(n: &str, f: F) -> JoinHandle<()> { std::thread::Builder::new().name(n.into()).spawn(f).unwrap() }
+use std::time::Duration;
+
+/// Horloge maître : (temps média µs, instant CLOCK_MONOTONIC ns, en marche)
+static CLOCK: Mutex<(i64, i64, bool)> = Mutex::new((0, 0, false));
+static HASCLK: AtomicBool = AtomicBool::new(false);
+/// Pause demandée par la vidéo (rebuffering)
+static PAUSE: AtomicBool = AtomicBool::new(false);
+/// Première image vidéo décodée : le son peut démarrer
+static VREADY: AtomicBool = AtomicBool::new(false);
+/// Audio session id de l'AudioTrack HW_AV_SYNC (mode tunneled), 0 = pas encore
+static SID: AtomicI32 = AtomicI32::new(0);
+
+fn set_clock(m: i64, t: i64) {
+    *CLOCK.lock().unwrap() = (m, t, true);
+    HASCLK.store(true, Relaxed);
+}
+fn freeze_clock() {
+    let mut c = CLOCK.lock().unwrap();
+    if c.2 {
+        *c = (c.0 + (now_ns() - c.1) / 1000, 0, false);
+    }
+}
+fn media_now() -> Option<i64> {
+    if !HASCLK.load(Relaxed) {
+        return None;
+    }
+    let c = *CLOCK.lock().unwrap();
+    Some(if c.2 { c.0 + (now_ns() - c.1) / 1000 } else { c.0 })
+}
+fn clock_running() -> bool {
+    CLOCK.lock().unwrap().2
+}
+
+pub fn start(win: usize, v: String, a: Option<String>, tun: bool) -> Vec<JoinHandle<()>> {
+    let tun = tun && a.is_some();
+    SID.store(0, Relaxed);
+    *CLOCK.lock().unwrap() = (0, 0, false);
+    HASCLK.store(false, Relaxed);
+    PAUSE.store(false, Relaxed);
+    VREADY.store(false, Relaxed);
+    let mut h = Vec::new();
+    let vp = Arc::new(Pipe::new());
+    let mp4 = net::param(&v, "mime").is_some_and(|m| m.contains("mp4"));
+    {
+        let vp = vp.clone();
+        h.push(spawn("dl-v", move || dl(v, vp, 40 << 20, "v")));
+    }
+    let au = a.is_some();
+    if let Some(a) = a {
+        let ap = Arc::new(Pipe::new());
+        let ap2 = ap.clone();
+        h.push(spawn("dl-a", move || dl(a, ap2, 2 << 20, "a")));
+        h.push(spawn("adec", move || {
+            if (if tun { audio_t(ap) } else { audio(ap) }).is_none() {
+                l!("a: fin/erreur");
+            }
+        }));
+    }
+    h.push(spawn("vdec", move || {
+        if (if tun { video_t(vp, win, mp4) } else { video(vp, win, mp4, au) }).is_none() {
+            l!("v: fin/erreur");
+        }
+        unsafe { ANativeWindow_release(win as *mut ANativeWindow) };
+    }));
+    h
+}
+
+fn strip_range(p: &str) -> String {
+    p.split('&').filter(|kv| !kv.starts_with("range=")).collect::<Vec<_>>().join("&")
+}
+
+/// État partagé des téléchargeurs parallèles d'un même flux.
+struct Sh {
+    /// prochain octet à pousser dans le tuyau (réassemblage dans l'ordre)
+    pushed: Mutex<u64>,
+    cv: Condvar,
+    /// (prochain octet à attribuer, taille du prochain bloc)
+    next: Mutex<(u64, u64)>,
+    dead: AtomicBool,
+}
+
+/// Bloc en cours : ce qui est téléchargé mais pas encore poussé.
+struct Blk {
+    got: u64,
+    flushed: u64,
+    acc: Vec<u8>,
+}
+
+impl Blk {
+    fn put(&mut self, d: &[u8], sh: &Sh, p: &Pipe) {
+        self.got += d.len() as u64;
+        let mut g = sh.pushed.lock().unwrap();
+        if *g == self.flushed {
+            // ce bloc est en tête : on diffuse directement
+            if !self.acc.is_empty() {
+                p.push(&self.acc);
+                self.flushed += self.acc.len() as u64;
+                self.acc.clear();
+            }
+            p.push(d);
+            self.flushed += d.len() as u64;
+            *g = self.flushed;
+            drop(g);
+            sh.cv.notify_all();
+        } else {
+            self.acc.extend_from_slice(d);
+        }
+    }
+    fn finish(&mut self, sh: &Sh, p: &Pipe) -> bool {
+        let mut g = sh.pushed.lock().unwrap();
+        while *g != self.flushed {
+            if STOP.load(Relaxed) || sh.dead.load(Relaxed) {
+                return false;
+            }
+            g = sh.cv.wait_timeout(g, Duration::from_millis(100)).unwrap().0;
+        }
+        p.push(&self.acc);
+        self.flushed += self.acc.len() as u64;
+        self.acc = Vec::new();
+        *g = self.flushed;
+        drop(g);
+        sh.cv.notify_all();
+        true
+    }
+}
+
+/// Une requête de plage. Ok(Some(loc)) = redirection.
+fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u64, tmp: &mut [u8], sh: &Sh, p: &Pipe) -> io::Result<Option<String>> {
+    if c.as_ref().is_none_or(|c| c.host != host) {
+        *c = Some(net::Conn::open(host)?);
+    }
+    let cc = c.as_mut().unwrap();
+    let r = cc.get(&format!("{path}&range={}-{end}", b.got))?;
+    if (300..400).contains(&r.status) {
+        *c = None;
+        return Ok(Some(r.loc.unwrap_or_default()));
+    }
+    if r.status != 200 && r.status != 206 {
+        *c = None;
+        return Err(io::Error::other(format!("http {}", r.status)));
+    }
+    let n = r.len.ok_or_else(|| io::Error::other("pas de content-length"))?;
+    let mut left = n;
+    while left > 0 {
+        if STOP.load(Relaxed) {
+            return Ok(None);
+        }
+        let w = left.min(tmp.len() as u64) as usize;
+        let k = cc.body(&mut tmp[..w])?;
+        b.put(&tmp[..k], sh, p);
+        left -= k as u64;
+    }
+    Ok(None)
+}
+
+fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, tag: String) {
+    let (host0, path0) = net::split(&url);
+    let mut c: Option<net::Conn> = None;
+    let mut tmp = vec![0u8; 1 << 16];
+    let mut fails = 0;
+    while !STOP.load(Relaxed) && !sh.dead.load(Relaxed) {
+        if !p.wait_room(max) {
+            break;
+        }
+        let (off, end) = {
+            let mut g = sh.next.lock().unwrap();
+            if g.0 >= total {
+                break;
+            }
+            let (o, e) = (g.0, (g.0 + g.1).min(total) - 1);
+            g.0 = e + 1;
+            g.1 = (g.1 * 2).min(4 << 20);
+            (o, e)
+        };
+        let mut b = Blk { got: off, flushed: off, acc: Vec::new() };
+        // redirection valable pour CE bloc uniquement : le nœud d'origine reste le principal
+        let mut rd: Option<(String, String)> = None;
+        let mut rc: Option<net::Conn> = None;
+        let t0 = now_ns();
+        while b.got <= end && !STOP.load(Relaxed) && !sh.dead.load(Relaxed) {
+            let res = match &rd {
+                None => range(&mut c, &host0, &path0, &mut b, end, &mut tmp, &sh, &p),
+                Some((h, pp)) => range(&mut rc, h, pp, &mut b, end, &mut tmp, &sh, &p),
+            };
+            match res {
+                Ok(None) => {
+                    if off == 0 {
+                        l!("{tag} premiers octets {} ms", ms());
+                    }
+                    fails = 0;
+                }
+                Ok(Some(loc)) => {
+                    let (h, pp) = net::split(&loc);
+                    l!("{tag} bloc {off} redirigé vers {h}");
+                    rd = Some((h, strip_range(&pp)));
+                }
+                Err(e) => {
+                    l!("{tag} erreur {e} à {}", b.got);
+                    c = None;
+                    rc = None;
+                    rd = None;
+                    fails += 1;
+                    if fails > 6 {
+                        sh.dead.store(true, Relaxed);
+                        break;
+                    }
+                    sleep(Duration::from_millis(100));
+                }
+            }
+        }
+        let n = end + 1 - off;
+        if n >= 1 << 20 {
+            l!("{tag} bloc {} Ko à {:.1} Mo/s{}", n >> 10, n as f64 * 1e3 / (now_ns() - t0).max(1) as f64, if rd.is_some() { " (redirigé)" } else { "" });
+        }
+        if !b.finish(&sh, &p) {
+            break;
+        }
+    }
+}
+
+fn dl(url: String, p: Arc<Pipe>, max: usize, tag: &'static str) {
+    let total: u64 = net::param(&url, "clen").and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
+    let sh = Arc::new(Sh { pushed: Mutex::new(0), cv: Condvar::new(), next: Mutex::new((0, 256 << 10)), dead: AtomicBool::new(false) });
+    let url = Arc::new(url);
+    let nw = if tag == "v" { 2 } else { 1 };
+    let hs: Vec<_> = (0..nw)
+        .map(|i| {
+            let (u, p, sh) = (url.clone(), p.clone(), sh.clone());
+            let t = format!("{tag}{i}");
+            spawn(&format!("dl-{t}"), move || worker(u, total, p, sh, max, t))
+        })
+        .collect();
+    for h in hs {
+        let _ = h.join();
+    }
+    l!("{tag} téléchargement fini {} Mo", *sh.pushed.lock().unwrap() >> 20);
+    p.end();
+}
+
+enum Dm {
+    W(Webm),
+    M(Mp4),
+}
+impl Dm {
+    fn next(&mut self, s: &mut Src) -> Option<Frame> {
+        match self {
+            Dm::W(w) => w.next(s),
+            Dm::M(m) => m.next(s),
+        }
+    }
+}
+
+unsafe fn codec(mime: &str, w: i32, h: i32, csd: &[&[u8]], audio: (i32, i32), win: *mut ANativeWindow, sid: i32) -> Option<*mut AMediaCodec> {
+    unsafe {
+        let mc = CString::new(mime).unwrap();
+        let c = AMediaCodec_createDecoderByType(mc.as_ptr());
+        if c.is_null() {
+            l!("pas de décodeur pour {mime}");
+            return None;
+        }
+        let mut nm = null_mut();
+        if AMediaCodec_getName(c, &mut nm) == 0 {
+            l!("décodeur {mime} = {} ({} ms)", CStr::from_ptr(nm).to_string_lossy(), ms());
+            AMediaCodec_releaseName(c, nm);
+        }
+        let f = AMediaFormat_new();
+        AMediaFormat_setString(f, c"mime".as_ptr(), mc.as_ptr());
+        if w > 0 {
+            AMediaFormat_setInt32(f, c"width".as_ptr(), w);
+            AMediaFormat_setInt32(f, c"height".as_ptr(), h);
+            AMediaFormat_setInt32(f, c"max-input-size".as_ptr(), 4 << 20);
+        } else {
+            AMediaFormat_setInt32(f, c"sample-rate".as_ptr(), audio.0);
+            AMediaFormat_setInt32(f, c"channel-count".as_ptr(), audio.1);
+        }
+        if sid > 0 {
+            AMediaFormat_setInt32(f, c"feature-tunneled-playback".as_ptr(), 1);
+            AMediaFormat_setInt32(f, c"audio-session-id".as_ptr(), sid);
+        }
+        for (i, d) in csd.iter().enumerate() {
+            let k = CString::new(format!("csd-{i}")).unwrap();
+            AMediaFormat_setBuffer(f, k.as_ptr(), d.as_ptr() as _, d.len());
+        }
+        let r = AMediaCodec_configure(c, f, win, null_mut(), 0);
+        AMediaFormat_delete(f);
+        if r != 0 || AMediaCodec_start(c) != 0 {
+            l!("configure/start {mime} échoue {r}");
+            AMediaCodec_delete(c);
+            return None;
+        }
+        Some(c)
+    }
+}
+
+/// Remplit les tampons d'entrée libres. Renvoie false à la fin du flux.
+unsafe fn feed(c: *mut AMediaCodec, dm: &mut Dm, s: &mut Src) -> bool {
+    unsafe {
+        loop {
+            let i = AMediaCodec_dequeueInputBuffer(c, 0);
+            if i < 0 {
+                return true;
+            }
+            let i = i as usize;
+            let Some(f) = dm.next(s) else {
+                AMediaCodec_queueInputBuffer(c, i, 0, 0, 0, 4);
+                return false;
+            };
+            let mut cap = 0usize;
+            let b = AMediaCodec_getInputBuffer(c, i, &mut cap);
+            if f.size > cap {
+                l!("trame trop grosse {} > {cap}", f.size);
+                if s.skip(f.size as u64).is_none() {
+                    return false;
+                }
+                AMediaCodec_queueInputBuffer(c, i, 0, 0, f.pts as u64, 0);
+                continue;
+            }
+            if s.fill(std::slice::from_raw_parts_mut(b, f.size)).is_none() {
+                AMediaCodec_queueInputBuffer(c, i, 0, 0, 0, 4);
+                return false;
+            }
+            AMediaCodec_queueInputBuffer(c, i, 0, f.size, f.pts as u64, if f.key { 1 } else { 0 });
+        }
+    }
+}
+
+fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, Vec<u8>)> {
+    let mut s = Src::new(p.clone());
+    let (mut dm, mime, w, h, csd) = if mp4 {
+        let m = Mp4::open(&mut s)?;
+        let (mime, w, h, csd) = (m.mime, m.w, m.h, m.csd.clone());
+        (Dm::M(m), mime, w, h, csd)
+    } else {
+        let mut wb = Webm::open(&mut s)?;
+        let t = wb.tracks.iter().find(|t| t.codec.starts_with("V_"))?;
+        let mime = match t.codec.as_str() {
+            "V_VP9" => "video/x-vnd.on2.vp9",
+            "V_AV1" => "video/av01",
+            "V_VP8" => "video/x-vnd.on2.vp8",
+            c => {
+                l!("codec webm inconnu {c}");
+                return None;
+            }
+        };
+        let (n, w, h, csd) = (t.num, t.w, t.h, if mime == "video/av01" { t.private.clone() } else { vec![] });
+        wb.want = n;
+        (Dm::W(wb), mime, w, h, csd)
+    };
+    Some((s, dm, mime, w, h, csd))
+}
+
+fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
+    let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
+    l!("v en-tête {mime} {w}x{h} {} ms", ms());
+    let cs: Vec<&[u8]> = if csd.is_empty() { vec![] } else { vec![&csd] };
+    let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0)? };
+    l!("v décodeur prêt {} ms", ms());
+    let mut info = BufInfo::default();
+    let mut held: Option<(usize, i64)> = None;
+    let (mut inp, mut first, mut rend, mut drop_, mut tot_drop) = (true, true, 0u32, 0u32, 0u32);
+    let mut last = now_ns();
+    while !STOP.load(Relaxed) {
+        if inp {
+            inp = unsafe { feed(c, &mut dm, &mut s) };
+        }
+        if held.is_none() {
+            let o = unsafe { AMediaCodec_dequeueOutputBuffer(c, &mut info, 5000) };
+            if o >= 0 {
+                if info.flags & 4 != 0 {
+                    unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+                    break;
+                }
+                if first {
+                    first = false;
+                    l!("v PREMIÈRE IMAGE {} ms (pts {})", ms(), info.pts);
+                    VREADY.store(true, Relaxed);
+                    if !au {
+                        set_clock(info.pts, now_ns());
+                    }
+                    unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, true) };
+                    rend += 1;
+                    continue;
+                }
+                held = Some((o as usize, info.pts));
+            } else if o == -2 {
+                let f = unsafe { AMediaCodec_getOutputFormat(c) };
+                l!("v format sortie {}", unsafe { CStr::from_ptr(AMediaFormat_toString(f)) }.to_string_lossy());
+                unsafe { AMediaFormat_delete(f) };
+            }
+        }
+        if let Some((o, pts)) = held {
+            match media_now() {
+                Some(mn) if clock_running() => {
+                    let now = now_ns();
+                    let d = (pts - mn) * 1000;
+                    if d < -40_000_000 {
+                        if d < -150_000_000 && p.len() < 256 << 10 && !p.ended() {
+                            // famine : on gèle l'horloge, on met le son en pause, on attend des données
+                            freeze_clock();
+                            PAUSE.store(true, Relaxed);
+                            let t = now_ns();
+                            while !STOP.load(Relaxed) && !p.ended() && p.len() < 8 << 20 {
+                                sleep(Duration::from_millis(10));
+                            }
+                            l!("v REBUFFER {} ms", (now_ns() - t) / 1_000_000);
+                            PAUSE.store(false, Relaxed);
+                            continue;
+                        }
+                        unsafe { AMediaCodec_releaseOutputBuffer(c, o, false) };
+                        drop_ += 1;
+                        held = None;
+                    } else if d > 40_000_000 {
+                        sleep(Duration::from_nanos((d - 40_000_000).min(8_000_000) as u64));
+                    } else {
+                        unsafe { AMediaCodec_releaseOutputBufferAtTime(c, o, now + d) };
+                        rend += 1;
+                        held = None;
+                    }
+                }
+                _ => sleep(Duration::from_millis(2)),
+            }
+        }
+        let now = now_ns();
+        if now - last >= 2_000_000_000 {
+            tot_drop += drop_;
+            l!("v stat: {:.1} img/s, perdues {drop_} (total {tot_drop}), tampon {} Ko, t={:.1}s", rend as f64 * 1e9 / (now - last) as f64, p.len() >> 10, media_now().unwrap_or(0) as f64 / 1e6);
+            rend = 0;
+            drop_ = 0;
+            last = now;
+        }
+    }
+    unsafe {
+        AMediaCodec_stop(c);
+        AMediaCodec_delete(c);
+    }
+    Some(())
+}
+
+fn audio(p: Arc<Pipe>) -> Option<()> {
+    let mut s = Src::new(p);
+    let mut wb = Webm::open(&mut s)?;
+    let t = wb.tracks.iter().find(|t| t.codec == "A_OPUS")?;
+    wb.want = t.num;
+    let (rate, ch) = (if t.rate > 0 { t.rate } else { 48000 }, t.ch.max(1));
+    let pre = if t.private.len() >= 12 { u16::from_le_bytes([t.private[10], t.private[11]]) as u64 } else { 312 };
+    let delay = if t.delay > 0 { t.delay } else { pre * 1_000_000_000 / 48000 };
+    let preroll = if t.preroll > 0 { t.preroll } else { 80_000_000 };
+    let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
+    let private = t.private.clone();
+    l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
+    let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
+    let mut dm = Dm::W(wb);
+    let st = unsafe {
+        let mut b = null_mut();
+        AAudio_createStreamBuilder(&mut b);
+        AAudioStreamBuilder_setFormat(b, 1);
+        AAudioStreamBuilder_setChannelCount(b, ch);
+        AAudioStreamBuilder_setSampleRate(b, 48000);
+        AAudioStreamBuilder_setPerformanceMode(b, 11); // POWER_SAVING : gros tampon, peu de réveils CPU
+        AAudioStreamBuilder_setUsage(b, 1);
+        AAudioStreamBuilder_setContentType(b, 3);
+        let mut st = null_mut();
+        let r = AAudioStreamBuilder_openStream(b, &mut st);
+        AAudioStreamBuilder_delete(b);
+        if r != 0 {
+            l!("aaudio open {r}");
+            return None;
+        }
+        l!("a aaudio ouvert, capacité {} trames", AAudioStream_getBufferCapacityInFrames(st));
+        st
+    };
+    let mut info = BufInfo::default();
+    let (mut inp, mut base, mut started, mut nclk, mut resumed) = (true, None::<i64>, false, 0u32, 0i64);
+    while !STOP.load(Relaxed) {
+        if inp {
+            inp = unsafe { feed(c, &mut dm, &mut s) };
+        }
+        let o = unsafe { AMediaCodec_dequeueOutputBuffer(c, &mut info, 10_000) };
+        if o < 0 {
+            continue;
+        }
+        if info.flags & 4 != 0 {
+            break;
+        }
+        unsafe {
+            let mut cap = 0;
+            let b = AMediaCodec_getOutputBuffer(c, o as usize, &mut cap).add(info.offset as usize);
+            let fr = info.size / (2 * ch);
+            if base.is_none() {
+                base = Some(info.pts);
+            }
+            let mut done = 0;
+            if !started {
+                done = AAudioStream_write(st, b as _, fr, 0).max(0);
+                while !VREADY.load(Relaxed) && !STOP.load(Relaxed) {
+                    sleep(Duration::from_millis(1));
+                }
+                AAudioStream_requestStart(st);
+                resumed = now_ns();
+                started = true;
+                l!("a SON DÉMARRÉ {} ms", ms());
+            }
+            if PAUSE.load(Relaxed) {
+                AAudioStream_requestPause(st);
+                while PAUSE.load(Relaxed) && !STOP.load(Relaxed) {
+                    sleep(Duration::from_millis(5));
+                }
+                AAudioStream_requestStart(st);
+                resumed = now_ns();
+            }
+            while done < fr && !STOP.load(Relaxed) {
+                let k = AAudioStream_write(st, b.add((done * 2 * ch) as usize) as _, fr - done, 500_000_000);
+                if k < 0 {
+                    l!("aaudio write {k}");
+                    break;
+                }
+                done += k;
+            }
+            AMediaCodec_releaseOutputBuffer(c, o as usize, false);
+            let (mut pos, mut tn) = (0i64, 0i64);
+            if AAudioStream_getTimestamp(st, 1, &mut pos, &mut tn) == 0 && tn > resumed {
+                set_clock(base.unwrap() + pos * 1_000_000 / 48000, tn);
+            }
+            nclk += 1;
+            if nclk % 500 == 0 {
+                l!("a xruns {}", AAudioStream_getXRunCount(st));
+            }
+        }
+    }
+    unsafe {
+        AAudioStream_requestStop(st);
+        AAudioStream_close(st);
+        AMediaCodec_stop(c);
+        AMediaCodec_delete(c);
+    }
+    Some(())
+}
+
+/// Vidéo en mode tunneled : on ne fait que remplir l'entrée, la puce affiche et synchronise sur l'audio.
+fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
+    let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
+    l!("v en-tête {mime} {w}x{h} {} ms", ms());
+    while SID.load(Relaxed) == 0 && !STOP.load(Relaxed) {
+        sleep(Duration::from_millis(1));
+    }
+    let sid = SID.load(Relaxed);
+    let cs: Vec<&[u8]> = if csd.is_empty() { vec![] } else { vec![&csd] };
+    let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, sid)? };
+    l!("v décodeur TUNNELED prêt {} ms (session {sid})", ms());
+    let mut info = BufInfo::default();
+    let (mut inp, mut last, mut started) = (true, now_ns(), 0i64);
+    let mut s0 = s.pos;
+    while !STOP.load(Relaxed) {
+        if inp {
+            inp = unsafe { feed(c, &mut dm, &mut s) };
+        }
+        if !VREADY.load(Relaxed) && s.pos > 64 << 10 {
+            VREADY.store(true, Relaxed);
+            started = now_ns();
+            l!("v premières trames en file {} ms", ms());
+        }
+        // famine réseau : pause matérielle (audio + vidéo) le temps de refaire du tampon
+        if started > 0 && now_ns() - started > 3_000_000_000 && inp && p.len() == 0 && !p.ended() {
+            PAUSE.store(true, Relaxed);
+            let t = now_ns();
+            while !STOP.load(Relaxed) && !p.ended() && p.len() < 8 << 20 {
+                sleep(Duration::from_millis(10));
+            }
+            l!("v REBUFFER {} ms", (now_ns() - t) / 1_000_000);
+            PAUSE.store(false, Relaxed);
+        }
+        let o = unsafe { AMediaCodec_dequeueOutputBuffer(c, &mut info, 8000) };
+        if o >= 0 {
+            unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, true) };
+        } else if o == -2 {
+            let f = unsafe { AMediaCodec_getOutputFormat(c) };
+            l!("v format sortie {}", unsafe { CStr::from_ptr(AMediaFormat_toString(f)) }.to_string_lossy());
+            unsafe { AMediaFormat_delete(f) };
+        }
+        let now = now_ns();
+        if now - last >= 2_000_000_000 {
+            let ap = jv::apos();
+            l!("v stat tunneled: entrée {:.2} Mo/s, tampon {} Ko, position audio {:.2}s", (s.pos - s0) as f64 * 1e3 / (now - last) as f64, p.len() >> 10, ap as f64 / 48000.0);
+            s0 = s.pos;
+            last = now;
+        }
+    }
+    unsafe {
+        AMediaCodec_stop(c);
+        AMediaCodec_delete(c);
+    }
+    jv::detach();
+    Some(())
+}
+
+/// Audio pour le mode tunneled : AudioTrack HW_AV_SYNC, écritures horodatées.
+fn audio_t(p: Arc<Pipe>) -> Option<()> {
+    let sid = jv::ao(48000, 2);
+    l!("a AudioTrack HW_AV_SYNC session {sid} {} ms", ms());
+    if sid <= 0 {
+        jv::detach();
+        return None;
+    }
+    SID.store(sid, Relaxed);
+    let r = audio_t2(p);
+    jv::ar();
+    jv::detach();
+    r
+}
+
+fn audio_t2(p: Arc<Pipe>) -> Option<()> {
+    let mut s = Src::new(p);
+    let mut wb = Webm::open(&mut s)?;
+    let t = wb.tracks.iter().find(|t| t.codec == "A_OPUS")?;
+    wb.want = t.num;
+    let (rate, ch) = (if t.rate > 0 { t.rate } else { 48000 }, t.ch.max(1));
+    let pre = if t.private.len() >= 12 { u16::from_le_bytes([t.private[10], t.private[11]]) as u64 } else { 312 };
+    let delay = if t.delay > 0 { t.delay } else { pre * 1_000_000_000 / 48000 };
+    let preroll = if t.preroll > 0 { t.preroll } else { 80_000_000 };
+    let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
+    let private = t.private.clone();
+    l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
+    let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
+    let mut dm = Dm::W(wb);
+    let mut info = BufInfo::default();
+    let (mut inp, mut started, mut primed) = (true, false, 0i64);
+    while !STOP.load(Relaxed) {
+        if inp {
+            inp = unsafe { feed(c, &mut dm, &mut s) };
+        }
+        let o = unsafe { AMediaCodec_dequeueOutputBuffer(c, &mut info, 10_000) };
+        if o < 0 {
+            continue;
+        }
+        if info.flags & 4 != 0 {
+            break;
+        }
+        let mut cap = 0;
+        let b = unsafe { AMediaCodec_getOutputBuffer(c, o as usize, &mut cap).add(info.offset as usize) };
+        let (n, ts) = (info.size, info.pts * 1000);
+        let mut done = 0;
+        if !started {
+            done = jv::aw(b, n, ts, false).max(0);
+            primed += 1;
+            if done < n || (VREADY.load(Relaxed) && primed >= 10) {
+                while !VREADY.load(Relaxed) && !STOP.load(Relaxed) {
+                    sleep(Duration::from_millis(1));
+                }
+                jv::ap(true);
+                started = true;
+                l!("a SON + VIDÉO DÉMARRÉS {} ms ({primed} tampons amorcés)", ms());
+            }
+        }
+        if PAUSE.load(Relaxed) {
+            jv::ap(false);
+            while PAUSE.load(Relaxed) && !STOP.load(Relaxed) {
+                sleep(Duration::from_millis(5));
+            }
+            jv::ap(true);
+        }
+        while started && done < n && !STOP.load(Relaxed) {
+            let k = jv::aw(unsafe { b.add(done as usize) }, n - done, ts, true);
+            if k < 0 {
+                l!("audiotrack write {k}");
+                break;
+            }
+            done += k;
+        }
+        unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+    }
+    unsafe {
+        AMediaCodec_stop(c);
+        AMediaCodec_delete(c);
+    }
+    Some(())
+}

@@ -1,0 +1,107 @@
+//! Appels Java minimalistes (AudioTrack HW_AV_SYNC) depuis les threads Rust.
+use jni_sys::*;
+use std::ffi::{CString, c_void};
+use std::ptr::null_mut;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicPtr, AtomicUsize};
+
+static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
+static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
+static M: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+const SIG: [(&str, &str); 5] = [("ao", "(II)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V")];
+
+pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
+    unsafe {
+        if !CLS.load(Relaxed).is_null() {
+            return;
+        }
+        let mut vm = null_mut();
+        ((**env).GetJavaVM.unwrap())(env, &mut vm);
+        VM.store(vm, Relaxed);
+        CLS.store(((**env).NewGlobalRef.unwrap())(env, cls), Relaxed);
+        for (i, (n, s)) in SIG.iter().enumerate() {
+            let (n, s) = (CString::new(*n).unwrap(), CString::new(*s).unwrap());
+            M[i].store(((**env).GetStaticMethodID.unwrap())(env, cls, n.as_ptr(), s.as_ptr()) as usize, Relaxed);
+        }
+    }
+}
+
+fn env() -> *mut JNIEnv {
+    unsafe {
+        let vm = VM.load(Relaxed);
+        let mut e: *mut c_void = null_mut();
+        ((**vm).AttachCurrentThread.unwrap())(vm, &mut e, null_mut());
+        e as *mut JNIEnv
+    }
+}
+
+pub fn detach() {
+    unsafe {
+        let vm = VM.load(Relaxed);
+        ((**vm).DetachCurrentThread.unwrap())(vm);
+    }
+}
+
+unsafe fn exc(e: *mut JNIEnv) -> bool {
+    unsafe {
+        if ((**e).ExceptionCheck.unwrap())(e) != 0 {
+            ((**e).ExceptionDescribe.unwrap())(e);
+            ((**e).ExceptionClear.unwrap())(e);
+            return true;
+        }
+        false
+    }
+}
+
+#[inline]
+fn mid(i: usize) -> jmethodID {
+    M[i].load(Relaxed) as jmethodID
+}
+
+/// Crée l'AudioTrack HW_AV_SYNC, renvoie l'audio session id.
+pub fn ao(rate: i32, ch: i32) -> i32 {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: rate }, jvalue { i: ch }];
+        let r = ((**e).CallStaticIntMethodA.unwrap())(e, CLS.load(Relaxed), mid(0), a.as_ptr());
+        if exc(e) { -1 } else { r }
+    }
+}
+
+/// Écrit n octets PCM (zéro copie via DirectByteBuffer) avec horodatage ns.
+pub fn aw(p: *mut u8, n: i32, ts_ns: i64, blocking: bool) -> i32 {
+    unsafe {
+        let e = env();
+        let bb = ((**e).NewDirectByteBuffer.unwrap())(e, p as *mut c_void, n as jlong);
+        let a = [jvalue { l: bb }, jvalue { i: n }, jvalue { j: ts_ns }, jvalue { i: blocking as i32 }];
+        let r = ((**e).CallStaticIntMethodA.unwrap())(e, CLS.load(Relaxed), mid(1), a.as_ptr());
+        ((**e).DeleteLocalRef.unwrap())(e, bb);
+        if exc(e) { -1 } else { r }
+    }
+}
+
+pub fn ap(play: bool) {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: play as i32 }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(2), a.as_ptr());
+        exc(e);
+    }
+}
+
+pub fn apos() -> i64 {
+    unsafe {
+        let e = env();
+        let r = ((**e).CallStaticLongMethodA.unwrap())(e, CLS.load(Relaxed), mid(3), [].as_ptr());
+        if exc(e) { -1 } else { r }
+    }
+}
+
+pub fn ar() {
+    unsafe {
+        let e = env();
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(4), [].as_ptr());
+        exc(e);
+    }
+}
