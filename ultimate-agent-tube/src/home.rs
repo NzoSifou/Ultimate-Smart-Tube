@@ -69,41 +69,57 @@ fn tile(t: &Value) -> Option<Tile> {
     Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live })
 }
 
-fn walk(v: &Value, out: &mut Vec<Shelf>, cur: Option<usize>) {
+/// Toutes les cartes vidéo sous `v`.
+fn tiles(v: &Value, out: &mut Vec<Tile>) {
     match v {
         Value::Object(m) => {
-            if let Some(sh) = m.get("shelfRenderer") {
-                let title = text(&sh["headerRenderer"]["shelfHeaderRenderer"]["title"]);
-                out.push(Shelf { title, items: vec![] });
-                let i = out.len() - 1;
-                walk(&sh["content"], out, Some(i));
-                return;
-            }
             if let Some(t) = m.get("tileRenderer") {
-                if let (Some(i), Some(t)) = (cur, tile(t)) {
-                    out[i].items.push(t);
+                if let Some(t) = tile(t) {
+                    out.push(t);
                 }
                 return;
             }
             for x in m.values() {
-                walk(x, out, cur);
+                tiles(x, out);
             }
         }
-        Value::Array(a) => {
-            for x in a {
-                walk(x, out, cur);
-            }
-        }
+        Value::Array(a) => a.iter().for_each(|x| tiles(x, out)),
         _ => {}
     }
 }
 
-fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
-    let tok = acct::token(a)?;
-    let body = json!({
-        "context": {"client": {"clientName": "TVHTML5", "clientVersion": TV_VER, "userAgent": TV_UA, "hl": "fr", "gl": "FR"}},
-        "browseId": "default"
-    });
+fn next_cont(v: &Value) -> Option<String> {
+    v["continuations"].as_array()?.iter().find_map(|c| c["nextContinuationData"]["continuation"].as_str()).map(str::to_owned)
+}
+
+/// Rangées d'une page : (rangées avec leur jeton de suite, jeton des rangées suivantes).
+fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
+    let mut out = Vec::new();
+    fn walk(v: &Value, out: &mut Vec<(Shelf, Option<String>)>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(sh) = m.get("shelfRenderer") {
+                    let title = find(&sh["headerRenderer"], "title").map(text).unwrap_or_default();
+                    let mut items = Vec::new();
+                    tiles(&sh["content"], &mut items);
+                    let cont = find(&sh["content"], "horizontalListRenderer").and_then(next_cont);
+                    out.push((Shelf { title, items }, cont));
+                    return;
+                }
+                for x in m.values() {
+                    walk(x, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    walk(v, &mut out);
+    let sec = find(v, "sectionListRenderer").or_else(|| find(v, "sectionListContinuation")).and_then(next_cont);
+    (out, sec)
+}
+
+fn browse(tok: &str, body: Value) -> Result<Value, String> {
     let mut r = agent()
         .post("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
         .header("Authorization", &format!("Bearer {tok}"))
@@ -119,18 +135,61 @@ fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
     if st != 200 {
         return Err(format!("browse {st} : {}", s.chars().take(300).collect::<String>()));
     }
-    let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
-    let _ = std::fs::create_dir_all("data");
-    let _ = std::fs::write("data/home_debug.json", &s);
+    serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+fn ctx() -> Value {
+    json!({"client": {"clientName": "TVHTML5", "clientVersion": TV_VER, "userAgent": TV_UA, "hl": "fr", "gl": "FR"}})
+}
+
+const MAX_PAGES: usize = 4;
+
+fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
+    let t0 = Instant::now();
+    let tok = acct::token(a)?;
+    let v = browse(&tok, json!({"context": ctx(), "browseId": "default"}))?;
     let logged = v["responseContext"]["serviceTrackingParams"].to_string().contains("logged_in\",\"value\":\"1");
-    let mut out = Vec::new();
-    walk(&v, &mut out, None);
-    out.retain(|s| !s.items.is_empty());
+    let (mut rows, mut sec) = shelves(&v);
+    // rangées suivantes (comme en faisant défiler l'accueil)
+    for _ in 0..MAX_PAGES {
+        let Some(c) = sec.take() else { break };
+        match browse(&tok, json!({"context": ctx(), "continuation": c})) {
+            Ok(v) => {
+                let (r, s) = shelves(&v);
+                rows.extend(r);
+                sec = s;
+            }
+            Err(e) => {
+                println!("accueil : page suivante : {e}");
+                break;
+            }
+        }
+    }
+    // une page de vidéos en plus par rangée, en parallèle
+    std::thread::scope(|sc| {
+        for (sh, cont) in rows.iter_mut() {
+            let Some(c) = cont.take() else { continue };
+            let tok = &tok;
+            sc.spawn(move || {
+                if let Ok(v) = browse(tok, json!({"context": ctx(), "continuation": c})) {
+                    let mut more = Vec::new();
+                    tiles(&v["continuationContents"], &mut more);
+                    let have: std::collections::HashSet<String> = sh.items.iter().map(|t| t.id.clone()).collect();
+                    sh.items.extend(more.into_iter().filter(|t| !have.contains(&t.id)));
+                }
+            });
+        }
+    });
+    let mut out: Vec<Shelf> = rows.into_iter().map(|r| r.0).filter(|s| !s.items.is_empty()).collect();
+    for s in out.iter_mut().filter(|s| s.title.is_empty()) {
+        s.title = "Pour vous".into();
+    }
     println!(
-        "accueil « {} » : {} rangées, {} vidéos (connecté : {logged})",
+        "accueil « {} » : {} rangées, {} vidéos en {} ms (connecté : {logged})",
         a.name,
         out.len(),
-        out.iter().map(|s| s.items.len()).sum::<usize>()
+        out.iter().map(|s| s.items.len()).sum::<usize>(),
+        t0.elapsed().as_millis()
     );
     Ok(out)
 }

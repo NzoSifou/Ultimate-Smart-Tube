@@ -12,7 +12,9 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const SCOPE: &str = "https://www.googleapis.com/auth/youtube.readonly";
+// Accès YouTube complet, autorisé explicitement par l'utilisateur : l'API interne (accueil recommandé)
+// refuse youtube.readonly. Le serveur ne fait que lire (accueil, abonnements) ; rien n'est publié ni modifié.
+const SCOPE: &str = "https://www.googleapis.com/auth/youtube";
 const DB_PATH: &str = "data/accounts.json";
 
 #[derive(Clone)]
