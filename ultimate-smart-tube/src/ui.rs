@@ -23,7 +23,7 @@ pub enum Ev {
     HomeErr(String),
     Login(String, String),
     Thumb(String, i32, i32, Vec<u8>),
-    Resolved(String, i64, String, String, bool),
+    Resolved(String, net::Res, bool),
     Stopped,
     Err(String),
 }
@@ -297,7 +297,7 @@ struct St {
     aov: Anim,
     tex: HashMap<String, u32>,
     want: HashSet<String>,
-    res: HashMap<String, (i64, String, String, Instant)>,
+    res: HashMap<String, (net::Res, Instant)>,
     asked: HashSet<String>,
     focus_at: Instant,
     playing: Option<Playing>,
@@ -308,6 +308,8 @@ struct St {
     seek: Option<(i64, Instant)>,
     pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
+    /// dernière vidéo préparée (décodeur + début des flux)
+    prepared: Option<String>,
 }
 
 impl St {
@@ -374,10 +376,10 @@ impl St {
     }
 
     fn play(&mut self, id: String, at: Option<(usize, usize)>) {
-        if let Some((d, v, a, t)) = self.res.get(&id).cloned() {
+        if let Some((r, t)) = self.res.get(&id).cloned() {
             if t.elapsed() < Duration::from_secs(5 * 3600) {
                 crate::l!("lecture {id} (URL déjà résolues)");
-                self.start_play(&id, d, v, a, at);
+                self.start_play(&id, r.dur, r.v, r.a, at);
                 return;
             }
         }
@@ -391,7 +393,7 @@ impl St {
         }
         let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.c.caps.clone());
         thread::spawn(move || match net::resolve(&srv, &id, &dev, &caps) {
-            Ok((_, d, v, a)) => send(Ev::Resolved(id, d, v, a, go)),
+            Ok(r) => send(Ev::Resolved(id, r, go)),
             Err(e) if go => send(Ev::Err(format!("Lecture impossible : {e}"))),
             Err(_) => {}
         });
@@ -437,6 +439,7 @@ impl St {
                     crate::play_stop();
                     self.playing = None;
                     self.paused = false;
+                    self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
                 }
                 return true;
             }
@@ -824,6 +827,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         seek: None,
         pending_play: None,
         drawn_once: false,
+        prepared: None,
     };
     let mut auto = c.auto.clone();
     let mut gl: Option<Gl> = None;
@@ -942,16 +946,21 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         }
                     }
                 }
-                Ev::Resolved(id, d, v, a, go) => {
-                    st.res.insert(id.clone(), (d, v.clone(), a.clone(), Instant::now()));
+                Ev::Resolved(id, r, go) => {
+                    st.res.insert(id.clone(), (r.clone(), Instant::now()));
                     if go && st.pending_play.as_ref().is_some_and(|p| p.0 == id) {
                         let at = st.pending_play.take().and_then(|p| p.1);
                         crate::l!("lecture {id} (résolue à la demande)");
-                        st.start_play(&id, d, v, a, at);
+                        st.start_play(&id, r.dur, r.v, r.a, at);
                         dirty = true;
+                    } else if !go && st.playing.is_none() && st.cur().is_some_and(|x| x.id == id) {
+                        // toujours sélectionnée : décodeur prêt et début des flux préchargé avant le clic
+                        st.prepared = Some(id.clone());
+                        crate::prepare(r);
                     }
                 }
                 Ev::Stopped => {
+                    st.prepared = None;
                     if st.playing.take().is_some() {
                         st.paused = false;
                         dirty = true;
@@ -986,8 +995,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         // préchargement : focus immobile depuis 300 ms -> URL résolues avant le clic
         if st.playing.is_none() && !st.rail && st.focus_at.elapsed() >= Duration::from_millis(300) {
             if let Some(id) = st.cur().map(|x| x.id.clone()) {
-                if !st.res.contains_key(&id) {
-                    st.resolve(id, false);
+                match st.res.get(&id) {
+                    None => st.resolve(id, false),
+                    // déjà résolue : on prépare (une fois par focus)
+                    Some((r, _)) if st.prepared.as_deref() != Some(id.as_str()) => {
+                        st.prepared = Some(id.clone());
+                        crate::prepare(r.clone());
+                    }
+                    _ => {}
                 }
             }
         }

@@ -108,6 +108,15 @@ pub fn play_pause() -> bool {
     p
 }
 
+/// Focus sur une vidéo : décodeur préparé et début des flux préchargé (hors lecture).
+pub fn prepare(r: net::Res) {
+    let w = VWIN.load(Relaxed);
+    std::thread::spawn(move || {
+        play::warm(&r.mime, r.w, r.h, w);
+        play::prefetch(r.v, r.a);
+    });
+}
+
 pub fn play_pos_ms() -> Option<i64> {
     play::pos_ms()
 }
@@ -179,6 +188,7 @@ pub unsafe extern "system" fn Java_u_t_A_vs(env: *mut JNIEnv, _c: jclass, surf: 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_vg(_env: *mut JNIEnv, _c: jclass) {
     stop();
+    play::drop_warm();
     ui::send(ui::Ev::Stopped);
     let old = VWIN.swap(0, Relaxed);
     if old != 0 {

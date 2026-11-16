@@ -36,6 +36,34 @@ pub fn param<'a>(url: &'a str, k: &str) -> Option<&'a str> {
     q.split('&').find_map(|kv| kv.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
 }
 
+/// Connexions TLS ouvertes d'avance (préchargement) et réutilisées au clic.
+static POOL: std::sync::Mutex<Vec<Conn>> = std::sync::Mutex::new(Vec::new());
+
+pub fn pool_take(host: &str) -> Option<Conn> {
+    let mut g = POOL.lock().unwrap();
+    let i = g.iter().position(|c| c.host == host)?;
+    Some(g.swap_remove(i))
+}
+
+pub fn pool_put(c: Conn) {
+    let mut g = POOL.lock().unwrap();
+    if g.len() >= 4 {
+        g.remove(0);
+    }
+    g.push(c);
+}
+
+/// Résultat d'une résolution : URL des flux + codec et taille de la vidéo (pour préparer le décodeur).
+#[derive(Clone)]
+pub struct Res {
+    pub dur: i64,
+    pub v: String,
+    pub a: String,
+    pub mime: String,
+    pub w: i32,
+    pub h: i32,
+}
+
 pub struct Resp {
     pub status: u16,
     pub len: Option<u64>,
@@ -212,20 +240,26 @@ pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Demande au serveur les URL de la vidéo. Renvoie (titre, url vidéo, url audio).
-/// Renvoie (titre, durée ms, url vidéo, url audio).
-pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<(String, i64, String, String), String> {
+pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String> {
     // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR
     let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&{caps}"))?;
     let body = String::from_utf8_lossy(&b);
-    let (mut t, mut d, mut v, mut a) = (String::new(), 0i64, None, None);
+    let (mut d, mut v, mut a, mut mime, mut w, mut h) = (0i64, None, None, String::new(), 0, 0);
     for l in body.lines() {
         match l.split_once(' ') {
-            Some(("t", x)) => t = x.to_owned(),
             Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
-            Some(("v", x)) => v = x.rsplit(' ').next().map(str::to_owned),
+            Some(("v", x)) => {
+                // v itag mime codec w h fps clen url
+                let f: Vec<&str> = x.split(' ').collect();
+                v = f.last().map(|s| s.to_string());
+                let c = f.get(2).copied().unwrap_or("");
+                mime = if c.starts_with("av01") { "video/av01" } else if c.starts_with("vp9") || c.starts_with("vp09") { "video/x-vnd.on2.vp9" } else { "video/avc" }.into();
+                w = f.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
+                h = f.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
             Some(("a", x)) => a = x.rsplit(' ').next().map(str::to_owned),
             _ => {}
         }
     }
-    Ok((t, d, v.ok_or("pas de vidéo")?, a.ok_or("pas d'audio")?))
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h })
 }

@@ -104,9 +104,14 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<
     let vp = Arc::new(Pipe::new());
     PIPES.lock().unwrap()[0] = Some(vp.clone());
     let mp4 = net::param(&v, "mime").is_some_and(|m| m.contains("mp4"));
+    let pre = if jump[0].is_none() { take_pre(&v) } else { None };
+    if pre.is_some() {
+        l!("début des flux déjà préchargé");
+    }
+    let (pv, pa) = pre.map_or((None, None), |(a, b)| (Some(a), Some(b)));
     {
         let vp = vp.clone();
-        h.push(spawn("dl-v", move || dl(v, vp, 40 << 20, "v", jump[0])));
+        h.push(spawn("dl-v", move || dl_pre(v, vp, 40 << 20, "v", jump[0], pv)));
     }
     let au = a.is_some();
     if let Some(a) = a {
@@ -114,7 +119,7 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<
         let ap = Arc::new(Pipe::new());
         PIPES.lock().unwrap()[1] = Some(ap.clone());
         let ap2 = ap.clone();
-        h.push(spawn("dl-a", move || dl(a, ap2, 2 << 20, "a", jump[1])));
+        h.push(spawn("dl-a", move || dl_pre(a, ap2, 2 << 20, "a", jump[1], pa)));
         h.push(spawn("adec", move || {
             if (if tun { audio_t(ap, amp4) } else { audio(ap, amp4) }).is_none() {
                 l!("a: fin/erreur");
@@ -216,7 +221,10 @@ impl Blk {
 /// Une requête de plage. Ok(Some(loc)) = redirection.
 fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u64, tmp: &mut [u8], sh: &Sh, p: &Pipe, max: usize) -> io::Result<Option<String>> {
     if c.as_ref().is_none_or(|c| c.host != host) {
-        *c = Some(net::Conn::open(host)?);
+        *c = Some(match net::pool_take(host) {
+            Some(x) => x,
+            None => net::Conn::open(host)?,
+        });
     }
     let cc = c.as_mut().unwrap();
     let r = cc.get(&format!("{path}&range={}-{end}", b.got))?;
@@ -539,12 +547,27 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
     p.end();
 }
 
+/// Comme dl, mais en poussant d'abord le début déjà préchargé.
+fn dl_pre(url: String, p: Arc<Pipe>, max: usize, tag: &'static str, jump: Option<(u64, u64)>, pre: Option<Arc<Vec<u8>>>) {
+    match pre {
+        Some(b) if jump.is_none() && !url.contains("&live=1") => {
+            p.push(&b);
+            dl_from(url, p, max, tag, None, b.len() as u64);
+        }
+        _ => dl(url, p, max, tag, jump),
+    }
+}
+
 fn dl(url: String, p: Arc<Pipe>, max: usize, tag: &'static str, jump: Option<(u64, u64)>) {
+    dl_from(url, p, max, tag, jump, 0);
+}
+
+fn dl_from(url: String, p: Arc<Pipe>, max: usize, tag: &'static str, jump: Option<(u64, u64)>, start: u64) {
     if url.contains("&live=1") {
         return dl_seg(url, p, tag);
     }
     let total: u64 = net::param(&url, "clen").and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
-    let sh = Arc::new(Sh { pushed: Mutex::new(0), cv: Condvar::new(), next: Mutex::new((0, 256 << 10)), dead: AtomicBool::new(false), eof: std::sync::atomic::AtomicU64::new(u64::MAX), jump });
+    let sh = Arc::new(Sh { pushed: Mutex::new(start), cv: Condvar::new(), next: Mutex::new((start, if start > 0 { 1 << 20 } else { 256 << 10 })), dead: AtomicBool::new(false), eof: std::sync::atomic::AtomicU64::new(u64::MAX), jump });
     let url = Arc::new(url);
     let nw = if tag == "v" { 2 } else { 1 };
     let hs: Vec<_> = (0..nw)
@@ -691,6 +714,110 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
     Some((s, dm, mime, w, h, csd))
 }
 
+/// Décodeur vidéo préparé d'avance (focus sur une miniature) : (mime, largeur, hauteur, décodeur).
+static WARM: Mutex<Option<(String, i32, i32, usize)>> = Mutex::new(None);
+/// Débuts de flux préchargés : (url vidéo, octets vidéo, octets audio), les plus récents à la fin.
+static PRE: Mutex<Vec<(String, Arc<Vec<u8>>, Arc<Vec<u8>>)>> = Mutex::new(Vec::new());
+const PRE_V: u64 = 1 << 20;
+const PRE_A: u64 = 64 << 10;
+
+/// Prépare le décodeur vidéo (créé, configuré sur la surface, démarré) pour la vidéo sélectionnée.
+/// H.264 exclu : sa configuration (SPS/PPS) n'existe que dans le fichier.
+pub fn warm(mime: &str, w: i32, h: i32, win: usize) {
+    if mime == "video/avc" || w <= 0 || win == 0 {
+        return;
+    }
+    let mut g = WARM.lock().unwrap();
+    if g.as_ref().is_some_and(|x| x.0 == mime && x.1 == w && x.2 == h) {
+        return;
+    }
+    if let Some((.., c)) = g.take() {
+        unsafe {
+            AMediaCodec_stop(c as _);
+            AMediaCodec_delete(c as _);
+        }
+    }
+    let t = now_ns();
+    if let Some(c) = unsafe { codec(mime, w, h, &[], (0, 0), win as *mut ANativeWindow, 0) } {
+        l!("décodeur {mime} {w}x{h} préparé d'avance en {} ms", (now_ns() - t) / 1_000_000);
+        *g = Some((mime.to_owned(), w, h, c as usize));
+    }
+}
+
+/// Libère le décodeur préparé (la surface ne peut avoir qu'un décodeur à la fois).
+pub fn drop_warm() {
+    if let Some((.., c)) = WARM.lock().unwrap().take() {
+        unsafe {
+            AMediaCodec_stop(c as _);
+            AMediaCodec_delete(c as _);
+        }
+    }
+}
+
+fn take_warm(mime: &str, w: i32, h: i32) -> Option<*mut AMediaCodec> {
+    let mut g = WARM.lock().unwrap();
+    if g.as_ref().is_some_and(|x| x.0 == mime && x.1 == w && x.2 == h) {
+        return g.take().map(|x| x.3 as *mut AMediaCodec);
+    }
+    None
+}
+
+fn get_range(url: &str, n: u64) -> Option<Vec<u8>> {
+    let (host, path) = net::split(url);
+    let mut c = net::pool_take(&host).map(Ok).unwrap_or_else(|| net::Conn::open(&host)).ok()?;
+    let r = c.get(&format!("{path}&range=0-{}", n - 1)).ok()?;
+    if r.status != 200 && r.status != 206 {
+        return None;
+    }
+    let len = r.len?;
+    let mut b = vec![0u8; len as usize];
+    let mut o = 0;
+    while o < b.len() {
+        match c.body(&mut b[o..]) {
+            Ok(k) => o += k,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(_) => return None,
+        }
+    }
+    net::pool_put(c); // connexion gardée ouverte pour le clic
+    Some(b)
+}
+
+/// Télécharge d'avance le début des deux flux (vidéo 1 Mo, audio 64 Ko), en parallèle.
+pub fn prefetch(v: String, a: String) {
+    static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    if v.contains("&live=1") || PRE.lock().unwrap().iter().any(|x| x.0 == v) {
+        return;
+    }
+    {
+        let mut b = BUSY.lock().unwrap();
+        if b.contains(&v) {
+            return; // déjà en cours pour cette vidéo
+        }
+        b.push(v.clone());
+    }
+    let done = |v: &str| BUSY.lock().unwrap().retain(|x| x != v);
+    let t = now_ns();
+    let a2 = a.clone();
+    let ha = std::thread::spawn(move || get_range(&a2, PRE_A));
+    let bv = get_range(&v, PRE_V);
+    let ba = ha.join().ok().flatten();
+    done(&v);
+    if let (Some(bv), Some(ba)) = (bv, ba) {
+        l!("préchargé {} Ko + {} Ko en {} ms", bv.len() >> 10, ba.len() >> 10, (now_ns() - t) / 1_000_000);
+        let mut g = PRE.lock().unwrap();
+        g.retain(|x| x.0 != v);
+        g.push((v, Arc::new(bv), Arc::new(ba)));
+        if g.len() > 3 {
+            g.remove(0);
+        }
+    }
+}
+
+fn take_pre(v: &str) -> Option<(Arc<Vec<u8>>, Arc<Vec<u8>>)> {
+    PRE.lock().unwrap().iter().find(|x| x.0 == v).map(|x| (x.1.clone(), x.2.clone()))
+}
+
 /// Tuyaux de la génération courante [vidéo, audio] : les décodeurs les reprennent après un saut.
 static PIPES: Mutex<[Option<Arc<Pipe>>; 2]> = Mutex::new([None, None]);
 
@@ -795,9 +922,19 @@ fn aopen(s: &mut Src, mp4: bool) -> Option<(*mut AMediaCodec, Dm, i32, i32)> {
 fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
     l!("v en-tête {mime} {w}x{h} {} ms", ms());
-    let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
-    let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0)? };
-    l!("v décodeur prêt {} ms", ms());
+    let c = match take_warm(mime, w, h) {
+        Some(c) => {
+            l!("v décodeur préparé d'avance réutilisé {} ms", ms());
+            c
+        }
+        None => {
+            drop_warm(); // la surface ne peut avoir qu'un décodeur
+            let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
+            let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0)? };
+            l!("v décodeur prêt {} ms", ms());
+            c
+        }
+    };
     let mut info = BufInfo::default();
     let mut held: Option<(usize, i64)> = None;
     let (mut inp, mut first, mut rend, mut drop_, mut tot_drop, mut skipped) = (true, true, 0u32, 0u32, 0u32, 0u32);
