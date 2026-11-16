@@ -212,18 +212,20 @@ pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Demande au serveur les URL de la vidéo. Renvoie (titre, url vidéo, url audio).
-pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<(String, String, String), String> {
+/// Renvoie (titre, durée ms, url vidéo, url audio).
+pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<(String, i64, String, String), String> {
     // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR
     let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&{caps}"))?;
     let body = String::from_utf8_lossy(&b);
-    let (mut t, mut v, mut a) = (String::new(), None, None);
+    let (mut t, mut d, mut v, mut a) = (String::new(), 0i64, None, None);
     for l in body.lines() {
         match l.split_once(' ') {
             Some(("t", x)) => t = x.to_owned(),
+            Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
             Some(("v", x)) => v = x.rsplit(' ').next().map(str::to_owned),
             Some(("a", x)) => a = x.rsplit(' ').next().map(str::to_owned),
             _ => {}
         }
     }
-    Ok((t, v.ok_or("pas de vidéo")?, a.ok_or("pas d'audio")?))
+    Ok((t, d, v.ok_or("pas de vidéo")?, a.ok_or("pas d'audio")?))
 }

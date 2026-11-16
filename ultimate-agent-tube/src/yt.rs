@@ -222,17 +222,46 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
 
 static THUMBS: OnceLock<Mutex<HashMap<String, std::sync::Arc<Vec<u8>>>>> = OnceLock::new();
 
-/// Miniature 320x180 (JPEG) via i.ytimg.com, gardée en mémoire : la TV la reçoit en clair sur le LAN.
-pub fn thumb(id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
+fn ytimg(id: &str, name: &str) -> Option<Vec<u8>> {
+    let mut r = agent().get(&format!("https://i.ytimg.com/vi/{id}/{name}")).call().ok()?;
+    if r.status().as_u16() != 200 {
+        return None;
+    }
+    r.body_mut().with_config().limit(4 << 20).read_to_vec().ok()
+}
+
+/// Miniature 16:9 réduite à `w` px de large (hq720 si elle existe, sinon hqdefault recadrée), JPEG q82.
+fn thumb_hd(id: &str, w: u32) -> Option<Vec<u8>> {
+    use image::{GenericImageView, imageops::FilterType};
+    let (img, crop) = match ytimg(id, "hq720.jpg") {
+        Some(b) => (image::load_from_memory(&b).ok()?, false),
+        None => (image::load_from_memory(&ytimg(id, "hqdefault.jpg")?).ok()?, true),
+    };
+    let img = if crop {
+        // hqdefault est en 4:3 avec bandes noires : on garde la bande 16:9 centrale
+        let (iw, ih) = img.dimensions();
+        let ch = iw * 9 / 16;
+        img.crop_imm(0, (ih - ch.min(ih)) / 2, iw, ch.min(ih))
+    } else {
+        img
+    };
+    let rgb = img.resize_exact(w, w * 9 / 16, FilterType::Triangle).to_rgb8();
+    let mut out = Vec::with_capacity(64 << 10);
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
+}
+
+/// Miniature JPEG via i.ytimg.com, gardée en mémoire : la TV la reçoit en clair sur le LAN.
+/// w = 0 : mqdefault 320x180 telle quelle ; sinon version HD réduite à w px.
+pub fn thumb(id: &str, w: u32) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let c = THUMBS.get_or_init(Default::default);
-    if let Some(t) = c.lock().unwrap().get(id) {
+    let key = format!("{id}/{w}");
+    if let Some(t) = c.lock().unwrap().get(&key) {
         return Ok(t.clone());
     }
-    let mut r = agent().get(&format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")).call().map_err(|e| e.to_string())?;
-    if r.status().as_u16() != 200 {
-        return Err(format!("miniature http {}", r.status().as_u16()));
-    }
-    let b = std::sync::Arc::new(r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())?);
+    let b = if w > 0 { thumb_hd(id, w.min(1280)) } else { None }.or_else(|| ytimg(id, "mqdefault.jpg")).ok_or("miniature introuvable")?;
+    let b = std::sync::Arc::new(b);
+    let id = key.as_str();
     let mut g = c.lock().unwrap();
     if g.len() > 4000 {
         g.clear();
@@ -249,7 +278,7 @@ pub fn prefetch(ids: Vec<String>) {
         for _ in 0..4 {
             s.spawn(|| {
                 while let Some(id) = ids.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let _ = thumb(id);
+                    let _ = thumb(id, 640);
                     let _ = player(id);
                 }
             });

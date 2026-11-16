@@ -24,6 +24,9 @@ pub struct Webm {
     pub want: u64,
     scale: i64,
     ctc: i64,
+    /// index de recherche : (temps µs, position du Cluster) d'après les Cues ; fin de l'en-tête
+    pub idx: Vec<(i64, u64)>,
+    pub hdr_end: u64,
 }
 
 fn id(s: &mut Src) -> Option<u32> {
@@ -85,12 +88,49 @@ fn track(s: &mut Src, n: u64) -> Option<Track> {
 
 impl Webm {
     pub fn open(s: &mut Src) -> Option<Webm> {
-        let mut w = Webm { tracks: vec![], want: 0, scale: 1_000_000, ctc: 0 };
+        let mut w = Webm { tracks: vec![], want: 0, scale: 1_000_000, ctc: 0, idx: vec![], hdr_end: 0 };
+        let mut seg0 = 0u64;
+        let mut cues: Vec<(i64, u64)> = Vec::new();
         loop {
+            let st = s.pos;
             let i = id(s)?;
             let n = sz(s)?;
             match i {
-                0x18538067 => {}
+                0x18538067 => seg0 = s.pos,
+                0x1C53BB6B => {
+                    // Cues : CuePoint{ CueTime, CueTrackPositions{ CueClusterPosition (relative au Segment) } }
+                    let end = s.pos + n;
+                    while s.pos < end {
+                        let (ci, cn) = (id(s)?, sz(s)?);
+                        if ci != 0xBB {
+                            s.skip(cn)?;
+                            continue;
+                        }
+                        let pend = s.pos + cn;
+                        let (mut t, mut pos) = (0i64, None);
+                        while s.pos < pend {
+                            let (ei, en) = (id(s)?, sz(s)?);
+                            match ei {
+                                0xB3 => t = s.be(en as usize)? as i64,
+                                0xB7 => {
+                                    let tend = s.pos + en;
+                                    while s.pos < tend {
+                                        let (ki, kn) = (id(s)?, sz(s)?);
+                                        if ki == 0xF1 && pos.is_none() {
+                                            pos = Some(s.be(kn as usize)?);
+                                        } else {
+                                            s.skip(kn)?;
+                                        }
+                                    }
+                                }
+                                _ => s.skip(en)?,
+                            }
+                        }
+                        if let Some(p) = pos {
+                            cues.push((t, seg0 + p));
+                        }
+                    }
+                }
                 0x1549A966 => {
                     let end = s.pos + n;
                     while s.pos < end {
@@ -115,7 +155,11 @@ impl Webm {
                         }
                     }
                 }
-                0x1F43B675 => return Some(w),
+                0x1F43B675 => {
+                    w.hdr_end = st;
+                    w.idx = cues.iter().map(|&(t, p)| (t * w.scale / 1000, p)).collect();
+                    return Some(w);
+                }
                 _ => s.skip(n)?,
             }
         }

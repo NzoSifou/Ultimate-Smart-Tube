@@ -46,6 +46,10 @@ pub struct Mp4 {
     pub rate: i32,
     pub ch: i32,
     dbg: u8,
+    /// index de recherche (temps µs, position du moof) d'après sidx ; fin de l'en-tête
+    pub idx: Vec<(i64, u64)>,
+    pub hdr_end: u64,
+    pending: Option<(u64, u64, [u8; 4])>,
     pub mime: &'static str,
     pub w: i32,
     pub h: i32,
@@ -117,9 +121,38 @@ impl Mp4 {
             if &t == b"moov" {
                 let v = s.vec(body as usize)?;
                 m.walk(&v);
+                // juste après moov : sidx (index) en VOD ; en direct, emsg/moof (gardé pour next())
+                let h = hdr(s)?;
+                if &h.2 == b"sidx" {
+                    let b = s.vec((h.1 - (s.pos - h.0)) as usize)?;
+                    m.sidx(&b, s.pos);
+                } else {
+                    m.pending = Some(h);
+                }
                 return Some(m);
             }
             s.skip(body)?;
+        }
+    }
+
+    fn sidx(&mut self, b: &[u8], end: u64) {
+        if b.len() < 24 {
+            return;
+        }
+        let ts = u32be(&b[8..]).max(1) as i64;
+        let (mut t, first, mut o) = if b[0] == 0 { (u32be(&b[12..]) as i64, u32be(&b[16..]) as u64, 20) } else { (u64be(&b[12..]) as i64, u64be(&b[20..]) as u64, 28) };
+        let n = u16::from_be_bytes([b[o + 2], b[o + 3]]) as usize;
+        o += 4;
+        let mut off = end + first;
+        self.hdr_end = off;
+        for _ in 0..n {
+            if o + 12 > b.len() {
+                break;
+            }
+            self.idx.push((t * 1_000_000 / ts, off));
+            off += (u32be(&b[o..]) & 0x7fff_ffff) as u64;
+            t += u32be(&b[o + 4..]) as i64;
+            o += 12;
         }
     }
 
@@ -294,7 +327,10 @@ impl Mp4 {
                 }
                 self.in_mdat = false;
             }
-            let (st, z, t) = hdr(s)?;
+            let (st, z, t) = match self.pending.take() {
+                Some(h) => h,
+                None => hdr(s)?,
+            };
             let body = z - (s.pos - st);
             match &t {
                 b"moof" => {

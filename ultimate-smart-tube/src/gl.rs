@@ -56,15 +56,25 @@ unsafe extern "C" {
     fn glDrawArrays(m: c_uint, f: c_int, n: c_int);
 }
 
+// q = (x local, y local, largeur, hauteur) en pixels, r = (rayon des coins, épaisseur de contour)
+// -> coins arrondis, cercles et anneaux calculés par distance signée, sans texture.
 const VS: &str = "#version 300 es
-layout(location=0) in vec2 p; layout(location=1) in vec2 t; layout(location=2) in vec4 c;
-uniform vec2 s; out vec2 vt; out vec4 vc;
-void main(){ gl_Position=vec4(p.x*2.0/s.x-1.0,1.0-p.y*2.0/s.y,0.0,1.0); vt=t; vc=c; }";
+layout(location=0) in vec2 p; layout(location=1) in vec2 t; layout(location=2) in vec4 c; layout(location=3) in vec4 q; layout(location=4) in vec2 r;
+uniform vec2 s; out vec2 vt; out vec4 vc; out vec4 vq; out vec2 vr;
+void main(){ gl_Position=vec4(p.x*2.0/s.x-1.0,1.0-p.y*2.0/s.y,0.0,1.0); vt=t; vc=c; vq=q; vr=r; }";
 const FS: &str = "#version 300 es
-precision mediump float; uniform sampler2D x; uniform int m; in vec2 vt; in vec4 vc; out vec4 o;
-void main(){ if(m==0) o=vc; else if(m==1) o=vec4(texture(x,vt).rgb,1.0)*vc.a; else o=vc*texture(x,vt).r; }";
+precision highp float; uniform sampler2D x; uniform int m; in vec2 vt; in vec4 vc; in vec4 vq; in vec2 vr; out vec4 o;
+float msk(){ if(vr.x<=0.0 && vr.y<=0.0) return 1.0; vec2 h=vq.zw*0.5; vec2 d=abs(vq.xy-h)-h+vr.x;
+ float e=length(max(d,0.0))+min(max(d.x,d.y),0.0)-vr.x; float a=clamp(0.5-e,0.0,1.0); if(vr.y>0.0) a*=clamp(e+vr.y+0.5,0.0,1.0); return a; }
+void main(){ float k=msk(); if(m==0) o=vc*k; else if(m==1) o=vec4(texture(x,vt).rgb,1.0)*vc.a*k; else o=vc*texture(x,vt).r; }";
 
 pub type Rgba = [f32; 4];
+
+/// Couleur prémultipliée par son alpha (mélange GL : ONE, ONE_MINUS_SRC_ALPHA).
+#[inline]
+fn pm(c: Rgba) -> Rgba {
+    [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
+}
 
 struct Glyph {
     uv: [f32; 4],
@@ -97,6 +107,8 @@ pub struct Gl {
 }
 
 const AT: i32 = 1024;
+/// flottants par sommet : position 2, uv 2, couleur 4, local+taille 4, rayon+contour 2
+const VF: usize = 14;
 
 unsafe fn shader(t: c_uint, src: &str) -> c_uint {
     unsafe {
@@ -147,8 +159,8 @@ impl Gl {
             let mut vbo = 0;
             glGenBuffers(1, &mut vbo);
             glBindBuffer(0x8892, vbo);
-            for (i, (n, off)) in [(2, 0), (2, 8), (4, 16)].iter().enumerate() {
-                glVertexAttribPointer(i as c_uint, *n, 0x1406, 0, 32, *off as *const c_void);
+            for (i, (n, off)) in [(2, 0), (2, 8), (4, 16), (4, 32), (2, 48)].iter().enumerate() {
+                glVertexAttribPointer(i as c_uint, *n, 0x1406, 0, (VF * 4) as c_int, *off as *const c_void);
                 glEnableVertexAttribArray(i as c_uint);
             }
             glEnable(0x0BE2);
@@ -225,24 +237,84 @@ impl Gl {
         unsafe { glDeleteTextures(1, &t) };
     }
 
-    fn quad(&mut self, mode: i32, tex: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], c: Rgba) {
-        let st = self.verts.len() as i32 / 8;
-        let (x1, y1) = (x + w, y + h);
-        for (px, py, u, v) in [(x, y, uv[0], uv[1]), (x1, y, uv[2], uv[1]), (x, y1, uv[0], uv[3]), (x1, y, uv[2], uv[1]), (x1, y1, uv[2], uv[3]), (x, y1, uv[0], uv[3])] {
-            self.verts.extend_from_slice(&[px, py, u, v, c[0], c[1], c[2], c[3]]);
-        }
+    fn call(&mut self, mode: i32, tex: c_uint, st: i32, n: i32) {
         match self.calls.last_mut() {
-            Some(l) if l.0 == mode && l.1 == tex => l.3 += 6,
-            _ => self.calls.push((mode, tex, st, 6)),
+            Some(l) if l.0 == mode && l.1 == tex && l.2 + l.3 == st => l.3 += n,
+            _ => self.calls.push((mode, tex, st, n)),
         }
+    }
+
+    /// Quad générique : couleurs haut/bas (dégradé vertical), coins arrondis `rad`, contour `stroke` (0 = plein).
+    fn quad2(&mut self, mode: i32, tex: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], ct: Rgba, cb: Rgba, rad: f32, stroke: f32) {
+        let (ct, cb) = (pm(ct), pm(cb));
+        let st = (self.verts.len() / VF) as i32;
+        let (x1, y1) = (x + w, y + h);
+        for (px, py, u, v, lx, ly, c) in [
+            (x, y, uv[0], uv[1], 0.0, 0.0, ct),
+            (x1, y, uv[2], uv[1], w, 0.0, ct),
+            (x, y1, uv[0], uv[3], 0.0, h, cb),
+            (x1, y, uv[2], uv[1], w, 0.0, ct),
+            (x1, y1, uv[2], uv[3], w, h, cb),
+            (x, y1, uv[0], uv[3], 0.0, h, cb),
+        ] {
+            self.verts.extend_from_slice(&[px, py, u, v, c[0], c[1], c[2], c[3], lx, ly, w, h, rad, stroke]);
+        }
+        self.call(mode, tex, st, 6);
+    }
+
+    fn quad(&mut self, mode: i32, tex: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], c: Rgba) {
+        self.quad2(mode, tex, x, y, w, h, uv, c, c, 0.0, 0.0);
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
         self.quad(0, 0, x, y, w, h, [0.0; 4], c);
     }
 
+    /// Rectangle à coins arrondis (rad = h/2 : pilule ; carré + rad = côté/2 : cercle).
+    pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Rgba) {
+        self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, 0.0);
+    }
+
+    /// Anneau (contour arrondi) d'épaisseur `t`, tracé à l'intérieur du rectangle donné.
+    pub fn ring(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, t: f32, c: Rgba) {
+        self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, t);
+    }
+
+    pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
+        self.rrect(cx - r, cy - r, 2.0 * r, 2.0 * r, r, c);
+    }
+
+    /// Dégradé vertical (voiles du lecteur).
+    pub fn grad(&mut self, x: f32, y: f32, w: f32, h: f32, top: Rgba, bot: Rgba) {
+        self.quad2(0, 0, x, y, w, h, [0.0; 4], top, bot, 0.0, 0.0);
+    }
+
+    pub fn tri(&mut self, a: (f32, f32), b: (f32, f32), c3: (f32, f32), c: Rgba) {
+        let c = pm(c);
+        let st = (self.verts.len() / VF) as i32;
+        for (px, py) in [a, b, c3] {
+            self.verts.extend_from_slice(&[px, py, 0.0, 0.0, c[0], c[1], c[2], c[3], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        }
+        self.call(0, 0, st, 3);
+    }
+
+    /// Segment épais (deux triangles), pour les pictogrammes.
+    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), t: f32, c: Rgba) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = (dx * dx + dy * dy).sqrt().max(0.001);
+        let (nx, ny) = (-dy / l * t / 2.0, dx / l * t / 2.0);
+        let (p0, p1, p2, p3) = ((a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny));
+        self.tri(p0, p1, p2, c);
+        self.tri(p0, p2, p3, c);
+    }
+
     pub fn image(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, a: f32) {
         self.quad(1, t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], [a, a, a, a]);
+    }
+
+    /// Image aux coins arrondis (miniatures).
+    pub fn rimage(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, rad: f32, a: f32) {
+        self.quad2(1, t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], [a; 4], [a; 4], rad, 0.0);
     }
 
     fn glyph(&mut self, ch: char, px: u16, f: u8) -> Option<&Glyph> {

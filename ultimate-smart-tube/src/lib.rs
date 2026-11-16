@@ -58,8 +58,40 @@ pub fn vwin_ready() -> bool {
     VWIN.load(Relaxed) != 0
 }
 
+/// URL de la lecture en cours (pour la recherche dans la vidéo).
+static CUR: Mutex<Option<(String, String)>> = Mutex::new(None);
+
 /// Lance la lecture (mode tunneled) sur la surface vidéo.
 pub fn play_urls(v: String, a: String) {
+    *CUR.lock().unwrap() = Some((v.clone(), a.clone()));
+    play::PENDING_MS.store(-1, Relaxed);
+    // nouvelle vidéo : l'index de recherche de la précédente ne vaut plus (il est conservé pendant les sauts)
+    *play::IDX.lock().unwrap() = [None, None];
+    play_from(v, a, [None, None]);
+}
+
+/// Avance / recule : reprise au fragment indexé le plus proche avant `t_ms`. false si la vidéo n'est pas indexée (direct).
+pub fn play_seek(t_ms: i64) -> bool {
+    let Some(j) = play::jumps(t_ms.max(0) * 1000) else { return false };
+    let Some((v, a)) = CUR.lock().unwrap().clone() else { return false };
+    l!("recherche à {} s", t_ms / 1000);
+    play_from(v, a, j);
+    play::PENDING_MS.store(t_ms, Relaxed);
+    true
+}
+
+/// Pause / reprise ; renvoie le nouvel état (true = en pause).
+pub fn play_pause() -> bool {
+    let p = !play::UPAUSE.load(Relaxed);
+    play::UPAUSE.store(p, Relaxed);
+    p
+}
+
+pub fn play_pos_ms() -> Option<i64> {
+    play::pos_ms()
+}
+
+fn play_from(v: String, a: String, jump: [Option<(u64, u64)>; 2]) {
     T0.store(now_ns(), Relaxed);
     stop();
     STOP.store(false, Relaxed);
@@ -69,7 +101,7 @@ pub fn play_urls(v: String, a: String) {
         return;
     }
     unsafe { ffi::ANativeWindow_acquire(w as _) }; // play::start relâche sa référence à la fin
-    *TH.lock().unwrap() = play::start(w, v, Some(a), true);
+    *TH.lock().unwrap() = play::start(w, v, Some(a), true, jump);
 }
 
 pub fn play_stop() {
@@ -133,8 +165,7 @@ pub unsafe extern "system" fn Java_u_t_A_vg(_env: *mut JNIEnv, _c: jclass) {
 /// Touche télécommande. false = laisser Android la traiter (Retour sur la grille = quitter, volume…).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: jint) -> jboolean {
-    let s = ui::SCREEN.load(Relaxed);
-    let ours = matches!(code, 19..=23 | 66 | 96 | 85 | 126 | 127) || (matches!(code, 4 | 111) && s == 2);
+    let ours = matches!(code, 19..=23 | 66 | 96 | 85 | 89 | 90 | 126 | 127) || (matches!(code, 4 | 111) && !ui::BACK_EXITS.load(Relaxed));
     if ours {
         ui::send(ui::Ev::Key(code));
     }

@@ -17,6 +17,7 @@
 //! Erreur : "e <message>"
 mod acct;
 mod feed;
+mod home;
 mod yt;
 
 use std::collections::HashMap;
@@ -100,6 +101,23 @@ fn subs(q: &HashMap<&str, &str>) -> Result<String, String> {
     Ok(o)
 }
 
+/// Accueil recommandé : "s TAB titre de rangée" puis "h TAB id TAB durée TAB direct(0/1) TAB chaîne TAB méta TAB titre".
+fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
+    let d = dev(q)?;
+    let a = acct::account_of(d).ok_or("TV non connectée à un compte")?;
+    let t = Instant::now();
+    let v = home::get(&a)?;
+    let mut o = String::with_capacity(32 << 10);
+    for sh in v.iter() {
+        o.push_str(&format!("s\t{}\n", clean(&sh.title)));
+        for x in &sh.items {
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title)));
+        }
+    }
+    println!("home dev={d} « {} » : {} rangées ({} ms)", a.name, v.len(), t.elapsed().as_millis());
+    Ok(o)
+}
+
 fn handle(mut s: TcpStream) {
     let _ = s.set_nodelay(true);
     let mut line = String::new();
@@ -115,7 +133,7 @@ fn handle(mut s: TcpStream) {
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
     if path == "/v1/thumb" {
         // binaire : JPEG 320x180, gardé en cache côté serveur et côté TV
-        let r = q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| yt::thumb(id));
+        let r = q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| yt::thumb(id, q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0)));
         match r {
             Ok(b) => {
                 let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n", b.len());
@@ -137,6 +155,7 @@ fn handle(mut s: TcpStream) {
             "s none\n".to_owned()
         }),
         "/v1/subs" => subs(&q),
+        "/v1/home" => home(&q),
         _ => Err("route inconnue".to_owned()),
     };
     let (code, body) = match r {

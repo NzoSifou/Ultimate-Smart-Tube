@@ -6,7 +6,7 @@ use crate::{STOP, ms, net, now_ns};
 use std::ffi::{CStr, CString};
 use std::io;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64};
 use crate::jv;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Condvar, Mutex};
@@ -45,7 +45,38 @@ fn clock_running() -> bool {
     CLOCK.lock().unwrap().2
 }
 
-pub fn start(win: usize, v: String, a: Option<String>, tun: bool) -> Vec<JoinHandle<()>> {
+/// Pause demandée par l'utilisateur (le son en pause fige aussi l'image en mode tunneled).
+pub static UPAUSE: AtomicBool = AtomicBool::new(false);
+/// Horodatage (µs) du premier échantillon audio écrit, et fréquence : position = pts0 + trames jouées.
+static APTS0: AtomicI64 = AtomicI64::new(-1);
+static ARATE: AtomicI32 = AtomicI32::new(48000);
+/// Position annoncée pendant un redémarrage (recherche) tant que l'audio n'a pas repris.
+pub static PENDING_MS: AtomicI64 = AtomicI64::new(-1);
+/// Index de recherche de la lecture en cours : [vidéo, audio] = (fin d'en-tête, (temps µs, octet)…)
+pub static IDX: Mutex<[Option<(u64, Vec<(i64, u64)>)>; 2]> = Mutex::new([None, None]);
+
+/// Position de lecture en ms (horloge audio), None avant le démarrage.
+pub fn pos_ms() -> Option<i64> {
+    let p0 = APTS0.load(Relaxed);
+    if p0 < 0 {
+        let p = PENDING_MS.load(Relaxed);
+        return if p >= 0 { Some(p) } else { None };
+    }
+    let f = jv::apos().max(0);
+    Some(p0 / 1000 + f * 1000 / ARATE.load(Relaxed).max(1) as i64)
+}
+
+/// Sauts pour reprendre à `t_us` : (fin d'en-tête, octet du fragment) par flux, None si pas d'index.
+pub fn jumps(t_us: i64) -> Option<[Option<(u64, u64)>; 2]> {
+    let g = IDX.lock().unwrap();
+    let f = |i: &Option<(u64, Vec<(i64, u64)>)>| i.as_ref().and_then(|(h, v)| v.iter().rev().find(|x| x.0 <= t_us).or(v.first()).map(|x| (*h, x.1)));
+    let (a, b) = (f(&g[0]), f(&g[1]));
+    if a.is_none() { None } else { Some([a, b]) }
+}
+
+pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<(u64, u64)>; 2]) -> Vec<JoinHandle<()>> {
+    APTS0.store(-1, Relaxed);
+    UPAUSE.store(false, Relaxed);
     let tun = tun && a.is_some();
     SID.store(0, Relaxed);
     *CLOCK.lock().unwrap() = (0, 0, false);
@@ -59,14 +90,14 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool) -> Vec<JoinHan
     let mp4 = net::param(&v, "mime").is_some_and(|m| m.contains("mp4"));
     {
         let vp = vp.clone();
-        h.push(spawn("dl-v", move || dl(v, vp, 40 << 20, "v")));
+        h.push(spawn("dl-v", move || dl(v, vp, 40 << 20, "v", jump[0])));
     }
     let au = a.is_some();
     if let Some(a) = a {
         let amp4 = net::param(&a, "mime").is_some_and(|m| m.contains("mp4"));
         let ap = Arc::new(Pipe::new());
         let ap2 = ap.clone();
-        h.push(spawn("dl-a", move || dl(a, ap2, 2 << 20, "a")));
+        h.push(spawn("dl-a", move || dl(a, ap2, 2 << 20, "a", jump[1])));
         h.push(spawn("adec", move || {
             if (if tun { audio_t(ap, amp4) } else { audio(ap) }).is_none() {
                 l!("a: fin/erreur");
@@ -96,6 +127,19 @@ struct Sh {
     dead: AtomicBool,
     /// fin réelle du fichier si découverte en cours de route (taille absente de l'URL)
     eof: std::sync::atomic::AtomicU64,
+    /// recherche : (fin d'en-tête, octet de reprise)
+    jump: Option<(u64, u64)>,
+}
+
+impl Sh {
+    /// L'en-tête est entièrement poussé : la suite du tuyau reprend à l'octet de reprise.
+    fn jumped(&self, g: &mut u64) {
+        if let Some((h, o)) = self.jump {
+            if *g == h {
+                *g = o;
+            }
+        }
+    }
 }
 
 /// Bloc en cours : ce qui est téléchargé mais pas encore poussé.
@@ -119,6 +163,7 @@ impl Blk {
             p.push(d);
             self.flushed += d.len() as u64;
             *g = self.flushed;
+            sh.jumped(&mut g);
             drop(g);
             sh.cv.notify_all();
         } else {
@@ -126,6 +171,10 @@ impl Blk {
         }
     }
     fn finish(&mut self, sh: &Sh, p: &Pipe) -> bool {
+        if self.acc.is_empty() {
+            // tout a déjà été diffusé en tête (et le compteur a pu sauter au fragment visé par une recherche)
+            return true;
+        }
         let mut g = sh.pushed.lock().unwrap();
         while *g != self.flushed {
             if self.acc.is_empty() && self.flushed >= sh.eof.load(Relaxed) {
@@ -140,6 +189,7 @@ impl Blk {
         self.flushed += self.acc.len() as u64;
         self.acc = Vec::new();
         *g = self.flushed;
+        sh.jumped(&mut g);
         drop(g);
         sh.cv.notify_all();
         true
@@ -210,10 +260,20 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
         }
         let (off, end) = {
             let mut g = sh.next.lock().unwrap();
+            // recherche : après l'en-tête on saute directement au fragment visé
+            let mut lim = total;
+            if let Some((h, o)) = sh.jump {
+                if g.0 >= h && g.0 < o {
+                    g.0 = o;
+                }
+                if g.0 < h {
+                    lim = h;
+                }
+            }
             if g.0 >= total.min(sh.eof.load(Relaxed)) {
                 break;
             }
-            let (o, e) = (g.0, (g.0 + g.1).min(total) - 1);
+            let (o, e) = (g.0, (g.0 + g.1).min(lim) - 1);
             g.0 = e + 1;
             g.1 = (g.1 * 2).min(4 << 20);
             (o, e)
@@ -462,12 +522,12 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
     p.end();
 }
 
-fn dl(url: String, p: Arc<Pipe>, max: usize, tag: &'static str) {
+fn dl(url: String, p: Arc<Pipe>, max: usize, tag: &'static str, jump: Option<(u64, u64)>) {
     if url.contains("&live=1") {
         return dl_seg(url, p, tag);
     }
     let total: u64 = net::param(&url, "clen").and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
-    let sh = Arc::new(Sh { pushed: Mutex::new(0), cv: Condvar::new(), next: Mutex::new((0, 256 << 10)), dead: AtomicBool::new(false), eof: std::sync::atomic::AtomicU64::new(u64::MAX) });
+    let sh = Arc::new(Sh { pushed: Mutex::new(0), cv: Condvar::new(), next: Mutex::new((0, 256 << 10)), dead: AtomicBool::new(false), eof: std::sync::atomic::AtomicU64::new(u64::MAX), jump });
     let url = Arc::new(url);
     let nw = if tag == "v" { 2 } else { 1 };
     let hs: Vec<_> = (0..nw)
@@ -580,6 +640,10 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
     let (dm, mime, w, h, csd) = if mp4 {
         let m = Mp4::open(&mut s)?;
         let (mime, w, h, csd) = (m.mime, m.w, m.h, m.csd.clone());
+        if !m.idx.is_empty() {
+            IDX.lock().unwrap()[0] = Some((m.hdr_end, m.idx.clone()));
+            l!("v index : {} entrées, en-tête {} o", m.idx.len(), m.hdr_end);
+        }
         (Dm::M(m), mime, w, h, csd)
     } else {
         let mut wb = Webm::open(&mut s)?;
@@ -595,6 +659,10 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
         };
         let (n, w, h, csd) = (t.num, t.w, t.h, if mime == "video/av01" { vec![t.private.clone()] } else { vec![] });
         wb.want = n;
+        if !wb.idx.is_empty() {
+            IDX.lock().unwrap()[0] = Some((wb.hdr_end, wb.idx.clone()));
+            l!("v index : {} entrées, en-tête {} o", wb.idx.len(), wb.hdr_end);
+        }
         (Dm::W(wb), mime, w, h, csd)
     };
     Some((s, dm, mime, w, h, csd))
@@ -872,6 +940,11 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
         if jv::ao(rate, ch, sid) <= 0 {
             return None;
         }
+        ARATE.store(rate, Relaxed);
+        if !m.idx.is_empty() {
+            IDX.lock().unwrap()[1] = Some((m.hdr_end, m.idx.clone()));
+            l!("a index : {} entrées, en-tête {} o", m.idx.len(), m.hdr_end);
+        }
         (c, Dm::M(m))
     } else {
         let mut wb = Webm::open(&mut s)?;
@@ -887,6 +960,11 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
         let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
         if jv::ao(rate, ch, sid) <= 0 {
             return None;
+        }
+        ARATE.store(rate, Relaxed);
+        if !wb.idx.is_empty() {
+            IDX.lock().unwrap()[1] = Some((wb.hdr_end, wb.idx.clone()));
+            l!("a index : {} entrées, en-tête {} o", wb.idx.len(), wb.hdr_end);
         }
         (c, Dm::W(wb))
     };
@@ -907,6 +985,9 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
         let b = unsafe { AMediaCodec_getOutputBuffer(c, o as usize, &mut cap).add(info.offset as usize) };
         let (n, ts) = (info.size, info.pts * 1000);
         let mut done = 0;
+        if APTS0.load(Relaxed) < 0 {
+            APTS0.store(info.pts, Relaxed);
+        }
         if !started {
             done = jv::aw(b, n, ts, false).max(0);
             primed += 1;
@@ -919,9 +1000,9 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
                 l!("a SON + VIDÉO DÉMARRÉS {} ms ({primed} tampons amorcés)", ms());
             }
         }
-        if PAUSE.load(Relaxed) {
+        if PAUSE.load(Relaxed) || UPAUSE.load(Relaxed) {
             jv::ap(false);
-            while PAUSE.load(Relaxed) && !STOP.load(Relaxed) {
+            while (PAUSE.load(Relaxed) || UPAUSE.load(Relaxed)) && !STOP.load(Relaxed) {
                 sleep(Duration::from_millis(5));
             }
             jv::ap(true);
