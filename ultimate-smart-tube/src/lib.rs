@@ -3,23 +3,27 @@ macro_rules! l { ($($t:tt)*) => { $crate::ffi::log(&format!($($t)*)) } }
 
 mod buf;
 mod ffi;
+mod gl;
 mod jv;
 mod mp4;
 mod net;
 mod play;
+mod ui;
 mod webm;
 
-use jni_sys::{JNIEnv, jboolean, jclass, jobject, jstring};
+use jni_sys::{JNIEnv, jboolean, jclass, jint, jobject, jstring};
 use std::ffi::CStr;
 use std::ptr::null_mut;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicI64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize};
 use std::thread::JoinHandle;
 
 pub static STOP: AtomicBool = AtomicBool::new(false);
 static T0: AtomicI64 = AtomicI64::new(0);
 static TH: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+/// Fenêtre de la SurfaceView vidéo (référence détenue tant que la surface existe)
+static VWIN: AtomicUsize = AtomicUsize::new(0);
 
 #[inline]
 pub fn now_ns() -> i64 {
@@ -50,45 +54,93 @@ fn stop() {
     }
 }
 
-/// u.t.A.s(Surface, String urlVideo, String urlAudio)
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_s(env: *mut JNIEnv, c: jclass, surf: jobject, v: jstring, a: jstring, srv: jstring, dev: jstring, tun: jboolean) {
+pub fn vwin_ready() -> bool {
+    VWIN.load(Relaxed) != 0
+}
+
+/// Lance la lecture (mode tunneled) sur la surface vidéo.
+pub fn play_urls(v: String, a: String) {
     T0.store(now_ns(), Relaxed);
-    unsafe { jv::init(env, c) };
     stop();
     STOP.store(false, Relaxed);
-    let (v, a, srv, dev) = unsafe { (jstr(env, v), jstr(env, a), jstr(env, srv), jstr(env, dev)) };
-    let Some(v) = v else {
-        l!("pas de vidéo");
-        return;
-    };
-    let win = unsafe { ffi::ANativeWindow_fromSurface(env as _, surf as _) } as usize;
-    let tun = tun != 0;
-    l!("démarrage, surface {:#x}, tunneled demandé {}", win, tun);
-    if v.starts_with("https://") {
-        *TH.lock().unwrap() = play::start(win, v, a, tun);
+    let w = VWIN.load(Relaxed);
+    if w == 0 {
+        l!("pas de surface vidéo");
         return;
     }
-    // identifiant de vidéo : le serveur résout les URL (et choisit les formats)
-    let (srv, dev) = (srv.unwrap_or_else(|| "192.168.1.124:47820".into()), dev.unwrap_or_default());
-    let h = std::thread::Builder::new()
-        .name("res".into())
-        .spawn(move || {
-            let Some((t, vu, au)) = net::resolve(&srv, &v, &dev) else {
-                unsafe { ffi::ANativeWindow_release(win as _) };
-                return;
-            };
-            l!("résolu « {t} » en {} ms", ms());
-            for h in play::start(win, vu, Some(au), tun) {
-                let _ = h.join();
-            }
-        })
-        .unwrap();
-    *TH.lock().unwrap() = vec![h];
+    unsafe { ffi::ANativeWindow_acquire(w as _) }; // play::start relâche sa référence à la fin
+    *TH.lock().unwrap() = play::start(w, v, Some(a), true);
+}
+
+pub fn play_stop() {
+    stop();
+    l!("lecture arrêtée");
+}
+
+/// u.t.A.i(filesDir, serveur, idAppareil, idVidéoAuto)
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_i(env: *mut JNIEnv, c: jclass, files: jstring, srv: jstring, dev: jstring, auto: jstring) {
+    if T0.load(Relaxed) == 0 {
+        T0.store(now_ns(), Relaxed);
+    }
+    unsafe { jv::init(env, c) };
+    let (files, srv, dev, auto) = unsafe { (jstr(env, files), jstr(env, srv), jstr(env, dev), jstr(env, auto)) };
+    l!("init ({} ms)", ms());
+    ui::start(ui::Cfg {
+        files: files.unwrap_or_default(),
+        srv: srv.unwrap_or_else(|| "192.168.1.124:47820".into()),
+        dev: dev.unwrap_or_default(),
+        auto,
+    });
+}
+
+/// Surface de l'interface prête / redimensionnée.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_us(env: *mut JNIEnv, _c: jclass, surf: jobject, w: jint, h: jint) {
+    let win = unsafe { ffi::ANativeWindow_fromSurface(env as _, surf as _) } as usize;
+    ui::send(ui::Ev::Surf(win, w, h));
+}
+
+/// Surface de l'interface détruite : on attend que le thread UI ait lâché son contexte EGL.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_ug(_env: *mut JNIEnv, _c: jclass) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui::send(ui::Ev::Gone(tx));
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_vs(env: *mut JNIEnv, _c: jclass, surf: jobject) {
+    let w = unsafe { ffi::ANativeWindow_fromSurface(env as _, surf as _) } as usize;
+    let old = VWIN.swap(w, Relaxed);
+    if old != 0 {
+        unsafe { ffi::ANativeWindow_release(old as _) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_vg(_env: *mut JNIEnv, _c: jclass) {
+    stop();
+    ui::send(ui::Ev::Stopped);
+    let old = VWIN.swap(0, Relaxed);
+    if old != 0 {
+        unsafe { ffi::ANativeWindow_release(old as _) };
+    }
+}
+
+/// Touche télécommande. false = laisser Android la traiter (Retour sur la grille = quitter, volume…).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: jint) -> jboolean {
+    let s = ui::SCREEN.load(Relaxed);
+    let ours = matches!(code, 19..=23 | 66 | 96 | 85 | 126 | 127) || (matches!(code, 4 | 111) && s == 2);
+    if ours {
+        ui::send(ui::Ev::Key(code));
+    }
+    ours as jboolean
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_x(_env: *mut JNIEnv, _c: jclass) {
     stop();
-    l!("arrêt");
+    ui::send(ui::Ev::Stopped);
 }

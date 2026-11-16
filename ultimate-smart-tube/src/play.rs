@@ -355,7 +355,7 @@ unsafe fn feed(c: *mut AMediaCodec, dm: &mut Dm, s: &mut Src) -> bool {
 
 fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, Vec<u8>)> {
     let mut s = Src::new(p.clone());
-    let (mut dm, mime, w, h, csd) = if mp4 {
+    let (dm, mime, w, h, csd) = if mp4 {
         let m = Mp4::open(&mut s)?;
         let (mime, w, h, csd) = (m.mime, m.w, m.h, m.csd.clone());
         (Dm::M(m), mime, w, h, csd)

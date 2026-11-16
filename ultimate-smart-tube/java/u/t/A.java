@@ -3,20 +3,34 @@ package u.t;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.PixelFormat;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.widget.FrameLayout;
 import java.nio.ByteBuffer;
 
-public final class A extends Activity implements SurfaceHolder.Callback {
+/**
+ * Coquille minimale : deux SurfaceView superposées.
+ *  - dessous : la vidéo (MediaCodec tunneled, plan vidéo matériel) ;
+ *  - dessus  : l'interface (EGL/GLES depuis Rust), translucide, transparente pendant la lecture.
+ * Tout le reste (réseau, rendu, lecture) est en Rust.
+ */
+public final class A extends Activity {
     static { System.loadLibrary("ut"); }
-    static native void s(Surface s, String v, String a, String srv, String dev, boolean tunnel);
+    static native void i(String files, String srv, String dev, String auto);
+    static native void us(Surface s, int w, int h);
+    static native void ug();
+    static native void vs(Surface s);
+    static native void vg();
+    static native boolean k(int code);
     static native void x();
 
     static A me;
@@ -25,16 +39,36 @@ public final class A extends Activity implements SurfaceHolder.Callback {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         me = this;
-        SurfaceView v = new SurfaceView(this);
-        v.setKeepScreenOn(true);
-        v.getHolder().addCallback(this);
-        setContentView(v);
+        FrameLayout f = new FrameLayout(this);
+        SurfaceView vid = new SurfaceView(this);
+        vid.setKeepScreenOn(true);
+        vid.getHolder().addCallback(new SurfaceHolder.Callback() {
+            public void surfaceCreated(SurfaceHolder h) { vs(h.getSurface()); }
+            public void surfaceChanged(SurfaceHolder h, int fm, int w, int hh) {}
+            public void surfaceDestroyed(SurfaceHolder h) { vg(); }
+        });
+        SurfaceView ui = new SurfaceView(this);
+        ui.setZOrderMediaOverlay(true);
+        ui.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        ui.getHolder().addCallback(new SurfaceHolder.Callback() {
+            public void surfaceCreated(SurfaceHolder h) {}
+            public void surfaceChanged(SurfaceHolder h, int fm, int w, int hh) { us(h.getSurface(), w, hh); }
+            public void surfaceDestroyed(SurfaceHolder h) { ug(); }
+        });
+        f.addView(vid);
+        f.addView(ui);
+        setContentView(f);
+        Intent it = getIntent();
+        String srv = it.getStringExtra("srv");
+        i(getFilesDir().getPath(), srv != null ? srv : "192.168.1.124:47820", dev(), it.getStringExtra("id"));
     }
-    @Override public void surfaceCreated(SurfaceHolder h) {
-        Intent i = getIntent();
-        String id = i.getStringExtra("id");
-        s(h.getSurface(), id != null ? id : i.getStringExtra("v"), i.getStringExtra("a"), i.getStringExtra("srv"), dev(), !i.getBooleanExtra("nt", false));
+
+    @Override public boolean onKeyDown(int code, KeyEvent e) {
+        return k(code) || super.onKeyDown(code, e);
     }
+
+    @Override protected void onStop() { x(); super.onStop(); }
+
     /** Identifiant persistant de cette TV (multi-comptes côté serveur). */
     String dev() {
         android.content.SharedPreferences p = getSharedPreferences("u", MODE_PRIVATE);
@@ -42,8 +76,6 @@ public final class A extends Activity implements SurfaceHolder.Callback {
         if (d == null) { d = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16); p.edit().putString("dev", d).apply(); }
         return d;
     }
-    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
-    @Override public void surfaceDestroyed(SurfaceHolder h) { x(); }
 
     // --- AudioTrack HW_AV_SYNC (lecture tunneled), appelé depuis Rust ---
     static int ao(int rate, int ch) {

@@ -46,6 +46,7 @@ unsafe extern "C" {
 #[link(name = "android")]
 unsafe extern "C" {
     pub fn ANativeWindow_fromSurface(env: *mut c_void, s: *mut c_void) -> *mut ANativeWindow;
+    pub fn ANativeWindow_acquire(w: *mut ANativeWindow);
     pub fn ANativeWindow_release(w: *mut ANativeWindow);
 }
 

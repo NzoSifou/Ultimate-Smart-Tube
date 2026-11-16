@@ -12,6 +12,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 jni-sys = "0.3"
 libc = "0.2"
+fontdue = "0.9"
+zune-jpeg = "0.4"
 
 [profile.release]
 opt-level = 3

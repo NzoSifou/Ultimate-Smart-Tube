@@ -13,6 +13,7 @@
 //! GET /v1/login/status?dev=..  -> "s pending <code> <url>" | "s ok <nom>" | "s fail <raison>" | "s none"
 //! GET /v1/logout?dev=..
 //! GET /v1/subs?dev=..[&n=100]  -> une ligne par vidéo : f TAB id TAB unix TAB vues TAB chaîne TAB titre
+//! GET /v1/thumb?id=..          -> JPEG 320x180 (cache)
 //! Erreur : "e <message>"
 mod acct;
 mod feed;
@@ -109,6 +110,20 @@ fn handle(mut s: TcpStream) {
         h.clear();
     }
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
+    if path == "/v1/thumb" {
+        // binaire : JPEG 320x180, gardé en cache côté serveur et côté TV
+        let r = q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| yt::thumb(id));
+        match r {
+            Ok(b) => {
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n", b.len());
+                let _ = s.write_all(&b);
+            }
+            Err(e) => {
+                let _ = write!(s, "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{e}", e.len());
+            }
+        }
+        return;
+    }
     let r = match path {
         "/health" => Ok("ok".to_owned()),
         "/v1/play" => play(&q),

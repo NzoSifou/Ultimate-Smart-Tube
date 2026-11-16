@@ -131,8 +131,11 @@ fn refresh(a: &Acct) -> Result<(), String> {
     println!("fil « {} » : {} chaînes, {} vidéos en {} ms", a.name, list.len(), v.len(), t.elapsed().as_millis());
     let mut g = FEEDS.lock().unwrap();
     let f = g.get_or_insert_default().entry(a.id.clone()).or_default();
+    let ids: Vec<String> = v.iter().take(40).map(|x| x.id.clone()).collect();
     f.vids = Arc::new(v);
     f.at = Some(Instant::now());
+    drop(g);
+    crate::yt::prefetch(ids);
     Ok(())
 }
 

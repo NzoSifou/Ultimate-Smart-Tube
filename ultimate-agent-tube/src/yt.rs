@@ -214,3 +214,41 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
         .max_by_key(|f| (f.def_audio, !f.drc, f.codec == "opus", f.br));
     (v, a)
 }
+
+static THUMBS: OnceLock<Mutex<HashMap<String, std::sync::Arc<Vec<u8>>>>> = OnceLock::new();
+
+/// Miniature 320x180 (JPEG) via i.ytimg.com, gardée en mémoire : la TV la reçoit en clair sur le LAN.
+pub fn thumb(id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
+    let c = THUMBS.get_or_init(Default::default);
+    if let Some(t) = c.lock().unwrap().get(id) {
+        return Ok(t.clone());
+    }
+    let mut r = agent().get(&format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")).call().map_err(|e| e.to_string())?;
+    if r.status().as_u16() != 200 {
+        return Err(format!("miniature http {}", r.status().as_u16()));
+    }
+    let b = std::sync::Arc::new(r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())?);
+    let mut g = c.lock().unwrap();
+    if g.len() > 4000 {
+        g.clear();
+    }
+    g.insert(id.to_owned(), b.clone());
+    Ok(b)
+}
+
+/// Résout à l'avance (URL valables 6 h) : au clic, /v1/play répond depuis le cache.
+pub fn prefetch(ids: Vec<String>) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let t = Instant::now();
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(id) = ids.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let _ = thumb(id);
+                    let _ = player(id);
+                }
+            });
+        }
+    });
+    println!("préchargement : {} vidéos résolues en {} ms", ids.len(), t.elapsed().as_millis());
+}
