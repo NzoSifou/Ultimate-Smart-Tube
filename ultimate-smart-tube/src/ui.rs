@@ -1,7 +1,8 @@
 //! Interface TV, mise en page calquée sur l'appli YouTube pour Android TV (sans ses logos ni éléments de marque) :
-//! menu d'icônes à gauche, barre de recherche, rangées titrées de grandes cartes 16:9, lecteur avec commandes.
+//! menu d'icônes à gauche (qui décale le contenu en se dépliant), barre de recherche, rangées titrées de grandes
+//! cartes 16:9, lecteur avec commandes navigables. Défilements, menu et commandes sont animés (amorti ~200 ms).
 //! Un thread « ui » possède le contexte GL ; réseau et miniatures lui parlent par messages.
-//! On ne redessine que si l'écran change ; pendant la lecture, seule la barre de commandes est dessinée.
+//! On ne redessine que si l'écran change ou s'anime ; au repos (et pendant la lecture sans commandes), rien.
 use crate::gl::{Gl, Rgba};
 use crate::{ms, net};
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,7 @@ pub enum Ev {
     Surf(usize, i32, i32),
     Gone(Sender<()>),
     Key(i32),
+    LongOk,
     Subs(Vec<Item>, bool),
     Home(Vec<Row>, bool),
     HomeErr(String),
@@ -221,6 +223,8 @@ const GAP: f32 = 36.0;
 const TY: f32 = 206.0; // ligne de base du titre de la rangée sélectionnée
 const PITCH: f32 = 722.0; // d'une rangée à la suivante
 const RAD: f32 = 18.0;
+const RAIL_SHIFT: f32 = 378.0; // décalage du contenu quand le menu est déplié
+const TAU: f32 = 0.065; // constante de temps des animations (s) : ~90 % du trajet en 150 ms
 
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const BLACK: Rgba = [0.0, 0.0, 0.0, 1.0];
@@ -230,14 +234,45 @@ const BG: Rgba = [0.059, 0.059, 0.059, 1.0];
 const CARD: Rgba = [0.15, 0.15, 0.15, 1.0];
 const CHIP: Rgba = [0.12, 0.12, 0.12, 1.0];
 const RED: Rgba = [0.8, 0.0, 0.0, 1.0];
+const GHOST: Rgba = [1.0, 1.0, 1.0, 0.16];
 
 const RAIL: [(&str, f32); 4] = [("Rechercher", 234.0), ("Accueil", 312.0), ("Abonnements", 390.0), ("Paramètres", 984.0)];
+
+/// Valeur animée : rattrape sa cible de façon amortie (sortie douce, comme l'appli TV).
+#[derive(Clone, Copy, Default)]
+struct Anim {
+    v: f32,
+    to: f32,
+}
+
+impl Anim {
+    fn set(&mut self, to: f32) {
+        self.to = to;
+    }
+    fn snap(&mut self, to: f32) {
+        self.v = to;
+        self.to = to;
+    }
+    /// Avance d'un pas ; true tant que l'animation n'est pas finie.
+    fn step(&mut self, dt: f32, eps: f32) -> bool {
+        if self.v == self.to {
+            return false;
+        }
+        self.v += (self.to - self.v) * (1.0 - (-dt / TAU).exp());
+        if (self.to - self.v).abs() < eps {
+            self.v = self.to;
+            return false;
+        }
+        true
+    }
+}
 
 struct Playing {
     title: String,
     meta: String,
     dur: i64,
     live: bool,
+    at: Option<(usize, usize)>, // (rangée, carte) d'où vient la vidéo : précédente / suivante
 }
 
 struct St {
@@ -252,6 +287,11 @@ struct St {
     ri: usize,
     r: usize,
     cols: Vec<usize>,
+    // animations : rangée (en rangées), carte de chaque rangée (en cartes), menu (0..1), commandes (0..1)
+    ay: Anim,
+    ax: Vec<Anim>,
+    arail: Anim,
+    aov: Anim,
     tex: HashMap<String, u32>,
     want: HashSet<String>,
     res: HashMap<String, (i64, String, String, Instant)>,
@@ -260,10 +300,11 @@ struct St {
     playing: Option<Playing>,
     paused: bool,
     ov_until: Instant,
+    ov_hide: bool,
+    ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
     seek: Option<(i64, Instant)>,
-    pending_play: Option<String>,
+    pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
-    ov_drawn: bool,
 }
 
 impl St {
@@ -277,6 +318,8 @@ impl St {
     fn reset_focus(&mut self) {
         self.r = 0;
         self.cols = vec![0; self.rows().len()];
+        self.ax = vec![Anim::default(); self.cols.len()];
+        self.ay.snap(0.0);
         self.focus_at = Instant::now();
     }
     fn toast(&mut self, s: impl Into<String>) {
@@ -288,28 +331,54 @@ impl St {
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
     }
     fn ov_visible(&self) -> bool {
-        self.paused || self.seek.is_some() || self.ov_until > Instant::now()
+        self.seek.is_some() || self.ov_until > Instant::now() || (self.paused && !self.ov_hide)
+    }
+    fn show_ov(&mut self) {
+        self.ov_until = Instant::now() + Duration::from_secs(5);
+        self.ov_hide = false;
+    }
+    /// Cibles des animations d'après l'état courant.
+    fn targets(&mut self) {
+        if self.ax.len() != self.cols.len() {
+            self.ax = self.cols.iter().map(|&c| Anim { v: c as f32, to: c as f32 }).collect();
+        }
+        self.ay.set(self.r as f32);
+        for (a, &c) in self.ax.iter_mut().zip(&self.cols) {
+            a.set(c as f32);
+        }
+        self.arail.set(if self.rail { 1.0 } else { 0.0 });
+        self.aov.set(if self.playing.is_some() && self.ov_visible() { 1.0 } else { 0.0 });
+    }
+    fn step(&mut self, dt: f32) -> bool {
+        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02);
+        for a in self.ax.iter_mut() {
+            any |= a.step(dt, 0.002);
+        }
+        any
     }
 
-    fn start_play(&mut self, id: &str, dur: i64, v: String, a: String) {
+    fn start_play(&mut self, id: &str, dur: i64, v: String, a: String, at: Option<(usize, usize)>) {
         let it = self.rows().iter().flat_map(|r| r.items.iter()).find(|x| x.id == id).cloned().unwrap_or_default();
         crate::play_urls(v, a);
         let meta = [it.ch, it.meta].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" • ");
-        self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0 });
+        self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0, at });
         self.paused = false;
         self.seek = None;
+        self.ov_focus = 2;
+        self.show_ov();
         self.ov_until = Instant::now() + Duration::from_secs(3);
+        self.aov.snap(0.0);
     }
 
-    fn play(&mut self, id: String) {
+    fn play(&mut self, id: String, at: Option<(usize, usize)>) {
         if let Some((d, v, a, t)) = self.res.get(&id).cloned() {
             if t.elapsed() < Duration::from_secs(5 * 3600) {
                 crate::l!("lecture {id} (URL déjà résolues)");
-                self.start_play(&id, d, v, a);
+                self.start_play(&id, d, v, a, at);
                 return;
             }
         }
-        self.pending_play = Some(id.clone());
+        self.pending_play = Some((id.clone(), at));
         self.resolve(id, true);
     }
 
@@ -325,39 +394,69 @@ impl St {
         });
     }
 
+    /// Vidéo précédente / suivante de la rangée d'origine.
+    fn adjacent(&mut self, d: isize) {
+        let Some((r, c)) = self.playing.as_ref().and_then(|p| p.at) else {
+            self.toast("Aucune autre vidéo dans cette rangée");
+            return;
+        };
+        let n = c as isize + d;
+        let Some(it) = self.rows().get(r).and_then(|row| if n >= 0 { row.items.get(n as usize) } else { None }).cloned() else {
+            self.toast(if d < 0 { "Pas de vidéo précédente" } else { "Pas de vidéo suivante" });
+            return;
+        };
+        if let Some(x) = self.cols.get_mut(r) {
+            *x = n as usize;
+        }
+        self.play(it.id, Some((r, n as usize)));
+    }
+
+    fn seek_by(&mut self, d: i64) {
+        if self.playing.as_ref().is_some_and(|p| p.live) {
+            self.toast("Direct : recherche indisponible");
+            return;
+        }
+        // appuis cumulés, recherche lancée 600 ms après le dernier (comme l'appli TV)
+        let base = self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0);
+        let dur = self.playing.as_ref().map_or(i64::MAX, |p| p.dur.max(2000));
+        self.seek = Some(((base + d).clamp(0, dur - 1000), Instant::now()));
+    }
+
     fn key_play(&mut self, k: i32) -> bool {
-        let now = Instant::now();
-        let live = self.playing.as_ref().is_some_and(|p| p.live);
+        let vis = self.ov_visible();
         match k {
             4 | 111 => {
-                if self.ov_visible() && !self.paused {
-                    self.ov_until = now;
+                if vis {
+                    self.ov_until = Instant::now();
+                    self.ov_hide = true;
                     self.seek = None;
                 } else {
                     crate::play_stop();
                     self.playing = None;
                     self.paused = false;
                 }
+                return true;
             }
-            23 | 66 | 96 | 85 | 126 | 127 => {
-                self.paused = crate::play_pause();
-                self.ov_until = now + Duration::from_secs(4);
-            }
-            21 | 22 | 89 | 90 => {
-                if live {
-                    self.toast("Direct : recherche indisponible");
-                } else {
-                    // appuis cumulés, recherche lancée 600 ms après le dernier (comme l'appli TV)
-                    let base = self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0);
-                    crate::l!("recherche : base {base} ms (en attente {:?}, position {:?})", self.seek.map(|s| s.0), crate::play_pos_ms());
-                    let d = if k == 21 || k == 89 { -10_000 } else { 10_000 };
-                    let dur = self.playing.as_ref().map_or(i64::MAX, |p| p.dur.max(2000));
-                    self.seek = Some(((base + d).clamp(0, dur - 1000), now));
-                }
-                self.ov_until = now + Duration::from_secs(4);
-            }
-            _ => self.ov_until = now + Duration::from_secs(4),
+            // touches média : agissent directement
+            85 | 126 | 127 => self.paused = crate::play_pause(),
+            89 => self.seek_by(-10_000),
+            90 => self.seek_by(10_000),
+            // commandes masquées : le premier appui ne fait que les afficher (lecture/pause sélectionné)
+            _ if !vis => self.ov_focus = 2,
+            19 => self.ov_focus = 0,
+            20 if self.ov_focus == 0 => self.ov_focus = 2,
+            21 if self.ov_focus == 0 => self.seek_by(-10_000),
+            22 if self.ov_focus == 0 => self.seek_by(10_000),
+            21 => self.ov_focus = (self.ov_focus - 1).max(1),
+            22 => self.ov_focus = (self.ov_focus + 1).min(3),
+            23 | 66 | 96 => match self.ov_focus {
+                1 => self.adjacent(-1),
+                3 => self.adjacent(1),
+                _ => self.paused = crate::play_pause(),
+            },
+            _ => {}
         }
+        self.show_ov();
         true
     }
 
@@ -376,9 +475,12 @@ impl St {
                 22 | 4 | 111 => self.rail = false,
                 23 | 66 | 96 => match self.ri {
                     1 | 2 => {
+                        let changed = self.tab != self.ri - 1;
                         self.tab = self.ri - 1;
                         self.rail = false;
-                        self.reset_focus();
+                        if changed {
+                            self.reset_focus();
+                        }
                     }
                     _ => self.toast("Bientôt disponible"),
                 },
@@ -399,7 +501,8 @@ impl St {
             22 if c + 1 < len => self.cols[self.r] = c + 1,
             23 | 66 | 96 | 85 | 126 => {
                 if let Some(id) = self.cur().map(|x| x.id.clone()) {
-                    self.play(id);
+                    let at = Some((self.r, c));
+                    self.play(id, at);
                 }
             }
             _ => return false,
@@ -521,73 +624,100 @@ impl St {
 
     fn draw_browse(&self, gl: &mut Gl) {
         let rows = self.rows();
-        // rangées : la rangée sélectionnée est toujours en haut, chaque rangée garde sa carte sélectionnée à gauche
-        for k in self.r..(self.r + 2).min(rows.len()) {
-            let ty = TY + (k - self.r) as f32 * PITCH;
+        let t = self.arail.v; // 0 = menu replié, 1 = déplié
+        let sx = t * RAIL_SHIFT; // le contenu se décale à droite pour laisser la place au menu
+        // rangées : la rangée sélectionnée glisse en haut, chaque rangée glisse jusqu'à sa carte sélectionnée
+        let ry = self.ay.v;
+        let k0 = (ry.floor() as isize - 1).max(0) as usize;
+        for k in k0..(ry.floor() as usize + 3).min(rows.len()) {
+            let ty = TY + (k as f32 - ry) * PITCH;
+            if !(-700.0..1300.0).contains(&ty) {
+                continue;
+            }
             let foc_row = k == self.r && !self.rail;
-            gl.text(&rows[k].title, X0, ty, 30, 1, if foc_row { WHITE } else { [0.85, 0.85, 0.85, 1.0] }, 1600.0);
+            gl.text(&rows[k].title, X0 + sx, ty, 30, 1, if foc_row { WHITE } else { [0.85, 0.85, 0.85, 1.0] }, 1600.0);
+            let cf = self.ax.get(k).map_or(0.0, |a| a.v);
             let c = self.cols.get(k).copied().unwrap_or(0);
-            for (n, j) in (c..(c + 3).min(rows[k].items.len())).enumerate() {
-                let x = X0 + n as f32 * (CW + GAP);
+            let j0 = (cf.floor() as isize - 1).max(0) as usize;
+            for j in j0..(cf.floor() as usize + 4).min(rows[k].items.len()) {
+                let x = X0 + sx + (j as f32 - cf) * (CW + GAP);
+                if x + CW < 0.0 || x > gl.w {
+                    continue;
+                }
                 self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c);
             }
         }
-        // bandeau du haut : fond, micro, recherche
+        // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
         gl.rect(0.0, 0.0, gl.w, 160.0, BG);
-        gl.circle(192.0, 102.0, 36.0, CHIP);
-        gl.rrect(186.0, 84.0, 12.0, 24.0, 6.0, [0.8, 0.8, 0.8, 1.0]);
-        gl.line((192.0, 110.0), (192.0, 120.0), 3.0, [0.8, 0.8, 0.8, 1.0]);
-        gl.rrect(246.0, 66.0, 630.0, 72.0, 36.0, CHIP);
-        gl.text("Rechercher", 278.0, 114.0, 34, 1, [0.55, 0.55, 0.55, 1.0], 560.0);
+        gl.circle(192.0 + sx, 102.0, 36.0, CHIP);
+        gl.rrect(186.0 + sx, 84.0, 12.0, 24.0, 6.0, [0.8, 0.8, 0.8, 1.0]);
+        gl.line((192.0 + sx, 110.0), (192.0 + sx, 120.0), 3.0, [0.8, 0.8, 0.8, 1.0]);
+        gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, CHIP);
+        gl.text("Rechercher", 278.0 + sx, 114.0, 34, 1, [0.55, 0.55, 0.55, 1.0], 560.0);
         if let Some(e) = &self.home_err {
             if self.tab == 0 {
-                gl.text(e, 940.0, 112.0, 22, 0, [0.9, 0.5, 0.4, 1.0], 900.0);
+                gl.text(e, 940.0 + sx, 112.0, 22, 0, [0.9, 0.5, 0.4, 1.0], 900.0);
             }
         }
-        // menu de gauche (replié : icônes ; sélectionné : déplié avec libellés)
-        gl.rect(0.0, 0.0, if self.rail { 510.0 } else { 140.0 }, gl.h, BG);
-        if self.rail {
-            gl.rect(510.0, 0.0, gl.w - 510.0, gl.h, [0.0, 0.0, 0.0, 0.55]);
-        }
+        // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
+        gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
         gl.circle(78.0, 102.0, 27.0, [0.25, 0.25, 0.55, 1.0]);
         gl.text("U", 69.0, 113.0, 28, 1, WHITE, 40.0);
         for (i, (label, y)) in RAIL.iter().enumerate() {
             let active = (i == 1 && self.tab == 0) || (i == 2 && self.tab == 1);
-            let sel = self.rail && i == self.ri;
+            let sel = i == self.ri && t > 0.01;
             if sel {
-                gl.rrect(33.0, y - 39.0, 444.0, 78.0, 16.0, WHITE);
+                gl.alpha = t;
+                gl.rrect(33.0, y - 39.0, 108.0 + 336.0 * t, 78.0, 16.0, WHITE);
+                gl.alpha = 1.0;
             }
-            let c = if sel { BLACK } else if active { WHITE } else { [0.75, 0.75, 0.75, 1.0] };
-            Self::icon(gl, i, 78.0, *y, c, if sel { WHITE } else { BG });
-            if self.rail {
+            let base = if active { WHITE } else { [0.75, 0.75, 0.75, 1.0] };
+            let c = if sel { mix(base, BLACK, t) } else { base };
+            Self::icon(gl, i, 78.0, *y, c, if sel { mix(BG, WHITE, t) } else { BG });
+            if t > 0.01 {
+                gl.alpha = t;
                 gl.text(label, 123.0, y + 11.0, 32, 1, c, 340.0);
+                gl.alpha = 1.0;
             }
         }
-        if self.rail {
+        if t > 0.01 {
+            gl.alpha = t;
             gl.rect(33.0, 466.0, 444.0, 3.0, [0.25, 0.25, 0.25, 1.0]);
+            gl.alpha = 1.0;
         }
+        self.draw_toast(gl, 980.0);
+        gl.present(BG);
+    }
+
+    fn draw_toast(&self, gl: &mut Gl, y: f32) {
         if let Some((t, at)) = &self.toast {
-            if at.elapsed() < Duration::from_secs(3) {
+            let e = at.elapsed().as_secs_f32();
+            if e < 3.0 {
+                gl.alpha = (e / 0.15).min(1.0).min((3.0 - e) / 0.3);
                 let tw = gl.measure(t, 26, 0) + 48.0;
-                gl.rrect(960.0 - tw / 2.0, 980.0, tw, 56.0, 28.0, [0.2, 0.2, 0.2, 0.95]);
-                gl.text(t, 984.0 - tw / 2.0, 1017.0, 26, 0, WHITE, tw);
+                gl.rrect(960.0 - tw / 2.0, y, tw, 56.0, 28.0, [0.2, 0.2, 0.2, 0.95]);
+                gl.text(t, 984.0 - tw / 2.0, y + 37.0, 26, 0, WHITE, tw);
+                gl.alpha = 1.0;
             }
         }
-        gl.present(BG);
     }
 
     fn draw_overlay(&mut self, gl: &mut Gl) {
         let Some(p) = &self.playing else { return };
-        if !self.ov_visible() {
+        let a = self.aov.v;
+        if a <= 0.0 {
+            self.draw_toast(gl, 900.0);
             gl.present([0.0; 4]);
-            self.ov_drawn = false;
             return;
         }
+        gl.alpha = a;
         let (w, h) = (gl.w, gl.h);
         gl.grad(0.0, 0.0, w, 330.0, [0.0, 0.0, 0.0, 0.8], [0.0, 0.0, 0.0, 0.0]);
         gl.grad(0.0, 540.0, w, h - 540.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.88]);
-        gl.text_wrap(&p.title, 96.0, 140.0, 58.0, 44, 1, WHITE, 1150.0, 2);
-        gl.text(&p.meta, 96.0, 250.0, 28, 0, [0.85, 0.85, 0.85, 1.0], 1300.0);
+        let lines = gl.text_wrap(&p.title, 96.0, 140.0, 58.0, 44, 1, WHITE, 1150.0, 2).max(1);
+        // la ligne chaîne • vues • date suit directement le titre (1 ou 2 lignes)
+        gl.text(&p.meta, 96.0, 140.0 + (lines - 1) as f32 * 58.0 + 56.0, 28, 0, [0.85, 0.85, 0.85, 1.0], 1300.0);
+        let fbar = self.ov_focus == 0;
         if p.live {
             let bw = gl.measure("EN DIRECT", 24, 1) + 28.0;
             gl.rrect(96.0, 668.0, bw, 40.0, 8.0, RED);
@@ -599,35 +729,37 @@ impl St {
             let d = hms(p.dur);
             let dw = gl.measure(&d, 24, 0);
             gl.text(&d, 1824.0 - dw, 690.0, 24, 0, WHITE, 300.0);
-            gl.rrect(96.0, 711.0, 1728.0, 6.0, 3.0, [1.0, 1.0, 1.0, 0.3]);
-            gl.rrect(96.0, 711.0, (1728.0 * f).max(6.0), 6.0, 3.0, WHITE);
-            gl.circle(96.0 + 1728.0 * f, 714.0, 11.0, WHITE);
-        }
-        // boutons : reculer 10 s, lecture/pause, avancer 10 s
-        let (cx, cy) = (960.0, 790.0);
-        for (dx, back) in [(-102.0f32, true), (102.0, false)] {
-            let x = cx + dx;
-            gl.circle(x, cy, 36.0, [1.0, 1.0, 1.0, 0.16]);
-            let s = if back { -1.0 } else { 1.0 };
-            gl.tri((x - 9.0 * s, cy - 12.0), (x - 9.0 * s, cy + 12.0), (x + 7.0 * s, cy), WHITE);
-            gl.rect(if back { x - 13.0 } else { x + 9.0 }, cy - 12.0, 4.0, 24.0, WHITE);
-        }
-        gl.circle(cx, cy, 48.0, WHITE);
-        if self.paused {
-            gl.tri((cx - 11.0, cy - 17.0), (cx - 11.0, cy + 17.0), (cx + 17.0, cy), BLACK);
-        } else {
-            gl.rect(cx - 14.0, cy - 16.0, 9.0, 32.0, BLACK);
-            gl.rect(cx + 5.0, cy - 16.0, 9.0, 32.0, BLACK);
-        }
-        if let Some((t, at)) = &self.toast {
-            if at.elapsed() < Duration::from_secs(3) {
-                let tw = gl.measure(t, 26, 0) + 48.0;
-                gl.rrect(960.0 - tw / 2.0, 900.0, tw, 56.0, 28.0, [0.2, 0.2, 0.2, 0.95]);
-                gl.text(t, 984.0 - tw / 2.0, 937.0, 26, 0, WHITE, tw);
+            // barre sélectionnée : plus épaisse, avec curseur
+            let th = if fbar { 8.0 } else { 4.0 };
+            gl.rrect(96.0, 714.0 - th / 2.0, 1728.0, th, th / 2.0, [1.0, 1.0, 1.0, 0.3]);
+            gl.rrect(96.0, 714.0 - th / 2.0, (1728.0 * f).max(th), th, th / 2.0, if fbar { WHITE } else { [1.0, 1.0, 1.0, 0.85] });
+            if fbar {
+                gl.circle(96.0 + 1728.0 * f, 714.0, 13.0, WHITE);
             }
         }
+        // boutons : précédente, lecture/pause, suivante ; le bouton sélectionné est blanc, icône noire
+        let (cx, cy) = (960.0, 790.0);
+        for (i, dx) in [(1usize, -102.0f32), (3, 102.0)] {
+            let x = cx + dx;
+            let foc = self.ov_focus == i;
+            gl.circle(x, cy, 36.0, if foc { WHITE } else { GHOST });
+            let ic = if foc { BLACK } else { WHITE };
+            let s = if i == 1 { -1.0 } else { 1.0 };
+            gl.tri((x - 9.0 * s, cy - 12.0), (x - 9.0 * s, cy + 12.0), (x + 7.0 * s, cy), ic);
+            gl.rect(if i == 1 { x - 13.0 } else { x + 9.0 }, cy - 12.0, 4.0, 24.0, ic);
+        }
+        let foc = self.ov_focus == 2;
+        gl.circle(cx, cy, 48.0, if foc { WHITE } else { GHOST });
+        let ic = if foc { BLACK } else { WHITE };
+        if self.paused {
+            gl.tri((cx - 11.0, cy - 17.0), (cx - 11.0, cy + 17.0), (cx + 17.0, cy), ic);
+        } else {
+            gl.rect(cx - 14.0, cy - 16.0, 9.0, 32.0, ic);
+            gl.rect(cx + 5.0, cy - 16.0, 9.0, 32.0, ic);
+        }
+        gl.alpha = 1.0;
+        self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
-        self.ov_drawn = true;
     }
 
     fn draw(&mut self, gl: &mut Gl) {
@@ -646,6 +778,10 @@ impl St {
         }
         self.draw_browse(gl);
     }
+}
+
+fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
 }
 
 fn run(c: Cfg, rx: Receiver<Ev>) {
@@ -668,6 +804,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         ri: 1,
         r: 0,
         cols: vec![],
+        ay: Anim::default(),
+        ax: vec![],
+        arail: Anim::default(),
+        aov: Anim::default(),
         tex: HashMap::new(),
         want: HashSet::new(),
         res: HashMap::new(),
@@ -676,19 +816,25 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         playing: None,
         paused: false,
         ov_until: now,
+        ov_hide: false,
+        ov_focus: 2,
         seek: None,
         pending_play: None,
         drawn_once: false,
-        ov_drawn: false,
     };
     let mut auto = c.auto.clone();
     let mut gl: Option<Gl> = None;
     let mut win = 0usize;
     let mut dirty = true;
+    let mut animating = false;
+    let mut last = Instant::now();
     loop {
-        // réveils : préchargement au focus (300 ms), commandes du lecteur (temps qui défile), recherche différée
-        let wait = if st.playing.is_some() {
-            if st.ov_visible() || st.ov_drawn { Duration::from_millis(250) } else { Duration::from_secs(1) }
+        // réveils : animation en cours (on enchaîne les trames, cadencées par la synchro verticale),
+        // commandes du lecteur affichées (le temps défile), préchargement au focus (300 ms)
+        let wait = if animating {
+            Duration::ZERO
+        } else if st.playing.is_some() {
+            if st.ov_visible() || st.toast.is_some() { Duration::from_millis(250) } else { Duration::from_secs(1) }
         } else if st.rows().is_empty() {
             Duration::from_secs(1)
         } else {
@@ -699,7 +845,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if first.is_none() && (st.playing.is_some() && (st.ov_visible() || st.ov_drawn)) {
+        if first.is_none() && st.playing.is_some() && (st.ov_visible() || st.aov.v > 0.0) {
             dirty = true;
         }
         for ev in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())) {
@@ -728,6 +874,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     let _ = ack.send(());
                 }
                 Ev::Key(k) => dirty |= st.key(k),
+                Ev::LongOk => {
+                    if st.playing.is_none() && !st.rows().is_empty() {
+                        st.toast("Options de la vidéo : bientôt disponibles");
+                        dirty = true;
+                    }
+                }
                 Ev::Subs(v, net) => {
                     let keep = st.tab == 1 || st.home.is_empty();
                     let fid = if keep { st.cur().map(|x| x.id.clone()) } else { None };
@@ -742,6 +894,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                                 if let Some(j) = r.items.iter().position(|x| x.id == f) {
                                     st.r = k;
                                     st.cols[k] = j;
+                                    st.ay.snap(k as f32);
+                                    st.ax[k].snap(j as f32);
                                 }
                             }
                         }
@@ -787,10 +941,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Resolved(id, d, v, a, go) => {
                     st.res.insert(id.clone(), (d, v.clone(), a.clone(), Instant::now()));
-                    if go && st.pending_play.as_deref() == Some(id.as_str()) {
-                        st.pending_play = None;
+                    if go && st.pending_play.as_ref().is_some_and(|p| p.0 == id) {
+                        let at = st.pending_play.take().and_then(|p| p.1);
                         crate::l!("lecture {id} (résolue à la demande)");
-                        st.start_play(&id, d, v, a);
+                        st.start_play(&id, d, v, a, at);
                         dirty = true;
                     }
                 }
@@ -814,7 +968,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.toast("Recherche impossible sur cette vidéo");
                 }
                 st.paused = false;
-                st.ov_until = Instant::now() + Duration::from_secs(3);
+                st.show_ov();
                 dirty = true;
             }
         }
@@ -823,7 +977,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         if let Some(id) = auto.take_if(|_| crate::vwin_ready()) {
-            st.play(id);
+            st.play(id, None);
             dirty = true;
         }
         // préchargement : focus immobile depuis 300 ms -> URL résolues avant le clic
@@ -834,6 +988,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
             }
         }
+        // animations
+        st.targets();
+        let now = Instant::now();
+        let dt = now.duration_since(last).as_secs_f32().min(0.05);
+        last = now;
+        animating = st.step(dt);
+        dirty |= animating;
         st.sync_back();
         if let Some(g) = gl.as_mut() {
             if st.playing.is_none() {

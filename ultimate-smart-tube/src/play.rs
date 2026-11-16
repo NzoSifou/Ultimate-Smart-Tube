@@ -52,6 +52,8 @@ static APTS0: AtomicI64 = AtomicI64::new(-1);
 static ARATE: AtomicI32 = AtomicI32::new(48000);
 /// Position annoncée pendant un redémarrage (recherche) tant que l'audio n'a pas repris.
 pub static PENDING_MS: AtomicI64 = AtomicI64::new(-1);
+/// Recherche précise : l'audio saute ce qui précède ce point (µs) ; l'image, calée sur le son, suit.
+pub static SKIP_US: AtomicI64 = AtomicI64::new(-1);
 /// Index de recherche de la lecture en cours : [vidéo, audio] = (fin d'en-tête, (temps µs, octet)…)
 pub static IDX: Mutex<[Option<(u64, Vec<(i64, u64)>)>; 2]> = Mutex::new([None, None]);
 
@@ -870,6 +872,12 @@ fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
     let (mut inp, mut last, mut started) = (true, now_ns(), 0i64);
     let mut s0 = s.pos;
     while !STOP.load(Relaxed) {
+        if UPAUSE.load(Relaxed) {
+            // pause : sur cette puce l'image ne suit pas la pause du son en mode tunneled ;
+            // on cesse donc de l'alimenter (dernière trame figée), la reprise relance à la position exacte
+            sleep(Duration::from_millis(10));
+            continue;
+        }
         if inp {
             inp = unsafe { feed(c, &mut dm, &mut s) };
         }
@@ -984,6 +992,10 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
         let mut cap = 0;
         let b = unsafe { AMediaCodec_getOutputBuffer(c, o as usize, &mut cap).add(info.offset as usize) };
         let (n, ts) = (info.size, info.pts * 1000);
+        if info.pts < SKIP_US.load(Relaxed) {
+            unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+            continue;
+        }
         let mut done = 0;
         if APTS0.load(Relaxed) < 0 {
             APTS0.store(info.pts, Relaxed);

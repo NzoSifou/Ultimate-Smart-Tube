@@ -30,7 +30,7 @@ public final class A extends Activity {
     static native void ug();
     static native void vs(Surface s);
     static native void vg();
-    static native boolean k(int code);
+    static native boolean k(int code, boolean down, int repeat);
     static native void x();
 
     static A me;
@@ -64,7 +64,10 @@ public final class A extends Activity {
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
-        return k(code) || super.onKeyDown(code, e);
+        return k(code, true, e.getRepeatCount()) || super.onKeyDown(code, e);
+    }
+    @Override public boolean onKeyUp(int code, KeyEvent e) {
+        return k(code, false, 0) || super.onKeyUp(code, e);
     }
 
     @Override protected void onStop() { x(); super.onStop(); }

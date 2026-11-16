@@ -72,8 +72,9 @@ pub type Rgba = [f32; 4];
 
 /// Couleur prémultipliée par son alpha (mélange GL : ONE, ONE_MINUS_SRC_ALPHA).
 #[inline]
-fn pm(c: Rgba) -> Rgba {
-    [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
+fn pm(c: Rgba, k: f32) -> Rgba {
+    let a = c[3] * k;
+    [c[0] * a, c[1] * a, c[2] * a, a]
 }
 
 struct Glyph {
@@ -92,6 +93,8 @@ pub struct Gl {
     surf: P,
     pub w: f32,
     pub h: f32,
+    /// opacité globale des prochains dessins (fondus)
+    pub alpha: f32,
     prog: c_uint,
     um: c_int,
     us: c_int,
@@ -186,6 +189,7 @@ impl Gl {
                 surf,
                 w: 0.0,
                 h: 0.0,
+                alpha: 1.0,
                 prog,
                 um,
                 us,
@@ -246,7 +250,7 @@ impl Gl {
 
     /// Quad générique : couleurs haut/bas (dégradé vertical), coins arrondis `rad`, contour `stroke` (0 = plein).
     fn quad2(&mut self, mode: i32, tex: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], ct: Rgba, cb: Rgba, rad: f32, stroke: f32) {
-        let (ct, cb) = (pm(ct), pm(cb));
+        let (ct, cb) = if mode == 1 { ([ct[3] * self.alpha; 4], [cb[3] * self.alpha; 4]) } else { (pm(ct, self.alpha), pm(cb, self.alpha)) };
         let st = (self.verts.len() / VF) as i32;
         let (x1, y1) = (x + w, y + h);
         for (px, py, u, v, lx, ly, c) in [
@@ -290,7 +294,7 @@ impl Gl {
     }
 
     pub fn tri(&mut self, a: (f32, f32), b: (f32, f32), c3: (f32, f32), c: Rgba) {
-        let c = pm(c);
+        let c = pm(c, self.alpha);
         let st = (self.verts.len() / VF) as i32;
         for (px, py) in [a, b, c3] {
             self.verts.extend_from_slice(&[px, py, 0.0, 0.0, c[0], c[1], c[2], c[3], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
@@ -402,14 +406,14 @@ impl Gl {
         cx - x
     }
 
-    /// Texte sur au plus `lines` lignes (coupure aux espaces), la dernière tronquée.
-    pub fn text_wrap(&mut self, s: &str, x: f32, by: f32, lh: f32, px: u16, f: u8, c: Rgba, max_w: f32, lines: usize) {
+    /// Texte sur au plus `lines` lignes (coupure aux espaces), la dernière tronquée. Renvoie le nombre de lignes.
+    pub fn text_wrap(&mut self, s: &str, x: f32, by: f32, lh: f32, px: u16, f: u8, c: Rgba, max_w: f32, lines: usize) -> usize {
         let words: Vec<&str> = s.split(' ').collect();
         let (mut i, mut ln) = (0, 0);
         while i < words.len() && ln < lines {
             if ln == lines - 1 {
                 self.text(&words[i..].join(" "), x, by + lh * ln as f32, px, f, c, max_w);
-                return;
+                return ln + 1;
             }
             let mut line = String::from(words[i]);
             let mut j = i + 1;
@@ -425,6 +429,7 @@ impl Gl {
             i = j;
             ln += 1;
         }
+        ln
     }
 
     /// Envoie la trame : fond `bg` (alpha 0 = transparent sur la vidéo), puis tous les lots.

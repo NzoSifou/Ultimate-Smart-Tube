@@ -17,6 +17,7 @@ use std::ptr::null_mut;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize};
+use jni_sys::jint as Jint;
 use std::thread::JoinHandle;
 
 pub static STOP: AtomicBool = AtomicBool::new(false);
@@ -24,6 +25,8 @@ static T0: AtomicI64 = AtomicI64::new(0);
 static TH: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 /// Fenêtre de la SurfaceView vidéo (référence détenue tant que la surface existe)
 static VWIN: AtomicUsize = AtomicUsize::new(0);
+/// Instant de l'appui sur OK (détection de l'appui long)
+static OK_AT: AtomicI64 = AtomicI64::new(0);
 
 #[inline]
 pub fn now_ns() -> i64 {
@@ -65,6 +68,7 @@ static CUR: Mutex<Option<(String, String)>> = Mutex::new(None);
 pub fn play_urls(v: String, a: String) {
     *CUR.lock().unwrap() = Some((v.clone(), a.clone()));
     play::PENDING_MS.store(-1, Relaxed);
+    play::SKIP_US.store(-1, Relaxed);
     // nouvelle vidéo : l'index de recherche de la précédente ne vaut plus (il est conservé pendant les sauts)
     *play::IDX.lock().unwrap() = [None, None];
     play_from(v, a, [None, None]);
@@ -74,17 +78,31 @@ pub fn play_urls(v: String, a: String) {
 pub fn play_seek(t_ms: i64) -> bool {
     let Some(j) = play::jumps(t_ms.max(0) * 1000) else { return false };
     let Some((v, a)) = CUR.lock().unwrap().clone() else { return false };
-    l!("recherche à {} s", t_ms / 1000);
+    l!("recherche à {:.1} s", t_ms as f64 / 1000.0);
+    play::SKIP_US.store(t_ms.max(0) * 1000, Relaxed);
     play_from(v, a, j);
     play::PENDING_MS.store(t_ms, Relaxed);
     true
 }
 
+static PAUSED_AT: AtomicI64 = AtomicI64::new(-1);
+
 /// Pause / reprise ; renvoie le nouvel état (true = en pause).
+/// Pause : son en pause + décodeur vidéo plus alimenté (image figée).
+/// Reprise : relance exacte à la position de pause (vidéo indexée), ou au bord du direct.
 pub fn play_pause() -> bool {
-    let p = !play::UPAUSE.load(Relaxed);
-    play::UPAUSE.store(p, Relaxed);
-    p
+    if !play::UPAUSE.load(Relaxed) {
+        PAUSED_AT.store(play::pos_ms().unwrap_or(-1), Relaxed);
+        play::UPAUSE.store(true, Relaxed);
+        return true;
+    }
+    let t = PAUSED_AT.load(Relaxed);
+    if t < 0 || !play_seek(t) {
+        if let Some((v, a)) = CUR.lock().unwrap().clone() {
+            play_from(v, a, [None, None]);
+        }
+    }
+    false
 }
 
 pub fn play_pos_ms() -> Option<i64> {
@@ -162,9 +180,26 @@ pub unsafe extern "system" fn Java_u_t_A_vg(_env: *mut JNIEnv, _c: jclass) {
     }
 }
 
-/// Touche télécommande. false = laisser Android la traiter (Retour sur la grille = quitter, volume…).
+/// Touche télécommande (appui ou relâchement, nombre de répétitions).
+/// OK agit au relâchement (l'appui long reste libre pour un menu) ; les flèches agissent à l'appui et se répètent.
+/// false = laisser Android la traiter (Retour sur la grille = quitter, volume…).
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: jint) -> jboolean {
+pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: jint, down: jboolean, rep: Jint) -> jboolean {
+    let ok = matches!(code, 23 | 66 | 96);
+    if ok {
+        if down != 0 {
+            if rep == 0 {
+                OK_AT.store(now_ns(), Relaxed);
+            }
+        } else {
+            let held = (now_ns() - OK_AT.load(Relaxed)) / 1_000_000;
+            ui::send(if held >= 600 { ui::Ev::LongOk } else { ui::Ev::Key(code) });
+        }
+        return 1;
+    }
+    if down == 0 {
+        return 0;
+    }
     let ours = matches!(code, 19..=23 | 66 | 96 | 85 | 89 | 90 | 126 | 127) || (matches!(code, 4 | 111) && !ui::BACK_EXITS.load(Relaxed));
     if ours {
         ui::send(ui::Ev::Key(code));
