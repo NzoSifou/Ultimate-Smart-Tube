@@ -57,7 +57,7 @@ fn is_short(id: &str) -> Option<bool> {
 }
 
 /// Marque les Shorts (nouvelles vidéos seulement, 16 vérifications en parallèle).
-fn mark_shorts(v: &mut [Vid]) {
+pub fn mark_shorts(v: &mut [Vid]) {
     let todo: Vec<String> = {
         let mut g = SHORTS.lock().unwrap();
         let m = g.get_or_insert_default();

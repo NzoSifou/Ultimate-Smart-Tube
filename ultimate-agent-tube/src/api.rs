@@ -1,0 +1,237 @@
+//! Fonctions « YouTube complet » via l'API officielle YouTube Data v3 (documentée, stable) :
+//! fiche vidéo (description, compteurs, note, chaîne, abonnement), commentaires, page de chaîne,
+//! actions (j'aime / je n'aime pas, s'abonner / se désabonner). Les actions ne sont faites qu'à la
+//! demande explicite de l'utilisateur (bouton pressé sur la TV).
+use crate::acct::{self, Acct, api_get};
+use crate::feed::{self, Vid};
+use crate::yt::agent;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+const API: &str = "https://www.googleapis.com/youtube/v3";
+
+/// URL d'avatar par chaîne (pour /v1/avatar)
+static AVATARS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+fn clean(s: &str) -> String {
+    s.replace(['\t', '\r'], " ")
+}
+
+fn num(v: &Value) -> u64 {
+    v.as_str().and_then(|s| s.parse().ok()).or(v.as_u64()).unwrap_or(0)
+}
+
+/// "PT1H2M3S" -> "1:02:03"
+fn iso_dur(s: &str) -> String {
+    let (mut h, mut m, mut sec, mut n) = (0u64, 0u64, 0u64, 0u64);
+    for c in s.chars() {
+        match c {
+            '0'..='9' => n = n * 10 + c.to_digit(10).unwrap() as u64,
+            'H' => (h, n) = (n, 0),
+            'M' => (m, n) = (n, 0),
+            'S' => (sec, n) = (n, 0),
+            _ => n = 0,
+        }
+    }
+    if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m}:{sec:02}") }
+}
+
+/// "2026-11-16T10:00:03Z" -> secondes Unix
+fn ts(s: &str) -> i64 {
+    let n = |a: usize, b: usize| s.get(a..b).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    let (y, mo, d) = (n(0, 4), n(5, 7), n(8, 10));
+    let (y2, m2) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * m2 + 2) / 5 + d - 1;
+    (era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400 + n(11, 13) * 3600 + n(14, 16) * 60 + n(17, 19)
+}
+
+fn send(method: &str, url: &str, tok: &str, body: Option<Value>) -> Result<u16, String> {
+    let auth = format!("Bearer {tok}");
+    let r = match method {
+        "DELETE" => agent().delete(url).header("Authorization", &auth).call(),
+        _ => match body {
+            Some(b) => agent().post(url).header("Authorization", &auth).header("Content-Type", "application/json").send(b.to_string()),
+            None => agent().post(url).header("Authorization", &auth).header("Content-Length", "0").send_empty(),
+        },
+    };
+    let mut r = r.map_err(|e| e.to_string())?;
+    let st = r.status().as_u16();
+    if st >= 400 {
+        let s = r.body_mut().read_to_string().unwrap_or_default();
+        return Err(format!("API {st} : {}", s.chars().take(200).collect::<String>()));
+    }
+    Ok(st)
+}
+
+fn subscription_id(tok: &str, ch: &str) -> Result<Option<String>, String> {
+    let v = api_get(&format!("{API}/subscriptions?part=id&mine=true&forChannelId={ch}"), tok)?;
+    Ok(v["items"][0]["id"].as_str().map(str::to_owned))
+}
+
+fn channel_info(tok: &str, ch: &str, parts: &str) -> Result<Value, String> {
+    let v = api_get(&format!("{API}/channels?part={parts}&id={ch}&hl=fr"), tok)?;
+    let c = v["items"][0].clone();
+    if let Some(u) = c["snippet"]["thumbnails"]["medium"]["url"].as_str().or(c["snippet"]["thumbnails"]["default"]["url"].as_str()) {
+        AVATARS.lock().unwrap().get_or_insert_default().insert(ch.to_owned(), u.to_owned());
+    }
+    Ok(c)
+}
+
+/// Fiche d'une vidéo : lignes « clé valeur », la description en lignes « D … ».
+pub fn video(a: &Acct, id: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let v = api_get(&format!("{API}/videos?part=snippet,statistics&id={id}&hl=fr"), &tok)?;
+    let it = &v["items"][0];
+    let sn = &it["snippet"];
+    let ch = sn["channelId"].as_str().ok_or("vidéo introuvable")?.to_owned();
+    let st = &it["statistics"];
+    let c = channel_info(&tok, &ch, "snippet,statistics")?;
+    let rating = api_get(&format!("{API}/videos/getRating?id={id}"), &tok)?["items"][0]["rating"].as_str().unwrap_or("none").to_owned();
+    let subbed = subscription_id(&tok, &ch)?.is_some();
+    let mut o = format!(
+        "t {}\nc {}\nn {}\ns {}\nS {}\nv {}\nl {}\nr {}\np {}\n",
+        clean(sn["localized"]["title"].as_str().or(sn["title"].as_str()).unwrap_or("")).replace('\n', " "),
+        ch,
+        clean(c["snippet"]["title"].as_str().unwrap_or("")).replace('\n', " "),
+        num(&c["statistics"]["subscriberCount"]),
+        subbed as u8,
+        num(&st["viewCount"]),
+        num(&st["likeCount"]),
+        rating,
+        ts(sn["publishedAt"].as_str().unwrap_or("")),
+    );
+    for l in sn["localized"]["description"].as_str().or(sn["description"].as_str()).unwrap_or("").lines() {
+        o.push_str("D ");
+        o.push_str(&clean(l));
+        o.push('\n');
+    }
+    Ok(o)
+}
+
+/// Commentaires (les plus pertinents d'abord) : « m TAB auteur TAB j'aime TAB date TAB réponses TAB texte », puis « n jeton ».
+pub fn comments(a: &Acct, id: &str, page: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let pt = if page.is_empty() { String::new() } else { format!("&pageToken={page}") };
+    let v = api_get(&format!("{API}/commentThreads?part=snippet&videoId={id}&maxResults=25&order=relevance&textFormat=plainText{pt}"), &tok)?;
+    let mut o = String::new();
+    for it in v["items"].as_array().into_iter().flatten() {
+        let c = &it["snippet"]["topLevelComment"]["snippet"];
+        o.push_str(&format!(
+            "m\t{}\t{}\t{}\t{}\t{}\n",
+            clean(c["authorDisplayName"].as_str().unwrap_or("")).replace('\n', " "),
+            num(&c["likeCount"]),
+            ts(c["publishedAt"].as_str().unwrap_or("")),
+            num(&it["snippet"]["totalReplyCount"]),
+            clean(c["textDisplay"].as_str().unwrap_or("")).replace('\n', " ⏎ "),
+        ));
+    }
+    if let Some(n) = v["nextPageToken"].as_str() {
+        o.push_str(&format!("n {n}\n"));
+    }
+    Ok(o)
+}
+
+/// Note : like / dislike / none.
+pub fn rate(a: &Acct, id: &str, r: &str) -> Result<String, String> {
+    if !matches!(r, "like" | "dislike" | "none") {
+        return Err("note invalide".into());
+    }
+    let tok = acct::token(a)?;
+    send("POST", &format!("{API}/videos/rate?id={id}&rating={r}"), &tok, None)?;
+    println!("note « {r} » sur {id} (compte « {} »)", a.name);
+    Ok(format!("r {r}\n"))
+}
+
+/// S'abonner (on) / se désabonner.
+pub fn subscribe(a: &Acct, ch: &str, on: bool) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let cur = subscription_id(&tok, ch)?;
+    match (on, cur) {
+        (true, None) => {
+            send("POST", &format!("{API}/subscriptions?part=snippet"), &tok, Some(json!({"snippet": {"resourceId": {"kind": "youtube#channel", "channelId": ch}}})))?;
+        }
+        (false, Some(sid)) => {
+            send("DELETE", &format!("{API}/subscriptions?id={sid}"), &tok, None)?;
+        }
+        _ => {}
+    }
+    println!("abonnement {} à {ch} (compte « {} »)", if on { "ajouté" } else { "retiré" }, a.name);
+    Ok(format!("S {}\n", on as u8))
+}
+
+/// Page de chaîne : en-tête puis vidéos récentes (mêmes lignes « f » que /v1/subs, + durée).
+pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let c = channel_info(&tok, ch, "snippet,statistics,contentDetails")?;
+    let name = clean(c["snippet"]["title"].as_str().unwrap_or("")).replace('\n', " ");
+    let up = c["contentDetails"]["relatedPlaylists"]["uploads"].as_str().ok_or("chaîne introuvable")?.to_owned();
+    let subbed = subscription_id(&tok, ch)?.is_some();
+    let mut o = format!(
+        "n {name}\ns {}\nS {}\nk {}\nh {}\n",
+        num(&c["statistics"]["subscriberCount"]),
+        subbed as u8,
+        num(&c["statistics"]["videoCount"]),
+        clean(c["snippet"]["customUrl"].as_str().unwrap_or("")),
+    );
+    let pl = api_get(&format!("{API}/playlistItems?part=snippet&playlistId={up}&maxResults=50"), &tok)?;
+    let mut vids: Vec<Vid> = Vec::new();
+    for it in pl["items"].as_array().into_iter().flatten() {
+        let s = &it["snippet"];
+        if let Some(id) = s["resourceId"]["videoId"].as_str() {
+            vids.push(Vid { id: id.to_owned(), ts: ts(s["publishedAt"].as_str().unwrap_or("")), views: 0, ch: name.clone(), title: s["title"].as_str().unwrap_or("").to_owned(), short: false });
+        }
+    }
+    // vues et durées : 1 requête pour 50 vidéos
+    let ids: Vec<&str> = vids.iter().map(|v| v.id.as_str()).collect();
+    let mut dur: HashMap<String, String> = HashMap::new();
+    if !ids.is_empty() {
+        let d = api_get(&format!("{API}/videos?part=statistics,contentDetails&id={}", ids.join(",")), &tok)?;
+        for it in d["items"].as_array().into_iter().flatten() {
+            let id = it["id"].as_str().unwrap_or("");
+            if let Some(v) = vids.iter_mut().find(|v| v.id == id) {
+                v.views = num(&it["statistics"]["viewCount"]);
+            }
+            dur.insert(id.to_owned(), iso_dur(it["contentDetails"]["duration"].as_str().unwrap_or("")));
+        }
+    }
+    feed::mark_shorts(&mut vids);
+    for v in &vids {
+        o.push_str(&format!(
+            "f\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            v.id,
+            v.ts,
+            v.views,
+            clean(&v.ch),
+            clean(&v.title).replace('\n', " "),
+            v.short as u8,
+            dur.get(&v.id).map(String::as_str).unwrap_or("")
+        ));
+    }
+    println!("chaîne « {name} » : {} vidéos", vids.len());
+    Ok(o)
+}
+
+/// Avatar de chaîne (JPEG 176x176), d'après l'URL vue lors d'une fiche vidéo / chaîne.
+pub fn avatar(a: &Acct, ch: &str) -> Result<Vec<u8>, String> {
+    let u = AVATARS.lock().unwrap().get_or_insert_default().get(ch).cloned();
+    let u = match u {
+        Some(u) => u,
+        None => {
+            let tok = acct::token(a)?;
+            channel_info(&tok, ch, "snippet")?;
+            AVATARS.lock().unwrap().get_or_insert_default().get(ch).cloned().ok_or("avatar introuvable")?
+        }
+    };
+    let mut r = agent().get(&u).call().map_err(|e| e.to_string())?;
+    let b = r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string())?;
+    let img = image::load_from_memory(&b).map_err(|e| e.to_string())?;
+    let rgb = img.resize_exact(176, 176, image::imageops::FilterType::Triangle).to_rgb8();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+        .encode(rgb.as_raw(), 176, 176, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}

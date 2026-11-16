@@ -16,6 +16,7 @@
 //! GET /v1/thumb?id=..          -> JPEG 320x180 (cache)
 //! Erreur : "e <message>"
 mod acct;
+mod api;
 mod feed;
 mod home;
 mod yt;
@@ -36,6 +37,18 @@ fn dev<'a>(q: &HashMap<&str, &'a str>) -> Result<&'a str, String> {
         .copied()
         .filter(|d| !d.is_empty() && d.len() <= 64 && d.bytes().all(|b| b.is_ascii_alphanumeric()))
         .ok_or_else(|| "dev manquant".to_owned())
+}
+
+fn acct_of(q: &HashMap<&str, &str>) -> Result<acct::Acct, String> {
+    acct::account_of(dev(q)?).ok_or_else(|| "TV non connectée à un compte".to_owned())
+}
+
+fn vid<'a>(q: &HashMap<&str, &'a str>) -> Result<&'a str, String> {
+    q.get("id").copied().filter(|s| s.len() == 11 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).ok_or_else(|| "id manquant".to_owned())
+}
+
+fn chan<'a>(q: &HashMap<&str, &'a str>) -> Result<&'a str, String> {
+    q.get("ch").copied().filter(|s| s.len() == 24 && s.starts_with("UC") && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).ok_or_else(|| "chaîne manquante".to_owned())
 }
 
 fn clean(s: &str) -> String {
@@ -132,9 +145,14 @@ fn handle(mut s: TcpStream) {
         h.clear();
     }
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
-    if path == "/v1/thumb" {
-        // binaire : JPEG 320x180, gardé en cache côté serveur et côté TV
-        let r = q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| yt::thumb(id, q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0)));
+    if path == "/v1/thumb" || path == "/v1/avatar" {
+        // binaire : JPEG (miniature 16:9 ou avatar de chaîne), gardé en cache côté serveur et côté TV
+        let r = if path == "/v1/avatar" {
+            let ch = q.get("ch").copied().unwrap_or("");
+            acct_of(&q).and_then(|a| api::avatar(&a, ch)).map(std::sync::Arc::new)
+        } else {
+            q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| yt::thumb(id, q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0)))
+        };
         match r {
             Ok(b) => {
                 let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n", b.len());
@@ -157,6 +175,12 @@ fn handle(mut s: TcpStream) {
         }),
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
+        // YouTube complet (API officielle Data v3)
+        "/v1/video" => acct_of(&q).and_then(|a| api::video(&a, vid(&q)?)),
+        "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
+        "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),
+        "/v1/sub" => acct_of(&q).and_then(|a| api::subscribe(&a, chan(&q)?, q.get("on") == Some(&"1"))),
+        "/v1/channel" => acct_of(&q).and_then(|a| api::channel(&a, chan(&q)?)),
         _ => Err("route inconnue".to_owned()),
     };
     let (code, body) = match r {
