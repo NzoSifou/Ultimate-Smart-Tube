@@ -112,10 +112,24 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
 }
 
 /// Commentaires (les plus pertinents d'abord) : « m TAB auteur TAB j'aime TAB date TAB réponses TAB texte », puis « n jeton ».
-pub fn comments(a: &Acct, id: &str, page: &str) -> Result<String, String> {
-    let tok = acct::token(a)?;
+pub fn comments(_a: &Acct, id: &str, page: &str) -> Result<String, String> {
+    // lecture des commentaires : l'autorisation OAuth « appareil » ne la permet pas (youtube.force-ssl refusé),
+    // les commentaires étant publics, une clé d'API du projet suffit (secrets/api_key.txt)
+    let key = std::fs::read_to_string("secrets/api_key.txt").map(|k| k.trim().to_owned()).unwrap_or_default();
+    if key.is_empty() {
+        return Err("commentaires : clé d'API absente (secrets/api_key.txt)".into());
+    }
     let pt = if page.is_empty() { String::new() } else { format!("&pageToken={page}") };
-    let v = api_get(&format!("{API}/commentThreads?part=snippet&videoId={id}&maxResults=25&order=relevance&textFormat=plainText{pt}"), &tok)?;
+    let mut r = agent()
+        .get(&format!("{API}/commentThreads?part=snippet&videoId={id}&maxResults=25&order=relevance&textFormat=plainText&key={key}{pt}"))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let st = r.status().as_u16();
+    let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    if st >= 400 {
+        return Err(format!("commentaires : {}", v["error"]["message"].as_str().unwrap_or("erreur")));
+    }
     let mut o = String::new();
     for it in v["items"].as_array().into_iter().flatten() {
         let c = &it["snippet"]["topLevelComment"]["snippet"];

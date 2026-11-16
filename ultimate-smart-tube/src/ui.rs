@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "ui_yt.rs"]
+mod yt;
+
 pub enum Ev {
     Surf(usize, i32, i32),
     Gone(Sender<()>),
@@ -26,6 +29,10 @@ pub enum Ev {
     Resolved(String, net::Res, bool),
     Stopped,
     Err(String),
+    Info(yt::VInfo),
+    Avatar(String, i32, i32, Vec<u8>),
+    Comments(String, Vec<yt::Cmt>, Option<String>, bool),
+    Chan(yt::Chan),
 }
 
 #[derive(Clone, Default)]
@@ -310,11 +317,36 @@ struct St {
     drawn_once: bool,
     /// dernière vidéo préparée (décodeur + début des flux)
     prepared: Option<String>,
+    // YouTube complet : fiche de la vidéo, avatars, panneaux, page de chaîne
+    info: Option<yt::VInfo>,
+    playing_id: Option<String>,
+    avatars: HashMap<String, u32>,
+    avatar_asked: HashSet<String>,
+    panel: u8, // 0 aucun, 1 description, 2 commentaires
+    pscroll: usize,
+    desc_wrap: Vec<String>,
+    comments: Vec<yt::Cmt>,
+    cnext: Option<String>,
+    cload: bool,
+    comments_for: Option<String>,
+    chan: Option<yt::Chan>,
+    chan_rows: Vec<Row>,
+    prev: Option<(usize, usize, Vec<usize>)>,
+    hdr: bool,
+    chan_for_video: Option<String>,
+    /// confirmation de désabonnement en attente : (chaîne, nom)
+    confirm: Option<(String, String)>,
 }
 
 impl St {
     fn rows(&self) -> &[Row] {
-        if self.tab == 0 && !self.home.is_empty() { &self.home } else { &self.subs }
+        if self.tab == 2 {
+            &self.chan_rows
+        } else if self.tab == 0 && !self.home.is_empty() {
+            &self.home
+        } else {
+            &self.subs
+        }
     }
     fn cur(&self) -> Option<&Item> {
         let rows = self.rows();
@@ -331,7 +363,7 @@ impl St {
         self.toast = Some((s.into(), Instant::now()));
     }
     fn sync_back(&self) {
-        let exits = self.playing.is_none() && (self.rows().is_empty() || self.rail);
+        let exits = self.playing.is_none() && (self.rail || (self.rows().is_empty() && self.tab != 2));
         BACK_EXITS.store(exits, Relaxed);
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
     }
@@ -352,7 +384,7 @@ impl St {
             a.set(c as f32);
         }
         self.arail.set(if self.rail { 1.0 } else { 0.0 });
-        self.aov.set(if self.playing.is_some() && self.ov_visible() { 1.0 } else { 0.0 });
+        self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
         let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02);
@@ -367,9 +399,12 @@ impl St {
         crate::play_urls(v, a);
         let meta = [it.ch, it.meta].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" • ");
         self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0, at });
+        self.playing_id = Some(id.to_owned());
         self.paused = false;
         self.seek = None;
-        self.ov_focus = 2;
+        self.panel = 0;
+        self.ov_focus = yt::PLAY;
+        self.info_for(id);
         self.show_ov();
         self.ov_until = Instant::now() + Duration::from_secs(3);
         self.aov.snap(0.0);
@@ -427,50 +462,47 @@ impl St {
         self.seek = Some(((base + d).clamp(0, dur - 1000), Instant::now()));
     }
 
-    fn key_play(&mut self, k: i32) -> bool {
-        let vis = self.ov_visible();
-        match k {
-            4 | 111 => {
-                if vis {
-                    self.ov_until = Instant::now();
-                    self.ov_hide = true;
-                    self.seek = None;
-                } else {
-                    crate::play_stop();
-                    self.playing = None;
-                    self.paused = false;
-                    self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
-                }
-                return true;
-            }
-            // touches média : agissent directement
-            85 | 126 | 127 => self.paused = crate::play_pause(),
-            89 => self.seek_by(-10_000),
-            90 => self.seek_by(10_000),
-            // commandes masquées : le premier appui ne fait que les afficher (lecture/pause sélectionné)
-            _ if !vis => self.ov_focus = 2,
-            19 => self.ov_focus = 0,
-            20 if self.ov_focus == 0 => self.ov_focus = 2,
-            21 if self.ov_focus == 0 => self.seek_by(-10_000),
-            22 if self.ov_focus == 0 => self.seek_by(10_000),
-            21 => self.ov_focus = (self.ov_focus - 1).max(1),
-            22 => self.ov_focus = (self.ov_focus + 1).min(3),
-            23 | 66 | 96 => match self.ov_focus {
-                1 => self.adjacent(-1),
-                3 => self.adjacent(1),
-                _ => self.paused = crate::play_pause(),
-            },
-            _ => {}
-        }
-        self.show_ov();
-        true
+    fn stop_playing(&mut self) {
+        crate::play_stop();
+        self.playing = None;
+        self.paused = false;
+        self.panel = 0;
+        self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
     }
 
     fn key(&mut self, k: i32) -> bool {
+        if self.confirm.is_some() {
+            return self.key_confirm(k);
+        }
         if self.playing.is_some() {
             return self.key_play(k);
         }
         let n = self.rows().len();
+        if self.tab == 2 && !self.rail {
+            if matches!(k, 4 | 111) {
+                self.close_channel();
+                return true;
+            }
+            if self.hdr || n == 0 {
+                match k {
+                    20 if n > 0 => self.hdr = false,
+                    21 => {
+                        self.rail = true;
+                        self.ri = 1;
+                    }
+                    23 | 66 | 96 => {
+                        let ch = self.chan.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+                        self.toggle_sub(&ch);
+                    }
+                    _ => {}
+                }
+                return true;
+            }
+            if k == 19 && self.r == 0 {
+                self.hdr = true;
+                return true;
+            }
+        }
         if n == 0 {
             return false;
         }
@@ -634,9 +666,11 @@ impl St {
         let sx = t * RAIL_SHIFT; // le contenu se décale à droite pour laisser la place au menu
         // rangées : la rangée sélectionnée glisse en haut, chaque rangée glisse jusqu'à sa carte sélectionnée
         let ry = self.ay.v;
+        // page de chaîne : l'en-tête occupe le haut tant qu'on est sur la première rangée
+        let extra = if self.tab == 2 { 250.0 * (1.0 - ry.min(1.0)) } else { 0.0 };
         let k0 = (ry.floor() as isize - 1).max(0) as usize;
         for k in k0..(ry.floor() as usize + 3).min(rows.len()) {
-            let ty = TY + (k as f32 - ry) * PITCH;
+            let ty = TY + extra + (k as f32 - ry) * PITCH;
             if !(-700.0..1300.0).contains(&ty) {
                 continue;
             }
@@ -653,7 +687,13 @@ impl St {
                 self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c);
             }
         }
+        if self.tab == 2 {
+            let dy = -250.0 * ry.min(1.0);
+            gl.rect(0.0, 0.0, gl.w, (160.0 + extra).max(0.0), BG);
+            self.draw_chan_header(gl, sx, dy);
+        }
         // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
+        if self.tab != 2 {
         gl.rect(0.0, 0.0, gl.w, 160.0, BG);
         gl.circle(192.0 + sx, 102.0, 36.0, CHIP);
         gl.rrect(186.0 + sx, 84.0, 12.0, 24.0, 6.0, [0.8, 0.8, 0.8, 1.0]);
@@ -664,6 +704,7 @@ impl St {
             if self.tab == 0 {
                 gl.text(e, 940.0 + sx, 112.0, 22, 0, [0.9, 0.5, 0.4, 1.0], 900.0);
             }
+        }
         }
         // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
         gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
@@ -692,6 +733,7 @@ impl St {
             gl.alpha = 1.0;
         }
         self.draw_toast(gl, 980.0);
+        self.draw_confirm(gl);
         gl.present(BG);
     }
 
@@ -709,6 +751,24 @@ impl St {
     }
 
     fn draw_overlay(&mut self, gl: &mut Gl) {
+        if self.playing.is_none() {
+            return;
+        }
+        if self.panel != 0 {
+            self.draw_panel(gl);
+            self.draw_toast(gl, 980.0);
+            gl.present([0.0; 4]);
+            return;
+        }
+        if self.confirm.is_some() {
+            self.draw_confirm(gl);
+            gl.present([0.0; 4]);
+            return;
+        }
+        let meta = match &self.info {
+            Some(i) if self.playing_id.as_deref() == Some(i.id.as_str()) => format!("{} • {} vues • {}", i.ch_name, yt::count(i.views), age(i.ts)),
+            _ => self.playing.as_ref().map(|p| p.meta.clone()).unwrap_or_default(),
+        };
         let Some(p) = &self.playing else { return };
         let a = self.aov.v;
         if a <= 0.0 {
@@ -722,7 +782,7 @@ impl St {
         gl.grad(0.0, 540.0, w, h - 540.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.88]);
         let lines = gl.text_wrap(&p.title, 96.0, 140.0, 58.0, 44, 1, WHITE, 1150.0, 2).max(1);
         // la ligne chaîne • vues • date suit directement le titre (1 ou 2 lignes)
-        gl.text(&p.meta, 96.0, 140.0 + (lines - 1) as f32 * 58.0 + 56.0, 28, 0, [0.85, 0.85, 0.85, 1.0], 1300.0);
+        gl.text(&meta, 96.0, 140.0 + (lines - 1) as f32 * 58.0 + 56.0, 28, 0, [0.85, 0.85, 0.85, 1.0], 1300.0);
         let fbar = self.ov_focus == 0;
         if p.live {
             let bw = gl.measure("EN DIRECT", 24, 1) + 28.0;
@@ -743,26 +803,8 @@ impl St {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 13.0, WHITE);
             }
         }
-        // boutons : précédente, lecture/pause, suivante ; le bouton sélectionné est blanc, icône noire
-        let (cx, cy) = (960.0, 790.0);
-        for (i, dx) in [(1usize, -102.0f32), (3, 102.0)] {
-            let x = cx + dx;
-            let foc = self.ov_focus == i;
-            gl.circle(x, cy, 36.0, if foc { WHITE } else { GHOST });
-            let ic = if foc { BLACK } else { WHITE };
-            let s = if i == 1 { -1.0 } else { 1.0 };
-            gl.tri((x - 9.0 * s, cy - 12.0), (x - 9.0 * s, cy + 12.0), (x + 7.0 * s, cy), ic);
-            gl.rect(if i == 1 { x - 13.0 } else { x + 9.0 }, cy - 12.0, 4.0, 24.0, ic);
-        }
-        let foc = self.ov_focus == 2;
-        gl.circle(cx, cy, 48.0, if foc { WHITE } else { GHOST });
-        let ic = if foc { BLACK } else { WHITE };
-        if self.paused {
-            gl.tri((cx - 11.0, cy - 17.0), (cx - 11.0, cy + 17.0), (cx + 17.0, cy), ic);
-        } else {
-            gl.rect(cx - 14.0, cy - 16.0, 9.0, 32.0, ic);
-            gl.rect(cx + 5.0, cy - 16.0, 9.0, 32.0, ic);
-        }
+        // boutons : chaîne, description, abonnement, précédente / lecture / suivante, j'aime, je n'aime pas, commentaires
+        self.draw_buttons(gl);
         gl.alpha = 1.0;
         self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
@@ -772,7 +814,7 @@ impl St {
         if self.playing.is_some() {
             return self.draw_overlay(gl);
         }
-        if self.rows().is_empty() {
+        if self.rows().is_empty() && self.tab != 2 {
             if self.login.is_some() {
                 return self.draw_login(gl);
             }
@@ -823,11 +865,28 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         paused: false,
         ov_until: now,
         ov_hide: false,
-        ov_focus: 2,
+        ov_focus: yt::PLAY,
         seek: None,
         pending_play: None,
         drawn_once: false,
         prepared: None,
+        info: None,
+        playing_id: None,
+        avatars: HashMap::new(),
+        avatar_asked: HashSet::new(),
+        panel: 0,
+        pscroll: 0,
+        desc_wrap: vec![],
+        comments: vec![],
+        cnext: None,
+        cload: false,
+        comments_for: None,
+        chan: None,
+        chan_rows: vec![],
+        prev: None,
+        hdr: false,
+        chan_for_video: None,
+        confirm: None,
     };
     let mut auto = c.auto.clone();
     let mut gl: Option<Gl> = None;
@@ -882,8 +941,52 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Key(k) => dirty |= st.key(k),
                 Ev::LongOk => {
-                    if st.playing.is_none() && !st.rows().is_empty() {
-                        st.toast("Options de la vidéo : bientôt disponibles");
+                    // appui long sur une carte : aller sur la chaîne de la vidéo
+                    if st.playing.is_none() && !st.rail {
+                        if let Some(id) = st.cur().map(|x| x.id.clone()) {
+                            st.chan_for_video = Some(id.clone());
+                            yt::fetch_info(&st.c, &id);
+                            st.toast("Ouverture de la chaîne…");
+                            dirty = true;
+                        }
+                    }
+                }
+                Ev::Info(v) => {
+                    if st.chan_for_video.as_deref() == Some(v.id.as_str()) {
+                        st.chan_for_video = None;
+                        let ch = v.ch.clone();
+                        st.open_channel(&ch);
+                    }
+                    if st.playing_id.as_deref() == Some(v.id.as_str()) {
+                        let ch = v.ch.clone();
+                        st.want_avatar(&ch);
+                        st.info = Some(v);
+                    }
+                    dirty = true;
+                }
+                Ev::Avatar(ch, w, h, px) => {
+                    if let Some(g) = gl.as_ref() {
+                        st.avatars.insert(ch, g.tex_rgb(w, h, &px));
+                        dirty = true;
+                    }
+                }
+                Ev::Comments(id, v, next, append) => {
+                    if st.comments_for.as_deref() == Some(id.as_str()) {
+                        if append {
+                            st.comments.extend(v);
+                        } else {
+                            st.comments = v;
+                        }
+                        st.cnext = next;
+                        st.after_comments();
+                        dirty = true;
+                    }
+                }
+                Ev::Chan(k) => {
+                    if st.chan.as_ref().is_some_and(|c| c.id == k.id) {
+                        st.chan_rows = yt::chan_rows(&k);
+                        st.chan = Some(k);
+                        st.reset_focus();
                         dirty = true;
                     }
                 }
