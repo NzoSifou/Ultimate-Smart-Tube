@@ -102,6 +102,7 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<
     VREADY.store(false, Relaxed);
     let mut h = Vec::new();
     let vp = Arc::new(Pipe::new());
+    PIPES.lock().unwrap()[0] = Some(vp.clone());
     let mp4 = net::param(&v, "mime").is_some_and(|m| m.contains("mp4"));
     {
         let vp = vp.clone();
@@ -111,6 +112,7 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<
     if let Some(a) = a {
         let amp4 = net::param(&a, "mime").is_some_and(|m| m.contains("mp4"));
         let ap = Arc::new(Pipe::new());
+        PIPES.lock().unwrap()[1] = Some(ap.clone());
         let ap2 = ap.clone();
         h.push(spawn("dl-a", move || dl(a, ap2, 2 << 20, "a", jump[1])));
         h.push(spawn("adec", move || {
@@ -195,7 +197,7 @@ impl Blk {
             if self.acc.is_empty() && self.flushed >= sh.eof.load(Relaxed) {
                 return true; // bloc entièrement au-delà de la fin du fichier
             }
-            if STOP.load(Relaxed) || sh.dead.load(Relaxed) {
+            if p.dead() || sh.dead.load(Relaxed) {
                 return false;
             }
             g = sh.cv.wait_timeout(g, Duration::from_millis(100)).unwrap().0;
@@ -240,7 +242,7 @@ fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u6
     let mut left = n;
     let t0 = now_ns();
     while left > 0 {
-        if STOP.load(Relaxed) {
+        if p.dead() {
             return Ok(None);
         }
         let w = left.min(tmp.len() as u64) as usize;
@@ -269,7 +271,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
     let mut c: Option<net::Conn> = None;
     let mut tmp = vec![0u8; 1 << 16];
     let mut fails = 0;
-    while !STOP.load(Relaxed) && !sh.dead.load(Relaxed) {
+    while !p.dead() && !sh.dead.load(Relaxed) {
         if !p.wait_room(max) {
             break;
         }
@@ -298,7 +300,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
         let mut rd: Option<(String, String)> = None;
         let mut rc: Option<net::Conn> = None;
         let t0 = now_ns();
-        while b.got <= end && !STOP.load(Relaxed) && !sh.dead.load(Relaxed) {
+        while b.got <= end && !p.dead() && !sh.dead.load(Relaxed) {
             let res = match &rd {
                 None => range(&mut c, &host0, &path0, &mut b, end, &mut tmp, &sh, &p, max),
                 Some((h, pp)) => range(&mut rc, h, pp, &mut b, end, &mut tmp, &sh, &p, max),
@@ -428,7 +430,7 @@ fn seg_once(c: &mut Option<net::Conn>, host0: &str, path0: &str, seq: u64, done:
         let mut read = |cc: &mut net::Conn, n: u64, off: &mut u64| -> Result<(), String> {
             let end = *off + n;
             while *off < end {
-                if STOP.load(Relaxed) {
+                if p.dead() {
                     return Err("arrêt".into());
                 }
                 let w = (end - *off).min(tmp.len() as u64) as usize;
@@ -482,7 +484,7 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
     let mut seq = if live { first_seq(&mut c, &host0, &path0) } else { 0 };
     let (mut tmp, mut fails, mut head) = (vec![0u8; 1 << 16], 0, u64::MAX);
     l!("{tag} {} à partir du segment {seq}", if live { "direct" } else { "rediffusion" });
-    while !STOP.load(Relaxed) && p.wait_room(48 << 20) {
+    while !p.dead() && p.wait_room(48 << 20) {
         if !live && seq > head {
             l!("{tag} fin de la rediffusion (segment {head})");
             break;
@@ -511,7 +513,7 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
                 }
                 // reprise du même segment (octets déjà poussés sautés), de plus en plus espacée ; en direct on n'abandonne jamais
                 loop {
-                    if STOP.load(Relaxed) {
+                    if p.dead() {
                         break;
                     }
                     sleep(Duration::from_millis((150 * fails as u64).min(2000)));
@@ -624,6 +626,9 @@ unsafe fn feed(c: *mut AMediaCodec, dm: &mut Dm, s: &mut Src) -> bool {
             }
             let i = i as usize;
             let Some(f) = dm.next(s) else {
+                if s.p.dead() && !STOP.load(Relaxed) {
+                    return true; // saut en cours : le tampon d'entrée sera rendu par le flush
+                }
                 AMediaCodec_queueInputBuffer(c, i, 0, 0, 0, 4);
                 return false;
             };
@@ -639,6 +644,9 @@ unsafe fn feed(c: *mut AMediaCodec, dm: &mut Dm, s: &mut Src) -> bool {
             }
             let d = std::slice::from_raw_parts_mut(b, f.size);
             if s.fill(d).is_none() {
+                if s.p.dead() && !STOP.load(Relaxed) {
+                    return true;
+                }
                 AMediaCodec_queueInputBuffer(c, i, 0, 0, 0, 4);
                 return false;
             }
@@ -681,6 +689,49 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
         (Dm::W(wb), mime, w, h, csd)
     };
     Some((s, dm, mime, w, h, csd))
+}
+
+/// Tuyaux de la génération courante [vidéo, audio] : les décodeurs les reprennent après un saut.
+static PIPES: Mutex<[Option<Arc<Pipe>>; 2]> = Mutex::new([None, None]);
+
+/// Saut dans la vidéo sans rien recréer : nouvelle génération, nouveaux téléchargements (en-tête puis
+/// fragment visé) ; les décodeurs vident leurs tampons (flush) et relisent l'en-tête, l'image courante
+/// reste affichée jusqu'à la première image au point visé.
+pub fn seek_inplace(v: String, a: String, t_us: i64, jump: [Option<(u64, u64)>; 2]) -> Vec<JoinHandle<()>> {
+    crate::GEN.fetch_add(1, Relaxed);
+    SKIP_US.store(t_us, Relaxed);
+    VREADY.store(false, Relaxed);
+    HASCLK.store(false, Relaxed);
+    *CLOCK.lock().unwrap() = (0, 0, false);
+    UPAUSE.store(false, Relaxed);
+    let (vp, ap) = (Arc::new(Pipe::new()), Arc::new(Pipe::new()));
+    *PIPES.lock().unwrap() = [Some(vp.clone()), Some(ap.clone())];
+    vec![spawn("dl-v", move || dl(v, vp, 40 << 20, "v", jump[0])), spawn("dl-a", move || dl(a, ap, 2 << 20, "a", jump[1]))]
+}
+
+/// Nouveau tuyau d'un flux après un saut (attend qu'il soit publié).
+fn next_pipe(k: usize, old: &Arc<Pipe>) -> Option<Arc<Pipe>> {
+    loop {
+        if STOP.load(Relaxed) {
+            return None;
+        }
+        if let Some(p) = PIPES.lock().unwrap()[k].clone() {
+            if p.epoch != old.epoch && p.epoch == crate::GEN.load(Relaxed) {
+                return Some(p);
+            }
+        }
+        sleep(Duration::from_millis(2));
+    }
+}
+
+fn ademux(s: &mut Src, mp4: bool) -> Option<Dm> {
+    if mp4 {
+        Some(Dm::M(Mp4::open(s)?))
+    } else {
+        let mut wb = Webm::open(s)?;
+        wb.want = wb.tracks.iter().find(|t| t.codec == "A_OPUS")?.num;
+        Some(Dm::W(wb))
+    }
 }
 
 /// Flux audio en cours (pause / reprise instantanées depuis l'interface).
@@ -741,7 +792,7 @@ fn aopen(s: &mut Src, mp4: bool) -> Option<(*mut AMediaCodec, Dm, i32, i32)> {
 
 /// Vidéo synchronisée par l'appli : chaque image est présentée (releaseOutputBufferAtTime) à l'instant
 /// donné par l'horloge du son. Pause = horloge gelée, l'image affichée reste ; reprise sans rien recréer.
-fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
+fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
     l!("v en-tête {mime} {w}x{h} {} ms", ms());
     let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
@@ -752,6 +803,17 @@ fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     let (mut inp, mut first, mut rend, mut drop_, mut tot_drop, mut skipped) = (true, true, 0u32, 0u32, 0u32, 0u32);
     let mut last = now_ns();
     while !STOP.load(Relaxed) {
+        if p.dead() {
+            // saut : on vide le décodeur (l'image affichée reste) et on relit l'en-tête du nouveau flux
+            let Some(np) = next_pipe(0, &p) else { break };
+            unsafe { AMediaCodec_flush(c) };
+            held = None;
+            p = np;
+            let Some((s2, d2, ..)) = vopen(&p, mp4) else { break };
+            (s, dm) = (s2, d2);
+            (inp, first, skipped) = (true, true, 0);
+            continue;
+        }
         if inp {
             inp = unsafe { feed(c, &mut dm, &mut s) };
         }
@@ -848,7 +910,7 @@ fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
 
 /// Son (AAudio, mode économie d'énergie) : horloge maître de la lecture.
 fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
-    let mut s = Src::new(p);
+    let mut s = Src::new(p.clone());
     let (c, mut dm, rate, ch) = aopen(&mut s, mp4)?;
     let st = unsafe {
         let mut b = null_mut();
@@ -872,8 +934,24 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
     };
     ARATE.store(rate, Relaxed);
     let mut info = BufInfo::default();
-    let (mut inp, mut base, mut started, mut nclk) = (true, None::<i64>, false, 0u32);
+    let (mut inp, mut base, mut started, mut nclk, mut f0) = (true, None::<i64>, false, 0u32, 0i64);
     while !STOP.load(Relaxed) {
+        if s.p.dead() {
+            // saut : sortie audio vidée (sans la fermer), décodeur vidé, en-tête relu ; on repart avec la vidéo
+            let old = s.p.clone();
+            let Some(np) = next_pipe(1, &old) else { break };
+            unsafe {
+                AAudioStream_requestPause(st);
+                sleep(Duration::from_millis(15));
+                AAudioStream_requestFlush(st);
+                AMediaCodec_flush(c);
+            }
+            s = Src::new(np);
+            let Some(d2) = ademux(&mut s, mp4) else { break };
+            dm = d2;
+            (inp, base, started) = (true, None, false);
+            continue;
+        }
         if inp {
             inp = unsafe { feed(c, &mut dm, &mut s) };
         }
@@ -898,6 +976,7 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
             }
             let mut done = 0;
             if !started {
+                f0 = AAudioStream_getFramesWritten(st);
                 done = AAudioStream_write(st, b as _, fr, 0).max(0);
                 while !VREADY.load(Relaxed) && !STOP.load(Relaxed) {
                     sleep(Duration::from_millis(1));
@@ -922,7 +1001,7 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
             AMediaCodec_releaseOutputBuffer(c, o as usize, false);
             let (mut pos, mut tn) = (0i64, 0i64);
             if !UPAUSE.load(Relaxed) && !PAUSE.load(Relaxed) && AAudioStream_getTimestamp(st, 1, &mut pos, &mut tn) == 0 && tn > RESUMED.load(Relaxed) {
-                set_clock(base.unwrap() + pos * 1_000_000 / rate as i64, tn);
+                set_clock(base.unwrap() + (pos - f0).max(0) * 1_000_000 / rate as i64, tn);
             }
             nclk += 1;
             if nclk % 500 == 0 {

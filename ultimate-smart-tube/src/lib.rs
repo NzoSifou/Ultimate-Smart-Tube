@@ -21,6 +21,8 @@ use jni_sys::jint as Jint;
 use std::thread::JoinHandle;
 
 pub static STOP: AtomicBool = AtomicBool::new(false);
+/// Génération de lecture (incrémentée à chaque saut dans la vidéo)
+pub static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static T0: AtomicI64 = AtomicI64::new(0);
 static TH: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 /// Fenêtre de la SurfaceView vidéo (référence détenue tant que la surface existe)
@@ -80,7 +82,13 @@ pub fn play_seek(t_ms: i64) -> bool {
     let Some((v, a)) = CUR.lock().unwrap().clone() else { return false };
     l!("recherche à {:.1} s", t_ms as f64 / 1000.0);
     play::SKIP_US.store(t_ms.max(0) * 1000, Relaxed);
-    play_from(v, a, j);
+    if TH.lock().unwrap().iter().any(|h| !h.is_finished()) {
+        // lecture en cours : saut sur place, sans recréer décodeurs ni sortie audio (pas d'écran noir)
+        let hs = play::seek_inplace(v, a, t_ms.max(0) * 1000, j);
+        TH.lock().unwrap().extend(hs);
+    } else {
+        play_from(v, a, j);
+    }
     play::PENDING_MS.store(t_ms, Relaxed);
     true
 }

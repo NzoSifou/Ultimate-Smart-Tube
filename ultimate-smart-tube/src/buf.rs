@@ -1,4 +1,4 @@
-use crate::STOP;
+use crate::{GEN, STOP};
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Condvar, Mutex};
@@ -10,11 +10,13 @@ const W: Duration = Duration::from_millis(100);
 pub struct Pipe {
     m: Mutex<(VecDeque<u8>, bool)>,
     cv: Condvar,
+    /// génération de lecture : un saut dans la vidéo en ouvre une nouvelle, les anciens tuyaux s'arrêtent
+    pub epoch: u64,
 }
 
 impl Pipe {
     pub fn new() -> Self {
-        Self { m: Mutex::new((VecDeque::with_capacity(1 << 20), false)), cv: Condvar::new() }
+        Self { m: Mutex::new((VecDeque::with_capacity(1 << 20), false)), cv: Condvar::new(), epoch: GEN.load(Relaxed) }
     }
     pub fn push(&self, d: &[u8]) {
         self.m.lock().unwrap().0.extend(d);
@@ -23,6 +25,11 @@ impl Pipe {
     pub fn end(&self) {
         self.m.lock().unwrap().1 = true;
         self.cv.notify_all();
+    }
+    /// Arrêt de la lecture, ou tuyau périmé après un saut.
+    #[inline]
+    pub fn dead(&self) -> bool {
+        STOP.load(Relaxed) || GEN.load(Relaxed) != self.epoch
     }
     pub fn len(&self) -> usize {
         self.m.lock().unwrap().0.len()
@@ -33,18 +40,18 @@ impl Pipe {
     pub fn wait_room(&self, max: usize) -> bool {
         let mut p = self.m.lock().unwrap();
         while p.0.len() > max {
-            if STOP.load(Relaxed) {
+            if self.dead() {
                 return false;
             }
             p = self.cv.wait_timeout(p, W).unwrap().0;
         }
-        !STOP.load(Relaxed)
+        !self.dead()
     }
     /// Lit entre 1 et d.len() octets (bloquant). 0 = fin/arrêt.
     fn some(&self, d: &mut [u8]) -> usize {
         let mut p = self.m.lock().unwrap();
         while p.0.is_empty() {
-            if p.1 || STOP.load(Relaxed) {
+            if p.1 || self.dead() {
                 return 0;
             }
             p = self.cv.wait_timeout(p, W).unwrap().0;
