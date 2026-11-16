@@ -124,3 +124,36 @@ impl Conn {
         Ok(n)
     }
 }
+
+/// Demande au serveur ut-agent (HTTP clair, réseau local) les URL de la vidéo.
+/// Renvoie (titre, url vidéo, url audio).
+pub fn resolve(srv: &str, id: &str, dev: &str) -> Option<(String, String, String)> {
+    let r = (|| -> io::Result<String> {
+        let mut s = TcpStream::connect(srv)?;
+        s.set_nodelay(true)?;
+        // capacités de cette TV (MT9632) : AV1 puis VP9 en matériel, 4K60, pas de HDR
+        write!(s, "GET /v1/play?id={id}&dev={dev}&c=av01,vp9&h=2160&fps=60&hdr=0 HTTP/1.1\r\nHost: {srv}\r\nConnection: close\r\n\r\n")?;
+        let mut b = String::new();
+        s.read_to_string(&mut b)?;
+        Ok(b)
+    })();
+    let b = match r {
+        Ok(b) => b,
+        Err(e) => {
+            crate::l!("serveur {srv} injoignable : {e}");
+            return None;
+        }
+    };
+    let body = b.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
+    let (mut t, mut v, mut a) = (String::new(), None, None);
+    for l in body.lines() {
+        match l.split_once(' ') {
+            Some(("t", x)) => t = x.to_owned(),
+            Some(("v", x)) => v = x.rsplit(' ').next().map(str::to_owned),
+            Some(("a", x)) => a = x.rsplit(' ').next().map(str::to_owned),
+            Some(("e", x)) => crate::l!("serveur : {x}"),
+            _ => {}
+        }
+    }
+    Some((t, v?, a?))
+}

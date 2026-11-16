@@ -52,19 +52,39 @@ fn stop() {
 
 /// u.t.A.s(Surface, String urlVideo, String urlAudio)
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_s(env: *mut JNIEnv, c: jclass, surf: jobject, v: jstring, a: jstring, tun: jboolean) {
+pub unsafe extern "system" fn Java_u_t_A_s(env: *mut JNIEnv, c: jclass, surf: jobject, v: jstring, a: jstring, srv: jstring, dev: jstring, tun: jboolean) {
     T0.store(now_ns(), Relaxed);
     unsafe { jv::init(env, c) };
     stop();
     STOP.store(false, Relaxed);
-    let (v, a) = unsafe { (jstr(env, v), jstr(env, a)) };
+    let (v, a, srv, dev) = unsafe { (jstr(env, v), jstr(env, a), jstr(env, srv), jstr(env, dev)) };
     let Some(v) = v else {
-        l!("pas d'URL vidéo");
+        l!("pas de vidéo");
         return;
     };
     let win = unsafe { ffi::ANativeWindow_fromSurface(env as _, surf as _) } as usize;
-    l!("démarrage, surface {:#x}, tunneled demandé {}", win, tun != 0);
-    *TH.lock().unwrap() = play::start(win, v, a, tun != 0);
+    let tun = tun != 0;
+    l!("démarrage, surface {:#x}, tunneled demandé {}", win, tun);
+    if v.starts_with("https://") {
+        *TH.lock().unwrap() = play::start(win, v, a, tun);
+        return;
+    }
+    // identifiant de vidéo : le serveur résout les URL (et choisit les formats)
+    let (srv, dev) = (srv.unwrap_or_else(|| "192.168.1.124:47820".into()), dev.unwrap_or_default());
+    let h = std::thread::Builder::new()
+        .name("res".into())
+        .spawn(move || {
+            let Some((t, vu, au)) = net::resolve(&srv, &v, &dev) else {
+                unsafe { ffi::ANativeWindow_release(win as _) };
+                return;
+            };
+            l!("résolu « {t} » en {} ms", ms());
+            for h in play::start(win, vu, Some(au), tun) {
+                let _ = h.join();
+            }
+        })
+        .unwrap();
+    *TH.lock().unwrap() = vec![h];
 }
 
 #[unsafe(no_mangle)]

@@ -16,7 +16,7 @@ import java.nio.ByteBuffer;
 
 public final class A extends Activity implements SurfaceHolder.Callback {
     static { System.loadLibrary("ut"); }
-    static native void s(Surface s, String v, String a, boolean tunnel);
+    static native void s(Surface s, String v, String a, String srv, String dev, boolean tunnel);
     static native void x();
 
     static A me;
@@ -32,7 +32,15 @@ public final class A extends Activity implements SurfaceHolder.Callback {
     }
     @Override public void surfaceCreated(SurfaceHolder h) {
         Intent i = getIntent();
-        s(h.getSurface(), i.getStringExtra("v"), i.getStringExtra("a"), !i.getBooleanExtra("nt", false));
+        String id = i.getStringExtra("id");
+        s(h.getSurface(), id != null ? id : i.getStringExtra("v"), i.getStringExtra("a"), i.getStringExtra("srv"), dev(), !i.getBooleanExtra("nt", false));
+    }
+    /** Identifiant persistant de cette TV (multi-comptes côté serveur). */
+    String dev() {
+        android.content.SharedPreferences p = getSharedPreferences("u", MODE_PRIVATE);
+        String d = p.getString("dev", null);
+        if (d == null) { d = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16); p.edit().putString("dev", d).apply(); }
+        return d;
     }
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
     @Override public void surfaceDestroyed(SurfaceHolder h) { x(); }

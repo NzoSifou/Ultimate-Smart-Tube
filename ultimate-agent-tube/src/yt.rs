@@ -1,0 +1,216 @@
+//! Extraction YouTube (InnerTube) : session visiteur + /player (client VISIONOS, URL directes sans JS).
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use ureq::Agent;
+
+const VUA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const WUA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
+pub fn agent() -> &'static Agent {
+    static A: OnceLock<Agent> = OnceLock::new();
+    A.get_or_init(|| {
+        Agent::config_builder()
+            // IPv4 obligatoire : les URL googlevideo sont liées à l'IP publique (partagée en NAT avec les TV)
+            .ip_family(ureq::config::IpFamily::Ipv4Only)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .http_status_as_error(false)
+            .build()
+            .into()
+    })
+}
+
+/// Session visiteur anonyme : cookies + X-Goog-Visitor-Id, réutilisée pour toutes les requêtes.
+struct Visitor {
+    cookie: String,
+    vd: String,
+    at: Instant,
+}
+
+static VIS: Mutex<Option<Visitor>> = Mutex::new(None);
+
+fn new_visitor() -> Result<Visitor, String> {
+    let t = Instant::now();
+    let mut r = agent()
+        .get("https://www.youtube.com/watch?v=jNQXAC9IVRw&bpctr=9999999999&has_verified=1")
+        .header("User-Agent", WUA)
+        .header("Accept-Language", "en-us,en;q=0.5")
+        .header("Cookie", "PREF=hl=en&tz=UTC; SOCS=CAI")
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut cookie = String::from("PREF=hl=en&tz=UTC; SOCS=CAI");
+    for v in r.headers().get_all("set-cookie") {
+        if let Some(kv) = v.to_str().ok().and_then(|s| s.split(';').next()) {
+            cookie.push_str("; ");
+            cookie.push_str(kv.trim());
+        }
+    }
+    let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
+    let vd = body.split("\"VISITOR_DATA\":\"").nth(1).and_then(|s| s.split('"').next()).ok_or("VISITOR_DATA introuvable")?.to_owned();
+    println!("session visiteur créée en {} ms", t.elapsed().as_millis());
+    Ok(Visitor { cookie, vd, at: Instant::now() })
+}
+
+fn visitor(force: bool) -> Result<(String, String), String> {
+    let mut g = VIS.lock().unwrap();
+    if force || g.as_ref().is_none_or(|v| v.at.elapsed() > Duration::from_secs(4 * 3600)) {
+        *g = Some(new_visitor()?);
+    }
+    let v = g.as_ref().unwrap();
+    Ok((v.cookie.clone(), v.vd.clone()))
+}
+
+pub fn warm() {
+    if let Err(e) = visitor(false) {
+        println!("préchauffage session visiteur: {e}");
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Fmt {
+    pub itag: i64,
+    pub mime: String,
+    pub codec: String,
+    pub w: i64,
+    pub h: i64,
+    pub fps: i64,
+    pub br: i64,
+    pub clen: u64,
+    pub hdr: bool,
+    pub drc: bool,
+    pub def_audio: bool,
+    pub url: String,
+}
+
+#[derive(Clone)]
+pub struct Player {
+    pub title: String,
+    pub dur_ms: u64,
+    pub fmts: Vec<Fmt>,
+    pub exp: Instant,
+}
+
+static CACHE: OnceLock<Mutex<HashMap<String, Player>>> = OnceLock::new();
+
+fn player_req(id: &str, cookie: &str, vd: &str) -> Result<Value, String> {
+    let body = json!({
+        "context": {"client": {
+            "clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+            "userAgent": VUA, "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en", "timeZone": "UTC", "utcOffsetMinutes": 0
+        }},
+        "videoId": id,
+        "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
+        "contentCheckOk": true, "racyCheckOk": true
+    });
+    let mut r = agent()
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .header("User-Agent", VUA)
+        .header("Content-Type", "application/json")
+        .header("X-Youtube-Client-Name", "101")
+        .header("X-Youtube-Client-Version", "1.02")
+        .header("Origin", "https://www.youtube.com")
+        .header("X-Goog-Visitor-Id", vd)
+        .header("Cookie", cookie)
+        .send(body.to_string())
+        .map_err(|e| e.to_string())?;
+    let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+fn parse(v: &Value) -> Result<Player, String> {
+    let ps = &v["playabilityStatus"];
+    if ps["status"] != "OK" {
+        return Err(format!("{} : {}", ps["status"].as_str().unwrap_or("?"), ps["reason"].as_str().unwrap_or("")));
+    }
+    let sd = &v["streamingData"];
+    let exp = sd["expiresInSeconds"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(21600);
+    let mut fmts = Vec::new();
+    for f in sd["adaptiveFormats"].as_array().into_iter().flatten() {
+        let Some(url) = f["url"].as_str() else { continue };
+        let mime = f["mimeType"].as_str().unwrap_or("");
+        let codec = mime.split("codecs=\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("").to_owned();
+        let tc = f["colorInfo"]["transferCharacteristics"].as_str().unwrap_or("");
+        let hdr = tc.contains("SMPTEST2084") || tc.contains("ARIB_STD_B67") || f["qualityLabel"].as_str().is_some_and(|q| q.contains("HDR"));
+        let num = |k: &str| f[k].as_i64().or_else(|| f[k].as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
+        fmts.push(Fmt {
+            itag: num("itag"),
+            mime: mime.split(';').next().unwrap_or("").to_owned(),
+            codec,
+            w: num("width"),
+            h: num("height"),
+            fps: num("fps"),
+            br: num("bitrate"),
+            clen: num("contentLength") as u64,
+            hdr,
+            drc: f["isDrc"].as_bool().unwrap_or(false),
+            def_audio: f["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true),
+            url: url.to_owned(),
+        });
+    }
+    if fmts.is_empty() {
+        return Err("aucun format à URL directe".into());
+    }
+    Ok(Player {
+        title: v["videoDetails"]["title"].as_str().unwrap_or("").to_owned(),
+        dur_ms: sd["adaptiveFormats"][0]["approxDurationMs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
+        fmts,
+        exp: Instant::now() + Duration::from_secs(exp.saturating_sub(600)),
+    })
+}
+
+/// Formats d'une vidéo, avec cache jusqu'à 10 min avant expiration des URL.
+pub fn player(id: &str) -> Result<(Player, bool), String> {
+    let c = CACHE.get_or_init(Default::default);
+    if let Some(p) = c.lock().unwrap().get(id) {
+        if p.exp > Instant::now() {
+            return Ok((p.clone(), true));
+        }
+    }
+    let (ck, vd) = visitor(false)?;
+    let mut r = parse(&player_req(id, &ck, &vd)?);
+    if matches!(&r, Err(e) if e.starts_with("LOGIN_REQUIRED")) {
+        // session visiteur grillée : on en refait une et on réessaie une fois
+        let (ck, vd) = visitor(true)?;
+        r = parse(&player_req(id, &ck, &vd)?);
+    }
+    let p = r?;
+    c.lock().unwrap().insert(id.to_owned(), p.clone());
+    Ok((p, false))
+}
+
+/// Capacités de l'appareil, transmises par la TV.
+pub struct Caps {
+    pub codecs: Vec<String>, // ordre de préférence : av01, vp9, avc1
+    pub max_h: i64,
+    pub max_fps: i64,
+    pub hdr: bool,
+}
+
+fn fam(codec: &str) -> &'static str {
+    if codec.starts_with("av01") {
+        "av01"
+    } else if codec.starts_with("vp9") || codec.starts_with("vp09") {
+        "vp9"
+    } else if codec.starts_with("avc1") {
+        "avc1"
+    } else {
+        "?"
+    }
+}
+
+/// Meilleure vidéo (hauteur max, puis codec préféré, puis fps, puis débit) + meilleure audio (Opus > AAC).
+pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
+    let rank = |f: &Fmt| c.codecs.iter().position(|x| x == fam(&f.codec)).map(|i| (c.codecs.len() - i) as i64);
+    let v = p
+        .fmts
+        .iter()
+        .filter(|f| f.mime.starts_with("video/") && f.h <= c.max_h && f.fps <= c.max_fps && (c.hdr || !f.hdr) && rank(f).is_some())
+        .max_by_key(|f| (f.h, rank(f).unwrap(), f.fps, f.br));
+    let a = p
+        .fmts
+        .iter()
+        .filter(|f| f.mime.starts_with("audio/"))
+        .max_by_key(|f| (f.def_audio, !f.drc, f.codec == "opus", f.br));
+    (v, a)
+}
