@@ -91,18 +91,13 @@ static PAUSED_AT: AtomicI64 = AtomicI64::new(-1);
 /// Pause : son en pause + décodeur vidéo plus alimenté (image figée).
 /// Reprise : relance exacte à la position de pause (vidéo indexée), ou au bord du direct.
 pub fn play_pause() -> bool {
-    if !play::UPAUSE.load(Relaxed) {
+    // synchro par l'appli : pause et reprise instantanées, sans rien recréer (pas d'écran noir)
+    let p = !play::UPAUSE.load(Relaxed);
+    if p {
         PAUSED_AT.store(play::pos_ms().unwrap_or(-1), Relaxed);
-        play::UPAUSE.store(true, Relaxed);
-        return true;
     }
-    let t = PAUSED_AT.load(Relaxed);
-    if t < 0 || !play_seek(t) {
-        if let Some((v, a)) = CUR.lock().unwrap().clone() {
-            play_from(v, a, [None, None]);
-        }
-    }
-    false
+    play::pause_now(p);
+    p
 }
 
 pub fn play_pos_ms() -> Option<i64> {
@@ -119,7 +114,8 @@ fn play_from(v: String, a: String, jump: [Option<(u64, u64)>; 2]) {
         return;
     }
     unsafe { ffi::ANativeWindow_acquire(w as _) }; // play::start relâche sa référence à la fin
-    *TH.lock().unwrap() = play::start(w, v, Some(a), true, jump);
+    // synchro son/image par l'appli : le mode tunneled de la puce MediaTek ne tient la synchro qu'au démarrage
+    *TH.lock().unwrap() = play::start(w, v, Some(a), false, jump);
 }
 
 pub fn play_stop() {

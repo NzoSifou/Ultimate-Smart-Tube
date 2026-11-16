@@ -59,14 +59,26 @@ pub static IDX: Mutex<[Option<(u64, Vec<(i64, u64)>)>; 2]> = Mutex::new([None, N
 
 /// Position de lecture en ms (horloge audio), None avant le démarrage.
 pub fn pos_ms() -> Option<i64> {
-    let p0 = APTS0.load(Relaxed);
-    if p0 < 0 {
-        let p = PENDING_MS.load(Relaxed);
-        return if p >= 0 { Some(p) } else { None };
+    if TUN.load(Relaxed) {
+        let p0 = APTS0.load(Relaxed);
+        if p0 >= 0 {
+            let f = jv::apos().max(0);
+            return Some(p0 / 1000 + f * 1000 / ARATE.load(Relaxed).max(1) as i64);
+        }
+    } else if let Some(m) = media_now().filter(|_| HASCLK.load(Relaxed) && clock_set()) {
+        return Some(m / 1000);
     }
-    let f = jv::apos().max(0);
-    Some(p0 / 1000 + f * 1000 / ARATE.load(Relaxed).max(1) as i64)
+    let p = PENDING_MS.load(Relaxed);
+    if p >= 0 { Some(p) } else { None }
 }
+
+/// L'horloge a reçu au moins un horodatage de cette lecture.
+fn clock_set() -> bool {
+    CLOCK.lock().unwrap().0 > 0 || CLOCK.lock().unwrap().2
+}
+
+/// Mode tunneled (synchro par la puce) ou synchro par l'appli.
+static TUN: AtomicBool = AtomicBool::new(false);
 
 /// Sauts pour reprendre à `t_us` : (fin d'en-tête, octet du fragment) par flux, None si pas d'index.
 pub fn jumps(t_us: i64) -> Option<[Option<(u64, u64)>; 2]> {
@@ -80,6 +92,7 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<
     APTS0.store(-1, Relaxed);
     UPAUSE.store(false, Relaxed);
     let tun = tun && a.is_some();
+    TUN.store(tun, Relaxed);
     SID.store(0, Relaxed);
     *CLOCK.lock().unwrap() = (0, 0, false);
     *SEQ0.lock().unwrap() = None;
@@ -101,7 +114,7 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<
         let ap2 = ap.clone();
         h.push(spawn("dl-a", move || dl(a, ap2, 2 << 20, "a", jump[1])));
         h.push(spawn("adec", move || {
-            if (if tun { audio_t(ap, amp4) } else { audio(ap) }).is_none() {
+            if (if tun { audio_t(ap, amp4) } else { audio(ap, amp4) }).is_none() {
                 l!("a: fin/erreur");
             }
         }));
@@ -670,6 +683,64 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
     Some((s, dm, mime, w, h, csd))
 }
 
+/// Flux audio en cours (pause / reprise instantanées depuis l'interface).
+static ASTREAM: std::sync::atomic::AtomicPtr<AAudioStream> = std::sync::atomic::AtomicPtr::new(null_mut());
+/// Instant de la dernière reprise : seuls les horodatages audio postérieurs font repartir l'horloge.
+static RESUMED: AtomicI64 = AtomicI64::new(0);
+
+/// Pause / reprise immédiates : le son s'arrête, l'horloge gèle, la vidéo garde sa dernière image.
+pub fn pause_now(p: bool) {
+    UPAUSE.store(p, Relaxed);
+    let st = ASTREAM.load(Relaxed);
+    if p {
+        freeze_clock();
+    } else {
+        RESUMED.store(now_ns(), Relaxed);
+    }
+    if !st.is_null() {
+        unsafe {
+            if p {
+                AAudioStream_requestPause(st);
+            } else {
+                AAudioStream_requestStart(st);
+            }
+        }
+    }
+}
+
+/// En-tête audio + décodeur (Opus/WebM ou AAC/MP4) ; enregistre l'index de recherche.
+fn aopen(s: &mut Src, mp4: bool) -> Option<(*mut AMediaCodec, Dm, i32, i32)> {
+    if mp4 {
+        let m = Mp4::open(s)?;
+        let (rate, ch) = (if m.rate > 0 { m.rate } else { 44100 }, m.ch.max(1));
+        l!("a en-tête {} {rate} Hz {ch} can. {} ms", m.mime, ms());
+        let cs: Vec<&[u8]> = m.csd.iter().map(|x| x.as_slice()).collect();
+        let c = unsafe { codec(m.mime, 0, 0, &cs, (rate, ch), null_mut(), 0)? };
+        if !m.idx.is_empty() {
+            IDX.lock().unwrap()[1] = Some((m.hdr_end, m.idx.clone()));
+        }
+        Some((c, Dm::M(m), rate, ch))
+    } else {
+        let mut wb = Webm::open(s)?;
+        let t = wb.tracks.iter().find(|t| t.codec == "A_OPUS")?;
+        wb.want = t.num;
+        let (rate, ch) = (if t.rate > 0 { t.rate } else { 48000 }, t.ch.max(1));
+        let pre = if t.private.len() >= 12 { u16::from_le_bytes([t.private[10], t.private[11]]) as u64 } else { 312 };
+        let delay = if t.delay > 0 { t.delay } else { pre * 1_000_000_000 / 48000 };
+        let preroll = if t.preroll > 0 { t.preroll } else { 80_000_000 };
+        let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
+        let private = t.private.clone();
+        l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
+        let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
+        if !wb.idx.is_empty() {
+            IDX.lock().unwrap()[1] = Some((wb.hdr_end, wb.idx.clone()));
+        }
+        Some((c, Dm::W(wb), rate, ch))
+    }
+}
+
+/// Vidéo synchronisée par l'appli : chaque image est présentée (releaseOutputBufferAtTime) à l'instant
+/// donné par l'horloge du son. Pause = horloge gelée, l'image affichée reste ; reprise sans rien recréer.
 fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
     l!("v en-tête {mime} {w}x{h} {} ms", ms());
@@ -678,7 +749,7 @@ fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     l!("v décodeur prêt {} ms", ms());
     let mut info = BufInfo::default();
     let mut held: Option<(usize, i64)> = None;
-    let (mut inp, mut first, mut rend, mut drop_, mut tot_drop) = (true, true, 0u32, 0u32, 0u32);
+    let (mut inp, mut first, mut rend, mut drop_, mut tot_drop, mut skipped) = (true, true, 0u32, 0u32, 0u32, 0u32);
     let mut last = now_ns();
     while !STOP.load(Relaxed) {
         if inp {
@@ -691,9 +762,15 @@ fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                     unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
                     break;
                 }
+                // recherche précise : les images avant la cible sont décodées (dépendances) mais pas affichées
+                if info.pts < SKIP_US.load(Relaxed) {
+                    unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+                    skipped += 1;
+                    continue;
+                }
                 if first {
                     first = false;
-                    l!("v PREMIÈRE IMAGE {} ms (pts {})", ms(), info.pts);
+                    l!("v PREMIÈRE IMAGE {} ms (pts {}, {skipped} sautées)", ms(), info.pts);
                     VREADY.store(true, Relaxed);
                     if !au {
                         set_clock(info.pts, now_ns());
@@ -715,16 +792,25 @@ fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                     let now = now_ns();
                     let d = (pts - mn) * 1000;
                     if d < -40_000_000 {
-                        if d < -150_000_000 && p.len() < 256 << 10 && !p.ended() {
-                            // famine : on gèle l'horloge, on met le son en pause, on attend des données
+                        if d < -150_000_000 && p.len() < 256 << 10 && !p.ended() && !UPAUSE.load(Relaxed) {
+                            // famine réseau : horloge gelée, son en pause, on attend des données
                             freeze_clock();
                             PAUSE.store(true, Relaxed);
+                            let st = ASTREAM.load(Relaxed);
+                            if !st.is_null() {
+                                unsafe { AAudioStream_requestPause(st) };
+                            }
                             let t = now_ns();
-                            while !STOP.load(Relaxed) && !p.ended() && p.len() < 8 << 20 {
+                            let want = if LIVE.load(Relaxed) { 2 << 20 } else { 8 << 20 };
+                            while !STOP.load(Relaxed) && !p.ended() && p.len() < want {
                                 sleep(Duration::from_millis(10));
                             }
                             l!("v REBUFFER {} ms", (now_ns() - t) / 1_000_000);
                             PAUSE.store(false, Relaxed);
+                            RESUMED.store(now_ns(), Relaxed);
+                            if !st.is_null() && !UPAUSE.load(Relaxed) {
+                                unsafe { AAudioStream_requestStart(st) };
+                            }
                             continue;
                         }
                         unsafe { AMediaCodec_releaseOutputBuffer(c, o, false) };
@@ -738,13 +824,16 @@ fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                         held = None;
                     }
                 }
-                _ => sleep(Duration::from_millis(2)),
+                // horloge gelée (pause, démarrage) : l'image courante reste affichée
+                _ => sleep(Duration::from_millis(4)),
             }
         }
         let now = now_ns();
         if now - last >= 2_000_000_000 {
             tot_drop += drop_;
-            l!("v stat: {:.1} img/s, perdues {drop_} (total {tot_drop}), tampon {} Ko, t={:.1}s", rend as f64 * 1e9 / (now - last) as f64, p.len() >> 10, media_now().unwrap_or(0) as f64 / 1e6);
+            if !UPAUSE.load(Relaxed) {
+                l!("v stat: {:.1} img/s, perdues {drop_} (total {tot_drop}), tampon {} Ko, t={:.1}s", rend as f64 * 1e9 / (now - last) as f64, p.len() >> 10, media_now().unwrap_or(0) as f64 / 1e6);
+            }
             rend = 0;
             drop_ = 0;
             last = now;
@@ -757,26 +846,16 @@ fn video(p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     Some(())
 }
 
-fn audio(p: Arc<Pipe>) -> Option<()> {
+/// Son (AAudio, mode économie d'énergie) : horloge maître de la lecture.
+fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
     let mut s = Src::new(p);
-    let mut wb = Webm::open(&mut s)?;
-    let t = wb.tracks.iter().find(|t| t.codec == "A_OPUS")?;
-    wb.want = t.num;
-    let (rate, ch) = (if t.rate > 0 { t.rate } else { 48000 }, t.ch.max(1));
-    let pre = if t.private.len() >= 12 { u16::from_le_bytes([t.private[10], t.private[11]]) as u64 } else { 312 };
-    let delay = if t.delay > 0 { t.delay } else { pre * 1_000_000_000 / 48000 };
-    let preroll = if t.preroll > 0 { t.preroll } else { 80_000_000 };
-    let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
-    let private = t.private.clone();
-    l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
-    let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
-    let mut dm = Dm::W(wb);
+    let (c, mut dm, rate, ch) = aopen(&mut s, mp4)?;
     let st = unsafe {
         let mut b = null_mut();
         AAudio_createStreamBuilder(&mut b);
         AAudioStreamBuilder_setFormat(b, 1);
         AAudioStreamBuilder_setChannelCount(b, ch);
-        AAudioStreamBuilder_setSampleRate(b, 48000);
+        AAudioStreamBuilder_setSampleRate(b, rate);
         AAudioStreamBuilder_setPerformanceMode(b, 11); // POWER_SAVING : gros tampon, peu de réveils CPU
         AAudioStreamBuilder_setUsage(b, 1);
         AAudioStreamBuilder_setContentType(b, 3);
@@ -785,13 +864,15 @@ fn audio(p: Arc<Pipe>) -> Option<()> {
         AAudioStreamBuilder_delete(b);
         if r != 0 {
             l!("aaudio open {r}");
+            AMediaCodec_stop(c);
+            AMediaCodec_delete(c);
             return None;
         }
-        l!("a aaudio ouvert, capacité {} trames", AAudioStream_getBufferCapacityInFrames(st));
         st
     };
+    ARATE.store(rate, Relaxed);
     let mut info = BufInfo::default();
-    let (mut inp, mut base, mut started, mut nclk, mut resumed) = (true, None::<i64>, false, 0u32, 0i64);
+    let (mut inp, mut base, mut started, mut nclk) = (true, None::<i64>, false, 0u32);
     while !STOP.load(Relaxed) {
         if inp {
             inp = unsafe { feed(c, &mut dm, &mut s) };
@@ -802,6 +883,11 @@ fn audio(p: Arc<Pipe>) -> Option<()> {
         }
         if info.flags & 4 != 0 {
             break;
+        }
+        // recherche précise : on saute le son avant la cible
+        if info.pts < SKIP_US.load(Relaxed) {
+            unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+            continue;
         }
         unsafe {
             let mut cap = 0;
@@ -816,21 +902,17 @@ fn audio(p: Arc<Pipe>) -> Option<()> {
                 while !VREADY.load(Relaxed) && !STOP.load(Relaxed) {
                     sleep(Duration::from_millis(1));
                 }
-                AAudioStream_requestStart(st);
-                resumed = now_ns();
-                started = true;
-                l!("a SON DÉMARRÉ {} ms", ms());
-            }
-            if PAUSE.load(Relaxed) {
-                AAudioStream_requestPause(st);
-                while PAUSE.load(Relaxed) && !STOP.load(Relaxed) {
-                    sleep(Duration::from_millis(5));
+                ASTREAM.store(st, Relaxed);
+                RESUMED.store(now_ns(), Relaxed);
+                if !UPAUSE.load(Relaxed) {
+                    AAudioStream_requestStart(st);
                 }
-                AAudioStream_requestStart(st);
-                resumed = now_ns();
+                started = true;
+                l!("a SON + VIDÉO DÉMARRÉS {} ms", ms());
             }
+            // en pause, l'écriture bloque simplement (le flux ne consomme plus) : rien d'autre à faire ici
             while done < fr && !STOP.load(Relaxed) {
-                let k = AAudioStream_write(st, b.add((done * 2 * ch) as usize) as _, fr - done, 500_000_000);
+                let k = AAudioStream_write(st, b.add((done * 2 * ch) as usize) as _, fr - done, 200_000_000);
                 if k < 0 {
                     l!("aaudio write {k}");
                     break;
@@ -839,8 +921,8 @@ fn audio(p: Arc<Pipe>) -> Option<()> {
             }
             AMediaCodec_releaseOutputBuffer(c, o as usize, false);
             let (mut pos, mut tn) = (0i64, 0i64);
-            if AAudioStream_getTimestamp(st, 1, &mut pos, &mut tn) == 0 && tn > resumed {
-                set_clock(base.unwrap() + pos * 1_000_000 / 48000, tn);
+            if !UPAUSE.load(Relaxed) && !PAUSE.load(Relaxed) && AAudioStream_getTimestamp(st, 1, &mut pos, &mut tn) == 0 && tn > RESUMED.load(Relaxed) {
+                set_clock(base.unwrap() + pos * 1_000_000 / rate as i64, tn);
             }
             nclk += 1;
             if nclk % 500 == 0 {
@@ -848,6 +930,7 @@ fn audio(p: Arc<Pipe>) -> Option<()> {
             }
         }
     }
+    ASTREAM.store(null_mut(), Relaxed);
     unsafe {
         AAudioStream_requestStop(st);
         AAudioStream_close(st);
