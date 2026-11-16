@@ -139,7 +139,7 @@ impl Blk {
 }
 
 /// Une requête de plage. Ok(Some(loc)) = redirection.
-fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u64, tmp: &mut [u8], sh: &Sh, p: &Pipe) -> io::Result<Option<String>> {
+fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u64, tmp: &mut [u8], sh: &Sh, p: &Pipe, max: usize) -> io::Result<Option<String>> {
     if c.as_ref().is_none_or(|c| c.host != host) {
         *c = Some(net::Conn::open(host)?);
     }
@@ -155,14 +155,25 @@ fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u6
     }
     let n = r.len.ok_or_else(|| io::Error::other("pas de content-length"))?;
     let mut left = n;
+    let t0 = now_ns();
     while left > 0 {
         if STOP.load(Relaxed) {
             return Ok(None);
         }
         let w = left.min(tmp.len() as u64) as usize;
-        let k = cc.body(&mut tmp[..w])?;
+        let k = match cc.body(&mut tmp[..w]) {
+            Ok(k) => k,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => 0,
+            Err(e) => return Err(e),
+        };
         b.put(&tmp[..k], sh, p);
         left -= k as u64;
+        // connexion bridée alors que le tampon est bas : on la jette, la suivante repart de b.got
+        let dt = now_ns() - t0;
+        if left > 64 << 10 && dt > 400_000_000 && ((n - left) as i64) * 1000 < dt && p.len() < max / 2 {
+            *c = None;
+            return Err(io::Error::new(io::ErrorKind::Interrupted, format!("lent ({} Ko en {} ms)", (n - left) >> 10, dt / 1_000_000)));
+        }
     }
     Ok(None)
 }
@@ -193,8 +204,8 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
         let t0 = now_ns();
         while b.got <= end && !STOP.load(Relaxed) && !sh.dead.load(Relaxed) {
             let res = match &rd {
-                None => range(&mut c, &host0, &path0, &mut b, end, &mut tmp, &sh, &p),
-                Some((h, pp)) => range(&mut rc, h, pp, &mut b, end, &mut tmp, &sh, &p),
+                None => range(&mut c, &host0, &path0, &mut b, end, &mut tmp, &sh, &p, max),
+                Some((h, pp)) => range(&mut rc, h, pp, &mut b, end, &mut tmp, &sh, &p, max),
             };
             match res {
                 Ok(None) => {
@@ -207,6 +218,10 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                     let (h, pp) = net::split(&loc);
                     l!("{tag} bloc {off} redirigé vers {h}");
                     rd = Some((h, strip_range(&pp)));
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    l!("{tag} connexion {e}, on en ouvre une autre");
+                    rd = None;
                 }
                 Err(e) => {
                     l!("{tag} erreur {e} à {}", b.got);

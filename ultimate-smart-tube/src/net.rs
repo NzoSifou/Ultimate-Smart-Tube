@@ -56,6 +56,7 @@ impl Conn {
         let a = (host, 443).to_socket_addrs()?.find(|a| a.is_ipv4()).ok_or_else(|| io::Error::other("no ipv4"))?;
         let t = TcpStream::connect(a)?;
         t.set_nodelay(true)?;
+        t.set_read_timeout(Some(std::time::Duration::from_millis(300)))?;
         unsafe {
             let v: libc::c_int = 4 << 20;
             libc::setsockopt(t.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &v as *const _ as *const libc::c_void, 4);
@@ -99,7 +100,14 @@ impl Conn {
     #[inline]
     fn byte(&mut self) -> io::Result<u8> {
         if self.rp == self.rl {
-            self.rl = self.s.read(&mut self.rb)?;
+            // délai de lecture de 300 ms sur le socket : on tolère jusqu'à ~6 s d'attente des en-têtes
+            let mut tries = 0;
+            self.rl = loop {
+                match self.s.read(&mut self.rb) {
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) && tries < 20 => tries += 1,
+                    r => break r?,
+                }
+            };
             self.rp = 0;
             if self.rl == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
