@@ -408,3 +408,9 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     rows_txt(&shelves(&v).0, &mut o);
     Ok(o)
 }
+
+/// TEMPORAIRE (inspection) : réponse brute d'une recherche TV.
+pub fn raw_search(a: &Acct, q: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    call("search", &tok, json!({"context": ctx(), "query": q})).map(|v| v.to_string())
+}
