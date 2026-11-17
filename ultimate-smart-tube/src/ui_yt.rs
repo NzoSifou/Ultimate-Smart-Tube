@@ -237,6 +237,7 @@ fn parse_rows(s: &str) -> Vec<Row> {
                         short: f[7] == "1",
                         pct: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0),
                         th: f.get(9).unwrap_or(&"").to_string(),
+                        start: f.get(10).and_then(|p| p.parse().ok()).unwrap_or(0),
                     });
                 }
             }

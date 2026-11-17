@@ -100,6 +100,31 @@ pub fn play_seek(t_ms: i64) -> bool {
     true
 }
 
+/// Démarre la lecture en cours à `t_ms` (reprise) : rien n'est montré ni joué avant la position,
+/// puis saut dès que les index des deux flux sont lus (quelques ms après le début).
+pub fn play_start_at(t_ms: i64) {
+    play::SKIP_US.store(t_ms * 1000, Relaxed);
+    play::PENDING_MS.store(t_ms, Relaxed);
+    let cur = CUR.lock().unwrap().clone();
+    std::thread::spawn(move || {
+        let t0 = now_ns();
+        while now_ns() - t0 < 3_000_000_000 {
+            if *CUR.lock().unwrap() != cur || STOP.load(Relaxed) {
+                return;
+            }
+            let both = play::IDX.lock().unwrap().iter().all(|i| i.is_some());
+            if both || (now_ns() - t0 > 800_000_000 && play::jumps(0).is_some()) {
+                // reprise sur l'image clé (comme YouTube) : aucune image à décoder pour rien
+                let k = play::key_before(t_ms * 1000).map_or(t_ms, |k| k / 1000);
+                l!("reprise à {:.1} s (demandée {:.1} s)", k as f64 / 1000.0, t_ms as f64 / 1000.0);
+                play_seek(k);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    });
+}
+
 static PAUSED_AT: AtomicI64 = AtomicI64::new(-1);
 
 /// Pause / reprise ; renvoie le nouvel état (true = en pause).

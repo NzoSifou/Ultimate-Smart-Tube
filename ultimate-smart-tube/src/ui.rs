@@ -67,6 +67,8 @@ pub struct Item {
     /// part déjà regardée (%), miniature à utiliser (playlist) ou couleurs (tuile de la Bibliothèque)
     pub pct: u8,
     pub th: String,
+    /// position de reprise donnée par YouTube (s)
+    pub start: u32,
 }
 
 #[derive(Clone)]
@@ -157,7 +159,7 @@ fn parse_home(s: &str) -> Vec<Row> {
             Some(&"s") => rows.push(Row { title: f.get(1).unwrap_or(&"").to_string(), items: vec![] }),
             Some(&"h") if f.len() >= 7 => {
                 if let Some(r) = rows.last_mut() {
-                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false, pct: f.get(7).and_then(|p| p.parse().ok()).unwrap_or(0), th: String::new() });
+                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false, pct: f.get(7).and_then(|p| p.parse().ok()).unwrap_or(0), th: String::new(), start: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0) });
                 }
             }
             _ => {}
@@ -460,6 +462,11 @@ struct St {
     tcol: HashMap<String, Rgba>,
     /// dernier arrêt de lecture (pas de décodeur préparé juste après : la mémoire 4K n'est pas encore libre)
     stopped_at: Instant,
+    /// positions de reprise (ms) de cette TV, dernière sauvegarde pendant la lecture
+    pos: HashMap<String, i64>,
+    pos_loaded: bool,
+    pos_at: Instant,
+    pos_written: Instant,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
     replay: Option<(String, Option<(usize, usize)>)>,
     wait_gen: Option<u64>,
@@ -551,9 +558,104 @@ impl St {
         any
     }
 
+    /// Carte d'une vidéo, où qu'elle soit affichée (pour son titre, sa chaîne, sa position de reprise).
+    fn find_item(&self, id: &str) -> Option<Item> {
+        let rows = [&self.home, &self.subs, &self.srows, &self.sres, &self.chan_rows];
+        rows.iter()
+            .flat_map(|r| r.iter())
+            .chain(self.lstack.iter().flat_map(|p| p.rows.iter()))
+            .flat_map(|r| r.items.iter())
+            .chain(self.sugg.iter())
+            .filter(|x| x.id == id)
+            // la même vidéo peut figurer sur plusieurs pages : on garde la position de reprise la plus avancée
+            .fold(None, |acc: Option<Item>, x| match acc {
+                None => Some(x.clone()),
+                Some(mut a) => {
+                    a.start = a.start.max(x.start);
+                    Some(a)
+                }
+            })
+    }
+
+    fn pos_file(&self) -> String {
+        format!("{}/pos.txt", self.c.files)
+    }
+
+    /// Positions de reprise de cette TV (« id ms »), lues une fois.
+    fn load_pos(&mut self) {
+        if self.pos_loaded {
+            return;
+        }
+        self.pos_loaded = true;
+        if let Ok(s) = std::fs::read_to_string(self.pos_file()) {
+            for l in s.lines() {
+                if let Some((id, t)) = l.split_once(' ') {
+                    if let Ok(t) = t.parse() {
+                        self.pos.insert(id.to_owned(), t);
+                    }
+                }
+            }
+        }
+    }
+
+    fn save_pos(&self) {
+        let s: String = self.pos.iter().map(|(id, t)| format!("{id} {t}\n")).collect();
+        let _ = std::fs::write(self.pos_file(), s);
+    }
+
+    /// Note la position de la vidéo en cours (reprise + barre rouge) ; vidéo finie : oubliée.
+    fn note_pos(&mut self, done: bool) {
+        let Some(id) = self.playing_id.clone() else { return };
+        let Some(p) = self.playing.as_ref().filter(|p| !p.live && p.dur > 0) else { return };
+        if self.reel {
+            return;
+        }
+        let dur = p.dur;
+        let t = if done { dur } else { self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0) };
+        self.load_pos();
+        if t < 10_000 || t > dur - 20_000 {
+            self.pos.remove(&id);
+        } else {
+            self.pos.insert(id.clone(), t);
+        }
+        if self.pos.len() > 500 {
+            let k: Vec<String> = self.pos.keys().take(100).cloned().collect();
+            for x in k {
+                self.pos.remove(&x);
+            }
+        }
+        let pct = ((t * 100) / dur.max(1)).clamp(1, 100) as u8;
+        let set = |rows: &mut Vec<Row>| {
+            for it in rows.iter_mut().flat_map(|r| r.items.iter_mut()).filter(|x| x.id == id) {
+                it.pct = pct;
+                it.start = if t > dur - 20_000 { 0 } else { (t / 1000) as u32 };
+            }
+        };
+        set(&mut self.home);
+        set(&mut self.subs);
+        set(&mut self.srows);
+        set(&mut self.sres);
+        set(&mut self.chan_rows);
+        for p in self.lstack.iter_mut() {
+            set(&mut p.rows);
+        }
+        for it in self.sugg.iter_mut().filter(|x| x.id == id) {
+            it.pct = pct;
+        }
+    }
+
     fn start_play(&mut self, id: &str, dur: i64, v: String, a: String, at: Option<(usize, usize)>) {
-        let it = self.rows().iter().flat_map(|r| r.items.iter()).find(|x| x.id == id).cloned().unwrap_or_default();
+        let it = self.find_item(id).unwrap_or_default();
         crate::play_urls(v, a);
+        // reprise : la position la plus avancée entre celle de YouTube et celle de cette TV
+        if !self.reel && !it.live && dur > 0 {
+            self.load_pos();
+            let t = self.pos.get(id).copied().unwrap_or(0).max(it.start as i64 * 1000);
+            if t >= 10_000 && t < dur - 20_000 {
+                crate::play_start_at(t);
+            }
+        }
+        self.pos_at = Instant::now();
         let meta = [it.ch, it.meta].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" • ");
         self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0, at });
         self.playing_id = Some(id.to_owned());
@@ -657,6 +759,8 @@ impl St {
     }
 
     fn stop_playing(&mut self) {
+        self.note_pos(false);
+        self.save_pos();
         let big = self.playing.is_some() && self.big_video();
         crate::play_stop();
         self.stopped_at = Instant::now();
@@ -1209,6 +1313,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         stopped_at: Instant::now(),
         replay: None,
         wait_gen: None,
+        pos: HashMap::new(),
+        pos_loaded: false,
+        pos_at: Instant::now(),
+        pos_written: Instant::now(),
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1331,6 +1439,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Ended => {
+                    st.note_pos(true);
+                    st.save_pos();
                     // lecture automatique : la vidéo suivante proposée par YouTube
                     if st.playing.as_ref().is_some_and(|p| !p.live) {
                         if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
@@ -1529,6 +1639,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Stopped => {
+                    if st.playing.is_some() {
+                        st.note_pos(false);
+                        st.save_pos();
+                    }
                     st.prepared = None;
                     st.stopped_at = Instant::now();
                     if st.reel && st.replay.is_none() && st.wait_gen.is_none() {
@@ -1571,6 +1685,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         if st.toast.as_ref().is_some_and(|t| t.1.elapsed() > Duration::from_secs(3)) {
             st.toast = None;
             dirty = true;
+        }
+        // position de reprise notée toutes les 5 s (écrite toutes les 30 s et à l'arrêt)
+        if st.playing.is_some() && st.pos_at.elapsed() >= Duration::from_secs(5) && st.seek.is_none() {
+            st.pos_at = Instant::now();
+            st.note_pos(false);
+            if st.pos_at.duration_since(st.pos_written).as_secs() >= 30 {
+                st.pos_written = st.pos_at;
+                st.save_pos();
+            }
         }
         // nouvelle surface vidéo prête : on lance la vidéo en attente
         if st.wait_gen.is_some_and(|g| crate::surf_gen() != g && crate::vwin_ready()) {

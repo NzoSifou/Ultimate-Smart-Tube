@@ -81,6 +81,12 @@ fn clock_set() -> bool {
 static TUN: AtomicBool = AtomicBool::new(false);
 
 /// Sauts pour reprendre à `t_us` : (fin d'en-tête, octet du fragment) par flux, None si pas d'index.
+/// Début du fragment vidéo (image clé) qui contient `t_us`.
+pub fn key_before(t_us: i64) -> Option<i64> {
+    let g = IDX.lock().unwrap();
+    g[0].as_ref().and_then(|(_, v)| v.iter().rev().find(|x| x.0 <= t_us).map(|x| x.0))
+}
+
 pub fn jumps(t_us: i64) -> Option<[Option<(u64, u64)>; 2]> {
     let g = IDX.lock().unwrap();
     let f = |i: &Option<(u64, Vec<(i64, u64)>)>| i.as_ref().and_then(|(h, v)| v.iter().rev().find(|x| x.0 <= t_us).or(v.first()).map(|x| (*h, x.1)));
