@@ -313,8 +313,69 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     Ok(o)
 }
 
-/// TEMPORAIRE (inspection) : réponse brute d'un browse TV.
-pub fn raw(a: &Acct, id: &str) -> Result<String, String> {
+/// Rangées au format texte (« r TAB titre », puis « h TAB id TAB durée TAB direct TAB chaîne TAB méta TAB titre TAB short »).
+fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
+    let mut n = 0;
+    for (sh, _) in rows.iter().filter(|r| !r.0.items.is_empty()) {
+        o.push_str(&format!("r\t{}\n", clean(&sh.title)));
+        for x in &sh.items {
+            n += 1;
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8));
+        }
+    }
+    n
+}
+
+/// Page Abonnements de l'appli TV : liste des chaînes (« c TAB genre TAB jeton TAB nom TAB avatar TAB nouveau »,
+/// genre all = Tous, ch = chaîne, hdr = intertitre « A-Z »), puis le contenu de « Tous » (+ une page de suite).
+pub fn subs_page(a: &Acct) -> Result<String, String> {
+    let t0 = Instant::now();
     let tok = acct::token(a)?;
-    call("browse", &tok, json!({"context": ctx(), "browseId": id})).map(|v| v.to_string())
+    let v = browse(&tok, json!({"context": ctx(), "browseId": "FEsubscriptions"}))?;
+    let nav = find(&v, "tvSecondaryNavRenderer").ok_or("page Abonnements inattendue")?;
+    let tabs = nav["sections"][0]["tvSecondaryNavSectionRenderer"]["tabs"].as_array().ok_or("liste des chaînes absente")?;
+    let mut o = String::with_capacity(256 << 10);
+    let mut all = None;
+    for (i, t) in tabs.iter().enumerate() {
+        let tr = &t["tabRenderer"];
+        let title = clean(tr["title"].as_str().unwrap_or("").trim());
+        if i == 0 {
+            o.push_str(&format!("c\tall\t\t{title}\t\t0\n"));
+            all = Some(&tr["content"]);
+            continue;
+        }
+        match tr["content"]["tvSurfaceContentRenderer"]["continuation"]["reloadContinuationData"]["continuation"].as_str() {
+            Some(c) => {
+                let th = tr["thumbnail"]["thumbnails"].as_array().and_then(|t| t.last()).and_then(|t| t["url"].as_str()).unwrap_or("");
+                let th = if th.starts_with("//") { format!("https:{th}") } else { th.to_owned() };
+                let new = tr["presentationStyle"]["style"].as_str() == Some("NEW_CONTENT");
+                o.push_str(&format!("c\tch\t{c}\t{title}\t{th}\t{}\n", new as u8));
+            }
+            None => o.push_str(&format!("c\thdr\t\t{title}\t\t0\n")),
+        }
+    }
+    let mut n = 0;
+    if let Some(c) = all {
+        let (rows, cont) = shelves(c);
+        n += rows_txt(&rows, &mut o);
+        if let Some(c) = cont {
+            if let Ok(v) = browse(&tok, json!({"context": ctx(), "continuation": c})) {
+                n += rows_txt(&shelves(&v).0, &mut o);
+            }
+        }
+    }
+    println!("abonnements « {} » : {} chaînes, {n} vidéos en {} ms", a.name, tabs.len().saturating_sub(2), t0.elapsed().as_millis());
+    Ok(o)
+}
+
+/// Contenu d'une chaîne dans la page Abonnements (jeton de la liste).
+pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
+    if c.is_empty() || !c.bytes().all(|b| b.is_ascii_alphanumeric() || b"%_-=".contains(&b)) {
+        return Err("jeton invalide".into());
+    }
+    let tok = acct::token(a)?;
+    let v = browse(&tok, json!({"context": ctx(), "continuation": c}))?;
+    let mut o = String::with_capacity(32 << 10);
+    rows_txt(&shelves(&v).0, &mut o);
+    Ok(o)
 }
