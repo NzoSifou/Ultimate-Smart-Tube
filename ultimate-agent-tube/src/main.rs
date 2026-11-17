@@ -145,9 +145,11 @@ fn handle(mut s: TcpStream) {
         h.clear();
     }
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
-    if path == "/v1/thumb" || path == "/v1/avatar" {
+    if path == "/v1/thumb" || path == "/v1/avatar" || path == "/v1/img" {
         // binaire : JPEG (miniature 16:9 ou avatar de chaîne), gardé en cache côté serveur et côté TV
-        let r = if path == "/v1/avatar" {
+        let r = if path == "/v1/img" {
+            api::img(q.get("u").copied().unwrap_or("")).map(std::sync::Arc::new)
+        } else if path == "/v1/avatar" {
             let ch = q.get("ch").copied().unwrap_or("");
             acct_of(&q).and_then(|a| api::avatar(&a, ch)).map(std::sync::Arc::new)
         } else {

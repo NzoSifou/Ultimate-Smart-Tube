@@ -103,6 +103,8 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
         rating,
         ts(sn["publishedAt"].as_str().unwrap_or("")),
     );
+    // nombre de commentaires et @identifiant de la chaîne (fiche façon appli TV)
+    o.push_str(&format!("m {}\nh {}\n", num(&st["commentCount"]), clean(c["snippet"]["customUrl"].as_str().unwrap_or(""))));
     for l in sn["localized"]["description"].as_str().or(sn["description"].as_str()).unwrap_or("").lines() {
         o.push_str("D ");
         o.push_str(&clean(l));
@@ -134,12 +136,14 @@ pub fn comments(_a: &Acct, id: &str, page: &str) -> Result<String, String> {
     for it in v["items"].as_array().into_iter().flatten() {
         let c = &it["snippet"]["topLevelComment"]["snippet"];
         o.push_str(&format!(
-            "m\t{}\t{}\t{}\t{}\t{}\n",
+            "m\t{}\t{}\t{}\t{}\t{}\t{}\n",
             clean(c["authorDisplayName"].as_str().unwrap_or("")).replace('\n', " "),
             num(&c["likeCount"]),
             ts(c["publishedAt"].as_str().unwrap_or("")),
             num(&it["snippet"]["totalReplyCount"]),
             clean(c["textDisplay"].as_str().unwrap_or("")).replace('\n', " ⏎ "),
+            // avatar de l'auteur (servi par /v1/img)
+            clean(c["authorProfileImageUrl"].as_str().unwrap_or("")),
         ));
     }
     if let Some(n) = v["nextPageToken"].as_str() {
@@ -239,7 +243,20 @@ pub fn avatar(a: &Acct, ch: &str) -> Result<Vec<u8>, String> {
             AVATARS.lock().unwrap().get_or_insert_default().get(ch).cloned().ok_or("avatar introuvable")?
         }
     };
-    let mut r = agent().get(&u).call().map_err(|e| e.to_string())?;
+    square_jpeg(&u)
+}
+
+/// Avatar quelconque (auteurs des commentaires) : uniquement les serveurs d'images de profil de Google.
+pub fn img(u: &str) -> Result<Vec<u8>, String> {
+    if !(u.starts_with("https://yt3.ggpht.com/") || u.starts_with("https://yt3.googleusercontent.com/")) || u.contains(['\r', '\n', ' ']) {
+        return Err("adresse d'image refusée".into());
+    }
+    square_jpeg(u)
+}
+
+/// Télécharge une image et la renvoie en JPEG carré 176×176.
+fn square_jpeg(u: &str) -> Result<Vec<u8>, String> {
+    let mut r = agent().get(u).call().map_err(|e| e.to_string())?;
     let b = r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string())?;
     let img = image::load_from_memory(&b).map_err(|e| e.to_string())?;
     let rgb = img.resize_exact(176, 176, image::imageops::FilterType::Triangle).to_rgb8();
