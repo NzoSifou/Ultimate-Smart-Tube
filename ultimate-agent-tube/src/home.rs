@@ -540,7 +540,19 @@ pub fn watch(a: &Acct, id: &str, ev: &str, t: f64, len: f64) -> Result<String, S
     let tok = acct::token(a)?;
     let key = format!("{}/{id}", a.id);
     if ev == "start" {
-        let v = call("player", &tok, json!({"context": ctx(), "videoId": id, "racyCheckOk": true, "contentCheckOk": true}))?;
+        // le lecteur du client TV complet refuse (« l'application doit redémarrer ») : client TV intégré
+        let emb = json!({"client": {"clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0", "hl": "fr", "gl": "FR"}, "thirdParty": {"embedUrl": "https://www.youtube.com/"}});
+        let mut r = agent()
+            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("Authorization", &format!("Bearer {tok}"))
+            .header("Content-Type", "application/json")
+            .header("X-Youtube-Client-Name", "85")
+            .header("X-Youtube-Client-Version", "2.0")
+            .header("Origin", "https://www.youtube.com")
+            .send(json!({"context": emb, "videoId": id, "racyCheckOk": true, "contentCheckOk": true}).to_string())
+            .map_err(|e| e.to_string())?;
+        let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let pt = &v["playbackTracking"];
         let (Some(pb), Some(wt)) = (pt["videostatsPlaybackUrl"]["baseUrl"].as_str(), pt["videostatsWatchtimeUrl"]["baseUrl"].as_str()) else {
             return Err(format!("suivi absent ({} : {})", v["playabilityStatus"]["status"].as_str().unwrap_or("?"), {
