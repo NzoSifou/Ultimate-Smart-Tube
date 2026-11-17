@@ -959,6 +959,10 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
             if o >= 0 {
                 if info.flags & 4 != 0 {
                     unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+                    // vraie fin de la vidéo (pas un arrêt) : l'interface enchaîne la suivante
+                    if !STOP.load(Relaxed) && !p.dead() {
+                        crate::ui::send(crate::ui::Ev::Ended);
+                    }
                     break;
                 }
                 // recherche précise : les images avant la cible sont décodées (dépendances) mais pas affichées

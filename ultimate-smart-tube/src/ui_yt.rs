@@ -192,6 +192,17 @@ const PCARD: Rgba = [0.153, 0.153, 0.153, 1.0];
 const INK: Rgba = [0.06, 0.06, 0.06, 1.0];
 const INK2: Rgba = [0.38, 0.38, 0.38, 1.0];
 
+/// Vidéos suggérées (InnerTube next) : cartes à plat + vidéo suivante.
+pub fn fetch_next(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = q(&c, &format!("/v1/next?id={id}")) else { return };
+        let auto = s.lines().find_map(|l| l.strip_prefix("a ")).map(str::to_owned);
+        let items: Vec<Item> = super::parse_home(&s).into_iter().flat_map(|r| r.items).collect();
+        send(Ev::Next(id, items, auto));
+    });
+}
+
 pub fn fetch_comments(c: &super::Cfg, id: &str, page: Option<String>) {
     let (c, id) = (c.clone(), id.to_owned());
     thread::spawn(move || {
@@ -503,6 +514,36 @@ impl St {
             return self.key_panel(k);
         }
         let vis = self.ov_visible();
+        if !vis {
+            self.sg = None;
+        }
+        if let Some((r, c)) = self.sg {
+            let n = self.sugg.len();
+            let rows = n.div_ceil(3);
+            match k {
+                4 | 111 => self.sg = None,
+                19 if r == 0 => {
+                    self.sg = None;
+                    self.ov_focus = PLAY;
+                }
+                19 => self.sg = Some((r - 1, c)),
+                20 if r + 1 < rows => self.sg = Some((r + 1, c.min(n - (r + 1) * 3 - 1))),
+                21 if c > 0 => self.sg = Some((r, c - 1)),
+                22 if c < 2 && r * 3 + c + 1 < n => self.sg = Some((r, c + 1)),
+                23 | 66 | 96 => {
+                    if let Some(id) = self.sugg.get(r * 3 + c).map(|x| x.id.clone()) {
+                        self.play_next(id);
+                    }
+                    return true;
+                }
+                85 | 126 | 127 => self.paused = crate::play_pause(),
+                _ => {}
+            }
+            // la grille reste affichée tant qu'on la parcourt
+            self.ov_until = Instant::now() + Duration::from_secs(30);
+            self.ov_hide = false;
+            return true;
+        }
         match k {
             4 | 111 => {
                 if vis {
@@ -520,6 +561,11 @@ impl St {
             _ if !vis => self.ov_focus = PLAY,
             19 => self.ov_focus = 0,
             20 if self.ov_focus == 0 => self.ov_focus = PLAY,
+            20 if !self.sugg.is_empty() => {
+                self.sg = Some((0, 0));
+                self.ov_until = Instant::now() + Duration::from_secs(30);
+                return true;
+            }
             21 if self.ov_focus == 0 => self.seek_by(-10_000),
             22 if self.ov_focus == 0 => self.seek_by(10_000),
             21 => self.ov_focus = (self.ov_focus - 1).max(1),
@@ -536,8 +582,14 @@ impl St {
                     let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
                     self.toggle_sub(&ch);
                 }
-                B_PREV => self.adjacent(-1),
-                B_NEXT => self.adjacent(1),
+                B_PREV => match self.phist.pop() {
+                    Some(id) => self.play(id, None),
+                    None => self.adjacent(-1),
+                },
+                B_NEXT => match self.sugg_auto.clone().or_else(|| self.sugg.first().map(|x| x.id.clone())) {
+                    Some(id) => self.play_next(id),
+                    None => self.adjacent(1),
+                },
                 B_LIKE => self.toggle_rate("like"),
                 B_DISLIKE => self.toggle_rate("dislike"),
                 B_COMM => self.open_panel(2),
@@ -552,7 +604,45 @@ impl St {
         true
     }
 
+    /// Lit une vidéo suggérée ; la vidéo en cours rejoint l'historique (bouton Précédente).
+    pub(super) fn play_next(&mut self, id: String) {
+        if let Some(cur) = self.playing_id.clone() {
+            if cur != id {
+                self.phist.push(cur);
+            }
+        }
+        self.sg = None;
+        self.play(id, None);
+    }
+
     // ---------- dessin ----------
+
+    /// Vidéos suggérées, mesurées sur l'appli TV : cartes de 552 px (3 colonnes de 96 à 1824).
+    /// Boutons visibles : la première rangée dépasse en bas (haut à 904) ; grille : rangée à 480, pas de 544.
+    pub(super) fn draw_sugg(&self, gl: &mut Gl) {
+        if self.sugg.is_empty() {
+            return;
+        }
+        let a = gl.alpha;
+        let sc = 552.0 / 720.0;
+        let y0 = 904.0 - 424.0 * self.asg.v - 544.0 * self.agr.v;
+        for (j, it) in self.sugg.iter().enumerate() {
+            let (r, c) = (j / 3, j % 3);
+            let y = y0 + 544.0 * r as f32;
+            if y > 1080.0 {
+                break;
+            }
+            // les rangées déjà passées s'effacent sous le titre
+            let f = ((y - 280.0) / 200.0).clamp(0.0, 1.0);
+            if f <= 0.0 {
+                continue;
+            }
+            gl.alpha = a * f;
+            let foc = self.sg == Some((r, c));
+            self.draw_card(gl, it, 96.0 + 588.0 * c as f32, y, foc, sc);
+        }
+        gl.alpha = a;
+    }
 
     /// Verre dépoli (comme l'appli TV) : remplissage gris semi-opaque qui atténue la vidéo derrière,
     /// liseré clair d'un pixel et reflet sur le bord haut.

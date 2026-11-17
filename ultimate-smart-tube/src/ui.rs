@@ -32,6 +32,10 @@ pub enum Ev {
     Err(String),
     Info(yt::VInfo),
     Me(String, String),
+    /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
+    Next(String, Vec<Item>, Option<String>),
+    /// fin du flux vidéo (lecture automatique de la suivante)
+    Ended,
     Avatar(String, i32, i32, Vec<u8>),
     Comments(String, Vec<yt::Cmt>, Option<String>, bool),
     Chan(yt::Chan),
@@ -377,6 +381,16 @@ struct St {
     vb: (f32, f32, Instant),
     /// lignes des commentaires, découpées à la largeur des cartes
     cwrap: Vec<Vec<String>>,
+    /// vidéos suggérées sous le lecteur (grille de 3 colonnes), vidéo suivante, focus dans la grille
+    sugg: Vec<Item>,
+    sugg_for: Option<String>,
+    sugg_auto: Option<String>,
+    sg: Option<(usize, usize)>,
+    /// 0 boutons du lecteur, 1 grille ; rangée de la grille (animées)
+    asg: Anim,
+    agr: Anim,
+    /// vidéos lues avant celle-ci (bouton Précédente)
+    phist: Vec<String>,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -438,10 +452,14 @@ impl St {
             a.set(c as f32);
         }
         self.arail.set(if self.rail { 1.0 } else { 0.0 });
+        self.asg.set(if self.sg.is_some() { 1.0 } else { 0.0 });
+        if let Some((r, _)) = self.sg {
+            self.agr.set(r as f32);
+        }
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5);
+        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002);
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
             any |= a.step(dt, 0.002);
@@ -460,6 +478,16 @@ impl St {
         self.panel = 0;
         self.ov_focus = yt::PLAY;
         self.info_for(id);
+        self.full_video();
+        self.sg = None;
+        self.asg.snap(0.0);
+        self.agr.snap(0.0);
+        if self.sugg_for.as_deref() != Some(id) {
+            self.sugg.clear();
+            self.sugg_auto = None;
+            self.sugg_for = Some(id.to_owned());
+            yt::fetch_next(&self.c, id);
+        }
         self.show_ov();
         self.ov_until = Instant::now() + Duration::from_secs(3);
         self.aov.snap(0.0);
@@ -620,6 +648,17 @@ impl St {
                     need.insert(0, it[j].id.clone());
                 } else {
                     need.push(it[j].id.clone());
+                }
+            }
+        }
+        if self.playing.is_some() {
+            let r = self.sg.map_or(0, |s| s.0);
+            for (j, it) in self.sugg.iter().enumerate().skip(r.saturating_sub(1) * 3).take(12) {
+                keep.insert(it.id.clone());
+                if j / 3 == r {
+                    need.insert(0, it.id.clone());
+                } else {
+                    need.push(it.id.clone());
                 }
             }
         }
@@ -850,8 +889,13 @@ impl St {
         gl.grad(0.0, 0.0, w, 330.0, [0.0, 0.0, 0.0, 0.8], [0.0, 0.0, 0.0, 0.0]);
         gl.grad(0.0, 540.0, w, h - 540.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.88]);
         // titre en gras 40 px (ligne de base 138), méta 23 px juste dessous, comme l'appli TV
+        let tg = self.asg.v;
+        if tg > 0.0 {
+            gl.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55 * tg]);
+        }
         let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
         gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
+        gl.alpha = a * (1.0 - tg);
         let fbar = self.ov_focus == 0;
         if p.live {
             let bw = gl.measure("EN DIRECT", 24, 1) + 28.0;
@@ -874,6 +918,8 @@ impl St {
         }
         // boutons : chaîne, description, abonnement, précédente / lecture / suivante, j'aime, je n'aime pas, commentaires
         self.draw_buttons(gl);
+        gl.alpha = a;
+        self.draw_sugg(gl);
         gl.alpha = 1.0;
         self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
@@ -951,6 +997,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         apan: Anim { v: 0.0, to: 0.0 },
         vb: (0.0, 0.0, Instant::now()),
         cwrap: vec![],
+        sugg: vec![],
+        sugg_for: None,
+        sugg_auto: None,
+        sg: None,
+        asg: Anim { v: 0.0, to: 0.0 },
+        agr: Anim { v: 0.0, to: 0.0 },
+        phist: vec![],
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1022,6 +1075,22 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             st.chan_for_video = Some(id.clone());
                             yt::fetch_info(&st.c, &id);
                             st.toast("Ouverture de la chaîne…");
+                            dirty = true;
+                        }
+                    }
+                }
+                Ev::Next(id, items, auto) => {
+                    if st.playing_id.as_deref() == Some(id.as_str()) {
+                        st.sugg = items;
+                        st.sugg_auto = auto;
+                        dirty = true;
+                    }
+                }
+                Ev::Ended => {
+                    // lecture automatique : la vidéo suivante proposée par YouTube
+                    if st.playing.as_ref().is_some_and(|p| !p.live) {
+                        if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
+                            st.play_next(id);
                             dirty = true;
                         }
                     }
@@ -1125,7 +1194,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if let Some(g) = gl.as_ref() {
                         if !st.tex.contains_key(&id) {
                             st.tex.insert(id, g.tex_rgb(w, h, &px));
-                            dirty |= st.playing.is_none();
+                            dirty |= st.playing.is_none() || st.ov_visible();
                         }
                     }
                 }
@@ -1198,7 +1267,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         dirty |= animating;
         st.sync_back();
         if let Some(g) = gl.as_mut() {
-            if st.playing.is_none() {
+            // pendant la lecture : seulement quand l'écran change (suggestions affichées)
+            if st.playing.is_none() || dirty {
                 st.sync_thumbs(g, &ttx);
             }
             if dirty {
