@@ -7,7 +7,34 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const TV_VER: &str = "7.20260707.07.00";
+/// Version de repli ; la vraie est lue sur la page YouTube TV (une fois par jour), comme l'appli au démarrage.
+const TV_VER0: &str = "7.20261113.09.00";
+static TV_VER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+fn tv_ver() -> String {
+    if let Some((v, t)) = TV_VER.lock().unwrap().as_ref() {
+        if t.elapsed() < Duration::from_secs(24 * 3600) {
+            return v.clone();
+        }
+    }
+    let v = agent()
+        .get("https://www.youtube.com/tv")
+        .header("User-Agent", TV_UA)
+        .call()
+        .ok()
+        .and_then(|mut r| r.body_mut().with_config().limit(4 << 20).read_to_string().ok())
+        .and_then(|s| s.split("\"INNERTUBE_CLIENT_VERSION\":\"").nth(1).and_then(|x| x.split('"').next()).map(str::to_owned))
+        .filter(|v| v.starts_with("7.") && v.len() < 24);
+    let v = match v {
+        Some(v) => {
+            println!("client YouTube TV : version {v}");
+            v
+        }
+        None => TV_VER0.to_owned(),
+    };
+    *TV_VER.lock().unwrap() = Some((v.clone(), Instant::now()));
+    v
+}
 const TV_UA: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
 
 #[derive(Clone)]
@@ -205,7 +232,7 @@ fn call(ep: &str, tok: &str, body: Value) -> Result<Value, String> {
         .header("User-Agent", TV_UA)
         .header("Content-Type", "application/json")
         .header("X-Youtube-Client-Name", "7")
-        .header("X-Youtube-Client-Version", TV_VER)
+        .header("X-Youtube-Client-Version", &tv_ver())
         .header("Origin", "https://www.youtube.com")
         .send(body.to_string())
         .map_err(|e| e.to_string())?;
@@ -218,7 +245,7 @@ fn call(ep: &str, tok: &str, body: Value) -> Result<Value, String> {
 }
 
 fn ctx() -> Value {
-    json!({"client": {"clientName": "TVHTML5", "clientVersion": TV_VER, "userAgent": TV_UA, "hl": "fr", "gl": "FR"}})
+    json!({"client": {"clientName": "TVHTML5", "clientVersion": tv_ver(), "userAgent": TV_UA, "hl": "fr", "gl": "FR"}})
 }
 
 const MAX_PAGES: usize = 4;
@@ -533,6 +560,21 @@ fn ping(tok: &str, url: &str) -> Result<u16, String> {
     Ok(r.status().as_u16())
 }
 
+fn embedded_player(tok: &str, id: &str) -> Result<Value, String> {
+    let emb = json!({"client": {"clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0", "hl": "fr", "gl": "FR"}, "thirdParty": {"embedUrl": "https://www.youtube.com/"}});
+    let mut r = agent()
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .header("Authorization", &format!("Bearer {tok}"))
+        .header("Content-Type", "application/json")
+        .header("X-Youtube-Client-Name", "85")
+        .header("X-Youtube-Client-Version", "2.0")
+        .header("Origin", "https://www.youtube.com")
+        .send(json!({"context": emb, "videoId": id, "racyCheckOk": true, "contentCheckOk": true}).to_string())
+        .map_err(|e| e.to_string())?;
+    let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+
 /// Début, progression ou fin d'une lecture : `ev` = start | tick | end, `t` et `len` en secondes.
 /// start : « vue » (videostatsPlaybackUrl) ; ensuite : temps regardé (videostatsWatchtimeUrl), qui sert aussi
 /// de position de reprise sur les autres appareils.
@@ -540,19 +582,9 @@ pub fn watch(a: &Acct, id: &str, ev: &str, t: f64, len: f64) -> Result<String, S
     let tok = acct::token(a)?;
     let key = format!("{}/{id}", a.id);
     if ev == "start" {
-        // le lecteur du client TV complet refuse (« l'application doit redémarrer ») : client TV intégré
-        let emb = json!({"client": {"clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0", "hl": "fr", "gl": "FR"}, "thirdParty": {"embedUrl": "https://www.youtube.com/"}});
-        let mut r = agent()
-            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .header("Authorization", &format!("Bearer {tok}"))
-            .header("Content-Type", "application/json")
-            .header("X-Youtube-Client-Name", "85")
-            .header("X-Youtube-Client-Version", "2.0")
-            .header("Origin", "https://www.youtube.com")
-            .send(json!({"context": emb, "videoId": id, "racyCheckOk": true, "contentCheckOk": true}).to_string())
-            .map_err(|e| e.to_string())?;
-        let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
-        let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        // client TV d'abord, client TV intégré en repli
+        let v = call("player", &tok, json!({"context": ctx(), "videoId": id, "racyCheckOk": true, "contentCheckOk": true}))?;
+        let v = if v["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].is_string() { v } else { embedded_player(&tok, id)? };
         let pt = &v["playbackTracking"];
         let (Some(pb), Some(wt)) = (pt["videostatsPlaybackUrl"]["baseUrl"].as_str(), pt["videostatsWatchtimeUrl"]["baseUrl"].as_str()) else {
             return Err(format!("suivi absent ({} : {})", v["playabilityStatus"]["status"].as_str().unwrap_or("?"), {
