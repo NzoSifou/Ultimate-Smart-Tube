@@ -230,7 +230,6 @@ fn handle(mut s: TcpStream) {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
             if s.is_empty() || s.len() > 200 { Err("recherche vide".into()) } else { home::search(&a, &s) }
         }),
-        "/v1/dbg_search" => acct_of(&q).and_then(|a| home::raw_search(&a, &pct(q.get("q").copied().unwrap_or("x")))),
         "/v1/suggest" => {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
             if s.is_empty() || s.len() > 200 { Ok(String::new()) } else { home::suggest(&s) }

@@ -73,12 +73,48 @@ fn tile(t: &Value) -> Option<Tile> {
     Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short })
 }
 
+/// Carte au nouveau format (`lockupViewModel`, résultats de recherche) : vidéo, Short ou chaîne.
+fn lockup(l: &Value) -> Option<Tile> {
+    let id = l["contentId"].as_str()?.to_owned();
+    let ty = l["contentType"].as_str().unwrap_or("");
+    if !matches!(ty, "LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_SHORT" | "LOCKUP_CONTENT_TYPE_CHANNEL") {
+        return None;
+    }
+    let md = &l["metadata"]["lockupMetadataViewModel"];
+    let rows: Vec<String> = md["metadata"]["contentMetadataViewModel"]["metadataRows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| r["metadataParts"].as_array().into_iter().flatten().filter_map(|p| p["text"]["content"].as_str()).collect::<Vec<_>>().join(" • "))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let badge = find(&l["contentImage"], "thumbnailBadgeViewModel");
+    let dur = badge.and_then(|b| b["text"].as_str()).unwrap_or("").to_owned();
+    let live = badge.is_some_and(|b| b["badgeStyle"].as_str().unwrap_or("").contains("LIVE"));
+    let wide = l["styling"]["contentImageAspectRatio"].as_str() == Some("LOCKUP_CONTENT_IMAGE_ASPECT_RATIO_WIDESCREEN");
+    Some(Tile {
+        id,
+        title: md["title"]["content"].as_str().unwrap_or("").to_owned(),
+        ch: rows.first().cloned().unwrap_or_default(),
+        meta: rows.get(1..).map(|r| r.join(" • ")).unwrap_or_default(),
+        dur,
+        live,
+        short: ty == "LOCKUP_CONTENT_TYPE_SHORT" && !wide,
+    })
+}
+
 /// Toutes les cartes vidéo sous `v`.
 fn tiles(v: &Value, out: &mut Vec<Tile>) {
     match v {
         Value::Object(m) => {
             if let Some(t) = m.get("tileRenderer") {
                 if let Some(t) = tile(t) {
+                    out.push(t);
+                }
+                return;
+            }
+            if let Some(l) = m.get("lockupViewModel") {
+                if let Some(t) = lockup(l) {
                     out.push(t);
                 }
                 return;
@@ -102,6 +138,14 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
     fn walk(v: &Value, out: &mut Vec<(Shelf, Option<String>)>) {
         match v {
             Value::Object(m) => {
+                // groupe de la recherche (« Amixem », « Publiées récemment ») : une rangée titrée
+                if let Some(c) = m.get("clusterRenderer") {
+                    let title = c["headerRenderer"]["buttonViewModel"]["title"].as_str().unwrap_or("").to_owned();
+                    let mut items = Vec::new();
+                    tiles(&c["items"], &mut items);
+                    out.push((Shelf { title, items }, None));
+                    return;
+                }
                 if let Some(sh) = m.get("shelfRenderer") {
                     let title = find(&sh["headerRenderer"], "title").map(text).unwrap_or_default();
                     let mut items = Vec::new();
@@ -407,10 +451,4 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     let mut o = String::with_capacity(32 << 10);
     rows_txt(&shelves(&v).0, &mut o);
     Ok(o)
-}
-
-/// TEMPORAIRE (inspection) : réponse brute d'une recherche TV.
-pub fn raw_search(a: &Acct, q: &str) -> Result<String, String> {
-    let tok = acct::token(a)?;
-    call("search", &tok, json!({"context": ctx(), "query": q})).map(|v| v.to_string())
 }
