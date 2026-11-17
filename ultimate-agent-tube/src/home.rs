@@ -584,7 +584,13 @@ pub fn watch(a: &Acct, id: &str, ev: &str, t: f64, len: f64) -> Result<String, S
     if ev == "start" {
         // client TV d'abord, client TV intégré en repli
         let v = call("player", &tok, json!({"context": ctx(), "videoId": id, "racyCheckOk": true, "contentCheckOk": true}))?;
-        let v = if v["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].is_string() { v } else { embedded_player(&tok, id)? };
+        let v = if v["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].is_string() {
+            v
+        } else {
+            let ps = v["playabilityStatus"].to_string();
+            println!("suivi : client TV {} : {} | clés {:?}", v["playabilityStatus"]["status"], ps.split("\"text\":\"").skip(1).filter_map(|x| x.split('"').next()).collect::<Vec<_>>().join(" | "), v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()));
+            embedded_player(&tok, id)?
+        };
         let pt = &v["playbackTracking"];
         let (Some(pb), Some(wt)) = (pt["videostatsPlaybackUrl"]["baseUrl"].as_str(), pt["videostatsWatchtimeUrl"]["baseUrl"].as_str()) else {
             return Err(format!("suivi absent ({} : {})", v["playabilityStatus"]["status"].as_str().unwrap_or("?"), {
