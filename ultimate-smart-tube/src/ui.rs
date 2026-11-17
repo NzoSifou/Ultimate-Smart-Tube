@@ -41,6 +41,8 @@ pub enum Ev {
     Search(String, Vec<Row>),
     /// page de la Bibliothèque (id, titre, rangées)
     Page(String, String, Vec<Row>),
+    /// fil de Shorts : (vidéos, jeton de la suite, ajout à la liste)
+    Shorts(Vec<String>, Option<String>, bool),
     /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
     Next(String, Vec<Item>, Option<String>),
     /// fin du flux vidéo (lecture automatique de la suivante)
@@ -444,6 +446,14 @@ struct St {
     sask: bool,
     /// Bibliothèque : pile des pages ouvertes (Bibliothèque > Historique, playlist…)
     lstack: Vec<yt::LPage>,
+    /// lecteur de Shorts : actif, liste, position, suite, bouton (0 vidéo, 1 j'aime, 2 commentaires, 3 plus),
+    /// couleur dominante de chaque Short (tirée de sa miniature)
+    reel: bool,
+    rlist: Vec<String>,
+    ridx: usize,
+    rcont: Option<String>,
+    rfoc: usize,
+    tcol: HashMap<String, Rgba>,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -545,6 +555,10 @@ impl St {
         self.ov_focus = yt::PLAY;
         self.info_for(id);
         self.full_video();
+        if self.reel {
+            let (x, y, w, h) = self.reel_rect();
+            crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
+        }
         self.sg = None;
         self.asg.snap(0.0);
         self.agr.snap(0.0);
@@ -650,7 +664,12 @@ impl St {
                 22 | 4 | 111 => self.rail = false,
                 23 | 66 | 96 => match self.ri {
                     0 => self.open_search(),
+                    2 => self.open_shorts(),
                     R_LIB => self.open_library(),
+                    5..=10 => {
+                        let b = ["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][self.ri - 5];
+                        self.open_topic(b);
+                    }
                     R_HOME | R_SUBS => {
                         let tab = if self.ri == R_HOME { 0 } else { 1 };
                         let changed = self.tab != tab;
@@ -677,7 +696,10 @@ impl St {
                 self.ri = match self.tab {
                     1 => R_SUBS,
                     3 => 0,
-                    4 => R_LIB,
+                    4 => {
+                        let b = self.lstack.first().map(|p| p.b.clone()).unwrap_or_default();
+                        ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].iter().position(|x| *x == b).map_or(R_LIB, |i| R_LIB + i)
+                    }
                     _ => R_HOME,
                 };
             }
@@ -720,6 +742,12 @@ impl St {
                 } else {
                     need.push(key);
                 }
+            }
+        }
+        if self.reel {
+            for id in self.rlist.iter().skip(self.ridx.saturating_sub(1)).take(4) {
+                keep.insert(format!("s/{id}"));
+                need.insert(0, format!("s/{id}"));
             }
         }
         if self.playing.is_some() {
@@ -912,7 +940,8 @@ impl St {
                 continue;
             }
             gl.alpha = a;
-            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3) || (i == R_LIB && self.tab == 4);
+            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3)
+                || (self.tab == 4 && self.lstack.first().is_some_and(|p| ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].get(i.wrapping_sub(R_LIB)) == Some(&p.b.as_str())));
             let sel = i == self.ri && t > 0.01;
             if sel {
                 gl.alpha = t * a;
@@ -961,6 +990,9 @@ impl St {
             self.draw_confirm(gl);
             gl.present([0.0; 4]);
             return;
+        }
+        if self.reel {
+            return self.draw_reel(gl);
         }
         if self.confirm.is_some() {
             self.draw_confirm(gl);
@@ -1124,6 +1156,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         sli2: 0,
         sask: false,
         lstack: vec![],
+        reel: false,
+        rlist: vec![],
+        ridx: 0,
+        rcont: None,
+        rfoc: 0,
+        tcol: HashMap::new(),
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1185,6 +1223,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                     st.tex.clear();
                     st.want.clear();
+                    // les textures meurent avec le contexte : avatars et bannières seront redemandés
+                    st.avatars.clear();
+                    st.avatar_asked.clear();
                     let _ = ack.send(());
                 }
                 Ev::Key(k) => dirty |= st.key(k),
@@ -1204,6 +1245,31 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.sugg = items;
                         st.sugg_auto = auto;
                         dirty = true;
+                    }
+                }
+                Ev::Shorts(ids, cont, append) => {
+                    if st.reel {
+                        let start = !append || st.rlist.is_empty();
+                        if append {
+                            for id in ids {
+                                if !st.rlist.contains(&id) {
+                                    st.rlist.push(id);
+                                }
+                            }
+                        } else {
+                            st.rlist = ids;
+                        }
+                        st.rcont = cont;
+                        if start && !st.rlist.is_empty() && st.playing.is_none() {
+                            st.play_reel(0);
+                        }
+                        dirty = true;
+                    }
+                }
+                Ev::Ended if st.reel => {
+                    // les Shorts tournent en boucle
+                    if let Some(id) = st.rlist.get(st.ridx).cloned() {
+                        st.play(id, None);
                     }
                 }
                 Ev::Ended => {
@@ -1370,6 +1436,20 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Thumb(id, w, h, px) => {
                     st.want.remove(&id);
+                    if id.starts_with("s/") && px.len() >= 3 {
+                        let n = (px.len() / 3).max(1);
+                        let step = (n / 400).max(1);
+                        let (mut r, mut g, mut b, mut k) = (0u64, 0u64, 0u64, 0u64);
+                        for i in (0..n).step_by(step) {
+                            r += px[i * 3] as u64;
+                            g += px[i * 3 + 1] as u64;
+                            b += px[i * 3 + 2] as u64;
+                            k += 1;
+                        }
+                        let k = k.max(1) as f32 * 255.0;
+                        st.tcol.insert(id.clone(), [r as f32 / k, g as f32 / k, b as f32 / k, 1.0]);
+                        dirty |= st.reel;
+                    }
                     if let Some(g) = gl.as_ref() {
                         if !st.tex.contains_key(&id) {
                             st.tex.insert(id, g.tex_rgb(w, h, &px));
@@ -1392,6 +1472,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Stopped => {
                     st.prepared = None;
+                    if st.reel {
+                        st.reel = false;
+                        crate::jv::vr(0, 0, 1920, 1080, 0);
+                    }
                     if st.playing.take().is_some() {
                         st.paused = false;
                         dirty = true;
