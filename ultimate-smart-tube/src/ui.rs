@@ -36,6 +36,9 @@ pub enum Ev {
     SubsPage(yt::SubsPage),
     /// contenu d'une chaîne de la liste : (jeton, rangées)
     SubTab(String, Vec<Row>),
+    /// suggestions pour une saisie, résultats d'une recherche
+    Suggest(String, Vec<String>),
+    Search(String, Vec<Row>),
     /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
     Next(String, Vec<Item>, Option<String>),
     /// fin du flux vidéo (lecture automatique de la suivante)
@@ -422,6 +425,17 @@ struct St {
     stabs: HashMap<String, Vec<Row>>,
     spend: bool,
     alist: Anim,
+    /// recherche : saisie, suggestions, historique (sur la TV), résultats, zone (0 liste, 1 clavier, 2 rangées),
+    /// touche du clavier, disposition (0 lettres, 1 chiffres, 2 accents), suggestions à demander
+    sq: String,
+    ssug: Vec<String>,
+    shist: Vec<String>,
+    sres: Vec<Row>,
+    sfoc: u8,
+    skey: usize,
+    skm: u8,
+    sli2: usize,
+    sask: bool,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -443,6 +457,14 @@ impl St {
             &self.chan_rows
         } else if self.tab == 1 && self.spage.is_some() {
             &self.srows
+        } else if self.tab == 3 {
+            if !self.sres.is_empty() {
+                &self.sres
+            } else if !self.home.is_empty() {
+                &self.home[..1]
+            } else {
+                &[]
+            }
         } else if self.tab == 0 && !self.home.is_empty() {
             &self.home
         } else {
@@ -464,7 +486,7 @@ impl St {
         self.toast = Some((s.into(), Instant::now()));
     }
     fn sync_back(&self) {
-        let exits = self.playing.is_none() && (self.rail || (self.rows().is_empty() && self.tab != 2));
+        let exits = self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3)));
         BACK_EXITS.store(exits, Relaxed);
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
     }
@@ -602,6 +624,9 @@ impl St {
         if self.tab == 1 && self.spage.is_some() && !self.rail {
             return self.key_subs(k);
         }
+        if self.tab == 3 && !self.rail {
+            return self.key_search(k);
+        }
         if n == 0 {
             return false;
         }
@@ -611,6 +636,7 @@ impl St {
                 20 => self.ri = (self.ri + 1).min(RAIL.len() - 1),
                 22 | 4 | 111 => self.rail = false,
                 23 | 66 | 96 => match self.ri {
+                    0 => self.open_search(),
                     R_HOME | R_SUBS => {
                         let tab = if self.ri == R_HOME { 0 } else { 1 };
                         let changed = self.tab != tab;
@@ -657,7 +683,7 @@ impl St {
             let c = self.cols.get(k).copied().unwrap_or(0);
             let it = &rows[k].items;
             for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
-                let vertical = self.tab == 2 || (self.tab == 1 && self.spage.is_some());
+                let vertical = self.tab >= 2 || (self.tab == 1 && self.spage.is_some());
                 let key = if vertical && it[j].short { format!("s/{}", it[j].id) } else { it[j].id.clone() };
                 keep.insert(key.clone());
                 // d'abord ce qui est à l'écran
@@ -679,6 +705,7 @@ impl St {
                 }
             }
         }
+        need.retain(|id| !(id.len() == 24 && id.starts_with("UC")));
         for id in need {
             if !self.tex.contains_key(&id) && self.want.insert(id.clone()) {
                 let _ = tx.send(id);
@@ -838,7 +865,7 @@ impl St {
                 continue;
             }
             gl.alpha = a;
-            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1);
+            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3);
             let sel = i == self.ri && t > 0.01;
             if sel {
                 gl.alpha = t * a;
@@ -952,6 +979,9 @@ impl St {
         if self.tab == 2 {
             return self.draw_channel(gl);
         }
+        if self.tab == 3 {
+            return self.draw_search(gl);
+        }
         if self.rows().is_empty() && self.tab != 2 {
             if self.login.is_some() {
                 return self.draw_login(gl);
@@ -1037,6 +1067,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         stabs: HashMap::new(),
         spend: false,
         alist: Anim { v: 0.0, to: 0.0 },
+        sq: String::new(),
+        ssug: vec![],
+        shist: vec![],
+        sres: vec![],
+        sfoc: 1,
+        skey: 0,
+        skm: 0,
+        sli2: 0,
+        sask: false,
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1151,6 +1190,24 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                     st.stabs.insert(tok, rows);
                     dirty = true;
+                }
+                Ev::Suggest(q, v) => {
+                    if q == st.sq {
+                        st.ssug = v;
+                        st.sli2 = st.sli2.min(st.ssug.len().saturating_sub(1));
+                        dirty = true;
+                    }
+                }
+                Ev::Search(q, rows) => {
+                    if q == st.sq && st.tab == 3 {
+                        st.sres = rows;
+                        st.sfoc = if st.sres.is_empty() { 1 } else { 2 };
+                        st.reset_focus();
+                        if st.sres.is_empty() {
+                            st.toast("Aucun résultat");
+                        }
+                        dirty = true;
+                    }
                 }
                 Ev::Me(id, name) => {
                     st.want_avatar(&id);
@@ -1286,6 +1343,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
             }
+        }
+        // suggestions : demandées 250 ms après la dernière touche
+        if st.sask && st.focus_at.elapsed() >= Duration::from_millis(250) {
+            st.sask = false;
+            st.ask_suggest();
         }
         if st.spend && st.focus_at.elapsed() >= Duration::from_millis(300) {
             st.spend = false;

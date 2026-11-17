@@ -268,6 +268,40 @@ fn sl_y(list: &[SubEntry], i: usize) -> f32 {
     y
 }
 
+/// Paramètre d'URL encodé (UTF-8, %XX).
+fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+pub fn fetch_suggest(c: &super::Cfg, q: &str) {
+    let (c, q) = (c.clone(), q.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = q2(&c, &format!("/v1/suggest?q={}", enc(&q))) else { return };
+        send(Ev::Suggest(q, s.lines().filter_map(|l| l.strip_prefix("q ")).map(str::to_owned).collect()));
+    });
+}
+
+pub fn fetch_search(c: &super::Cfg, q: &str) {
+    let (c, q) = (c.clone(), q.to_owned());
+    thread::spawn(move || match q2(&c, &format!("/v1/search?q={}", enc(&q))) {
+        Ok(s) => send(Ev::Search(q, parse_rows(&s))),
+        Err(e) => send(Ev::Err(format!("Recherche : {e}"))),
+    });
+}
+
+/// Requête avec le dev de la TV (le chemin a déjà ses paramètres).
+fn q2(c: &super::Cfg, path: &str) -> Result<String, String> {
+    q(c, path)
+}
+
+/// Claviers de la recherche (4 rangées de 8, la 8e colonne : effacer / bascule / langue).
+const KB: [[&str; 32]; 3] = [
+    ["a", "b", "c", "d", "e", "f", "g", "⌫", "h", "i", "j", "k", "l", "m", "n", "&123", "o", "p", "q", "r", "s", "t", "u", "🌐", "v", "w", "x", "y", "z", "-", "'", ""],
+    ["1", "2", "3", "4", "5", "6", "7", "⌫", "8", "9", "0", ".", ",", "?", "!", "ABC", "@", "#", "&", "(", ")", ":", "/", "🌐", "+", "=", "_", "\"", ";", "*", "%", ""],
+    ["é", "è", "ê", "ë", "à", "â", "ä", "⌫", "ç", "ù", "û", "ü", "ô", "ö", "î", "ABC", "ï", "ÿ", "æ", "œ", "ñ", "ß", "’", "🌐", "É", "È", "À", "Ç", "-", "'", ".", ""],
+];
+const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
+
 /// Durée de l'animation vidéo plein écran <-> cadre (identique côté Java).
 pub const VB_MS: i32 = 300;
 /// Cadre de la vidéo réduite (fiche, commentaires), mesuré sur l'appli TV.
@@ -1288,6 +1322,331 @@ impl St {
         if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
             fetch_small_img(&self.c, u);
         }
+    }
+
+    pub(super) fn open_search(&mut self) {
+        self.tab = 3;
+        self.rail = false;
+        self.sfoc = 1;
+        self.skey = 0;
+        self.skm = 0;
+        self.sli2 = 0;
+        if self.shist.is_empty() {
+            if let Ok(s) = std::fs::read_to_string(format!("{}/search.txt", self.c.files)) {
+                self.shist = s.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect();
+            }
+        }
+        self.reset_focus();
+    }
+
+    pub(super) fn ask_suggest(&mut self) {
+        if self.sq.trim().is_empty() {
+            self.ssug.clear();
+        } else {
+            fetch_suggest(&self.c, &self.sq);
+        }
+    }
+
+    /// Liste de gauche : suggestions pendant la saisie, sinon les 5 dernières recherches.
+    fn slist(&self) -> (Vec<String>, bool) {
+        if !self.sq.trim().is_empty() && !self.ssug.is_empty() {
+            (self.ssug.iter().take(5).cloned().collect(), false)
+        } else {
+            (self.shist.iter().take(5).cloned().collect(), true)
+        }
+    }
+
+    fn run_search(&mut self, q: String) {
+        let q = q.trim().to_owned();
+        if q.is_empty() {
+            return;
+        }
+        self.sq = q.clone();
+        self.shist.retain(|h| h != &q);
+        self.shist.insert(0, q.clone());
+        self.shist.truncate(30);
+        let _ = std::fs::write(format!("{}/search.txt", self.c.files), self.shist.join("\n"));
+        self.sres.clear();
+        self.toast("Recherche…");
+        fetch_search(&self.c, &q);
+    }
+
+    fn typed(&mut self) {
+        self.sres.clear();
+        self.sask = true;
+        self.focus_at = Instant::now();
+    }
+
+    /// Touches de la recherche (appli TV) : liste à gauche, clavier, puis les rangées (recommandations ou résultats).
+    pub(super) fn key_search(&mut self, k: i32) -> bool {
+        let ok = matches!(k, 23 | 66 | 96);
+        if matches!(k, 4 | 111) {
+            if self.sfoc == 2 && !self.sres.is_empty() {
+                self.sfoc = 1;
+            } else {
+                self.tab = 0;
+                self.reset_focus();
+            }
+            return true;
+        }
+        let (list, _) = self.slist();
+        match self.sfoc {
+            0 => match k {
+                19 => self.sli2 = self.sli2.saturating_sub(1),
+                20 => self.sli2 = (self.sli2 + 1).min(list.len().saturating_sub(1)),
+                22 => {
+                    self.sfoc = 1;
+                    self.skey = (self.sli2.min(3)) * 8;
+                }
+                21 => {
+                    self.rail = true;
+                    self.ri = 0;
+                }
+                _ if ok => {
+                    if let Some(q) = list.get(self.sli2).cloned() {
+                        self.run_search(q);
+                    }
+                }
+                _ => {}
+            },
+            1 => {
+                let (r, c) = (self.skey / 8, self.skey % 8);
+                match k {
+                    21 if r < 4 && c == 0 => {
+                        if list.is_empty() {
+                            self.rail = true;
+                            self.ri = 0;
+                        } else {
+                            self.sfoc = 0;
+                            self.sli2 = r.min(list.len() - 1);
+                        }
+                    }
+                    21 if r < 4 => self.skey -= 1,
+                    21 => self.skey = 32 + (self.skey - 32).saturating_sub(1),
+                    22 if r < 4 && c < 7 => self.skey += if r == 3 && c == 6 { 0 } else { 1 },
+                    22 if r == 4 => self.skey = (self.skey + 1).min(34),
+                    19 if r == 4 => self.skey = 24 + [0, 2, 4][self.skey - 32],
+                    19 if r > 0 => self.skey -= 8,
+                    20 if r < 3 => self.skey = if r == 2 && c == 7 { 30 } else { self.skey + 8 },
+                    20 if r == 3 => self.skey = 32 + [0, 0, 1, 1, 2, 2, 2, 2][c],
+                    20 if r == 4 && !self.rows().is_empty() => {
+                        self.sfoc = 2;
+                        self.r = 0;
+                    }
+                    _ if ok && r == 4 => match self.skey - 32 {
+                        0 => {
+                            self.sq.push(' ');
+                            self.typed();
+                        }
+                        1 => {
+                            self.sq.clear();
+                            self.typed();
+                        }
+                        _ => {
+                            let q = self.sq.clone();
+                            self.run_search(q);
+                        }
+                    },
+                    _ if ok => match KB[self.skm as usize][self.skey] {
+                        "⌫" => {
+                            self.sq.pop();
+                            self.typed();
+                        }
+                        "&123" => self.skm = 1,
+                        "ABC" => self.skm = 0,
+                        "🌐" => self.skm = if self.skm == 2 { 0 } else { 2 },
+                        "" => {}
+                        ch => {
+                            if self.sq.chars().count() < 120 {
+                                self.sq.push_str(ch);
+                                self.typed();
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            _ => {
+                let c = self.cols.get(self.r).copied().unwrap_or(0);
+                let len = self.rows().get(self.r).map_or(0, |r| r.items.len());
+                let n = self.rows().len();
+                match k {
+                    19 if self.r == 0 => self.sfoc = 1,
+                    19 => self.r -= 1,
+                    20 if self.r + 1 < n => self.r += 1,
+                    21 if c > 0 => self.cols[self.r] = c - 1,
+                    21 => {
+                        self.rail = true;
+                        self.ri = 0;
+                    }
+                    22 if c + 1 < len => self.cols[self.r] = c + 1,
+                    _ if ok => {
+                        if let Some(id) = self.cur().map(|x| x.id.clone()) {
+                            if id.len() == 24 && id.starts_with("UC") {
+                                self.open_channel(&id);
+                            } else {
+                                self.play(id, Some((self.r, c)));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                self.focus_at = Instant::now();
+            }
+        }
+        true
+    }
+
+    /// Carte de chaîne (résultats) : avatar rond de 296 px, nom gras centré, @identifiant et abonnés.
+    fn draw_chan_tile(&mut self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
+        let d = 296.0;
+        self.want_avatar(&it.id);
+        match self.avatars.get(&it.id) {
+            Some(&t) => gl.rimage(t, x, y, d, d, d / 2.0, 1.0),
+            None => gl.circle(x + d / 2.0, y + d / 2.0, d / 2.0, [0.2, 0.2, 0.2, 1.0]),
+        }
+        if foc {
+            gl.ring(x - 8.5, y - 8.5, d + 17.0, d + 17.0, d / 2.0 + 8.5, 9.0, FOC);
+        }
+        let cx = x + d / 2.0;
+        for (s, py, px, f, c) in [(&it.title, 356.0, 36u16, 2u8, if foc { FOC } else { TXT }), (&it.ch, 398.0, 24, 0, TXT), (&it.meta, 434.0, 24, 0, TXT)] {
+            let w = gl.measure(s, px, f).min(d + 120.0);
+            gl.text(s, cx - w / 2.0, y + py, px, f, c, d + 120.0);
+        }
+    }
+
+    /// Rangée de cartes (recommandations / résultats) à partir de x0 ; renvoie rien.
+    fn draw_row_items(&mut self, gl: &mut Gl, r: usize, x0: f32, ty: f32, foc_row: bool) {
+        let Some(row) = self.rows().get(r).cloned() else { return };
+        let cf = self.ax.get(r).map_or(0.0, |x| x.v);
+        let c = self.cols.get(r).copied().unwrap_or(0);
+        // positions cumulées : la largeur dépend du type de carte
+        let wof = |it: &Item| if it.id.len() == 24 && it.id.starts_with("UC") { 332.0 } else if it.short { 342.0 } else { 564.0 };
+        let mut xs = Vec::with_capacity(row.items.len());
+        let mut acc = 0.0;
+        for it in &row.items {
+            xs.push(acc);
+            acc += wof(it);
+        }
+        let shift = {
+            let i = cf.floor().max(0.0) as usize;
+            let f = cf - i as f32;
+            xs.get(i).copied().unwrap_or(0.0) + f * row.items.get(i).map_or(0.0, |it| wof(it))
+        };
+        for (j, it) in row.items.iter().enumerate() {
+            let x = x0 + xs[j] - shift;
+            if x < -700.0 {
+                continue;
+            }
+            if x > 1920.0 {
+                break;
+            }
+            let foc = foc_row && j == c;
+            if it.id.len() == 24 && it.id.starts_with("UC") {
+                self.draw_chan_tile(gl, it, x, ty + 36.0, foc);
+            } else if it.short {
+                self.draw_short(gl, it, x, ty + 36.0, foc);
+            } else {
+                self.draw_card(gl, it, x, ty + 36.0, foc, 528.0 / 720.0);
+            }
+        }
+    }
+
+    /// Page de recherche (mesurée sur l'appli TV) : micro + barre de saisie, bouton retour, historique ou
+    /// suggestions à gauche, clavier à droite, recommandations dessous ; après la recherche, les rangées de résultats.
+    pub(super) fn draw_search(&mut self, gl: &mut Gl) {
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
+        let results = self.sfoc == 2 && !self.sres.is_empty();
+        if results {
+            // rangées de résultats : la rangée sélectionnée en haut (titre à 242, cartes à 278)
+            let rows = self.rows().to_vec();
+            let pitch = |r: &Row| if r.items.iter().all(|x| x.short) { 740.0 } else if r.items.iter().any(|x| x.id.starts_with("UC") && x.id.len() == 24) { 656.0 } else { 592.0 };
+            let ry = self.ay.v.max(0.0);
+            let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
+            let cum = |i: usize| rows[..i].iter().map(pitch).sum::<f32>();
+            let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
+            for r in 0..rows.len() {
+                let ty = 242.0 + cum(r) - scroll;
+                if ty > 1100.0 {
+                    break;
+                }
+                if ty < -800.0 {
+                    continue;
+                }
+                let foc_row = r == self.r;
+                gl.text(&rows[r].title, 156.0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1600.0);
+                self.draw_row_items(gl, r, 156.0, ty, foc_row);
+            }
+            gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
+        } else {
+            // historique / suggestions
+            let (list, hist) = self.slist();
+            for (i, s) in list.iter().enumerate() {
+                let y = 202.0 + 66.0 * i as f32;
+                let foc = self.sfoc == 0 && i == self.sli2;
+                if foc {
+                    gl.rrect(166.0, y - 25.0, 526.0, 50.0, 12.0, FOC);
+                }
+                let c = if foc { BLACK } else { FOC };
+                gl.icon(if hist { ic::HISTORY } else { ic::SEARCH }, 194.0, y, 36, false, c);
+                gl.text(s, 232.0, y + 10.0, 30, 1, c, 440.0);
+            }
+            // clavier
+            let kb = &KB[self.skm as usize];
+            for (i, key) in kb.iter().enumerate() {
+                if key.is_empty() {
+                    continue;
+                }
+                let (r, c) = (i / 8, i % 8);
+                let (x, y) = (if c == 7 { 1230.0 } else { 746.0 + 66.0 * c as f32 }, 200.0 + 66.0 * r as f32);
+                let foc = self.sfoc == 1 && self.skey == i;
+                if foc {
+                    let w = if key.chars().count() > 1 && !matches!(*key, "⌫" | "🌐") { 76.0 } else { 54.0 };
+                    gl.rrect(x - w / 2.0, y - 25.0, w, 50.0, 6.0, FOC);
+                }
+                let col = if foc { BLACK } else { [0.85, 0.85, 0.85, 1.0] };
+                match *key {
+                    "⌫" => gl.icon(ic::BACKSPACE, x, y, 36, false, col),
+                    "🌐" => gl.icon(ic::LANGUAGE, x, y, 32, false, col),
+                    s => {
+                        let (px, f) = if s.chars().count() > 1 { (24u16, 1u8) } else { (35, 0) };
+                        let label = if s.chars().count() == 1 { s.to_uppercase() } else { s.to_owned() };
+                        let w = gl.measure(&label, px, f);
+                        gl.text(&label, x - w / 2.0, y + if px == 35 { 12.0 } else { 8.0 }, px, f, col, 120.0);
+                    }
+                }
+            }
+            for (i, (label, x, w)) in [(KB_BTN[0], 720.0, 130.0), (KB_BTN[1], 864.0, 130.0), (KB_BTN[2], 1008.0, 174.0)].iter().enumerate() {
+                let foc = self.sfoc == 1 && self.skey == 32 + i;
+                gl.rrect(*x, 440.0, *w, 50.0, 8.0, if foc { FOC } else { SB });
+                let tw = gl.measure(label, 23, 0);
+                gl.text(label, x + w / 2.0 - tw / 2.0, 473.0, 23, 0, if foc { BLACK } else { TXT }, *w);
+            }
+            // rangée du dessous : recommandations, ou résultats si on en a
+            if !self.rows().is_empty() {
+                let title = if self.sres.is_empty() { "Recommandations".to_string() } else { self.sres[0].title.clone() };
+                gl.text(&title, 156.0, 576.0, 30, 1, [0.87, 0.87, 0.87, 1.0], 1600.0);
+                self.draw_row_items(gl, 0, 156.0, 580.0, self.sfoc == 2);
+            }
+        }
+        // retour, micro, barre de saisie
+        Self::glass(gl, 42.0, 502.0, 72.0, 72.0, 36.0);
+        gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, FOC);
+        gl.circle(192.0, 102.0, 36.0, SB);
+        gl.icon(ic::MIC, 192.0, 101.0, 42, false, FOC);
+        gl.rrect(246.0, 66.0, if results { 630.0 } else { 982.0 }, 72.0, 36.0, SB);
+        if self.sq.is_empty() {
+            gl.text("Rechercher", 278.0, 114.0, 36, 2, [0.35, 0.35, 0.35, 1.0], 900.0);
+        } else {
+            let w = gl.text(&self.sq, 278.0, 114.0, 36, 2, FOC, 900.0);
+            if self.sfoc == 1 {
+                gl.rect(280.0 + w, 82.0, 3.0, 42.0, FOC);
+            }
+        }
+        self.draw_toast(gl, 980.0);
+        self.draw_confirm(gl);
+        gl.present(BGC);
     }
 
     pub(super) fn want_banner(&mut self, u: &str) {
