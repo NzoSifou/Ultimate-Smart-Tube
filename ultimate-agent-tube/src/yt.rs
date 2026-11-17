@@ -306,8 +306,14 @@ pub fn thumb_short(id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
 pub fn cc_list(id: &str) -> Result<String, String> {
     let (p, _) = player(id)?;
     let mut o = String::new();
+    const LANGS: [(&str, &str); 16] = [("fr", "Français"), ("en", "Anglais"), ("es", "Espagnol"), ("de", "Allemand"), ("it", "Italien"), ("pt", "Portugais"), ("nl", "Néerlandais"), ("ja", "Japonais"), ("ko", "Coréen"), ("zh", "Chinois"), ("ru", "Russe"), ("ar", "Arabe"), ("hi", "Hindi"), ("tr", "Turc"), ("pl", "Polonais"), ("sv", "Suédois")];
     for (i, (l, n, _, a)) in p.cc.iter().enumerate() {
-        o.push_str(&format!("t {i}\t{l}\t{}\t{}\n", n.replace(['\t', '\n'], " "), *a as u8));
+        let base = l.split('-').next().unwrap_or(l);
+        let name = match LANGS.iter().find(|x| x.0 == base) {
+            Some((_, f)) => format!("{f}{}", if *a { " (générés automatiquement)" } else { "" }),
+            None => n.clone(),
+        };
+        o.push_str(&format!("t {i}\t{l}\t{}\t{}\n", name.replace(['\t', '\n'], " "), *a as u8));
     }
     Ok(o)
 }
