@@ -223,6 +223,10 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
+        "/v1/cc" => vid(&q).and_then(|id| match q.get("i").and_then(|i| i.parse::<usize>().ok()) {
+            Some(i) => yt::cc_text(id, i),
+            None => yt::cc_list(id),
+        }),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if c.len() > 2000 || c.contains(['\n', '\r', '\t']) { Err("jeton invalide".into()) } else { home::shorts(&a, &c) }

@@ -90,6 +90,8 @@ pub struct Player {
     pub fmts: Vec<Fmt>,
     pub exp: Instant,
     pub live: bool,
+    /// pistes de sous-titres : (langue, nom, adresse, automatiques)
+    pub cc: Vec<(String, String, String, bool)>,
 }
 
 static CACHE: OnceLock<Mutex<HashMap<String, Player>>> = OnceLock::new();
@@ -154,7 +156,17 @@ fn parse(v: &Value) -> Result<Player, String> {
     if fmts.is_empty() {
         return Err("aucun format à URL directe".into());
     }
+    let cc = v["captions"]["playerCaptionsTracklistRenderer"]["captionTracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let name = t["name"]["simpleText"].as_str().map(str::to_owned).or_else(|| t["name"]["runs"].as_array().map(|r| r.iter().filter_map(|x| x["text"].as_str()).collect()))?;
+            Some((t["languageCode"].as_str()?.to_owned(), name, t["baseUrl"].as_str()?.to_owned(), t["kind"].as_str() == Some("asr")))
+        })
+        .collect();
     Ok(Player {
+        cc,
         title: v["videoDetails"]["title"].as_str().unwrap_or("").to_owned(),
         dur_ms: sd["adaptiveFormats"][0]["approxDurationMs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
         fmts,
@@ -288,6 +300,44 @@ pub fn thumb_short(id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let out = std::sync::Arc::new(out);
     c.lock().unwrap().insert(key, out.clone());
     Ok(out)
+}
+
+/// Pistes de sous-titres : « t indice TAB langue TAB nom TAB auto(0/1) » ; une traduction automatique en français
+/// est proposée (indice 1000 + piste source) quand aucune piste française n'existe.
+pub fn cc_list(id: &str) -> Result<String, String> {
+    let (p, _) = player(id)?;
+    let mut o = String::new();
+    for (i, (l, n, _, a)) in p.cc.iter().enumerate() {
+        o.push_str(&format!("t {i}\t{l}\t{}\t{}\n", n.replace(['\t', '\n'], " "), *a as u8));
+    }
+    if !p.cc.is_empty() && !p.cc.iter().any(|t| t.0.starts_with("fr")) {
+        let src = p.cc.iter().position(|t| !t.3).unwrap_or(0);
+        o.push_str(&format!("t {}\tfr\tFrançais (traduction automatique)\t1\n", 1000 + src));
+    }
+    Ok(o)
+}
+
+/// Texte d'une piste : « c début_ms TAB durée_ms TAB texte » (⏎ = retour à la ligne).
+pub fn cc_text(id: &str, i: usize) -> Result<String, String> {
+    let (p, _) = player(id)?;
+    let (k, tl) = if i >= 1000 { (i - 1000, "&tlang=fr") } else { (i, "") };
+    let (_, _, u, _) = p.cc.get(k).ok_or("piste inconnue")?;
+    let mut r = agent().get(&format!("{u}&fmt=json3{tl}")).call().map_err(|e| e.to_string())?;
+    let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
+    if s.trim().is_empty() {
+        return Err("sous-titres vides".into());
+    }
+    let v: Value = serde_json::from_str(&s).map_err(|e| format!("sous-titres : {e}"))?;
+    let mut o = String::with_capacity(s.len() / 3);
+    for e in v["events"].as_array().into_iter().flatten() {
+        let t: String = e["segs"].as_array().into_iter().flatten().filter_map(|x| x["utf8"].as_str()).collect();
+        let t = t.trim();
+        if t.is_empty() {
+            continue;
+        }
+        o.push_str(&format!("c {}\t{}\t{}\n", e["tStartMs"].as_i64().unwrap_or(0), e["dDurationMs"].as_i64().unwrap_or(0), t.replace('\t', " ").replace('\n', " ⏎ ")));
+    }
+    Ok(o)
 }
 
 /// Résout à l'avance (URL valables 6 h) : au clic, /v1/play répond depuis le cache.
