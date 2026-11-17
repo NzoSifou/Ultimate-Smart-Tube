@@ -223,6 +223,7 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
+        "/v1/dbg_guide" => acct_of(&q).and_then(|a| home::raw_guide(&a)),
         "/v1/browse" => acct_of(&q).and_then(|a| {
             let b = q.get("b").copied().filter(|b| (b.starts_with("FE") || b.starts_with("VL")) && b.len() < 80 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')).ok_or("page inconnue")?;
             home::page(&a, b)

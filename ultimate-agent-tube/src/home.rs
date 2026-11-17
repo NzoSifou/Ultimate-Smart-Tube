@@ -492,3 +492,9 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     rows_txt(&shelves(&v).0, &mut o);
     Ok(o)
 }
+
+/// TEMPORAIRE (inspection) : menu de l'appli TV (guide) brut.
+pub fn raw_guide(a: &Acct) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    call("guide", &tok, json!({"context": ctx()})).map(|v| v.to_string())
+}
