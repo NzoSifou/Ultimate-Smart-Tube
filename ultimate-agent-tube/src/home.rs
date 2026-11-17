@@ -493,8 +493,40 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     Ok(o)
 }
 
-/// TEMPORAIRE (inspection) : menu de l'appli TV (guide) brut.
-pub fn raw_guide(a: &Acct) -> Result<String, String> {
+/// Fil de Shorts de l'appli TV (entrée « Shorts » du menu : lecture sans graine), puis la suite.
+/// « v id » par Short, « c jeton » pour la page suivante (jeton = sequenceParams).
+pub fn shorts(a: &Acct, cont: &str) -> Result<String, String> {
+    let t0 = Instant::now();
     let tok = acct::token(a)?;
-    call("guide", &tok, json!({"context": ctx()})).map(|v| v.to_string())
+    let mut o = String::with_capacity(4 << 10);
+    let mut ids: Vec<String> = Vec::new();
+    let seq = if cont.is_empty() {
+        let v = call("reel/reel_item_watch", &tok, json!({"context": ctx(), "params": "CA8=", "inputType": "REEL_WATCH_INPUT_TYPE_SEEDLESS", "disablePlayerResponse": true}))?;
+        if let Some(id) = find(&v["replacementEndpoint"], "videoId").or_else(|| find(&v, "videoId")).and_then(|x| x.as_str()) {
+            ids.push(id.to_owned());
+        }
+        find(&v, "sequenceContinuation").and_then(|x| x.as_str()).map(str::to_owned).ok_or_else(|| {
+            format!("Shorts : suite absente ({})", v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default())
+        })?
+    } else {
+        cont.to_owned()
+    };
+    let v = call("reel/reel_watch_sequence", &tok, json!({"context": ctx(), "sequenceParams": seq}))?;
+    for e in v["entries"].as_array().into_iter().flatten() {
+        if let Some(id) = find(e, "videoId").and_then(|x| x.as_str()) {
+            if !ids.iter().any(|i| i == id) {
+                ids.push(id.to_owned());
+            }
+        }
+    }
+    for id in &ids {
+        o.push_str(&format!("v {id}\n"));
+    }
+    if let Some(c) = v["continuationEndpoint"]["continuationCommand"]["token"].as_str().or_else(|| find(&v, "sequenceContinuation").and_then(|x| x.as_str())) {
+        o.push_str(&format!("c {c}\n"));
+    }
+    println!("shorts « {} » : {} vidéos en {} ms", a.name, ids.len(), t0.elapsed().as_millis());
+    let pre: Vec<String> = ids.iter().take(6).cloned().collect();
+    std::thread::spawn(move || crate::yt::prefetch(pre));
+    Ok(o)
 }
