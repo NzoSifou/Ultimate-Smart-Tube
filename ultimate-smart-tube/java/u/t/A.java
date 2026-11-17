@@ -88,6 +88,26 @@ public final class A extends Activity {
         });
     }
 
+    /** Vidéo réduite / plein écran (fiche, commentaires) : translation + échelle animées par le compositeur,
+     *  courbe DecelerateInterpolator(1.5) = 1-(1-t)^3, reproduite côté Rust pour le masque arrondi. */
+    static void vr(final int x, final int y, final int w, final int h, final int ms) {
+        final A a = me;
+        if (a != null) a.runOnUiThread(new Runnable() {
+            public void run() {
+                SurfaceView v = a.vid;
+                int W = v.getWidth(), H = v.getHeight();
+                if (W == 0 || H == 0) return;
+                // coordonnées reçues dans le repère 1920×1080 de l'interface
+                float kx = W / 1920f, ky = H / 1080f;
+                v.setPivotX(0f);
+                v.setPivotY(0f);
+                v.animate().cancel();
+                v.animate().translationX(x * kx).translationY(y * ky).scaleX(w / 1920f).scaleY(h / 1080f)
+                    .setDuration(ms).setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+            }
+        });
+    }
+
     // --- AudioTrack HW_AV_SYNC (lecture tunneled), appelé depuis Rust ---
     static int sid() {
         return ((AudioManager) me.getSystemService(Context.AUDIO_SERVICE)).generateAudioSessionId();

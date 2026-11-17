@@ -1,7 +1,8 @@
 //! Fonctions « YouTube complet » de l'interface : barre du lecteur (chaîne, description, abonnement,
 //! j'aime / je n'aime pas, commentaires), panneaux latéraux, page de chaîne.
 //! Module enfant de `ui` : accède directement à l'état `St`.
-use super::{BLACK, Ev, GHOST, Item, RED, Row, St, WHITE, send};
+use super::{BLACK, DIM, Ev, FOC, GHOST, Item, RED, Row, St, TXT, WHITE, send};
+use crate::ic;
 use crate::gl::{Gl, Rgba};
 use crate::net;
 use std::thread;
@@ -17,6 +18,9 @@ pub const B_NEXT: usize = 6;
 pub const B_LIKE: usize = 7;
 pub const B_DISLIKE: usize = 8;
 pub const B_COMM: usize = 9;
+pub const B_SAVE: usize = 10;
+pub const B_CC: usize = 11;
+pub const B_SET: usize = 12;
 
 #[derive(Clone, Default)]
 pub struct VInfo {
@@ -30,6 +34,8 @@ pub struct VInfo {
     pub rating: String,
     pub ts: i64,
     pub desc: Vec<String>,
+    pub comments: u64,
+    pub handle: String,
 }
 
 #[derive(Clone)]
@@ -39,6 +45,7 @@ pub struct Cmt {
     pub ts: i64,
     pub replies: u64,
     pub text: String,
+    pub img: String,
 }
 
 #[derive(Clone, Default)]
@@ -52,14 +59,23 @@ pub struct Chan {
     pub items: Vec<Item>,
 }
 
-/// 16900000 -> « 16,9 M »
+/// Comme YouTube (tronqué, jamais arrondi) : 7512 -> « 7,5 k », 280040 -> « 280 k », 16900000 -> « 16 M ».
 pub fn count(n: u64) -> String {
+    let f = |v: u64, d: u64, u: &str| {
+        let (i, r) = (v / d, v % d * 10 / d);
+        if i < 10 && r > 0 { format!("{i},{r} {u}") } else { format!("{i} {u}") }
+    };
     match n {
         0..1000 => n.to_string(),
-        1000..1_000_000 => format!("{:.1} k", n as f64 / 1e3).replace(".0 ", " ").replace('.', ","),
-        1_000_000..1_000_000_000 => format!("{:.1} M", n as f64 / 1e6).replace(".0 ", " ").replace('.', ","),
-        _ => format!("{:.1} Md", n as f64 / 1e9).replace('.', ","),
+        1000..1_000_000 => f(n, 1000, "k"),
+        1_000_000..1_000_000_000 => f(n, 1_000_000, "M"),
+        _ => f(n, 1_000_000_000, "Md"),
     }
+}
+
+/// « 280 k vues », « 1,2 M de vues »
+pub fn views(n: u64) -> String {
+    if n >= 1_000_000 { format!("{} de vues", count(n)) } else { format!("{} vues", count(n)) }
 }
 
 fn q(c: &super::Cfg, path: &str) -> Result<String, String> {
@@ -83,6 +99,8 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
                 "r" => v.rating = x.into(),
                 "p" => v.ts = x.parse().unwrap_or(0),
                 "D" => v.desc.push(x.into()),
+                "m" => v.comments = x.parse().unwrap_or(0),
+                "h" => v.handle = x.into(),
                 _ => {}
             }
         }
@@ -101,6 +119,79 @@ pub fn fetch_avatar(c: &super::Cfg, ch: &str) {
     });
 }
 
+/// Avatar d'un auteur de commentaire (adresse yt3.ggpht.com), clé = l'adresse.
+pub fn fetch_img(c: &super::Cfg, u: &str) {
+    let (c, u) = (c.clone(), u.to_owned());
+    thread::spawn(move || {
+        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={u}")) else { return };
+        let mut d = zune_jpeg::JpegDecoder::new(&b);
+        let Ok(px) = d.decode() else { return };
+        let Some(i) = d.info() else { return };
+        send(Ev::Avatar(u, i.width as i32, i.height as i32, px));
+    });
+}
+
+/// Date façon appli TV : (« 16 nov. », « 2026 »).
+fn day_month(ts: i64) -> (String, String) {
+    // jours depuis 1970 -> date civile (algorithme de H. Hinnant)
+    let z = ts.div_euclid(86400) + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + (m <= 2) as i64;
+    const M: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+    (format!("{d} {}", M[(m - 1) as usize]), y.to_string())
+}
+
+/// 280040 -> « 280 040 »
+fn grouped(n: u64) -> String {
+    let s = n.to_string();
+    let mut o = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            o.push(' ');
+        }
+        o.push(ch);
+    }
+    o
+}
+
+/// Découpe un texte en lignes de largeur `w` (au plus `max` lignes, la dernière garde le reste).
+fn wrap(gl: &mut Gl, s: &str, px: u16, f: u8, w: f32, max: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in s.split(' ') {
+        let t = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+        if !line.is_empty() && gl.measure(&t, px, f) > w && out.len() + 1 < max {
+            out.push(std::mem::take(&mut line));
+            line = word.to_owned();
+        } else {
+            line = t;
+        }
+    }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+/// Durée de l'animation vidéo plein écran <-> cadre (identique côté Java).
+pub const VB_MS: i32 = 300;
+/// Cadre de la vidéo réduite (fiche, commentaires), mesuré sur l'appli TV.
+const VBOX: (f32, f32, f32, f32) = (54.0, 219.0, 1146.0, 645.0);
+/// Colonne de droite : cartes de 612 px, texte à 24 px du bord.
+const PX0: f32 = 1254.0;
+const PW: f32 = 612.0;
+const PTX: f32 = 1278.0;
+const PTW: f32 = 564.0;
+const PCARD: Rgba = [0.153, 0.153, 0.153, 1.0];
+const INK: Rgba = [0.06, 0.06, 0.06, 1.0];
+const INK2: Rgba = [0.38, 0.38, 0.38, 1.0];
+
 pub fn fetch_comments(c: &super::Cfg, id: &str, page: Option<String>) {
     let (c, id) = (c.clone(), id.to_owned());
     thread::spawn(move || {
@@ -116,7 +207,7 @@ pub fn fetch_comments(c: &super::Cfg, id: &str, page: Option<String>) {
                     }
                     let f: Vec<&str> = l.split('\t').collect();
                     if f.len() >= 6 && f[0] == "m" {
-                        v.push(Cmt { author: f[1].into(), likes: f[2].parse().unwrap_or(0), ts: f[3].parse().unwrap_or(0), replies: f[4].parse().unwrap_or(0), text: f[5].replace(" ⏎ ", " ") });
+                        v.push(Cmt { author: f[1].into(), likes: f[2].parse().unwrap_or(0), ts: f[3].parse().unwrap_or(0), replies: f[4].parse().unwrap_or(0), text: f[5].replace(" ⏎ ", " "), img: f.get(6).unwrap_or(&"").to_string() });
                     }
                 }
                 send(Ev::Comments(id, v, next, page.is_some()));
@@ -285,11 +376,52 @@ impl St {
         act(&self.c, format!("/v1/sub?ch={ch}&on={}", now as u8));
     }
 
+    /// Avancement (adouci) de la réduction de la vidéo : 0 plein écran, 1 cadre.
+    pub(super) fn vid_p(&self) -> f32 {
+        let (a, b, t0) = self.vb;
+        let u = (t0.elapsed().as_secs_f32() * 1000.0 / VB_MS as f32).min(1.0);
+        a + (b - a) * (1.0 - (1.0 - u).powi(3))
+    }
+
+    fn vid_to(&mut self, to: f32) {
+        let cur = self.vid_p();
+        self.vb = (cur, to, Instant::now());
+        let (x, y, w, h) = if to > 0.5 { VBOX } else { (0.0, 0.0, 1920.0, 1080.0) };
+        crate::jv::vr(x as i32, y as i32, w as i32, h as i32, VB_MS);
+    }
+
+    /// Vidéo remise en plein écran sans animation (fin de lecture).
+    pub(super) fn full_video(&mut self) {
+        if self.vid_p() > 0.0 || self.vb.1 > 0.0 {
+            self.vb = (0.0, 0.0, Instant::now());
+            crate::jv::vr(0, 0, 1920, 1080, 0);
+        }
+        self.pstack.clear();
+    }
+
+    fn close_panel(&mut self) {
+        self.panel = 0;
+        self.pstack.clear();
+        self.vid_to(0.0);
+        self.show_ov();
+    }
+
+    /// Sous-panneau (commentaires, description complète, chaîne) : Retour revient au précédent.
+    fn push_panel(&mut self, p: u8) {
+        self.pstack.push((self.panel, self.pfocus));
+        self.open_panel(p);
+    }
+
     fn open_panel(&mut self, p: u8) {
+        if self.panel == 0 {
+            self.vid_to(1.0);
+        }
         self.panel = p;
         self.pscroll = 0;
+        self.pfocus = 0;
+        self.apan.snap(0.0);
         self.desc_wrap.clear();
-        if p == 2 {
+        if p == 1 || p == 2 {
             let id = self.info.as_ref().map(|i| i.id.clone()).or_else(|| self.playing_id.clone()).unwrap_or_default();
             if self.comments_for.as_deref() != Some(id.as_str()) {
                 self.comments.clear();
@@ -301,26 +433,65 @@ impl St {
         }
     }
 
-    /// Touches dans un panneau (description, commentaires).
+    /// Touches dans les panneaux : 1 fiche (chaîne, description, commentaires), 2 commentaires,
+    /// 3 description complète, 4 chaîne (abonnement, accéder à la chaîne).
     fn key_panel(&mut self, k: i32) -> bool {
-        match k {
-            4 | 111 | 21 => {
-                self.panel = 0;
-                self.show_ov();
+        if matches!(k, 4 | 111 | 21) {
+            match self.pstack.pop() {
+                Some((p, f)) => {
+                    self.panel = p;
+                    self.pfocus = f;
+                    self.apan.snap(0.0);
+                }
+                None => self.close_panel(),
             }
-            19 => self.pscroll = self.pscroll.saturating_sub(1),
-            20 => {
-                let max = if self.panel == 1 { self.desc_wrap.len().saturating_sub(8) } else { self.comments.len().saturating_sub(1) };
-                self.pscroll = (self.pscroll + 1).min(max);
-                // commentaires : on charge la suite en approchant de la fin
-                if self.panel == 2 && !self.cload && self.pscroll + 4 >= self.comments.len() {
-                    if let (Some(n), Some(id)) = (self.cnext.clone(), self.comments_for.clone()) {
-                        self.cload = true;
-                        fetch_comments(&self.c, &id, Some(n));
+            return true;
+        }
+        let ok = matches!(k, 23 | 66 | 96);
+        match self.panel {
+            1 => match k {
+                19 => self.pfocus = self.pfocus.saturating_sub(1),
+                20 => self.pfocus = (self.pfocus + 1).min(2),
+                _ if ok => match self.pfocus {
+                    0 => self.push_panel(4),
+                    1 => self.push_panel(3),
+                    _ => self.push_panel(2),
+                },
+                _ => {}
+            },
+            2 => match k {
+                19 => self.pfocus = self.pfocus.saturating_sub(1),
+                20 => {
+                    self.pfocus = (self.pfocus + 1).min(self.comments.len().saturating_sub(1));
+                    // on charge la suite en approchant de la fin
+                    if !self.cload && self.pfocus + 4 >= self.comments.len() {
+                        if let (Some(n), Some(id)) = (self.cnext.clone(), self.comments_for.clone()) {
+                            self.cload = true;
+                            fetch_comments(&self.c, &id, Some(n));
+                        }
                     }
                 }
-            }
-            _ => {}
+                _ => {}
+            },
+            3 => match k {
+                19 => self.pscroll = self.pscroll.saturating_sub(1),
+                20 => self.pscroll = (self.pscroll + 1).min(self.desc_wrap.len().saturating_sub(24)),
+                _ => {}
+            },
+            _ => match k {
+                19 => self.pfocus = 0,
+                20 => self.pfocus = 1,
+                _ if ok => {
+                    let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
+                    if self.pfocus == 0 {
+                        self.toggle_sub(&ch);
+                    } else {
+                        self.stop_playing();
+                        self.open_channel(&ch);
+                    }
+                }
+                _ => {}
+            },
         }
         true
     }
@@ -352,7 +523,7 @@ impl St {
             21 if self.ov_focus == 0 => self.seek_by(-10_000),
             22 if self.ov_focus == 0 => self.seek_by(10_000),
             21 => self.ov_focus = (self.ov_focus - 1).max(1),
-            22 => self.ov_focus = (self.ov_focus + 1).min(B_COMM),
+            22 => self.ov_focus = (self.ov_focus + 1).min(B_SET),
             23 | 66 | 96 => match self.ov_focus {
                 B_CHAN => {
                     let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
@@ -370,6 +541,9 @@ impl St {
                 B_LIKE => self.toggle_rate("like"),
                 B_DISLIKE => self.toggle_rate("dislike"),
                 B_COMM => self.open_panel(2),
+                B_SAVE => self.toast("Enregistrer : bientôt disponible"),
+                B_CC => self.toast("Sous-titres : bientôt disponibles"),
+                B_SET => self.toast("Paramètres de lecture : bientôt disponibles"),
                 _ => self.paused = crate::play_pause(),
             },
             _ => {}
@@ -380,85 +554,110 @@ impl St {
 
     // ---------- dessin ----------
 
-    fn round_btn(gl: &mut Gl, x: f32, y: f32, foc: bool) -> Rgba {
-        gl.circle(x, y, 36.0, if foc { WHITE } else { GHOST });
-        if foc { BLACK } else { WHITE }
+    /// Verre dépoli (comme l'appli TV) : remplissage gris semi-opaque qui atténue la vidéo derrière,
+    /// liseré clair d'un pixel et reflet sur le bord haut.
+    pub(super) fn glass(gl: &mut Gl, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        gl.rrect(x, y, w, h, r, [0.45, 0.45, 0.45, 0.40]);
+        gl.ring(x, y, w, h, r, 1.0, [1.0, 1.0, 1.0, 0.07]);
+        gl.rect(x + r * 0.6, y, w - r * 1.2, 1.0, [1.0, 1.0, 1.0, 0.10]);
     }
 
-    /// Pouce (j'aime ; retourné pour je n'aime pas), plein si actif.
-    fn thumb(gl: &mut Gl, x: f32, y: f32, down: bool, full: bool, c: Rgba) {
-        let s = if down { -1.0 } else { 1.0 };
-        let yy = |d: f32| y + d * s;
-        let (a, b) = (yy(-2.0).min(yy(14.0)), (yy(-2.0) - yy(14.0)).abs());
-        if full {
-            gl.rrect(x - 8.0, a, 20.0, b, 3.0, c);
+    /// Bouton rond : verre, ou blanc avec icône noire quand il est sélectionné. Renvoie la couleur de l'icône.
+    fn round_btn(gl: &mut Gl, x: f32, y: f32, r: f32, foc: bool) -> Rgba {
+        if foc {
+            gl.circle(x, y, r, WHITE);
+            BLACK
         } else {
-            gl.ring(x - 8.0, a, 20.0, b, 3.0, 2.5, c);
+            Self::glass(gl, x - r, y - r, 2.0 * r, 2.0 * r, r);
+            WHITE
         }
-        gl.rect(x - 15.0, a + 1.0, 5.0, b - 1.0, c);
-        let (ta, tb) = (yy(-16.0).min(yy(-1.0)), (yy(-16.0) - yy(-1.0)).abs());
-        gl.rrect(x - 6.0, ta, 8.0, tb, 4.0, c);
     }
 
-    fn pill(gl: &mut Gl, x: f32, y: f32, s: &str, foc: bool) -> f32 {
-        let w = gl.measure(s, 28, 1) + 56.0;
-        gl.rrect(x, y - 36.0, w, 72.0, 36.0, if foc { WHITE } else { GHOST });
-        gl.text(s, x + 28.0, y + 10.0, 28, 1, if foc { BLACK } else { WHITE }, w);
+    /// Pastille texte (Description, S'abonner…), icône facultative à gauche. Renvoie sa largeur.
+    fn pill(gl: &mut Gl, x: f32, y: f32, s: &str, icon: Option<u32>, foc: bool) -> f32 {
+        let iw = if icon.is_some() { 40.0 } else { 0.0 };
+        let w = gl.measure(s, 26, 1) + 72.0 + iw;
+        if foc {
+            gl.rrect(x, y - 36.0, w, 72.0, 36.0, WHITE);
+        } else {
+            Self::glass(gl, x, y - 36.0, w, 72.0, 36.0);
+        }
+        let c = if foc { BLACK } else { WHITE };
+        if let Some(ic) = icon {
+            gl.icon(ic, x + 36.0 + 15.0, y, 30, false, c);
+        }
+        gl.text(s, x + 36.0 + iw, y + 9.0, 26, 1, c, w);
         w
     }
 
-    /// Rangée de boutons du lecteur, disposée comme l'appli YouTube TV.
+    /// Rangée de boutons du lecteur, mesurée sur l'appli YouTube TV (1920×1080) :
+    /// avatar 54 px dans un cercle de 72, pastilles de 72 px de haut, lecture r=48 au centre,
+    /// actions groupées dans des pastilles de verre (cases de 72 px) alignées à droite sur 1824.
     pub(super) fn draw_buttons(&self, gl: &mut Gl) {
-        let (cy, f) = (790.0, self.ov_focus);
+        use crate::ic;
+        let (cy, f) = (789.0, self.ov_focus);
         let info = self.info.as_ref();
         // chaîne (avatar)
         let x = 132.0;
         if f == B_CHAN {
-            gl.circle(x, cy, 41.0, WHITE);
+            gl.circle(x, cy, 36.0, WHITE);
+        } else {
+            Self::glass(gl, x - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
         }
         match info.and_then(|i| self.avatars.get(&i.ch)) {
-            Some(&t) => gl.rimage(t, x - 36.0, cy - 36.0, 72.0, 72.0, 36.0, 1.0),
+            Some(&t) => gl.rimage(t, x - 27.0, cy - 27.0, 54.0, 54.0, 27.0, 1.0),
             None => {
-                gl.circle(x, cy, 36.0, GHOST);
+                gl.circle(x, cy, 27.0, [0.3, 0.3, 0.3, 1.0]);
             }
         }
         // description, abonnement
-        let w = Self::pill(gl, 186.0, cy, "Description", f == B_DESC);
+        let w = Self::pill(gl, 180.0, cy, "Description", None, f == B_DESC);
         let subbed = info.is_some_and(|i| i.subbed);
-        Self::pill(gl, 186.0 + w + 14.0, cy, if subbed { "Abonné" } else { "S'abonner" }, f == B_SUB);
+        if subbed {
+            Self::pill(gl, 180.0 + w + 12.0, cy, "Abonné", Some(ic::NOTIFICATIONS), f == B_SUB);
+        } else {
+            Self::pill(gl, 180.0 + w + 12.0, cy, "S'abonner", None, f == B_SUB);
+        }
         // précédente, lecture/pause, suivante
         let cx = 960.0;
-        for (i, dx) in [(B_PREV, -102.0f32), (B_NEXT, 102.0)] {
-            let x = cx + dx;
-            let ic = Self::round_btn(gl, x, cy, f == i);
-            let s = if i == B_PREV { -1.0 } else { 1.0 };
-            gl.tri((x - 9.0 * s, cy - 12.0), (x - 9.0 * s, cy + 12.0), (x + 7.0 * s, cy), ic);
-            gl.rect(if i == B_PREV { x - 13.0 } else { x + 9.0 }, cy - 12.0, 4.0, 24.0, ic);
-        }
-        let foc = f == PLAY;
-        gl.circle(cx, cy, 48.0, if foc { WHITE } else { GHOST });
-        let ic = if foc { BLACK } else { WHITE };
-        if self.paused {
-            gl.tri((cx - 11.0, cy - 17.0), (cx - 11.0, cy + 17.0), (cx + 17.0, cy), ic);
-        } else {
-            gl.rect(cx - 14.0, cy - 16.0, 9.0, 32.0, ic);
-            gl.rect(cx + 5.0, cy - 16.0, 9.0, 32.0, ic);
-        }
-        // j'aime, je n'aime pas, commentaires
+        let c = Self::round_btn(gl, cx - 102.0, cy, 36.0, f == B_PREV);
+        gl.icon(ic::SKIP_PREVIOUS, cx - 102.0, cy, 52, true, c);
+        let c = Self::round_btn(gl, cx + 102.0, cy, 36.0, f == B_NEXT);
+        gl.icon(ic::SKIP_NEXT, cx + 102.0, cy, 52, true, c);
+        let c = Self::round_btn(gl, cx, cy, 48.0, f == PLAY);
+        gl.icon(if self.paused { ic::PLAY_ARROW } else { ic::PAUSE }, cx, cy, 50, true, c);
+        // actions : j'aime, je n'aime pas, commentaires, enregistrer | sous-titres, paramètres
         let r = info.map_or("", |i| i.rating.as_str());
-        let ic = Self::round_btn(gl, 1594.0, cy, f == B_LIKE);
-        Self::thumb(gl, 1594.0, cy, false, r == "like", ic);
-        let ic = Self::round_btn(gl, 1676.0, cy, f == B_DISLIKE);
-        Self::thumb(gl, 1676.0, cy, true, r == "dislike", ic);
-        let ic = Self::round_btn(gl, 1758.0, cy, f == B_COMM);
-        gl.ring(1758.0 - 16.0, cy - 14.0, 32.0, 24.0, 6.0, 3.0, ic);
-        gl.tri((1758.0 - 8.0, cy + 9.0), (1758.0 - 8.0, cy + 18.0), (1758.0 + 2.0, cy + 9.0), ic);
-        // libellé du bouton sélectionné (comme les infobulles de l'appli TV)
+        let groups: [&[(usize, u32, bool)]; 2] = [
+            &[(B_LIKE, ic::THUMB_UP, r == "like"), (B_DISLIKE, ic::THUMB_DOWN, r == "dislike"), (B_COMM, ic::CHAT, false), (B_SAVE, ic::BOOKMARK, false)],
+            &[(B_CC, ic::CLOSED_CAPTION, false), (B_SET, ic::SETTINGS, false)],
+        ];
+        let mut right = 1824.0;
+        for g in groups.iter().rev() {
+            let gw = 72.0 * g.len() as f32;
+            let x0 = right - gw;
+            Self::glass(gl, x0, cy - 36.0, gw, 72.0, 36.0);
+            for (k, &(b, icon, on)) in g.iter().enumerate() {
+                let bx = x0 + 36.0 + 72.0 * k as f32;
+                let c = if f == b {
+                    gl.circle(bx, cy, 36.0, WHITE);
+                    BLACK
+                } else {
+                    WHITE
+                };
+                gl.icon(icon, bx, cy, 36, on, c);
+            }
+            right = x0 - 12.0;
+        }
+        // libellé du bouton sélectionné (infobulle)
         let label = match f {
             B_CHAN => info.map(|i| i.ch_name.clone()),
             B_LIKE => Some(info.map_or("J'aime".into(), |i| format!("J'aime • {}", count(i.likes)))),
             B_DISLIKE => Some("Je n'aime pas".into()),
             B_COMM => Some("Commentaires".into()),
+            B_SAVE => Some("Enregistrer".into()),
+            B_CC => Some("Sous-titres".into()),
+            B_SET => Some("Paramètres".into()),
             B_PREV => Some("Vidéo précédente".into()),
             B_NEXT => Some("Vidéo suivante".into()),
             _ => None,
@@ -466,95 +665,223 @@ impl St {
         if let Some(l) = label {
             let x = match f {
                 B_CHAN => 132.0,
-                B_LIKE => 1594.0,
-                B_DISLIKE => 1676.0,
-                B_COMM => 1758.0,
+                B_LIKE => 1416.0,
+                B_DISLIKE => 1488.0,
+                B_COMM => 1560.0,
+                B_SAVE => 1632.0,
+                B_CC => 1716.0,
+                B_SET => 1788.0,
                 B_PREV => 858.0,
                 _ => 1062.0,
             };
-            let w = gl.measure(&l, 24, 0);
-            let lx = (x - w / 2.0).clamp(40.0, gl.w - w - 40.0);
-            gl.text(&l, lx, 875.0, 24, 0, WHITE, 900.0);
+            let w = gl.measure(&l, 22, 1);
+            let lx = (x - w / 2.0).clamp(96.0, 1824.0 - w);
+            gl.text(&l, lx, 866.0, 22, 1, WHITE, 900.0);
         }
     }
 
-    /// Panneau latéral (description / commentaires), feuille sombre à droite comme l'appli TV.
-    pub(super) fn draw_panel(&mut self, gl: &mut Gl) {
-        let (x0, y0, w, h) = (1176.0, 36.0, 708.0, 1008.0);
-        gl.rrect(x0, y0, w, h, 32.0, [0.13, 0.13, 0.13, 0.97]);
-        let (tx, tw) = (x0 + 36.0, w - 72.0);
-        if self.panel == 1 {
-            let Some(i) = self.info.clone() else {
-                gl.text("Chargement…", tx, y0 + 80.0, 28, 0, WHITE, tw);
-                return;
-            };
-            let title = self.playing.as_ref().map(|p| p.title.clone()).unwrap_or_default();
-            let n = gl.text_wrap(&title, tx, y0 + 74.0, 44.0, 34, 1, WHITE, tw, 3).max(1);
-            let mut y = y0 + 74.0 + n as f32 * 44.0 + 30.0;
-            if let Some(&t) = self.avatars.get(&i.ch) {
-                gl.rimage(t, tx, y - 6.0, 56.0, 56.0, 28.0, 1.0);
+    /// Carte de la colonne de droite ; renvoie (encre principale, encre secondaire).
+    fn pcard(gl: &mut Gl, y: f32, h: f32, foc: bool) -> (Rgba, Rgba) {
+        gl.rrect(PX0, y, PW, h, 13.0, if foc { FOC } else { PCARD });
+        if foc { (INK, INK2) } else { (FOC, TXT) }
+    }
+
+    /// Avatar rond (image si chargée, sinon pastille avec l'initiale).
+    fn avatar(&self, gl: &mut Gl, key: &str, name: &str, x: f32, y: f32, d: f32) {
+        match self.avatars.get(key) {
+            Some(&t) => gl.rimage(t, x, y, d, d, d / 2.0, 1.0),
+            None => {
+                gl.circle(x + d / 2.0, y + d / 2.0, d / 2.0, [0.85, 0.25, 0.45, 1.0]);
+                let l: String = name.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                let px = (d * 0.5) as u16;
+                let lw = gl.measure(&l, px, 1);
+                gl.text(&l, x + d / 2.0 - lw / 2.0, y + d / 2.0 + px as f32 * 0.36, px, 1, WHITE, d);
             }
-            gl.text(&i.ch_name, tx + 72.0, y + 18.0, 28, 1, WHITE, tw - 72.0);
-            gl.text(&format!("{} d'abonnés", count(i.subs)), tx + 72.0, y + 50.0, 22, 0, [0.7, 0.7, 0.7, 1.0], tw - 72.0);
-            y += 104.0;
-            let stats = format!("{} vues • {} • {} j'aime", count(i.views), super::age(i.ts), count(i.likes));
-            gl.text(&stats, tx, y, 26, 1, WHITE, tw);
-            y += 24.0;
-            gl.rect(tx, y, tw, 2.0, [0.3, 0.3, 0.3, 1.0]);
-            y += 44.0;
-            if self.desc_wrap.is_empty() {
-                for l in &i.desc {
-                    if l.trim().is_empty() {
-                        self.desc_wrap.push(String::new());
-                        continue;
+        }
+    }
+
+    /// Fiche / commentaires / description / chaîne, disposés comme l'appli TV : la vidéo se réduit dans un
+    /// cadre arrondi à gauche (la SurfaceView est animée côté Java, le masque suit ici la même courbe),
+    /// une colonne de cartes à droite.
+    pub(super) fn draw_panel(&mut self, gl: &mut Gl, e: f32) {
+        // masque : fond partout sauf le cadre de la vidéo (coins arrondis)
+        let (fx, fy, fw, fh) = VBOX;
+        let (x, y, w, h) = (fx * e, fy * e, 1920.0 + (fw - 1920.0) * e, 1080.0 + (fh - 1080.0) * e);
+        let r = 30.0 * e;
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        gl.rect(0.0, 0.0, gl.w, y, BGC);
+        gl.rect(0.0, y + h, gl.w, gl.h - y - h, BGC);
+        gl.rect(0.0, y, x, h, BGC);
+        gl.rect(x + w, y, gl.w - x - w, h, BGC);
+        if r > 0.5 {
+            gl.ring(x - r, y - r, w + 2.0 * r, h + 2.0 * r, 2.0 * r, r, BGC);
+        }
+        if self.panel == 0 {
+            return;
+        }
+        gl.alpha = e;
+        let sh = -self.apan.v;
+        let title = self.playing.as_ref().map(|p| p.title.clone()).unwrap_or_default();
+        let info = self.info.clone();
+        match self.panel {
+            1 => {
+                // titre, compteurs, puis cartes chaîne / description / commentaires
+                let n = gl.text_wrap(&title, PTX, 72.0, 48.0, 36, 2, FOC, PTW, 2).max(1);
+                let dy = (n as f32 - 2.0) * 48.0;
+                let Some(i) = info else {
+                    gl.text("Chargement…", PTX, 200.0 + dy, 26, 0, TXT, PTW);
+                    gl.alpha = 1.0;
+                    return;
+                };
+                let (dm, yr) = day_month(i.ts);
+                for (cx, v, l) in [(1372.0, count(i.likes), "J'aime".to_string()), (1560.0, grouped(i.views), "Vues".to_string()), (1748.0, dm, yr)] {
+                    let vw = gl.measure(&v, 30, 2);
+                    gl.text(&v, cx - vw / 2.0, 198.0 + dy, 30, 2, FOC, 200.0);
+                    let lw = gl.measure(&l, 21, 1);
+                    gl.text(&l, cx - lw / 2.0, 232.0 + dy, 21, 1, TXT, 200.0);
+                }
+                let mut cy = 276.0 + dy;
+                // chaîne
+                let (a, _) = Self::pcard(gl, cy, 102.0, self.pfocus == 0);
+                self.want_avatar(&i.ch);
+                self.avatar(gl, &i.ch, &i.ch_name, PTX, cy + 25.0, 52.0);
+                gl.text(&i.ch_name, 1350.0, cy + 60.0, 26, 1, a, 440.0);
+                gl.icon(ic::CHEVRON_RIGHT, 1826.0, cy + 51.0, 36, false, a);
+                cy += 114.0;
+                // description (3 premières lignes)
+                let (a, _) = Self::pcard(gl, cy, 192.0, self.pfocus == 1);
+                gl.text("Description", PTX, cy + 48.0, 24, 2, a, PTW);
+                let flat = i.desc.iter().filter(|l| !l.trim().is_empty()).cloned().collect::<Vec<_>>().join(" ");
+                for (k, l) in wrap(gl, &flat, 23, 0, PTW, 3).iter().enumerate() {
+                    gl.text(l, PTX, cy + 92.0 + 33.0 * k as f32, 23, 0, a, PTW);
+                }
+                cy += 204.0;
+                // commentaires : nombre + premier commentaire
+                let (a, a2) = Self::pcard(gl, cy, 156.0, self.pfocus == 2);
+                let cw = gl.text("Commentaires", PTX, cy + 48.0, 24, 2, a, PTW);
+                if i.comments > 0 {
+                    gl.text(&count(i.comments), PTX + cw + 12.0, cy + 48.0, 24, 0, a, 200.0);
+                }
+                if let Some(c) = self.comments.first().cloned() {
+                    self.want_img(&c.img);
+                    self.avatar(gl, &c.img, &c.author, PTX, cy + 72.0, 52.0);
+                    let s = format!("{} • {}", c.author, c.text);
+                    for (k, l) in wrap(gl, &s, 23, 0, 492.0, 2).iter().enumerate() {
+                        gl.text(l, 1350.0, cy + 92.0 + 33.0 * k as f32, 23, 0, if k == 0 { a } else { a }, 492.0);
                     }
-                    // découpe à la largeur du panneau
-                    let mut line = String::new();
-                    for word in l.split(' ') {
-                        let t = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-                        if gl.measure(&t, 24, 0) > tw && !line.is_empty() {
-                            self.desc_wrap.push(std::mem::take(&mut line));
-                            line = word.to_owned();
-                        } else {
-                            line = t;
+                } else {
+                    gl.text(if self.cload { "Chargement…" } else { "Aucun commentaire" }, PTX, cy + 100.0, 23, 0, a2, PTW);
+                }
+            }
+            2 => {
+                let hw = gl.text("Commentaires", PX0, 72.0, 36, 2, FOC, 600.0);
+                if let Some(i) = &info {
+                    if i.comments > 0 {
+                        gl.text(&count(i.comments), PX0 + hw + 14.0, 72.0, 36, 0, FOC, 300.0);
+                    }
+                }
+                if self.cwrap.len() != self.comments.len() {
+                    self.cwrap = self.comments.clone().iter().map(|c| wrap(gl, &c.text, 23, 0, PTW, 6)).collect();
+                }
+                if self.comments.is_empty() {
+                    gl.text(if self.cload { "Chargement…" } else { "Aucun commentaire" }, PX0, 160.0, 26, 0, TXT, PW);
+                }
+                // hauteur d'une carte : auteur +58, texte +114 (33 px/ligne), actions +52, bas +27
+                let hgt = |n: usize| 193.0 + 33.0 * (n.max(1) - 1) as f32;
+                let mut top = 120.0;
+                let (mut ftop, mut fbot) = (0.0, 0.0);
+                for (k, l) in self.cwrap.iter().enumerate() {
+                    if k == self.pfocus {
+                        (ftop, fbot) = (top, top + hgt(l.len()));
+                    }
+                    top += hgt(l.len()) + 14.0;
+                }
+                // la carte sélectionnée reste entière à l'écran
+                let cur = self.apan.to;
+                let to = if fbot - cur > 1060.0 { fbot - 1060.0 } else if ftop - cur < 120.0 { (ftop - 120.0).max(0.0) } else { cur };
+                self.apan.set(to);
+                let mut top = 120.0 + sh;
+                for k in 0..self.comments.len() {
+                    let c = self.comments[k].clone();
+                    let lines = self.cwrap[k].clone();
+                    let hh = hgt(lines.len());
+                    if top > 1080.0 {
+                        break;
+                    }
+                    if top + hh > 0.0 {
+                        let foc = k == self.pfocus;
+                        let (a, a2) = Self::pcard(gl, top, hh, foc);
+                        self.want_img(&c.img);
+                        self.avatar(gl, &c.img, &c.author, PTX, top + 24.0, 52.0);
+                        gl.text(&format!("{} • {}", c.author, super::age(c.ts)), 1356.0, top + 58.0, 24, 1, a2, 486.0);
+                        for (j, l) in lines.iter().enumerate() {
+                            gl.text(l, PTX, top + 114.0 + 33.0 * j as f32, 23, 0, a, PTW);
+                        }
+                        let ab = top + 114.0 + 33.0 * (lines.len().max(1) - 1) as f32 + 52.0;
+                        gl.icon(ic::THUMB_UP, 1290.0, ab - 8.0, 26, false, a2);
+                        let mut ax = 1306.0 + gl.text(&count(c.likes), 1306.0, ab, 21, 0, a2, 120.0) + 28.0;
+                        if c.replies > 0 {
+                            gl.icon(ic::CHAT, ax + 12.0, ab - 7.0, 26, false, a2);
+                            ax += 28.0;
+                            gl.text(&count(c.replies), ax, ab, 21, 0, a2, 120.0);
                         }
                     }
-                    self.desc_wrap.push(line);
+                    top += hh + 14.0;
                 }
             }
-            for l in self.desc_wrap.iter().skip(self.pscroll) {
-                if y > y0 + h - 30.0 {
-                    break;
+            3 => {
+                gl.text("Description", PX0, 72.0, 36, 2, FOC, PW);
+                let Some(i) = info else {
+                    gl.alpha = 1.0;
+                    return;
+                };
+                if self.desc_wrap.is_empty() {
+                    for l in &i.desc {
+                        if l.trim().is_empty() {
+                            self.desc_wrap.push(String::new());
+                        } else {
+                            self.desc_wrap.extend(wrap(gl, l, 23, 0, PTW, usize::MAX));
+                        }
+                    }
                 }
-                gl.text(l, tx, y, 24, 0, [0.88, 0.88, 0.88, 1.0], tw);
-                y += 34.0;
-            }
-        } else {
-            gl.text("Commentaires", tx, y0 + 74.0, 36, 1, WHITE, tw);
-            let mut y = y0 + 140.0;
-            if self.comments.is_empty() {
-                gl.text(if self.cload { "Chargement…" } else { "Aucun commentaire" }, tx, y + 20.0, 26, 0, [0.7, 0.7, 0.7, 1.0], tw);
-            }
-            for (k, c) in self.comments.iter().enumerate().skip(self.pscroll) {
-                if y > y0 + h - 120.0 {
-                    break;
+                gl.rrect(PX0, 120.0, PW, 924.0, 13.0, PCARD);
+                let mut ly = 168.0;
+                for l in self.desc_wrap.iter().skip(self.pscroll) {
+                    if ly > 1020.0 {
+                        break;
+                    }
+                    gl.text(l, PTX, ly, 23, 0, FOC, PTW);
+                    ly += 33.0;
                 }
-                if k == self.pscroll {
-                    gl.rrect(tx - 16.0, y - 10.0, tw + 32.0, 6.0, 3.0, [1.0, 1.0, 1.0, 0.0]);
-                }
-                gl.text(&format!("{} • {}", c.author, super::age(c.ts)), tx, y + 24.0, 24, 1, [0.85, 0.85, 0.85, 1.0], tw);
-                let n = gl.text_wrap(&c.text, tx, y + 60.0, 34.0, 26, 0, WHITE, tw, 5).max(1);
-                y += 60.0 + n as f32 * 34.0;
-                let mut meta = format!("👍 {}", count(c.likes));
-                if c.replies > 0 {
-                    meta.push_str(&format!("   •   {} réponse{}", c.replies, if c.replies > 1 { "s" } else { "" }));
-                }
-                gl.text(&meta, tx, y + 4.0, 22, 0, [0.65, 0.65, 0.65, 1.0], tw);
-                y += 48.0;
             }
-            if self.pscroll > 0 {
-                gl.text("▲", x0 + w - 60.0, y0 + 74.0, 26, 0, [0.6, 0.6, 0.6, 1.0], 40.0);
+            _ => {
+                // chaîne : grand avatar, nom, @identifiant • abonnés, puis S'abonner / Accéder à la chaîne
+                let Some(i) = info else {
+                    gl.alpha = 1.0;
+                    return;
+                };
+                self.avatar(gl, &i.ch, &i.ch_name, 1390.0, 36.0, 340.0);
+                let nw = gl.measure(&i.ch_name, 34, 2);
+                gl.text(&i.ch_name, 1560.0 - nw / 2.0, 436.0, 34, 2, FOC, PW);
+                let line = [i.handle.clone(), format!("{} d'abonnés", count(i.subs))].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+                let lw = gl.measure(&line, 27, 0).min(PW);
+                gl.text(&line, 1560.0 - lw / 2.0, 492.0, 27, 0, TXT, PW);
+                let (a, _) = Self::pcard(gl, 540.0, 96.0, self.pfocus == 0);
+                gl.text(if i.subbed { "Abonné" } else { "S'abonner" }, PTX, 598.0, 26, 1, a, PTW);
+                if i.subbed {
+                    gl.icon(ic::NOTIFICATIONS, 1826.0, 588.0, 36, false, a);
+                }
+                let (a, _) = Self::pcard(gl, 648.0, 96.0, self.pfocus == 1);
+                gl.text("Accéder à la chaîne", PTX, 706.0, 26, 1, a, PTW);
             }
+        }
+        gl.alpha = 1.0;
+        let _ = DIM;
+    }
+
+    pub(super) fn want_img(&mut self, u: &str) {
+        if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
+            fetch_img(&self.c, u);
         }
     }
 

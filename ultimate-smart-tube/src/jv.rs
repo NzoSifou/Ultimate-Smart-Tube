@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+static M: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
 
-const SIG: [(&str, &str); 7] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V")];
+const SIG: [(&str, &str); 8] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -121,6 +121,16 @@ pub fn keep_on(on: bool) {
         let e = env();
         let a = [jvalue { i: on as i32 }];
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(6), a.as_ptr());
+        exc(e);
+    }
+}
+
+/// Place la vidéo dans le rectangle (x, y, w, h) en `ms` millisecondes (plein écran : 0, 0, largeur, hauteur).
+pub fn vr(x: i32, y: i32, w: i32, h: i32, ms: i32) {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: x }, jvalue { i: y }, jvalue { i: w }, jvalue { i: h }, jvalue { i: ms }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(7), a.as_ptr());
         exc(e);
     }
 }

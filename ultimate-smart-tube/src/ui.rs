@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "ui_yt.rs"]
 mod yt;
+use crate::ic;
 
 pub enum Ev {
     Surf(usize, i32, i32),
@@ -30,6 +31,7 @@ pub enum Ev {
     Stopped,
     Err(String),
     Info(yt::VInfo),
+    Me(String, String),
     Avatar(String, i32, i32, Vec<u8>),
     Comments(String, Vec<yt::Cmt>, Option<String>, bool),
     Chan(yt::Chan),
@@ -169,10 +171,26 @@ fn boot(c: Cfg) {
         crate::l!("fil en cache disque : {} vidéos ({} ms)", v.len(), ms());
         send(Ev::Subs(v, false));
     }
+    let fm = format!("{}/me.txt", c.files);
+    let me = |s: &str| {
+        let g = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
+        if !g("c ").is_empty() {
+            send(Ev::Me(g("c "), g("n ")));
+        }
+    };
+    if let Ok(s) = std::fs::read_to_string(&fm) {
+        me(&s);
+    }
     let st = |p: &str| net::http(&c.srv, &format!("{p}?dev={}", c.dev)).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
     loop {
         match st("/v1/login/status") {
-            Some(s) if s.starts_with("s ok") => break,
+            Some(s) if s.starts_with("s ok") => {
+                if let Some(s) = st("/v1/me").filter(|s| s.starts_with("c ")) {
+                    let _ = std::fs::write(&fm, s.as_bytes());
+                    me(&s);
+                }
+                break;
+            }
             Some(s) if s.starts_with("s pending") => {
                 let _ = std::fs::remove_file(&fs);
                 let _ = std::fs::remove_file(&fh);
@@ -232,21 +250,46 @@ const CH: f32 = 405.0;
 const GAP: f32 = 36.0;
 const TY: f32 = 206.0; // ligne de base du titre de la rangée sélectionnée
 const PITCH: f32 = 722.0; // d'une rangée à la suivante
-const RAD: f32 = 18.0;
+const RAD: f32 = 13.0;
+/// cartes des rangées non sélectionnées : 528 px au lieu de 720 (appli TV)
+const SMALL: f32 = 528.0 / 720.0;
+/// blanc de l'appli TV (bordure de sélection, titres) : #F1F1F1
+const FOC: Rgba = [0.945, 0.945, 0.945, 1.0];
 const RAIL_SHIFT: f32 = 378.0; // décalage du contenu quand le menu est déplié
 const TAU: f32 = 0.065; // constante de temps des animations (s) : ~90 % du trajet en 150 ms
 
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const BLACK: Rgba = [0.0, 0.0, 0.0, 1.0];
 const TXT: Rgba = [0.67, 0.67, 0.67, 1.0];
-const DIM: Rgba = [0.6, 0.6, 0.6, 1.0];
+const DIM: Rgba = [0.667, 0.667, 0.667, 1.0];
 const BG: Rgba = [0.059, 0.059, 0.059, 1.0];
 const CARD: Rgba = [0.15, 0.15, 0.15, 1.0];
-const CHIP: Rgba = [0.12, 0.12, 0.12, 1.0];
 const RED: Rgba = [0.8, 0.0, 0.0, 1.0];
 const GHOST: Rgba = [1.0, 1.0, 1.0, 0.16];
 
-const RAIL: [(&str, f32); 4] = [("Rechercher", 234.0), ("Accueil", 312.0), ("Abonnements", 390.0), ("Paramètres", 984.0)];
+/// Menu de gauche (appli TV) : replié, icônes à y = 232 + 78·i (Paramètres en bas, à 984) ;
+/// déplié, les entrées remontent (194 + 78·i) avec un séparateur de 38 px après Bibliothèque.
+const RAIL: [(&str, u32); 12] = [
+    ("Rechercher", ic::SEARCH),
+    ("Accueil", ic::HOME),
+    ("Shorts", ic::SMART_DISPLAY),
+    ("Abonnements", ic::SUBSCRIPTIONS),
+    ("Bibliothèque", ic::BOOKMARK),
+    ("Jeux vidéo", ic::SPORTS_ESPORTS),
+    ("Podcasts", ic::PODCASTS),
+    ("En direct", ic::SENSORS),
+    ("Musique", ic::ALBUM),
+    ("Actualités", ic::NEWSPAPER),
+    ("Sport", ic::TROPHY),
+    ("Paramètres", ic::SETTINGS),
+];
+const R_HOME: usize = 1;
+const R_SUBS: usize = 3;
+fn rail_y(i: usize, t: f32) -> f32 {
+    let folded = if i == RAIL.len() - 1 { 984.0 } else { 232.0 + 78.0 * i as f32 };
+    let open = 194.0 + 78.0 * i as f32 + if i >= 5 { 38.0 } else { 0.0 };
+    folded + (open - folded) * t
+}
 
 /// Valeur animée : rattrape sa cible de façon amortie (sortie douce, comme l'appli TV).
 #[derive(Clone, Copy, Default)]
@@ -325,6 +368,15 @@ struct St {
     panel: u8, // 0 aucun, 1 description, 2 commentaires
     pscroll: usize,
     desc_wrap: Vec<String>,
+    /// carte sélectionnée dans le panneau (fiche, commentaires, chaîne) et pile de retour
+    pfocus: usize,
+    pstack: Vec<(u8, usize)>,
+    /// défilement de la colonne de droite (commentaires)
+    apan: Anim,
+    /// vidéo réduite : (de, vers, départ) — 0 plein écran, 1 cadre de la fiche
+    vb: (f32, f32, Instant),
+    /// lignes des commentaires, découpées à la largeur des cartes
+    cwrap: Vec<Vec<String>>,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -334,6 +386,8 @@ struct St {
     prev: Option<(usize, usize, Vec<usize>)>,
     hdr: bool,
     chan_for_video: Option<String>,
+    /// compte connecté : (id de chaîne, nom) — avatar et nom en haut du menu
+    me: Option<(String, String)>,
     /// confirmation de désabonnement en attente : (chaîne, nom)
     confirm: Option<(String, String)>,
 }
@@ -387,7 +441,8 @@ impl St {
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02);
+        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5);
+        any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
             any |= a.step(dt, 0.002);
         }
@@ -464,6 +519,7 @@ impl St {
 
     fn stop_playing(&mut self) {
         crate::play_stop();
+        self.full_video();
         self.playing = None;
         self.paused = false;
         self.panel = 0;
@@ -512,9 +568,10 @@ impl St {
                 20 => self.ri = (self.ri + 1).min(RAIL.len() - 1),
                 22 | 4 | 111 => self.rail = false,
                 23 | 66 | 96 => match self.ri {
-                    1 | 2 => {
-                        let changed = self.tab != self.ri - 1;
-                        self.tab = self.ri - 1;
+                    R_HOME | R_SUBS => {
+                        let tab = if self.ri == R_HOME { 0 } else { 1 };
+                        let changed = self.tab != tab;
+                        self.tab = tab;
                         self.rail = false;
                         if changed {
                             self.reset_focus();
@@ -534,7 +591,7 @@ impl St {
             21 if c > 0 => self.cols[self.r] = c - 1,
             21 | 4 | 111 => {
                 self.rail = true;
-                self.ri = self.tab + 1;
+                self.ri = if self.tab == 1 { R_SUBS } else { R_HOME };
             }
             22 if c + 1 < len => self.cols[self.r] = c + 1,
             23 | 66 | 96 | 85 | 126 => {
@@ -581,32 +638,6 @@ impl St {
     }
 
     // ---------- dessin ----------
-    fn icon(gl: &mut Gl, i: usize, cx: f32, cy: f32, c: Rgba, bg: Rgba) {
-        match i {
-            0 => {
-                gl.ring(cx - 17.0, cy - 17.0, 28.0, 28.0, 14.0, 3.5, c);
-                gl.line((cx + 6.0, cy + 6.0), (cx + 15.0, cy + 15.0), 4.0, c);
-            }
-            1 => {
-                gl.tri((cx - 17.0, cy - 1.0), (cx, cy - 16.0), (cx + 17.0, cy - 1.0), c);
-                gl.rect(cx - 12.0, cy - 2.0, 24.0, 17.0, c);
-                gl.rect(cx - 4.0, cy + 5.0, 8.0, 10.0, bg);
-            }
-            2 => {
-                gl.rect(cx - 12.0, cy - 17.0, 24.0, 3.0, c);
-                gl.ring(cx - 16.0, cy - 11.0, 32.0, 26.0, 4.0, 3.0, c);
-                gl.tri((cx - 4.0, cy - 5.0), (cx - 4.0, cy + 9.0), (cx + 7.0, cy + 2.0), c);
-            }
-            _ => {
-                for a in 0..8 {
-                    let t = a as f32 * std::f32::consts::PI / 4.0;
-                    gl.line((cx + 12.0 * t.cos(), cy + 12.0 * t.sin()), (cx + 18.0 * t.cos(), cy + 18.0 * t.sin()), 6.0, c);
-                }
-                gl.ring(cx - 14.0, cy - 14.0, 28.0, 28.0, 14.0, 5.0, c);
-            }
-        }
-    }
-
     fn draw_login(&self, gl: &mut Gl) {
         let (code, url) = self.login.clone().unwrap_or_default();
         gl.grad(0.0, 0.0, gl.w, gl.h, [0.06, 0.04, 0.08, 1.0], [0.13, 0.04, 0.12, 1.0]);
@@ -637,27 +668,30 @@ impl St {
         gl.present(BG);
     }
 
-    fn draw_card(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
+    /// Carte vidéo à l'échelle `sc` (1 = rangée sélectionnée, SMALL sinon), mesurée sur l'appli TV :
+    /// bordure de sélection 8,5 px #F1F1F1 collée à la miniature, badge de durée 32 px (gras 23) à 12 px des bords,
+    /// titre Roboto Bold 36 sur 2 lignes (46 px), chaîne et méta Roboto 24 #AAA juste sous la dernière ligne.
+    fn draw_card(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool, sc: f32) {
+        let (w, h) = (CW * sc, CH * sc);
         match self.tex.get(&it.id) {
-            Some(&t) => gl.rimage(t, x, y, CW, CH, RAD, 1.0),
-            None => gl.rrect(x, y, CW, CH, RAD, CARD),
+            Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
+            None => gl.rrect(x, y, w, h, RAD, CARD),
         }
         if foc {
-            gl.ring(x - 8.0, y - 8.0, CW + 16.0, CH + 16.0, RAD + 6.0, 6.0, WHITE);
+            gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
         }
-        if it.live {
-            let w = gl.measure("EN DIRECT", 22, 1) + 20.0;
-            gl.rrect(x + CW - w - 16.0, y + CH - 52.0, w, 36.0, 6.0, RED);
-            gl.text("EN DIRECT", x + CW - w - 6.0, y + CH - 26.0, 22, 1, WHITE, w);
-        } else if !it.dur.is_empty() {
-            let w = gl.measure(&it.dur, 26, 1) + 20.0;
-            gl.rrect(x + CW - w - 16.0, y + CH - 54.0, w, 40.0, 8.0, [0.0, 0.0, 0.0, 0.8]);
-            gl.text(&it.dur, x + CW - w - 6.0, y + CH - 24.0, 26, 1, WHITE, w);
+        let (label, bg) = if it.live { ("EN DIRECT", RED) } else { (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65]) };
+        if !label.is_empty() {
+            let bw = gl.measure(label, 23, 2) + 14.0;
+            let (bx, by) = (x + w - 12.0 - bw, y + h - 44.0);
+            gl.rrect(bx, by, bw, 32.0, 6.0, bg);
+            gl.text(label, bx + 7.0, by + 24.0, 23, 2, FOC, bw);
         }
-        let col = if foc { WHITE } else { TXT };
-        gl.text_wrap(&it.title, x, y + CH + 61.0, 48.0, 36, 1, col, CW, 2);
-        gl.text(&it.ch, x, y + CH + 152.0, 28, 0, DIM, CW);
-        gl.text(&it.meta, x, y + CH + 190.0, 28, 0, DIM, CW);
+        let col = if foc { FOC } else { TXT };
+        let n = gl.text_wrap(&it.title, x, y + h + 61.0, 46.0, 36, 2, col, w, 2).max(1);
+        let b = y + h + 61.0 + 46.0 * (n - 1) as f32 + 40.0;
+        gl.text(&it.ch, x, b, 24, 0, DIM, w);
+        gl.text(&it.meta, x, b + 39.0, 24, 0, DIM, w);
     }
 
     fn draw_browse(&self, gl: &mut Gl) {
@@ -668,23 +702,35 @@ impl St {
         let ry = self.ay.v;
         // page de chaîne : l'en-tête occupe le haut tant qu'on est sur la première rangée
         let extra = if self.tab == 2 { 250.0 * (1.0 - ry.min(1.0)) } else { 0.0 };
-        let k0 = (ry.floor() as isize - 1).max(0) as usize;
-        for k in k0..(ry.floor() as usize + 3).min(rows.len()) {
-            let ty = TY + extra + (k as f32 - ry) * PITCH;
+        let scale = |k: usize| 1.0 - (1.0 - SMALL) * (k as f32 - ry).abs().min(1.0);
+        let pitch = |k: usize| PITCH - CH * (1.0 - scale(k));
+        let base = ry.floor().max(0.0) as usize;
+        let k0 = base.saturating_sub(1);
+        let y_base = TY + extra - (ry - base as f32) * pitch(base);
+        let ty_of = |k: usize| {
+            if k >= base {
+                y_base + (base..k).map(|i| pitch(i)).sum::<f32>()
+            } else {
+                y_base - (k..base).map(|i| pitch(i)).sum::<f32>()
+            }
+        };
+        for k in k0..(base + 3).min(rows.len()) {
+            let ty = ty_of(k);
+            let sc = scale(k);
             if !(-700.0..1300.0).contains(&ty) {
                 continue;
             }
             let foc_row = k == self.r && !self.rail;
-            gl.text(&rows[k].title, X0 + sx, ty, 30, 1, if foc_row { WHITE } else { [0.85, 0.85, 0.85, 1.0] }, 1600.0);
+            gl.text(&rows[k].title, X0 + sx, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1600.0);
             let cf = self.ax.get(k).map_or(0.0, |a| a.v);
             let c = self.cols.get(k).copied().unwrap_or(0);
             let j0 = (cf.floor() as isize - 1).max(0) as usize;
             for j in j0..(cf.floor() as usize + 4).min(rows[k].items.len()) {
-                let x = X0 + sx + (j as f32 - cf) * (CW + GAP);
+                let x = X0 + sx + (j as f32 - cf) * (CW * sc + GAP);
                 if x + CW < 0.0 || x > gl.w {
                     continue;
                 }
-                self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c);
+                self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c, sc);
             }
         }
         if self.tab == 2 {
@@ -695,11 +741,11 @@ impl St {
         // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
         if self.tab != 2 {
         gl.rect(0.0, 0.0, gl.w, 160.0, BG);
-        gl.circle(192.0 + sx, 102.0, 36.0, CHIP);
-        gl.rrect(186.0 + sx, 84.0, 12.0, 24.0, 6.0, [0.8, 0.8, 0.8, 1.0]);
-        gl.line((192.0 + sx, 110.0), (192.0 + sx, 120.0), 3.0, [0.8, 0.8, 0.8, 1.0]);
-        gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, CHIP);
-        gl.text("Rechercher", 278.0 + sx, 114.0, 34, 1, [0.55, 0.55, 0.55, 1.0], 560.0);
+        const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
+        gl.circle(192.0 + sx, 102.0, 36.0, SB);
+        gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, FOC);
+        gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, SB);
+        gl.text("Rechercher", 278.0 + sx, 114.0, 36, 2, TXT, 560.0);
         if let Some(e) = &self.home_err {
             if self.tab == 0 {
                 gl.text(e, 940.0 + sx, 112.0, 22, 0, [0.9, 0.5, 0.4, 1.0], 900.0);
@@ -708,28 +754,49 @@ impl St {
         }
         // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
         gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
-        gl.circle(78.0, 102.0, 27.0, [0.25, 0.25, 0.55, 1.0]);
-        gl.text("U", 69.0, 113.0, 28, 1, WHITE, 40.0);
-        for (i, (label, y)) in RAIL.iter().enumerate() {
-            let active = (i == 1 && self.tab == 0) || (i == 2 && self.tab == 1);
-            let sel = i == self.ri && t > 0.01;
-            if sel {
-                gl.alpha = t;
-                gl.rrect(33.0, y - 39.0, 108.0 + 336.0 * t, 78.0, 16.0, WHITE);
-                gl.alpha = 1.0;
-            }
-            let base = if active { WHITE } else { [0.75, 0.75, 0.75, 1.0] };
-            let c = if sel { mix(base, BLACK, t) } else { base };
-            Self::icon(gl, i, 78.0, *y, c, if sel { mix(BG, WHITE, t) } else { BG });
-            if t > 0.01 {
-                gl.alpha = t;
-                gl.text(label, 123.0, y + 11.0, 32, 1, c, 340.0);
-                gl.alpha = 1.0;
+        let me = self.me.as_ref();
+        match me.and_then(|m| self.avatars.get(&m.0)) {
+            Some(&tx) => gl.rimage(tx, 51.0, 75.0, 54.0, 54.0, 27.0, 1.0),
+            None => {
+                gl.circle(78.0, 102.0, 27.0, [0.25, 0.25, 0.55, 1.0]);
+                let l = me.and_then(|m| m.1.chars().next()).unwrap_or('U').to_uppercase().to_string();
+                let lw = gl.measure(&l, 28, 1);
+                gl.text(&l, 78.0 - lw / 2.0, 112.0, 28, 1, WHITE, 40.0);
             }
         }
         if t > 0.01 {
             gl.alpha = t;
-            gl.rect(33.0, 466.0, 444.0, 3.0, [0.25, 0.25, 0.25, 1.0]);
+            gl.text(me.map_or("", |m| m.1.as_str()), 122.0, 112.0, 30, 1, FOC, 330.0);
+            gl.alpha = 1.0;
+        }
+        // déplié : on fait défiler la liste pour garder l'entrée sélectionnée à l'écran (Paramètres)
+        let scroll = (rail_y(self.ri, 1.0) - 1010.0).max(0.0) * t;
+        for (i, (label, icon)) in RAIL.iter().enumerate() {
+            let y = rail_y(i, t) - scroll;
+            // replié : Actualités et Sport n'ont pas la place (Paramètres en bas)
+            let a = if i == 9 || i == 10 { t } else { 1.0 };
+            if a <= 0.01 || y > 1100.0 || y < 150.0 {
+                continue;
+            }
+            gl.alpha = a;
+            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1);
+            let sel = i == self.ri && t > 0.01;
+            if sel {
+                gl.alpha = t * a;
+                gl.rrect(33.0, y - 38.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
+                gl.alpha = a;
+            }
+            let c = if sel { mix(FOC, BLACK, t) } else { FOC };
+            gl.icon(*icon, 78.0, y, 42, active, c);
+            if t > 0.01 {
+                gl.alpha = t * a;
+                gl.text(label, 122.0, y + 12.0, 30, 1, c, 340.0);
+            }
+            gl.alpha = 1.0;
+        }
+        if t > 0.01 {
+            gl.alpha = t;
+            gl.rect(33.0, 565.0 - scroll, 444.0, 2.0, [0.25, 0.25, 0.25, 1.0]);
             gl.alpha = 1.0;
         }
         self.draw_toast(gl, 980.0);
@@ -754,9 +821,11 @@ impl St {
         if self.playing.is_none() {
             return;
         }
-        if self.panel != 0 {
-            self.draw_panel(gl);
+        let vp = self.vid_p();
+        if self.panel != 0 || vp > 0.001 {
+            self.draw_panel(gl, vp);
             self.draw_toast(gl, 980.0);
+            self.draw_confirm(gl);
             gl.present([0.0; 4]);
             return;
         }
@@ -766,7 +835,7 @@ impl St {
             return;
         }
         let meta = match &self.info {
-            Some(i) if self.playing_id.as_deref() == Some(i.id.as_str()) => format!("{} • {} vues • {}", i.ch_name, yt::count(i.views), age(i.ts)),
+            Some(i) if self.playing_id.as_deref() == Some(i.id.as_str()) => format!("{} • {} • {}", i.ch_name, yt::views(i.views), age(i.ts)),
             _ => self.playing.as_ref().map(|p| p.meta.clone()).unwrap_or_default(),
         };
         let Some(p) = &self.playing else { return };
@@ -780,9 +849,9 @@ impl St {
         let (w, h) = (gl.w, gl.h);
         gl.grad(0.0, 0.0, w, 330.0, [0.0, 0.0, 0.0, 0.8], [0.0, 0.0, 0.0, 0.0]);
         gl.grad(0.0, 540.0, w, h - 540.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.88]);
-        let lines = gl.text_wrap(&p.title, 96.0, 140.0, 58.0, 44, 1, WHITE, 1150.0, 2).max(1);
-        // la ligne chaîne • vues • date suit directement le titre (1 ou 2 lignes)
-        gl.text(&meta, 96.0, 140.0 + (lines - 1) as f32 * 58.0 + 56.0, 28, 0, [0.85, 0.85, 0.85, 1.0], 1300.0);
+        // titre en gras 40 px (ligne de base 138), méta 23 px juste dessous, comme l'appli TV
+        let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
+        gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
         let fbar = self.ov_focus == 0;
         if p.live {
             let bw = gl.measure("EN DIRECT", 24, 1) + 28.0;
@@ -791,16 +860,16 @@ impl St {
         } else {
             let pos = self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0);
             let f = (pos as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
-            gl.text(&hms(pos), 96.0, 690.0, 24, 0, WHITE, 300.0);
+            const TC: [f32; 4] = [0.72, 0.72, 0.72, 1.0];
+            gl.text(&hms(pos), 96.0, 685.0, 22, 1, TC, 300.0);
             let d = hms(p.dur);
-            let dw = gl.measure(&d, 24, 0);
-            gl.text(&d, 1824.0 - dw, 690.0, 24, 0, WHITE, 300.0);
-            // barre sélectionnée : plus épaisse, avec curseur
-            let th = if fbar { 8.0 } else { 4.0 };
-            gl.rrect(96.0, 714.0 - th / 2.0, 1728.0, th, th / 2.0, [1.0, 1.0, 1.0, 0.3]);
-            gl.rrect(96.0, 714.0 - th / 2.0, (1728.0 * f).max(th), th, th / 2.0, if fbar { WHITE } else { [1.0, 1.0, 1.0, 0.85] });
+            let dw = gl.measure(&d, 22, 1);
+            gl.text(&d, 1824.0 - dw, 685.0, 22, 1, TC, 300.0);
+            // barre de 8 px ; sélectionnée (avance rapide) : partie lue rouge + curseur blanc
+            gl.rrect(96.0, 710.0, 1728.0, 8.0, 4.0, [1.0, 1.0, 1.0, 0.35]);
+            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, if fbar { [1.0, 0.0, 0.2, 1.0] } else { WHITE });
             if fbar {
-                gl.circle(96.0 + 1728.0 * f, 714.0, 13.0, WHITE);
+                gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
         }
         // boutons : chaîne, description, abonnement, précédente / lecture / suivante, j'aime, je n'aime pas, commentaires
@@ -877,6 +946,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         panel: 0,
         pscroll: 0,
         desc_wrap: vec![],
+        pfocus: 0,
+        pstack: vec![],
+        apan: Anim { v: 0.0, to: 0.0 },
+        vb: (0.0, 0.0, Instant::now()),
+        cwrap: vec![],
         comments: vec![],
         cnext: None,
         cload: false,
@@ -886,6 +960,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         prev: None,
         hdr: false,
         chan_for_video: None,
+        me: None,
         confirm: None,
     };
     let mut auto = c.auto.clone();
@@ -950,6 +1025,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             dirty = true;
                         }
                     }
+                }
+                Ev::Me(id, name) => {
+                    st.want_avatar(&id);
+                    st.me = Some((id, name));
+                    dirty = true;
                 }
                 Ev::Info(v) => {
                     if st.chan_for_video.as_deref() == Some(v.id.as_str()) {

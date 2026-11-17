@@ -206,7 +206,14 @@ impl Gl {
                 vbo,
                 verts: Vec::with_capacity(1 << 16),
                 calls: Vec::new(),
-                fonts: vec![f0, f1],
+                // 0 normal, 1 medium, 2 gras, 3 icônes contour, 4 icônes pleines (Material Symbols Rounded, intégrées)
+                fonts: vec![
+                    f0,
+                    f1.clone(),
+                    font("/system/fonts/Roboto-Bold.ttf", 0).unwrap_or(f1),
+                    FontRef::try_from_slice(include_bytes!("../fonts/icons-o.ttf")).ok()?,
+                    FontRef::try_from_slice(include_bytes!("../fonts/icons-f.ttf")).ok()?,
+                ],
                 emoji: None,
                 catlas: 0,
                 cx: 1,
@@ -414,7 +421,7 @@ impl Gl {
             // police demandée, sinon CJK, sinon emoji
             let mut fi = f as usize;
             if self.fonts[fi].glyph_id(ch).0 == 0 && !ch.is_whitespace() {
-                fi = (2..self.fonts.len()).find(|&i| self.fonts[i].glyph_id(ch).0 != 0)?;
+                fi = (5..self.fonts.len()).find(|&i| self.fonts[i].glyph_id(ch).0 != 0)?;
             }
             let font = self.fonts[fi].clone(); // FontRef : simple référence vers les données projetées
             let id = font.glyph_id(ch);
@@ -476,6 +483,20 @@ impl Gl {
             self.glyphs.insert(k, g);
         }
         self.glyphs.get(&k)
+    }
+
+    /// Icône Material (code `cp` de `ic`), centrée sur (cx, cy), `px` = taille de la boîte (24 dp × 1,5 = 36 px).
+    pub fn icon(&mut self, cp: u32, cx: f32, cy: f32, px: u16, fill: bool, c: Rgba) {
+        let Some(ch) = char::from_u32(cp) else { return };
+        let f = if fill { 4 } else { 3 };
+        let Some(g) = self.glyph(ch, px, f) else { return };
+        let (gw, gh, gx, gy, uv) = (g.w, g.h, g.xmin, g.ymin, g.uv);
+        if gw > 0.0 {
+            // boîte de l'icône : 960 unités au-dessus de la ligne de base
+            let (x, by) = ((cx - px as f32 / 2.0).round(), (cy + px as f32 / 2.0).round());
+            let a = self.atlas;
+            self.quad(2, a, x + gx.round(), by + gy.round(), gw, gh, uv, c);
+        }
     }
 
     /// Largeur d'un texte.

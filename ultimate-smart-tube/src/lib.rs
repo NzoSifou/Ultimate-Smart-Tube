@@ -4,6 +4,7 @@ macro_rules! l { ($($t:tt)*) => { $crate::ffi::log(&format!($($t)*)) } }
 mod buf;
 mod ffi;
 mod gl;
+mod ic;
 mod jv;
 mod mp4;
 mod net;
