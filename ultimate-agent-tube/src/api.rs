@@ -247,22 +247,26 @@ pub fn avatar(a: &Acct, ch: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Avatar quelconque (auteurs des commentaires) : uniquement les serveurs d'images de profil de Google.
-pub fn img(u: &str) -> Result<Vec<u8>, String> {
+pub fn img(u: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
     if !(u.starts_with("https://yt3.ggpht.com/") || u.starts_with("https://yt3.googleusercontent.com/")) || u.contains(['\r', '\n', ' ']) {
         return Err("adresse d'image refusée".into());
     }
-    square_jpeg(u)
+    sized_jpeg(u, w, h)
 }
 
-/// Télécharge une image et la renvoie en JPEG carré 176×176.
 fn square_jpeg(u: &str) -> Result<Vec<u8>, String> {
+    sized_jpeg(u, 176, 176)
+}
+
+/// Télécharge une image et la renvoie en JPEG w×h (recadrée au centre si les proportions diffèrent).
+fn sized_jpeg(u: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
     let mut r = agent().get(u).call().map_err(|e| e.to_string())?;
     let b = r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string())?;
     let img = image::load_from_memory(&b).map_err(|e| e.to_string())?;
-    let rgb = img.resize_exact(176, 176, image::imageops::FilterType::Triangle).to_rgb8();
+    let rgb = img.resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgb8();
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
-        .encode(rgb.as_raw(), 176, 176, image::ExtendedColorType::Rgb8)
+        .encode(rgb.as_raw(), w, h, image::ExtendedColorType::Rgb8)
         .map_err(|e| e.to_string())?;
     Ok(out)
 }

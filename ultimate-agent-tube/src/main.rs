@@ -168,12 +168,15 @@ fn handle(mut s: TcpStream) {
     if path == "/v1/thumb" || path == "/v1/avatar" || path == "/v1/img" {
         // binaire : JPEG (miniature 16:9 ou avatar de chaîne), gardé en cache côté serveur et côté TV
         let r = if path == "/v1/img" {
-            api::img(q.get("u").copied().unwrap_or("")).map(std::sync::Arc::new)
+            let dim = |k: &str| q.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(176).clamp(32, 1280);
+            api::img(q.get("u").copied().unwrap_or(""), dim("w"), dim("h")).map(std::sync::Arc::new)
         } else if path == "/v1/avatar" {
             let ch = q.get("ch").copied().unwrap_or("");
             acct_of(&q).and_then(|a| api::avatar(&a, ch)).map(std::sync::Arc::new)
         } else {
-            q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| yt::thumb(id, q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0)))
+            q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| {
+                if q.get("s") == Some(&"1") { yt::thumb_short(id) } else { yt::thumb(id, q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0)) }
+            })
         };
         match r {
             Ok(b) => {
@@ -199,13 +202,19 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
-        "/v1/dbg_browse" => acct_of(&q).and_then(|a| home::raw(&a, chan(&q)?)),
         // YouTube complet (API officielle Data v3)
         "/v1/video" => acct_of(&q).and_then(|a| api::video(&a, vid(&q)?)),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
         "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),
         "/v1/sub" => acct_of(&q).and_then(|a| api::subscribe(&a, chan(&q)?, q.get("on") == Some(&"1"))),
-        "/v1/channel" => acct_of(&q).and_then(|a| api::channel(&a, chan(&q)?)),
+        // page de chaîne de l'appli TV (InnerTube), sinon l'API officielle
+        "/v1/channel" => acct_of(&q).and_then(|a| {
+            let ch = chan(&q)?;
+            home::channel(&a, ch).or_else(|e| {
+                println!("chaîne {ch} : InnerTube : {e}");
+                api::channel(&a, ch)
+            })
+        }),
         _ => Err("route inconnue".to_owned()),
     };
     let (code, body) = match r {

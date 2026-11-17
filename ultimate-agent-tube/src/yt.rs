@@ -270,6 +270,26 @@ pub fn thumb(id: &str, w: u32) -> Result<std::sync::Arc<Vec<u8>>, String> {
     Ok(b)
 }
 
+/// Miniature verticale d'un Short (sardefault 9:16 recadrée en 2:3 comme l'appli TV), 340×510, gardée en mémoire.
+pub fn thumb_short(id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
+    use image::{GenericImageView, imageops::FilterType};
+    let c = THUMBS.get_or_init(Default::default);
+    let key = format!("{id}/s");
+    if let Some(t) = c.lock().unwrap().get(&key) {
+        return Ok(t.clone());
+    }
+    let b = ytimg(id, "sardefault.jpg").or_else(|| ytimg(id, "oardefault.jpg")).ok_or("miniature introuvable")?;
+    let img = image::load_from_memory(&b).map_err(|e| e.to_string())?;
+    let (iw, ih) = img.dimensions();
+    let ch = (iw * 3 / 2).min(ih);
+    let rgb = img.crop_imm(0, (ih - ch) / 2, iw, ch).resize_exact(340, 510, FilterType::Triangle).to_rgb8();
+    let mut out = Vec::with_capacity(48 << 10);
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode(rgb.as_raw(), 340, 510, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
+    let out = std::sync::Arc::new(out);
+    c.lock().unwrap().insert(key, out.clone());
+    Ok(out)
+}
+
 /// Résout à l'avance (URL valables 6 h) : au clic, /v1/play répond depuis le cache.
 pub fn prefetch(ids: Vec<String>) {
     let next = std::sync::atomic::AtomicUsize::new(0);

@@ -18,6 +18,7 @@ pub struct Tile {
     pub meta: String,
     pub dur: String,
     pub live: bool,
+    pub short: bool,
 }
 
 #[derive(Clone)]
@@ -44,7 +45,9 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 fn tile(t: &Value) -> Option<Tile> {
-    let id = t["onSelectCommand"]["watchEndpoint"]["videoId"].as_str()?.to_owned();
+    let oc = &t["onSelectCommand"];
+    let short = oc["reelWatchEndpoint"]["videoId"].is_string();
+    let id = oc["watchEndpoint"]["videoId"].as_str().or(oc["reelWatchEndpoint"]["videoId"].as_str())?.to_owned();
     let md = &t["metadata"]["tileMetadataRenderer"];
     let mut lines: Vec<String> = md["lines"]
         .as_array()
@@ -66,7 +69,7 @@ fn tile(t: &Value) -> Option<Tile> {
     let ov = find(&t["header"], "thumbnailOverlayTimeStatusRenderer");
     let dur = ov.map(|o| text(&o["text"])).unwrap_or_default();
     let live = ov.is_some_and(|o| o["style"].as_str() == Some("LIVE")) || dur.eq_ignore_ascii_case("live") || dur.eq_ignore_ascii_case("en direct");
-    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live })
+    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short })
 }
 
 /// Toutes les cartes vidéo sous `v`.
@@ -252,8 +255,60 @@ pub fn next(a: &Acct, id: &str) -> Result<(Vec<Shelf>, Option<String>), String> 
     Ok((out, auto))
 }
 
-/// TEMPORAIRE (inspection) : réponse brute d'un browse TV.
-pub fn raw(a: &Acct, id: &str) -> Result<String, String> {
+fn clean(s: &str) -> String {
+    s.replace(['\t', '\r'], " ").replace('\n', " ⏎ ")
+}
+
+/// Page de chaîne telle que l'appli TV la reçoit (browse TVHTML5 sur l'id de la chaîne) :
+/// en-tête « n nom », « H @identifiant », « s 2,11 M d'abonnés », « S 0/1 », « d description » (⏎ = saut de ligne),
+/// « A avatar », « B bannière 1280 », « m vidéo du mix », puis « r TAB titre » et les cartes comme /v1/home (+ Short).
+pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
+    let t0 = Instant::now();
     let tok = acct::token(a)?;
-    call("browse", &tok, json!({"context": ctx(), "browseId": id})).map(|v| v.to_string())
+    let v = browse(&tok, json!({"context": ctx(), "browseId": ch}))?;
+    let h = find(&v, "channelHeaderRenderer").ok_or("en-tête de chaîne absent")?;
+    let mut o = String::with_capacity(32 << 10);
+    o.push_str(&format!("n {}\n", clean(&text(&h["title"]))));
+    for it in h["subtitle"]["lineRenderer"]["items"].as_array().into_iter().flatten() {
+        let t = text(&it["lineItemRenderer"]["text"]);
+        if t.starts_with('@') {
+            o.push_str(&format!("H {}\n", clean(&t)));
+        } else if t.contains("abonné") {
+            o.push_str(&format!("s {}\n", clean(&t.replace(['\u{a0}', '\u{202f}'], " "))));
+        }
+    }
+    let desc = find(&h["selectableDescription"], "aboutChannelViewModel")
+        .and_then(|m| m["description"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| text(&h["selectableDescription"]["selectableTextRenderer"]["compactDescription"]));
+    o.push_str(&format!("d {}\n", clean(desc.trim())));
+    let thumb = |x: &Value, w: u64| {
+        x["thumbnails"].as_array().and_then(|t| t.iter().find(|i| i["width"].as_u64() >= Some(w)).or(t.last())).and_then(|i| i["url"].as_str()).map(str::to_owned)
+    };
+    if let Some(u) = thumb(&h["avatar"], 176) {
+        o.push_str(&format!("A {u}\n"));
+    }
+    if let Some(u) = thumb(&h["backgroundImage"], 1280) {
+        o.push_str(&format!("B {u}\n"));
+    }
+    for b in h["buttons"].as_array().into_iter().flatten() {
+        if b["buttonRenderer"]["icon"]["iconType"].as_str() == Some("MIX") {
+            if let Some(id) = b["buttonRenderer"]["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str() {
+                o.push_str(&format!("m {id}\n"));
+            }
+        }
+        if let Some(s) = b["subscribeButtonRenderer"]["subscribed"].as_bool() {
+            o.push_str(&format!("S {}\n", s as u8));
+        }
+    }
+    let (rows, _) = shelves(&v);
+    let mut n = 0;
+    for (sh, _) in rows.iter().filter(|r| !r.0.items.is_empty()) {
+        o.push_str(&format!("r\t{}\n", clean(&sh.title)));
+        for x in &sh.items {
+            n += 1;
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8));
+        }
+    }
+    println!("chaîne {ch} « {} » : {} rangées, {n} vidéos en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
+    Ok(o)
 }
