@@ -567,6 +567,10 @@ pub fn watch(a: &Acct, id: &str, ev: &str, t: f64, len: f64) -> Result<String, S
     let tok = acct::token(a)?;
     let key = format!("{}/{id}", a.id);
     if ev == "start" {
+        // TEST : lecteur du client TV avec l'horodatage de signature
+        let tv = call("player", &tok, json!({"context": ctx(), "videoId": id, "racyCheckOk": true, "contentCheckOk": true,
+            "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": 20773}}}))?;
+        println!("suivi TEST : {} {}", tv["playabilityStatus"]["status"], tv["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].as_str().unwrap_or("-").chars().take(120).collect::<String>());
         // URL de suivi de la réponse de lecture déjà en cache (le lecteur du client TV exige un jeton
         // d'intégrité de l'appli officielle) ; le jeton du compte attribue la lecture à l'historique
         let (pb, wt) = crate::yt::player(id).map(|(p, _)| p.track)?;
