@@ -302,17 +302,12 @@ pub fn thumb_short(id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     Ok(out)
 }
 
-/// Pistes de sous-titres : « t indice TAB langue TAB nom TAB auto(0/1) » ; une traduction automatique en français
-/// est proposée (indice 1000 + piste source) quand aucune piste française n'existe.
+/// Pistes de sous-titres : « t indice TAB langue TAB nom TAB auto(0/1) ».
 pub fn cc_list(id: &str) -> Result<String, String> {
     let (p, _) = player(id)?;
     let mut o = String::new();
     for (i, (l, n, _, a)) in p.cc.iter().enumerate() {
         o.push_str(&format!("t {i}\t{l}\t{}\t{}\n", n.replace(['\t', '\n'], " "), *a as u8));
-    }
-    if !p.cc.is_empty() && !p.cc.iter().any(|t| t.0.starts_with("fr")) {
-        let src = p.cc.iter().position(|t| !t.3).unwrap_or(0);
-        o.push_str(&format!("t {}\tfr\tFrançais (traduction automatique)\t1\n", 1000 + src));
     }
     Ok(o)
 }
@@ -320,9 +315,8 @@ pub fn cc_list(id: &str) -> Result<String, String> {
 /// Texte d'une piste : « c début_ms TAB durée_ms TAB texte » (⏎ = retour à la ligne).
 pub fn cc_text(id: &str, i: usize) -> Result<String, String> {
     let (p, _) = player(id)?;
-    let (k, tl) = if i >= 1000 { (i - 1000, "&tlang=fr") } else { (i, "") };
-    let (_, _, u, _) = p.cc.get(k).ok_or("piste inconnue")?;
-    let mut r = agent().get(&format!("{u}&fmt=json3{tl}")).call().map_err(|e| e.to_string())?;
+    let (_, _, u, _) = p.cc.get(i).ok_or("piste inconnue")?;
+    let mut r = agent().get(&format!("{u}&fmt=json3")).call().map_err(|e| e.to_string())?;
     let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
     if s.trim().is_empty() {
         return Err("sous-titres vides".into());
