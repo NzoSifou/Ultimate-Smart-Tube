@@ -4,3 +4,4 @@ target/
 # secrets OAuth et données des comptes : jamais dans git
 /secrets/
 /data/
+/ref/

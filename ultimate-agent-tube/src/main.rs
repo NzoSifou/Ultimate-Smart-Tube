@@ -173,6 +173,7 @@ fn handle(mut s: TcpStream) {
             acct::logout(d);
             "s none\n".to_owned()
         }),
+        "/v1/me" => acct_of(&q).map(|a| format!("c {}\nn {}\n", a.id, clean(&a.name))),
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         // YouTube complet (API officielle Data v3)
