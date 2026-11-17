@@ -497,6 +497,80 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     Ok(o)
 }
 
+// ---------- historique : progression envoyée à YouTube (comme l'appli TV) ----------
+
+struct Watch {
+    cpn: String,
+    watchtime: String,
+    last: f64,
+    at: Instant,
+}
+
+static WATCH: Mutex<Option<HashMap<String, Watch>>> = Mutex::new(None);
+
+/// Identifiant de lecture (16 caractères, alphabet de YouTube).
+fn cpn() -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1) ^ 0x9E37_79B9_7F4A_7C15;
+    (0..16)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            A[(x & 63) as usize] as char
+        })
+        .collect()
+}
+
+fn ping(tok: &str, url: &str) -> Result<u16, String> {
+    let r = agent()
+        .get(url)
+        .header("Authorization", &format!("Bearer {tok}"))
+        .header("User-Agent", TV_UA)
+        .header("Origin", "https://www.youtube.com")
+        .call()
+        .map_err(|e| e.to_string())?;
+    Ok(r.status().as_u16())
+}
+
+/// Début, progression ou fin d'une lecture : `ev` = start | tick | end, `t` et `len` en secondes.
+/// start : « vue » (videostatsPlaybackUrl) ; ensuite : temps regardé (videostatsWatchtimeUrl), qui sert aussi
+/// de position de reprise sur les autres appareils.
+pub fn watch(a: &Acct, id: &str, ev: &str, t: f64, len: f64) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let key = format!("{}/{id}", a.id);
+    if ev == "start" {
+        let v = call("player", &tok, json!({"context": ctx(), "videoId": id, "racyCheckOk": true, "contentCheckOk": true}))?;
+        let pt = &v["playbackTracking"];
+        let (Some(pb), Some(wt)) = (pt["videostatsPlaybackUrl"]["baseUrl"].as_str(), pt["videostatsWatchtimeUrl"]["baseUrl"].as_str()) else {
+            return Err(format!("suivi absent ({})", v["playabilityStatus"]["status"].as_str().unwrap_or("?")));
+        };
+        let c = cpn();
+        let st = ping(&tok, &format!("{pb}&ver=2&cpn={c}&cmt={t:.3}&len={len:.3}&fs=0&rtn=0&rt=0"))?;
+        println!("historique : vue {id} à {t:.0} s ({st}, compte « {} »)", a.name);
+        WATCH.lock().unwrap().get_or_insert_default().insert(key, Watch { cpn: c, watchtime: wt.to_owned(), last: t, at: Instant::now() });
+        return Ok(format!("s {st}\n"));
+    }
+    let (c, wt, last, el) = {
+        let g = WATCH.lock().unwrap();
+        let w = g.as_ref().and_then(|m| m.get(&key)).ok_or("lecture inconnue")?;
+        (w.cpn.clone(), w.watchtime.clone(), w.last, w.at.elapsed().as_secs_f64())
+    };
+    let state = if ev == "end" { "paused" } else { "playing" };
+    let st = ping(&tok, &format!("{wt}&ver=2&cpn={c}&cmt={t:.3}&st={last:.3}&et={t:.3}&len={len:.3}&state={state}&rt={el:.1}&rtn={el:.1}&final={}", (ev == "end") as u8))?;
+    println!("historique : {id} {last:.0} → {t:.0} s ({st})");
+    let mut g = WATCH.lock().unwrap();
+    if let Some(m) = g.as_mut() {
+        if ev == "end" {
+            m.remove(&key);
+        } else if let Some(w) = m.get_mut(&key) {
+            w.last = t;
+        }
+        m.retain(|_, w| w.at.elapsed() < Duration::from_secs(12 * 3600));
+    }
+    Ok(format!("s {st}\n"))
+}
+
 /// Fil de Shorts de l'appli TV (entrée « Shorts » du menu : lecture sans graine), puis la suite.
 /// « v id » par Short, « c jeton » pour la page suivante (jeton = sequenceParams).
 pub fn shorts(a: &Acct, cont: &str) -> Result<String, String> {
