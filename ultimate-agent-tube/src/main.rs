@@ -199,6 +199,7 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
+        "/v1/dbg_browse" => acct_of(&q).and_then(|a| home::raw(&a, chan(&q)?)),
         // YouTube complet (API officielle Data v3)
         "/v1/video" => acct_of(&q).and_then(|a| api::video(&a, vid(&q)?)),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),

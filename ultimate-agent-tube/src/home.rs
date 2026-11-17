@@ -251,3 +251,9 @@ pub fn next(a: &Acct, id: &str) -> Result<(Vec<Shelf>, Option<String>), String> 
     std::thread::spawn(move || crate::yt::prefetch(ids));
     Ok((out, auto))
 }
+
+/// TEMPORAIRE (inspection) : réponse brute d'un browse TV.
+pub fn raw(a: &Acct, id: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    call("browse", &tok, json!({"context": ctx(), "browseId": id})).map(|v| v.to_string())
+}
