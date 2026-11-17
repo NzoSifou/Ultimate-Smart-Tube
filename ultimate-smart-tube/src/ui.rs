@@ -39,6 +39,8 @@ pub enum Ev {
     /// suggestions pour une saisie, résultats d'une recherche
     Suggest(String, Vec<String>),
     Search(String, Vec<Row>),
+    /// page de la Bibliothèque (id, titre, rangées)
+    Page(String, String, Vec<Row>),
     /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
     Next(String, Vec<Item>, Option<String>),
     /// fin du flux vidéo (lecture automatique de la suivante)
@@ -58,6 +60,9 @@ pub struct Item {
     pub live: bool,
     pub ts: i64,
     pub short: bool,
+    /// part déjà regardée (%), miniature à utiliser (playlist) ou couleurs (tuile de la Bibliothèque)
+    pub pct: u8,
+    pub th: String,
 }
 
 #[derive(Clone)]
@@ -148,7 +153,7 @@ fn parse_home(s: &str) -> Vec<Row> {
             Some(&"s") => rows.push(Row { title: f.get(1).unwrap_or(&"").to_string(), items: vec![] }),
             Some(&"h") if f.len() >= 7 => {
                 if let Some(r) = rows.last_mut() {
-                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false });
+                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false, pct: f.get(7).and_then(|p| p.parse().ok()).unwrap_or(0), th: String::new() });
                 }
             }
             _ => {}
@@ -310,6 +315,7 @@ const RAIL: [(&str, u32); 12] = [
 ];
 const R_HOME: usize = 1;
 const R_SUBS: usize = 3;
+const R_LIB: usize = 4;
 fn rail_y(i: usize, t: f32) -> f32 {
     let folded = if i == RAIL.len() - 1 { 984.0 } else { 232.0 + 78.0 * i as f32 };
     let open = 194.0 + 78.0 * i as f32 + if i >= 5 { 38.0 } else { 0.0 };
@@ -436,6 +442,8 @@ struct St {
     skm: u8,
     sli2: usize,
     sask: bool,
+    /// Bibliothèque : pile des pages ouvertes (Bibliothèque > Historique, playlist…)
+    lstack: Vec<yt::LPage>,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -457,6 +465,8 @@ impl St {
             &self.chan_rows
         } else if self.tab == 1 && self.spage.is_some() {
             &self.srows
+        } else if self.tab == 4 {
+            self.lstack.last().map_or(&[][..], |p| &p.rows[..])
         } else if self.tab == 3 {
             if !self.sres.is_empty() {
                 &self.sres
@@ -486,7 +496,7 @@ impl St {
         self.toast = Some((s.into(), Instant::now()));
     }
     fn sync_back(&self) {
-        let exits = self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3)));
+        let exits = self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)));
         BACK_EXITS.store(exits, Relaxed);
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
     }
@@ -627,6 +637,9 @@ impl St {
         if self.tab == 3 && !self.rail {
             return self.key_search(k);
         }
+        if self.tab == 4 && !self.rail {
+            return self.key_lib(k);
+        }
         if n == 0 {
             return false;
         }
@@ -637,6 +650,7 @@ impl St {
                 22 | 4 | 111 => self.rail = false,
                 23 | 66 | 96 => match self.ri {
                     0 => self.open_search(),
+                    R_LIB => self.open_library(),
                     R_HOME | R_SUBS => {
                         let tab = if self.ri == R_HOME { 0 } else { 1 };
                         let changed = self.tab != tab;
@@ -660,7 +674,12 @@ impl St {
             21 if c > 0 => self.cols[self.r] = c - 1,
             21 | 4 | 111 => {
                 self.rail = true;
-                self.ri = if self.tab == 1 { R_SUBS } else { R_HOME };
+                self.ri = match self.tab {
+                    1 => R_SUBS,
+                    3 => 0,
+                    4 => R_LIB,
+                    _ => R_HOME,
+                };
             }
             22 if c + 1 < len => self.cols[self.r] = c + 1,
             23 | 66 | 96 | 85 | 126 => {
@@ -684,7 +703,16 @@ impl St {
             let it = &rows[k].items;
             for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
                 let vertical = self.tab >= 2 || (self.tab == 1 && self.spage.is_some());
-                let key = if vertical && it[j].short { format!("s/{}", it[j].id) } else { it[j].id.clone() };
+                let key = if it[j].id.starts_with("VL") {
+                    it[j].th.clone()
+                } else if vertical && it[j].short {
+                    format!("s/{}", it[j].id)
+                } else {
+                    it[j].id.clone()
+                };
+                if key.is_empty() || it[j].id.starts_with("FE") {
+                    continue;
+                }
                 keep.insert(key.clone());
                 // d'abord ce qui est à l'écran
                 if (k == self.r || k == self.r + 1) && j >= c && j < c + 3 {
@@ -756,19 +784,34 @@ impl St {
     /// titre Roboto Bold 36 sur 2 lignes (46 px), chaîne et méta Roboto 24 #AAA juste sous la dernière ligne.
     fn draw_card(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool, sc: f32) {
         let (w, h) = (CW * sc, CH * sc);
-        match self.tex.get(&it.id) {
+        let pl = it.id.starts_with("VL");
+        if pl {
+            // playlist : deux feuillets empilés au-dessus de la couverture
+            gl.rrect(x + 24.0, y - 14.0, w - 48.0, 20.0, 8.0, [0.42, 0.42, 0.42, 1.0]);
+            gl.rrect(x + 12.0, y - 7.0, w - 24.0, 20.0, 8.0, [0.6, 0.6, 0.6, 1.0]);
+        }
+        match self.tex.get(if pl { &it.th } else { &it.id }) {
             Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
             None => gl.rrect(x, y, w, h, RAD, CARD),
+        }
+        if it.pct > 0 && !pl {
+            // déjà regardée : barre rouge en bas de la miniature
+            gl.rect(x + 2.0, y + h - 6.0, w - 4.0, 6.0, [1.0, 1.0, 1.0, 0.3]);
+            gl.rect(x + 2.0, y + h - 6.0, (w - 4.0) * it.pct as f32 / 100.0, 6.0, [1.0, 0.0, 0.2, 1.0]);
         }
         if foc {
             gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
         }
         let (label, bg) = if it.live { ("EN DIRECT", RED) } else { (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65]) };
         if !label.is_empty() {
-            let bw = gl.measure(label, 23, 2) + 14.0;
+            let iw = if pl { 30.0 } else { 0.0 };
+            let bw = gl.measure(label, 23, 2) + 14.0 + iw;
             let (bx, by) = (x + w - 12.0 - bw, y + h - 44.0);
             gl.rrect(bx, by, bw, 32.0, 6.0, bg);
-            gl.text(label, bx + 7.0, by + 24.0, 23, 2, FOC, bw);
+            if pl {
+                gl.icon(ic::PLAYLIST_PLAY, bx + 20.0, by + 16.0, 26, false, FOC);
+            }
+            gl.text(label, bx + 7.0 + iw, by + 24.0, 23, 2, FOC, bw);
         }
         let col = if foc { FOC } else { TXT };
         let n = gl.text_wrap(&it.title, x, y + h + 61.0, 46.0, 36, 2, col, w, 2).max(1);
@@ -778,10 +821,14 @@ impl St {
     }
 
     fn draw_browse(&mut self, gl: &mut Gl) {
-        let subs_page = self.tab == 1 && self.spage.is_some();
+        let subs_page = (self.tab == 1 && self.spage.is_some()) || self.tab == 4;
         if subs_page {
             let sx = self.arail.v * RAIL_SHIFT;
-            self.draw_subs(gl, sx);
+            if self.tab == 4 {
+                self.draw_lib(gl, sx);
+            } else {
+                self.draw_subs(gl, sx);
+            }
         }
         let rows = self.rows();
         let t = self.arail.v; // 0 = menu replié, 1 = déplié
@@ -865,7 +912,7 @@ impl St {
                 continue;
             }
             gl.alpha = a;
-            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3);
+            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3) || (i == R_LIB && self.tab == 4);
             let sel = i == self.ri && t > 0.01;
             if sel {
                 gl.alpha = t * a;
@@ -1076,6 +1123,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         skm: 0,
         sli2: 0,
         sask: false,
+        lstack: vec![],
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1205,6 +1253,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.reset_focus();
                         if st.sres.is_empty() {
                             st.toast("Aucun résultat");
+                        }
+                        dirty = true;
+                    }
+                }
+                Ev::Page(b, title, rows) => {
+                    if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
+                        p.rows = rows;
+                        p.title = title;
+                        p.loading = false;
+                        if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
+                            st.reset_focus();
                         }
                         dirty = true;
                     }

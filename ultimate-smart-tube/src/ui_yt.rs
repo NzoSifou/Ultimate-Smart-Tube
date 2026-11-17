@@ -210,7 +210,18 @@ fn parse_rows(s: &str) -> Vec<Row> {
             Some(&"r") => rows.push(Row { title: f.get(1).unwrap_or(&"").to_string(), items: vec![] }),
             Some(&"h") if f.len() >= 8 => {
                 if let Some(r) = rows.last_mut() {
-                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: f[7] == "1" });
+                    r.items.push(Item {
+                        id: f[1].into(),
+                        dur: f[2].into(),
+                        live: f[3] == "1",
+                        ch: f[4].into(),
+                        meta: f[5].into(),
+                        title: f[6].into(),
+                        ts: 0,
+                        short: f[7] == "1",
+                        pct: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0),
+                        th: f.get(9).unwrap_or(&"").to_string(),
+                    });
                 }
             }
             _ => {}
@@ -218,6 +229,28 @@ fn parse_rows(s: &str) -> Vec<Row> {
     }
     rows.retain(|r| !r.items.is_empty());
     rows
+}
+
+/// Page de la Bibliothèque (pile : Bibliothèque > Historique, playlist…).
+#[derive(Clone, Default)]
+pub struct LPage {
+    pub b: String,
+    pub title: String,
+    pub rows: Vec<Row>,
+    pub loading: bool,
+    pub r: usize,
+    pub cols: Vec<usize>,
+}
+
+pub fn fetch_page(c: &super::Cfg, b: &str) {
+    let (c, b) = (c.clone(), b.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/browse?b={b}")) {
+        Ok(s) => {
+            let title = s.lines().find_map(|l| l.strip_prefix("T ")).unwrap_or("").to_owned();
+            send(Ev::Page(b, title, parse_rows(&s)));
+        }
+        Err(e) => send(Ev::Err(format!("Bibliothèque : {e}"))),
+    });
 }
 
 pub fn parse_subs_page(s: &str) -> SubsPage {
@@ -365,7 +398,7 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
                 }
                 if f.len() >= 8 && f[0] == "h" {
                     if let Some(r) = k.rows.last_mut() {
-                        r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: f[7] == "1" });
+                        r.items.extend(parse_rows(&format!("r\t\n{l}")).into_iter().flat_map(|r| r.items));
                     }
                     continue;
                 }
@@ -373,7 +406,7 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
                 if f.len() >= 8 && f[0] == "f" {
                     let ts: i64 = f[2].parse().unwrap_or(0);
                     let views = super::views(f[3].parse().unwrap_or(0));
-                    k.items.push(Item { id: f[1].into(), ts, ch: f[4].into(), title: f[5].into(), short: f[6] == "1", dur: f[7].into(), meta: format!("{views} • {}", super::age(ts)), live: false });
+                    k.items.push(Item { id: f[1].into(), ts, ch: f[4].into(), title: f[5].into(), short: f[6] == "1", dur: f[7].into(), meta: format!("{views} • {}", super::age(ts)), live: false, ..Default::default() });
                     continue;
                 }
                 let (key, x) = l.split_at(l.len().min(2));
@@ -1647,6 +1680,171 @@ impl St {
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
         gl.present(BGC);
+    }
+
+    pub(super) fn open_library(&mut self) {
+        self.tab = 4;
+        self.rail = false;
+        if self.lstack.is_empty() {
+            self.lstack.push(LPage { b: "FElibrary".into(), loading: true, ..Default::default() });
+        }
+        self.lstack.truncate(1);
+        fetch_page(&self.c, "FElibrary");
+        self.reset_focus();
+    }
+
+    /// Ouvre une page de la Bibliothèque (Historique, À regarder plus tard, playlist…) par-dessus la courante.
+    fn push_page(&mut self, b: &str) {
+        let (r, cols) = (self.r, self.cols.clone());
+        if let Some(p) = self.lstack.last_mut() {
+            p.r = r;
+            p.cols = cols;
+        }
+        self.lstack.push(LPage { b: b.into(), loading: true, ..Default::default() });
+        fetch_page(&self.c, b);
+        self.reset_focus();
+    }
+
+    /// Touches de la Bibliothèque : rangées, Retour remonte d'une page puis ouvre le menu.
+    pub(super) fn key_lib(&mut self, k: i32) -> bool {
+        let ok = matches!(k, 23 | 66 | 96);
+        if matches!(k, 4 | 111) {
+            if self.lstack.len() > 1 {
+                self.lstack.pop();
+                let (r, cols) = self.lstack.last().map(|p| (p.r, p.cols.clone())).unwrap_or_default();
+                self.reset_focus();
+                if cols.len() == self.rows().len() {
+                    self.r = r;
+                    self.cols = cols;
+                    self.ax.clear();
+                    self.ay.snap(r as f32);
+                }
+            } else {
+                self.rail = true;
+                self.ri = super::R_LIB;
+            }
+            return true;
+        }
+        let n = self.rows().len();
+        if n == 0 {
+            return true;
+        }
+        let c = self.cols.get(self.r).copied().unwrap_or(0);
+        let len = self.rows().get(self.r).map_or(0, |r| r.items.len());
+        match k {
+            19 if self.r > 0 => self.r -= 1,
+            20 if self.r + 1 < n => self.r += 1,
+            21 if c > 0 => self.cols[self.r] = c - 1,
+            21 => {
+                self.rail = true;
+                self.ri = super::R_LIB;
+            }
+            22 if c + 1 < len => self.cols[self.r] = c + 1,
+            _ if ok => {
+                if let Some(id) = self.cur().map(|x| x.id.clone()) {
+                    if id.starts_with("FE") || id.starts_with("VL") {
+                        self.push_page(&id);
+                    } else if id.len() == 24 && id.starts_with("UC") {
+                        self.open_channel(&id);
+                    } else {
+                        self.play(id, Some((self.r, c)));
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.focus_at = Instant::now();
+        true
+    }
+
+    /// Tuile colorée de la Bibliothèque (300×166, dégradé horizontal, titre gras en bas à gauche).
+    fn draw_worm(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
+        let (w, h, r) = (300.0, 166.0, 13.0);
+        let hex = |s: &str| -> Rgba {
+            let v = u32::from_str_radix(s, 16).unwrap_or(0x444444);
+            [((v >> 16) & 255) as f32 / 255.0, ((v >> 8) & 255) as f32 / 255.0, (v & 255) as f32 / 255.0, 1.0]
+        };
+        let mut c = it.th.split(' ');
+        // « 270deg » : la première couleur est à droite
+        let right = hex(c.next().unwrap_or("444444"));
+        let left = c.next().map(hex).unwrap_or(right);
+        gl.rrect(x, y, w, h, r, left);
+        gl.rrect(x + w - 2.0 * r, y, 2.0 * r, h, r, right);
+        gl.hgrad(x + r, y, w - 2.0 * r, h, left, right);
+        if foc {
+            gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, r + 8.5, 9.0, FOC);
+        }
+        let lines = wrap(gl, &it.title, 34, 2, w - 48.0, 2);
+        let n = lines.len();
+        for (i, l) in lines.iter().enumerate() {
+            gl.text(l, x + 24.0, y + 135.0 - 48.0 * (n - 1 - i) as f32, 34, 2, WHITE, w - 40.0);
+        }
+    }
+
+    /// Bibliothèque (appli TV) : tuiles colorées, puis Historique, À regarder plus tard, Playlists… en cartes
+    /// de 528 px ; les pages ouvertes depuis ici (Historique, playlist) ont un titre et une grille de 3.
+    pub(super) fn draw_lib(&mut self, gl: &mut Gl, sx: f32) {
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        let Some(page) = self.lstack.last().cloned() else { return };
+        let x0 = 156.0 + sx;
+        let head = if self.lstack.len() > 1 { 100.0 } else { 0.0 };
+        let rows = page.rows;
+        let pitch = |r: &Row| {
+            if r.items.iter().all(|x| x.id.starts_with("FE")) {
+                270.0
+            } else if r.items.iter().all(|x| x.short) {
+                740.0
+            } else {
+                638.0
+            }
+        };
+        let ry = self.ay.v.max(0.0);
+        let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
+        let cum = |i: usize| rows[..i].iter().map(pitch).sum::<f32>();
+        let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
+        if rows.is_empty() {
+            gl.text(if page.loading { "Chargement…" } else { "Rien à afficher" }, x0, 300.0, 28, 0, TXT, 900.0);
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let ty = 114.0 + head + cum(r) - scroll;
+            if ty > 1100.0 {
+                break;
+            }
+            if ty < -800.0 {
+                continue;
+            }
+            let foc_row = r == self.r && !self.rail;
+            if !row.title.is_empty() {
+                gl.text(&row.title, x0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1500.0);
+            }
+            let cf = self.ax.get(r).map_or(0.0, |x| x.v);
+            let c = self.cols.get(r).copied().unwrap_or(0);
+            for (j, it) in row.items.iter().enumerate() {
+                let step = if it.id.starts_with("FE") { 336.0 } else if it.short { 342.0 } else { 564.0 };
+                let x = x0 + (j as f32 - cf) * step;
+                if x < -700.0 {
+                    continue;
+                }
+                if x > 1920.0 {
+                    break;
+                }
+                let foc = foc_row && j == c;
+                if it.id.starts_with("FE") {
+                    self.draw_worm(gl, it, x, ty - 24.0, foc);
+                } else if it.id.len() == 24 && it.id.starts_with("UC") {
+                    self.draw_chan_tile(gl, it, x, ty + 38.0, foc);
+                } else if it.short {
+                    self.draw_short(gl, it, x, ty + 38.0, foc);
+                } else {
+                    self.draw_card(gl, it, x, ty + 38.0, foc, 528.0 / 720.0);
+                }
+            }
+        }
+        if head > 0.0 {
+            gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
+            let t = if page.title.is_empty() { self.lstack.iter().rev().nth(1).and_then(|p| p.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == page.b).map(|i| i.title.clone())).unwrap_or_default() } else { page.title.clone() };
+            gl.text(&t, x0 + 18.0, 119.0, 45, 2, FOC, 1400.0);
+        }
     }
 
     pub(super) fn want_banner(&mut self, u: &str) {
