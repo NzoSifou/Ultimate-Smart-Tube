@@ -560,21 +560,6 @@ fn ping(tok: &str, url: &str) -> Result<u16, String> {
     Ok(r.status().as_u16())
 }
 
-fn embedded_player(tok: &str, id: &str) -> Result<Value, String> {
-    let emb = json!({"client": {"clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0", "hl": "fr", "gl": "FR"}, "thirdParty": {"embedUrl": "https://www.youtube.com/"}});
-    let mut r = agent()
-        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .header("Authorization", &format!("Bearer {tok}"))
-        .header("Content-Type", "application/json")
-        .header("X-Youtube-Client-Name", "85")
-        .header("X-Youtube-Client-Version", "2.0")
-        .header("Origin", "https://www.youtube.com")
-        .send(json!({"context": emb, "videoId": id, "racyCheckOk": true, "contentCheckOk": true}).to_string())
-        .map_err(|e| e.to_string())?;
-    let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
-    serde_json::from_str(&body).map_err(|e| e.to_string())
-}
-
 /// Début, progression ou fin d'une lecture : `ev` = start | tick | end, `t` et `len` en secondes.
 /// start : « vue » (videostatsPlaybackUrl) ; ensuite : temps regardé (videostatsWatchtimeUrl), qui sert aussi
 /// de position de reprise sur les autres appareils.
@@ -582,22 +567,13 @@ pub fn watch(a: &Acct, id: &str, ev: &str, t: f64, len: f64) -> Result<String, S
     let tok = acct::token(a)?;
     let key = format!("{}/{id}", a.id);
     if ev == "start" {
-        // client TV d'abord, client TV intégré en repli
-        let v = call("player", &tok, json!({"context": ctx(), "videoId": id, "racyCheckOk": true, "contentCheckOk": true}))?;
-        let v = if v["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].is_string() {
-            v
-        } else {
-            let ps = v["playabilityStatus"].to_string();
-            println!("suivi : client TV {} : {} | clés {:?}", v["playabilityStatus"]["status"], ps.split("\"text\":\"").skip(1).filter_map(|x| x.split('"').next()).collect::<Vec<_>>().join(" | "), v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()));
-            embedded_player(&tok, id)?
-        };
-        let pt = &v["playbackTracking"];
-        let (Some(pb), Some(wt)) = (pt["videostatsPlaybackUrl"]["baseUrl"].as_str(), pt["videostatsWatchtimeUrl"]["baseUrl"].as_str()) else {
-            return Err(format!("suivi absent ({} : {})", v["playabilityStatus"]["status"].as_str().unwrap_or("?"), {
-                let ps = v["playabilityStatus"].to_string();
-                ps.split("\"text\":\"").skip(1).filter_map(|x| x.split('"').next()).collect::<Vec<_>>().join(" | ").chars().take(400).collect::<String>()
-            }));
-        };
+        // URL de suivi de la réponse de lecture déjà en cache (le lecteur du client TV exige un jeton
+        // d'intégrité de l'appli officielle) ; le jeton du compte attribue la lecture à l'historique
+        let (pb, wt) = crate::yt::player(id).map(|(p, _)| p.track)?;
+        if pb.is_empty() || wt.is_empty() {
+            return Err("suivi absent".into());
+        }
+        let (pb, wt) = (pb.as_str(), wt.as_str());
         let c = cpn();
         let st = ping(&tok, &format!("{pb}&ver=2&cpn={c}&cmt={t:.3}&len={len:.3}&fs=0&rtn=0&rt=0"))?;
         println!("historique : vue {id} à {t:.0} s ({st}, compte « {} »)", a.name);
