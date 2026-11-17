@@ -32,6 +32,10 @@ pub enum Ev {
     Err(String),
     Info(yt::VInfo),
     Me(String, String),
+    /// page Abonnements de l'appli TV (liste des chaînes + contenu de « Tous »)
+    SubsPage(yt::SubsPage),
+    /// contenu d'une chaîne de la liste : (jeton, rangées)
+    SubTab(String, Vec<Row>),
     /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
     Next(String, Vec<Item>, Option<String>),
     /// fin du flux vidéo (lecture automatique de la suivante)
@@ -167,6 +171,10 @@ fn subs_rows(v: &[Item]) -> Vec<Row> {
 /// Caches disque (affichage immédiat), connexion, puis rafraîchissements depuis le serveur.
 fn boot(c: Cfg) {
     let (fs, fh) = (format!("{}/feed.txt", c.files), format!("{}/home.txt", c.files));
+    let fp = format!("{}/subspage.txt", c.files);
+    if let Ok(s) = std::fs::read_to_string(&fp) {
+        send(Ev::SubsPage(yt::parse_subs_page(&s)));
+    }
     if let Ok(s) = std::fs::read_to_string(&fh) {
         send(Ev::Home(parse_home(&s), false));
     }
@@ -223,6 +231,13 @@ fn boot(c: Cfg) {
                 send(Ev::Home(parse_home(&s), true));
             }
             Err(e) => send(Ev::HomeErr(e)),
+        }
+        if let Ok(b) = net::http(&c.srv, &format!("/v1/subspage?dev={}", c.dev)) {
+            let s = String::from_utf8_lossy(&b);
+            if s.starts_with("c\t") {
+                let _ = std::fs::write(&fp, s.as_bytes());
+                send(Ev::SubsPage(yt::parse_subs_page(&s)));
+            }
         }
         if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=200", c.dev)) {
             let s = String::from_utf8_lossy(&b);
@@ -397,6 +412,16 @@ struct St {
     /// page de chaîne : bouton sélectionné dans l'en-tête (0 mix, 1 abonnement), en-tête affiché (animé)
     hb: usize,
     ahdr: Anim,
+    /// page Abonnements : liste, contenu affiché, entrée sélectionnée / affichée, focus dans la liste,
+    /// contenus déjà chargés, sélection en attente (chargée après 300 ms sans bouger), défilement de la liste
+    spage: Option<yt::SubsPage>,
+    srows: Vec<Row>,
+    sli: usize,
+    ssel: usize,
+    sin: bool,
+    stabs: HashMap<String, Vec<Row>>,
+    spend: bool,
+    alist: Anim,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -416,6 +441,8 @@ impl St {
     fn rows(&self) -> &[Row] {
         if self.tab == 2 {
             &self.chan_rows
+        } else if self.tab == 1 && self.spage.is_some() {
+            &self.srows
         } else if self.tab == 0 && !self.home.is_empty() {
             &self.home
         } else {
@@ -466,7 +493,7 @@ impl St {
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003);
+        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5);
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
             any |= a.step(dt, 0.002);
@@ -572,6 +599,9 @@ impl St {
         if self.tab == 2 {
             return self.key_channel(k);
         }
+        if self.tab == 1 && self.spage.is_some() && !self.rail {
+            return self.key_subs(k);
+        }
         if n == 0 {
             return false;
         }
@@ -627,7 +657,8 @@ impl St {
             let c = self.cols.get(k).copied().unwrap_or(0);
             let it = &rows[k].items;
             for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
-                let key = if self.tab == 2 && it[j].short { format!("s/{}", it[j].id) } else { it[j].id.clone() };
+                let vertical = self.tab == 2 || (self.tab == 1 && self.spage.is_some());
+                let key = if vertical && it[j].short { format!("s/{}", it[j].id) } else { it[j].id.clone() };
                 keep.insert(key.clone());
                 // d'abord ce qui est à l'écran
                 if (k == self.r || k == self.r + 1) && j >= c && j < c + 3 {
@@ -719,7 +750,12 @@ impl St {
         gl.text(&it.meta, x, b + 39.0, 24, 0, DIM, w);
     }
 
-    fn draw_browse(&self, gl: &mut Gl) {
+    fn draw_browse(&mut self, gl: &mut Gl) {
+        let subs_page = self.tab == 1 && self.spage.is_some();
+        if subs_page {
+            let sx = self.arail.v * RAIL_SHIFT;
+            self.draw_subs(gl, sx);
+        }
         let rows = self.rows();
         let t = self.arail.v; // 0 = menu replié, 1 = déplié
         let sx = t * RAIL_SHIFT; // le contenu se décale à droite pour laisser la place au menu
@@ -739,7 +775,7 @@ impl St {
                 y_base - (k..base).map(|i| pitch(i)).sum::<f32>()
             }
         };
-        for k in k0..(base + 3).min(rows.len()) {
+        for k in k0..(base + 3).min(if subs_page { 0 } else { rows.len() }) {
             let ty = ty_of(k);
             let sc = scale(k);
             if !(-700.0..1300.0).contains(&ty) {
@@ -759,7 +795,7 @@ impl St {
             }
         }
         // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
-        if self.tab != 2 {
+        if self.tab != 2 && !subs_page {
         gl.rect(0.0, 0.0, gl.w, 160.0, BG);
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
         gl.circle(192.0 + sx, 102.0, 36.0, SB);
@@ -774,6 +810,9 @@ impl St {
         }
         // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
         gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
+        if let Some(id) = self.me.as_ref().map(|m| m.0.clone()) {
+            self.want_avatar(&id);
+        }
         let me = self.me.as_ref();
         match me.and_then(|m| self.avatars.get(&m.0)) {
             Some(&tx) => gl.rimage(tx, 51.0, 75.0, 54.0, 54.0, 27.0, 1.0),
@@ -990,6 +1029,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         phist: vec![],
         hb: 0,
         ahdr: Anim { v: 1.0, to: 1.0 },
+        spage: None,
+        srows: vec![],
+        sli: 0,
+        ssel: 0,
+        sin: true,
+        stabs: HashMap::new(),
+        spend: false,
+        alist: Anim { v: 0.0, to: 0.0 },
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1081,6 +1128,30 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         }
                     }
                 }
+                Ev::SubsPage(p) => {
+                    // « Tous » affiché tant que l'utilisateur n'a pas choisi une chaîne
+                    let first = st.spage.is_none();
+                    if first || st.ssel == 0 {
+                        st.srows = p.all.clone();
+                    }
+                    st.spage = Some(p);
+                    if first && st.tab == 1 {
+                        st.sin = true;
+                        st.reset_focus();
+                    }
+                    dirty = true;
+                }
+                Ev::SubTab(tok, rows) => {
+                    let cur = st.spage.as_ref().and_then(|p| p.list.get(st.ssel)).map(|e| e.tok.clone());
+                    if cur.as_deref() == Some(tok.as_str()) && st.tab == 1 {
+                        st.srows = rows.clone();
+                        let sin = st.sin;
+                        st.reset_focus();
+                        st.sin = sin;
+                    }
+                    st.stabs.insert(tok, rows);
+                    dirty = true;
+                }
                 Ev::Me(id, name) => {
                     st.want_avatar(&id);
                     st.me = Some((id, name));
@@ -1103,6 +1174,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if let Some(g) = gl.as_ref() {
                         st.avatars.insert(ch, g.tex_rgb(w, h, &px));
                         dirty = true;
+                    } else {
+                        // arrivée avant l'écran (compte en cache disque) : on la redemandera
+                        st.avatar_asked.remove(&ch);
                     }
                 }
                 Ev::Comments(id, v, next, append) => {
@@ -1212,6 +1286,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
             }
+        }
+        if st.spend && st.focus_at.elapsed() >= Duration::from_millis(300) {
+            st.spend = false;
+            st.select_sub();
+            dirty = true;
         }
         // recherche différée : on regroupe les appuis successifs
         if let Some((t, at)) = st.seek {

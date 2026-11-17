@@ -185,6 +185,89 @@ fn wrap(gl: &mut Gl, s: &str, px: u16, f: u8, w: f32, max: usize) -> Vec<String>
     out
 }
 
+/// Entrée de la liste des abonnements : 0 Tous, 1 chaîne, 2 intertitre (« A-Z »).
+#[derive(Clone, Default)]
+pub struct SubEntry {
+    pub kind: u8,
+    pub tok: String,
+    pub title: String,
+    pub thumb: String,
+    pub new: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct SubsPage {
+    pub list: Vec<SubEntry>,
+    pub all: Vec<Row>,
+}
+
+/// Rangées « r TAB titre » + cartes « h … TAB short ».
+fn parse_rows(s: &str) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    for l in s.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        match f.first() {
+            Some(&"r") => rows.push(Row { title: f.get(1).unwrap_or(&"").to_string(), items: vec![] }),
+            Some(&"h") if f.len() >= 8 => {
+                if let Some(r) = rows.last_mut() {
+                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: f[7] == "1" });
+                }
+            }
+            _ => {}
+        }
+    }
+    rows.retain(|r| !r.items.is_empty());
+    rows
+}
+
+pub fn parse_subs_page(s: &str) -> SubsPage {
+    let mut p = SubsPage { all: parse_rows(s), ..Default::default() };
+    for l in s.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() >= 6 && f[0] == "c" {
+            let kind = match f[1] {
+                "all" => 0,
+                "ch" => 1,
+                _ => 2,
+            };
+            p.list.push(SubEntry { kind, tok: f[2].into(), title: f[3].into(), thumb: f[4].into(), new: f[5] == "1" });
+        }
+    }
+    p
+}
+
+pub fn fetch_subtab(c: &super::Cfg, tok: &str) {
+    let (c, tok) = (c.clone(), tok.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/subtab?c={tok}")) {
+        Ok(s) => send(Ev::SubTab(tok, parse_rows(&s))),
+        Err(e) => send(Ev::Err(format!("Abonnements : {e}"))),
+    });
+}
+
+/// Petit avatar de la liste des abonnements (88×88).
+pub fn fetch_small_img(c: &super::Cfg, u: &str) {
+    let (c, u) = (c.clone(), u.to_owned());
+    thread::spawn(move || {
+        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={u}&w=88&h=88")) else { return };
+        let mut d = zune_jpeg::JpegDecoder::new(&b);
+        let Ok(px) = d.decode() else { return };
+        let Some(i) = d.info() else { return };
+        send(Ev::Avatar(u, i.width as i32, i.height as i32, px));
+    });
+}
+
+/// Liste des abonnements (appli TV) : « Tous » à y=231, entrées tous les 78,5 px, intertitre « A-Z » +60.
+const SL_Y0: f32 = 231.0;
+const SL_STEP: f32 = 78.5;
+const SL_HDR: f32 = 60.5;
+fn sl_y(list: &[SubEntry], i: usize) -> f32 {
+    let mut y = SL_Y0;
+    for e in &list[..i.min(list.len())] {
+        y += SL_STEP + if e.kind == 2 { SL_HDR - SL_STEP + 0.0 } else { 0.0 };
+    }
+    y
+}
+
 /// Durée de l'animation vidéo plein écran <-> cadre (identique côté Java).
 pub const VB_MS: i32 = 300;
 /// Cadre de la vidéo réduite (fiche, commentaires), mesuré sur l'appli TV.
@@ -1016,6 +1099,194 @@ impl St {
     pub(super) fn want_img(&mut self, u: &str) {
         if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
             fetch_img(&self.c, u);
+        }
+    }
+
+    /// Affiche le contenu de l'entrée sélectionnée dans la liste (Tous ou une chaîne).
+    pub(super) fn select_sub(&mut self) {
+        let Some(e) = self.spage.as_ref().and_then(|p| p.list.get(self.sli)).cloned() else { return };
+        if self.ssel == self.sli && !self.srows.is_empty() {
+            return;
+        }
+        self.ssel = self.sli;
+        let sin = self.sin;
+        if e.kind == 0 {
+            self.srows = self.spage.as_ref().map(|p| p.all.clone()).unwrap_or_default();
+        } else if let Some(r) = self.stabs.get(&e.tok) {
+            self.srows = r.clone();
+        } else {
+            self.srows.clear();
+            fetch_subtab(&self.c, &e.tok);
+        }
+        self.reset_focus();
+        self.sin = sin;
+    }
+
+    /// Page Abonnements : la liste à gauche (Tous, chaînes récentes, A-Z), le contenu à droite.
+    pub(super) fn key_subs(&mut self, k: i32) -> bool {
+        let ok = matches!(k, 23 | 66 | 96);
+        let n = self.spage.as_ref().map_or(0, |p| p.list.len());
+        if self.sin {
+            let kind = |s: &Self, i: usize| s.spage.as_ref().map_or(2, |p| p.list[i].kind);
+            match k {
+                19 | 20 => {
+                    let mut i = self.sli as isize;
+                    loop {
+                        i += if k == 19 { -1 } else { 1 };
+                        if i < 0 || i as usize >= n {
+                            break;
+                        }
+                        if kind(self, i as usize) != 2 {
+                            self.sli = i as usize;
+                            self.spend = true;
+                            break;
+                        }
+                    }
+                }
+                21 | 4 | 111 => {
+                    self.rail = true;
+                    self.ri = super::R_SUBS;
+                }
+                22 => {
+                    if self.spend {
+                        self.spend = false;
+                        self.select_sub();
+                    }
+                    if !self.srows.is_empty() {
+                        self.sin = false;
+                    }
+                }
+                _ if ok => {
+                    self.spend = false;
+                    self.select_sub();
+                    if !self.srows.is_empty() {
+                        self.sin = false;
+                    }
+                }
+                _ => {}
+            }
+            self.focus_at = Instant::now();
+            return true;
+        }
+        let rows = self.srows.len();
+        let c = self.cols.get(self.r).copied().unwrap_or(0);
+        let len = self.srows.get(self.r).map_or(0, |r| r.items.len());
+        match k {
+            4 | 111 => self.sin = true,
+            21 if c == 0 => self.sin = true,
+            21 => self.cols[self.r] = c - 1,
+            22 if c + 1 < len => self.cols[self.r] = c + 1,
+            19 if self.r > 0 => self.r -= 1,
+            20 if self.r + 1 < rows => self.r += 1,
+            _ if ok => {
+                if let Some(id) = self.cur().map(|x| x.id.clone()) {
+                    self.play(id, Some((self.r, c)));
+                }
+            }
+            _ => {}
+        }
+        self.focus_at = Instant::now();
+        true
+    }
+
+    /// Page Abonnements, mesurée sur l'appli TV : titre gras 45, liste (pastille « Tous » 420×78, avatars 54,
+    /// noms Medium 30, point bleu des nouveautés, intertitre « A-Z »), trait vertical à 589, contenu à 620
+    /// (cartes 528 px, Shorts verticaux, rangées sans titre en grille de 3).
+    pub(super) fn draw_subs(&mut self, gl: &mut Gl, sx: f32) {
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        let Some(p) = self.spage.clone() else { return };
+        // liste : défilement pour garder l'entrée sélectionnée visible
+        let fy = sl_y(&p.list, self.sli);
+        let to = (fy - 760.0).max(0.0);
+        self.alist.set(to);
+        let off = self.alist.v;
+        // contenu
+        let rows = self.srows.clone();
+        let pitch = |r: &Row| if r.items.iter().all(|x| x.short) { 740.0 } else { 592.0 };
+        let ry = self.ay.v.max(0.0);
+        let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
+        let cum = |i: usize| rows[..i].iter().map(pitch).sum::<f32>();
+        let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
+        let x0 = 620.0 + sx;
+        if rows.is_empty() {
+            gl.text("Chargement…", x0, 300.0, 28, 0, TXT, 900.0);
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let ty = 216.0 + cum(r) - scroll;
+            if ty > 1100.0 {
+                break;
+            }
+            if ty < -800.0 {
+                continue;
+            }
+            let foc_row = !self.sin && r == self.r;
+            if !row.title.is_empty() {
+                gl.text(&row.title, x0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1200.0);
+            }
+            let cf = self.ax.get(r).map_or(0.0, |x| x.v);
+            let c = self.cols.get(r).copied().unwrap_or(0);
+            for (j, it) in row.items.iter().enumerate() {
+                let step = if it.short { 342.0 } else { 564.0 };
+                let x = x0 + (j as f32 - cf) * step;
+                if x < 560.0 + sx - step {
+                    continue;
+                }
+                if x > 1920.0 {
+                    break;
+                }
+                let foc = foc_row && j == c;
+                if it.short {
+                    self.draw_short(gl, it, x, ty + 38.0, foc);
+                } else {
+                    self.draw_card(gl, it, x, ty + 38.0, foc, 528.0 / 720.0);
+                }
+            }
+        }
+        // colonne de gauche par-dessus le contenu qui défile
+        gl.rect(0.0, 0.0, 600.0 + sx, gl.h, BGC);
+        gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
+        gl.text("Abonnements", 174.0 + sx, 119.0, 45, 2, FOC, 900.0);
+        gl.rect(588.0 + sx, 192.0, 3.0, gl.h - 192.0, [0.16, 0.16, 0.16, 1.0]);
+        for (i, e) in p.list.iter().enumerate() {
+            let y = sl_y(&p.list, i) - off;
+            if y < 150.0 {
+                continue;
+            }
+            if y > 1120.0 {
+                break;
+            }
+            if e.kind == 2 {
+                gl.text(&e.title, 164.0 + sx, y + 8.0, 26, 1, TXT, 400.0);
+                continue;
+            }
+            let foc = self.sin && !self.rail && i == self.sli;
+            let shown = !self.sin && i == self.ssel;
+            if foc {
+                gl.rrect(147.0 + sx, y - 39.0, 420.0, 78.0, 20.0, FOC);
+            } else if shown {
+                gl.rrect(147.0 + sx, y - 39.0, 420.0, 78.0, 20.0, [1.0, 1.0, 1.0, 0.1]);
+            }
+            let col = if foc { BLACK } else { FOC };
+            if e.kind == 0 {
+                gl.icon(ic::PLAYLIST_PLAY, 192.0 + sx, y, 40, false, col);
+            } else {
+                self.want_small(&e.thumb);
+                match self.avatars.get(&e.thumb) {
+                    Some(&t) => gl.rimage(t, 165.0 + sx, y - 27.0, 54.0, 54.0, 27.0, 1.0),
+                    None => gl.circle(192.0 + sx, y, 27.0, [0.25, 0.25, 0.25, 1.0]),
+                }
+                if e.new {
+                    gl.circle(209.5 + sx, y + 20.5, 8.5, if foc { FOC } else { BGC });
+                    gl.circle(209.5 + sx, y + 20.5, 6.5, [0.24, 0.6, 0.96, 1.0]);
+                }
+            }
+            gl.text(&e.title, 238.0 + sx, y + 11.0, 30, 1, col, 320.0);
+        }
+    }
+
+    fn want_small(&mut self, u: &str) {
+        if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
+            fetch_small_img(&self.c, u);
         }
     }
 
