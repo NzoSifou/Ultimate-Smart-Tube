@@ -452,3 +452,9 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     rows_txt(&shelves(&v).0, &mut o);
     Ok(o)
 }
+
+/// TEMPORAIRE (inspection) : réponse brute d'un browse TV.
+pub fn raw(a: &Acct, id: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    call("browse", &tok, json!({"context": ctx(), "browseId": id})).map(|v| v.to_string())
+}

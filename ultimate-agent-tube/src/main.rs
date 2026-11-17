@@ -226,6 +226,7 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
+        "/v1/dbg_browse" => acct_of(&q).and_then(|a| home::raw(&a, q.get("b").copied().filter(|b| b.starts_with("FE") || b.starts_with("VL")).ok_or("b")?)),
         "/v1/search" => acct_of(&q).and_then(|a| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
             if s.is_empty() || s.len() > 200 { Err("recherche vide".into()) } else { home::search(&a, &s) }
