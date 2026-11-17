@@ -149,7 +149,7 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
     for sh in v.iter() {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title)));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct));
         }
     }
     println!("home dev={d} « {} » : {} rangées ({} ms)", a.name, v.len(), t.elapsed().as_millis());
@@ -162,15 +162,12 @@ fn next(q: &HashMap<&str, &str>) -> Result<String, String> {
     let (v, auto) = home::next(&a, vid(q)?)?;
     let mut o = String::with_capacity(16 << 10);
     if let Some(x) = auto {
-        o.push_str(&format!("a {x}
-"));
+        o.push_str(&format!("a {x}\n"));
     }
     for sh in &v {
-        o.push_str(&format!("s	{}
-", clean(&sh.title)));
+        o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
-            o.push_str(&format!("h	{}	{}	{}	{}	{}	{}
-", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title)));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct));
         }
     }
     Ok(o)
@@ -226,7 +223,10 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
-        "/v1/dbg_browse" => acct_of(&q).and_then(|a| home::raw(&a, q.get("b").copied().filter(|b| b.starts_with("FE") || b.starts_with("VL")).ok_or("b")?)),
+        "/v1/browse" => acct_of(&q).and_then(|a| {
+            let b = q.get("b").copied().filter(|b| (b.starts_with("FE") || b.starts_with("VL")) && b.len() < 80 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')).ok_or("page inconnue")?;
+            home::page(&a, b)
+        }),
         "/v1/search" => acct_of(&q).and_then(|a| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
             if s.is_empty() || s.len() > 200 { Err("recherche vide".into()) } else { home::search(&a, &s) }

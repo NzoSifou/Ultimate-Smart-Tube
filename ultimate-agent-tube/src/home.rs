@@ -19,6 +19,9 @@ pub struct Tile {
     pub dur: String,
     pub live: bool,
     pub short: bool,
+    /// part déjà regardée (%), miniature (playlist : vidéo de couverture ; tuile : couleurs du dégradé)
+    pub pct: u8,
+    pub th: String,
 }
 
 #[derive(Clone)]
@@ -46,6 +49,23 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 
 fn tile(t: &Value) -> Option<Tile> {
     let oc = &t["onSelectCommand"];
+    let hd = &t["header"]["tileHeaderRenderer"];
+    let pct = find(&hd["thumbnailOverlays"], "percentDurationWatched").and_then(|p| p.as_u64()).unwrap_or(0).min(100) as u8;
+    if let Some(b) = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("FE")) {
+        // tuile « trou de ver » (Historique, À regarder plus tard…) : dégradé CSS « #7B3EDB 0%, #36008C 100% »
+        let g = hd["backgroundGradient"].as_str().unwrap_or("");
+        let cols: Vec<&str> = g.split('#').skip(1).filter_map(|c| c.get(..6)).collect();
+        let title = find(&hd["thumbnailOverlays"], "title").map(text).unwrap_or_default();
+        return Some(Tile { id: b.to_owned(), title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" ") });
+    }
+    if let Some(b) = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("VL")) {
+        // playlist : couverture = première vidéo, badge « 1 288 vidéos »
+        let md = &t["metadata"]["tileMetadataRenderer"];
+        let lines: Vec<String> = md["lines"].as_array().into_iter().flatten().map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten().map(|i| text(&i["lineItemRenderer"]["text"])).filter(|s| !s.trim().is_empty() && s.trim() != "•").collect::<Vec<_>>().join(" • ")).filter(|s| !s.is_empty()).collect();
+        let cover = find(&hd["thumbnail"], "url").and_then(|u| u.as_str()).and_then(|u| u.split("/vi/").nth(1)).and_then(|r| r.get(..11)).unwrap_or("").to_owned();
+        let count = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").map(|o| text(&o["text"])).unwrap_or_default();
+        return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover });
+    }
     let short = oc["reelWatchEndpoint"]["videoId"].is_string();
     let chan = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.len() == 24 && b.starts_with("UC"));
     let id = oc["watchEndpoint"]["videoId"].as_str().or(oc["reelWatchEndpoint"]["videoId"].as_str()).or(chan)?.to_owned();
@@ -70,7 +90,7 @@ fn tile(t: &Value) -> Option<Tile> {
     let ov = find(&t["header"], "thumbnailOverlayTimeStatusRenderer");
     let dur = ov.map(|o| text(&o["text"])).unwrap_or_default();
     let live = ov.is_some_and(|o| o["style"].as_str() == Some("LIVE")) || dur.eq_ignore_ascii_case("live") || dur.eq_ignore_ascii_case("en direct");
-    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short })
+    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th: String::new() })
 }
 
 /// Carte au nouveau format (`lockupViewModel`, résultats de recherche) : vidéo, Short ou chaîne.
@@ -100,6 +120,8 @@ fn lockup(l: &Value) -> Option<Tile> {
         dur,
         live,
         short: ty == "LOCKUP_CONTENT_TYPE_SHORT" && !wide,
+        pct: find(&l["contentImage"], "thumbnailOverlayProgressBarViewModel").and_then(|p| p["startPercent"].as_u64()).unwrap_or(0).min(100) as u8,
+        th: String::new(),
     })
 }
 
@@ -346,14 +368,7 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
         }
     }
     let (rows, _) = shelves(&v);
-    let mut n = 0;
-    for (sh, _) in rows.iter().filter(|r| !r.0.items.is_empty()) {
-        o.push_str(&format!("r\t{}\n", clean(&sh.title)));
-        for x in &sh.items {
-            n += 1;
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8));
-        }
-    }
+    let n = rows_txt(&rows, &mut o);
     println!("chaîne {ch} « {} » : {} rangées, {n} vidéos en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
     Ok(o)
 }
@@ -365,10 +380,34 @@ fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
         o.push_str(&format!("r\t{}\n", clean(&sh.title)));
         for x in &sh.items {
             n += 1;
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8, x.pct, x.th));
         }
     }
     n
+}
+
+/// Page générique de l'appli TV (Bibliothèque, Historique, À regarder plus tard, playlist…) :
+/// « T titre », puis les rangées ; une grille ou une liste de playlist devient des rangées de 3 sans titre.
+pub fn page(a: &Acct, b: &str) -> Result<String, String> {
+    let t0 = Instant::now();
+    let tok = acct::token(a)?;
+    let v = browse(&tok, json!({"context": ctx(), "browseId": b}))?;
+    let mut o = String::with_capacity(64 << 10);
+    let title = find(&v, "entityMetadataRenderer").map(|e| text(&e["title"])).unwrap_or_default();
+    if !title.is_empty() {
+        o.push_str(&format!("T {}\n", clean(&title)));
+    }
+    let (mut rows, _) = shelves(&v);
+    if rows.iter().all(|r| r.0.items.is_empty()) {
+        let mut items = Vec::new();
+        if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")) {
+            tiles(g, &mut items);
+        }
+        rows = items.chunks(3).map(|c| (Shelf { title: String::new(), items: c.to_vec() }, None)).collect();
+    }
+    let n = rows_txt(&rows, &mut o);
+    println!("page {b} « {} » : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
+    Ok(o)
 }
 
 /// Recherche (InnerTube `search` client TV) : rangées comme l'appli (résultats, déjà regardées…).
@@ -451,10 +490,4 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     let mut o = String::with_capacity(32 << 10);
     rows_txt(&shelves(&v).0, &mut o);
     Ok(o)
-}
-
-/// TEMPORAIRE (inspection) : réponse brute d'un browse TV.
-pub fn raw(a: &Acct, id: &str) -> Result<String, String> {
-    let tok = acct::token(a)?;
-    call("browse", &tok, json!({"context": ctx(), "browseId": id})).map(|v| v.to_string())
 }
