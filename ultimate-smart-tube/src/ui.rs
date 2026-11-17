@@ -47,6 +47,8 @@ pub enum Ev {
     Next(String, Vec<Item>, Option<String>),
     /// fin du flux vidéo (lecture automatique de la suivante)
     Ended,
+    /// le décodeur vidéo refuse de démarrer (mémoire vidéo de la TV) : surface recréée, puis relance
+    DecFail,
     Avatar(String, i32, i32, Vec<u8>),
     Comments(String, Vec<yt::Cmt>, Option<String>, bool),
     Chan(yt::Chan),
@@ -454,6 +456,11 @@ struct St {
     rcont: Option<String>,
     rfoc: usize,
     tcol: HashMap<String, Rgba>,
+    /// dernier arrêt de lecture (pas de décodeur préparé juste après : la mémoire 4K n'est pas encore libre)
+    stopped_at: Instant,
+    /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
+    replay: Option<(String, Option<(usize, usize)>)>,
+    wait_gen: Option<u64>,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -529,9 +536,7 @@ impl St {
         self.arail.set(if self.rail { 1.0 } else { 0.0 });
         self.asg.set(if self.sg.is_some() { 1.0 } else { 0.0 });
         self.ahdr.set(if self.hdr { 1.0 } else { 0.0 });
-        if let Some((r, _)) = self.sg {
-            self.agr.set(r as f32);
-        }
+        self.agr.set(self.sg.map_or(0.0, |(r, _)| r as f32));
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
@@ -574,6 +579,16 @@ impl St {
     }
 
     fn play(&mut self, id: String, at: Option<(usize, usize)>) {
+        // vidéo 4K en cours : on l'arrête et on attend la nouvelle surface avant d'enchaîner
+        if self.playing.is_some() && self.big_video() {
+            let reel = self.reel;
+            self.stop_playing();
+            self.reel = reel;
+        }
+        if self.wait_gen.is_some() {
+            self.replay = Some((id, at));
+            return;
+        }
         if let Some((r, t)) = self.res.get(&id).cloned() {
             if t.elapsed() < Duration::from_secs(5 * 3600) {
                 crate::l!("lecture {id} (URL déjà résolues)");
@@ -625,8 +640,26 @@ impl St {
         self.seek = Some(((base + d).clamp(0, dur - 1000), Instant::now()));
     }
 
+    /// Surface vidéo recréée : sa file de tampons garde la mémoire 4K du décodeur précédent, et la TV
+    /// n'en a pas assez pour un second décodeur 4K. Les lectures attendent la nouvelle surface.
+    fn fresh_surface(&mut self) {
+        if self.wait_gen.is_none() {
+            self.wait_gen = Some(crate::surf_gen());
+            crate::jv::vre();
+        }
+    }
+
+    fn big_video(&self) -> bool {
+        self.playing_id.as_ref().and_then(|id| self.res.get(id)).is_some_and(|r| r.0.h > 1080)
+    }
+
     fn stop_playing(&mut self) {
+        let big = self.playing.is_some() && self.big_video();
         crate::play_stop();
+        self.stopped_at = Instant::now();
+        if big {
+            self.fresh_surface();
+        }
         self.full_video();
         self.playing = None;
         self.paused = false;
@@ -1052,6 +1085,13 @@ impl St {
     }
 
     fn draw(&mut self, gl: &mut Gl) {
+        if self.playing.is_none() && self.replay.is_some() {
+            let s = "Chargement…";
+            let w = gl.measure(s, 32, 0);
+            gl.text(s, gl.w / 2.0 - w / 2.0, gl.h / 2.0, 32, 0, TXT, gl.w);
+            gl.present(BLACK);
+            return;
+        }
         if self.playing.is_some() {
             return self.draw_overlay(gl);
         }
@@ -1162,6 +1202,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         rcont: None,
         rfoc: 0,
         tcol: HashMap::new(),
+        stopped_at: Instant::now(),
+        replay: None,
+        wait_gen: None,
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1263,6 +1306,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         if start && !st.rlist.is_empty() && st.playing.is_none() {
                             st.play_reel(0);
                         }
+                        dirty = true;
+                    }
+                }
+                Ev::DecFail => {
+                    if let Some(id) = st.playing_id.clone().filter(|_| st.playing.is_some()) {
+                        crate::l!("décodeur indisponible : surface vidéo recréée, relance de {id}");
+                        let (reel, at) = (st.reel, st.playing.as_ref().and_then(|p| p.at));
+                        st.stop_playing();
+                        st.reel = reel;
+                        st.fresh_surface();
+                        st.replay = Some((id, at));
                         dirty = true;
                     }
                 }
@@ -1472,7 +1526,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Stopped => {
                     st.prepared = None;
-                    if st.reel {
+                    st.stopped_at = Instant::now();
+                    if st.reel && st.replay.is_none() && st.wait_gen.is_none() {
                         st.reel = false;
                         crate::jv::vr(0, 0, 1920, 1080, 0);
                     }
@@ -1513,12 +1568,20 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             st.toast = None;
             dirty = true;
         }
+        // nouvelle surface vidéo prête : on lance la vidéo en attente
+        if st.wait_gen.is_some_and(|g| crate::surf_gen() != g && crate::vwin_ready()) {
+            st.wait_gen = None;
+            if let Some((id, at)) = st.replay.take() {
+                st.play(id, at);
+            }
+            dirty = true;
+        }
         if let Some(id) = auto.take_if(|_| crate::vwin_ready()) {
             st.play(id, None);
             dirty = true;
         }
         // préchargement : focus immobile depuis 300 ms -> URL résolues avant le clic
-        if st.playing.is_none() && !st.rail && st.focus_at.elapsed() >= Duration::from_millis(300) {
+        if st.playing.is_none() && !st.rail && st.focus_at.elapsed() >= Duration::from_millis(300) && st.stopped_at.elapsed() >= Duration::from_secs(2) && st.wait_gen.is_none() {
             if let Some(id) = st.cur().map(|x| x.id.clone()) {
                 match st.res.get(&id) {
                     None => st.resolve(id, false),
@@ -1546,6 +1609,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             }
             if dirty {
                 st.draw(g);
+                animating |= st.apan.v != st.apan.to || st.alist.v != st.alist.to;
                 dirty = false;
                 if !st.drawn_once && !st.rows().is_empty() {
                     st.drawn_once = true;

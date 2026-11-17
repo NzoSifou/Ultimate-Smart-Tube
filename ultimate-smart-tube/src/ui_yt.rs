@@ -1079,12 +1079,6 @@ impl St {
                 }
             }
             2 => {
-                let hw = gl.text("Commentaires", PX0, 72.0, 36, 2, FOC, 600.0);
-                if let Some(i) = &info {
-                    if i.comments > 0 {
-                        gl.text(&count(i.comments), PX0 + hw + 14.0, 72.0, 36, 0, FOC, 300.0);
-                    }
-                }
                 if self.cwrap.len() != self.comments.len() {
                     self.cwrap = self.comments.clone().iter().map(|c| wrap(gl, &c.text, 23, 0, PTW, 6)).collect();
                 }
@@ -1132,6 +1126,14 @@ impl St {
                         }
                     }
                     top += hh + 14.0;
+                }
+                // en-tête fixe : les cartes passent dessous en défilant
+                gl.rect(PX0 - 24.0, 0.0, 1920.0 - PX0 + 24.0, 108.0, BGC);
+                let hw = gl.text("Commentaires", PX0, 72.0, 36, 2, FOC, 600.0);
+                if let Some(i) = &info {
+                    if i.comments > 0 {
+                        gl.text(&count(i.comments), PX0 + hw + 14.0, 72.0, 36, 0, FOC, 300.0);
+                    }
                 }
             }
             3 => {

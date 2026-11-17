@@ -101,9 +101,44 @@ public final class A extends Activity {
                 float kx = W / 1920f, ky = H / 1080f;
                 v.setPivotX(0f);
                 v.setPivotY(0f);
-                v.animate().cancel();
-                v.animate().translationX(x * kx).translationY(y * ky).scaleX(w / 1920f).scaleY(h / 1080f)
-                    .setDuration(ms).setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+                if (anim != null) anim.cancel();
+                // ViewPropertyAnimator ne déplace la surface vidéo qu'à la fin sur Android 10 :
+                // on pose les propriétés à chaque image (chaque appel relance le placement de la surface)
+                final float tx0 = v.getTranslationX(), ty0 = v.getTranslationY(), sx0 = v.getScaleX(), sy0 = v.getScaleY();
+                final float tx1 = x * kx, ty1 = y * ky, sx1 = w / 1920f, sy1 = h / 1080f;
+                if (ms <= 0) {
+                    v.setTranslationX(tx1); v.setTranslationY(ty1); v.setScaleX(sx1); v.setScaleY(sy1);
+                    return;
+                }
+                final SurfaceView vv = v;
+                anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                anim.setDuration(ms);
+                anim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+                anim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+                    public void onAnimationUpdate(android.animation.ValueAnimator va) {
+                        float f = (Float) va.getAnimatedValue();
+                        vv.setTranslationX(tx0 + (tx1 - tx0) * f);
+                        vv.setTranslationY(ty0 + (ty1 - ty0) * f);
+                        vv.setScaleX(sx0 + (sx1 - sx0) * f);
+                        vv.setScaleY(sy0 + (sy1 - sy0) * f);
+                    }
+                });
+                anim.start();
+            }
+        });
+    }
+
+    static android.animation.ValueAnimator anim;
+
+    /** Recrée la surface vidéo (sa file de tampons garde parfois la mémoire 4K d'un décodeur qui a échoué). */
+    static void vre() {
+        final A a = me;
+        if (a != null) a.runOnUiThread(new Runnable() {
+            public void run() {
+                a.vid.setVisibility(android.view.View.GONE);
+                a.vid.postDelayed(new Runnable() {
+                    public void run() { a.vid.setVisibility(android.view.View.VISIBLE); }
+                }, 150);
             }
         });
     }

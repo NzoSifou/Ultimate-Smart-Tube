@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+static M: [AtomicUsize; 9] = [const { AtomicUsize::new(0) }; 9];
 
-const SIG: [(&str, &str); 8] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V")];
+const SIG: [(&str, &str); 9] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -131,6 +131,15 @@ pub fn vr(x: i32, y: i32, w: i32, h: i32, ms: i32) {
         let e = env();
         let a = [jvalue { i: x }, jvalue { i: y }, jvalue { i: w }, jvalue { i: h }, jvalue { i: ms }];
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(7), a.as_ptr());
+        exc(e);
+    }
+}
+
+/// Recrée la surface vidéo (libère les tampons gardés par sa file).
+pub fn vre() {
+    unsafe {
+        let e = env();
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(8), [].as_ptr());
         exc(e);
     }
 }

@@ -60,6 +60,12 @@ fn stop() {
     }
 }
 
+/// Numéro de la surface vidéo (incrémenté à chaque nouvelle surface).
+static SURF_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn surf_gen() -> u64 {
+    SURF_GEN.load(Relaxed)
+}
+
 pub fn vwin_ready() -> bool {
     VWIN.load(Relaxed) != 0
 }
@@ -180,6 +186,7 @@ pub unsafe extern "system" fn Java_u_t_A_ug(_env: *mut JNIEnv, _c: jclass) {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_vs(env: *mut JNIEnv, _c: jclass, surf: jobject) {
     let w = unsafe { ffi::ANativeWindow_fromSurface(env as _, surf as _) } as usize;
+    SURF_GEN.fetch_add(1, Relaxed);
     let old = VWIN.swap(w, Relaxed);
     if old != 0 {
         unsafe { ffi::ANativeWindow_release(old as _) };

@@ -930,7 +930,26 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
         None => {
             drop_warm(); // la surface ne peut avoir qu'un décodeur
             let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
-            let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0)? };
+            // la mémoire 4K du décodeur précédent peut mettre un instant à revenir : jusqu'à 3 essais
+            let mut got = None;
+            for k in 0..3 {
+                if STOP.load(Relaxed) {
+                    break;
+                }
+                if k > 0 {
+                    sleep(Duration::from_millis(400));
+                }
+                got = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0) };
+                if got.is_some() {
+                    break;
+                }
+            }
+            let Some(c) = got else {
+                if !STOP.load(Relaxed) {
+                    crate::ui::send(crate::ui::Ev::DecFail);
+                }
+                return None;
+            };
             l!("v décodeur prêt {} ms", ms());
             c
         }
