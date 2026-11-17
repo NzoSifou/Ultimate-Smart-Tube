@@ -543,7 +543,7 @@ pub fn watch(a: &Acct, id: &str, ev: &str, t: f64, len: f64) -> Result<String, S
         let v = call("player", &tok, json!({"context": ctx(), "videoId": id, "racyCheckOk": true, "contentCheckOk": true}))?;
         let pt = &v["playbackTracking"];
         let (Some(pb), Some(wt)) = (pt["videostatsPlaybackUrl"]["baseUrl"].as_str(), pt["videostatsWatchtimeUrl"]["baseUrl"].as_str()) else {
-            return Err(format!("suivi absent ({})", v["playabilityStatus"]["status"].as_str().unwrap_or("?")));
+            return Err(format!("suivi absent ({} : {})", v["playabilityStatus"]["status"].as_str().unwrap_or("?"), v["playabilityStatus"].to_string().chars().take(400).collect::<String>()));
         };
         let c = cpn();
         let st = ping(&tok, &format!("{pb}&ver=2&cpn={c}&cmt={t:.3}&len={len:.3}&fs=0&rtn=0&rt=0"))?;
