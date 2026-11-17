@@ -467,6 +467,13 @@ struct St {
     pos_loaded: bool,
     pos_at: Instant,
     pos_written: Instant,
+    /// paramètres (fichier settings.txt « clé=valeur ») ; page : entrée sélectionnée, choix, focus à droite
+    prefs: HashMap<String, String>,
+    set_i: usize,
+    set_o: usize,
+    set_in: bool,
+    set_confirm: bool,
+    aset: Anim,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
     replay: Option<(String, Option<(usize, usize)>)>,
     wait_gen: Option<u64>,
@@ -549,7 +556,7 @@ impl St {
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5);
+        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -648,7 +655,7 @@ impl St {
         let it = self.find_item(id).unwrap_or_default();
         crate::play_urls(v, a);
         // reprise : la position la plus avancée entre celle de YouTube et celle de cette TV
-        if !self.reel && !it.live && dur > 0 {
+        if !self.reel && !it.live && dur > 0 && self.pref("resume") == "1" {
             self.load_pos();
             let t = self.pos.get(id).copied().unwrap_or(0).max(it.start as i64 * 1000);
             if t >= 10_000 && t < dur - 20_000 {
@@ -709,7 +716,7 @@ impl St {
         if !go && !self.asked.insert(id.clone()) {
             return;
         }
-        let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.c.caps.clone());
+        let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.caps());
         thread::spawn(move || match net::resolve(&srv, &id, &dev, &caps) {
             Ok(r) => send(Ev::Resolved(id, r, go)),
             Err(e) if go => send(Ev::Err(format!("Lecture impossible : {e}"))),
@@ -794,6 +801,9 @@ impl St {
         if self.tab == 4 && !self.rail {
             return self.key_lib(k);
         }
+        if self.tab == 5 && !self.rail {
+            return self.key_settings(k);
+        }
         if n == 0 {
             return false;
         }
@@ -806,6 +816,7 @@ impl St {
                     0 => self.open_search(),
                     2 => self.open_shorts(),
                     R_LIB => self.open_library(),
+                    11 => self.open_settings(),
                     5..=10 => {
                         let b = ["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][self.ri - 5];
                         self.open_topic(b);
@@ -836,6 +847,7 @@ impl St {
                 self.ri = match self.tab {
                     1 => R_SUBS,
                     3 => 0,
+                    5 => 11,
                     4 => {
                         let b = self.lstack.first().map(|p| p.b.clone()).unwrap_or_default();
                         ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].iter().position(|x| *x == b).map_or(R_LIB, |i| R_LIB + i)
@@ -989,10 +1001,12 @@ impl St {
     }
 
     fn draw_browse(&mut self, gl: &mut Gl) {
-        let subs_page = (self.tab == 1 && self.spage.is_some()) || self.tab == 4;
+        let subs_page = (self.tab == 1 && self.spage.is_some()) || self.tab >= 4;
         if subs_page {
             let sx = self.arail.v * RAIL_SHIFT;
-            if self.tab == 4 {
+            if self.tab == 5 {
+                self.draw_settings(gl, sx);
+            } else if self.tab == 4 {
                 self.draw_lib(gl, sx);
             } else {
                 self.draw_subs(gl, sx);
@@ -1080,7 +1094,7 @@ impl St {
                 continue;
             }
             gl.alpha = a;
-            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3)
+            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3) || (i == 11 && self.tab == 5)
                 || (self.tab == 4 && self.lstack.first().is_some_and(|p| ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].get(i.wrapping_sub(R_LIB)) == Some(&p.b.as_str())));
             let sel = i == self.ri && t > 0.01;
             if sel {
@@ -1317,6 +1331,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         pos_loaded: false,
         pos_at: Instant::now(),
         pos_written: Instant::now(),
+        prefs: yt::load_prefs(&c.files),
+        set_i: 1,
+        set_o: 0,
+        set_in: false,
+        set_confirm: false,
+        aset: Anim { v: 0.0, to: 0.0 },
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1442,7 +1462,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.note_pos(true);
                     st.save_pos();
                     // lecture automatique : la vidéo suivante proposée par YouTube
-                    if st.playing.as_ref().is_some_and(|p| !p.live) {
+                    if st.playing.as_ref().is_some_and(|p| !p.live) && st.pref("autoplay") == "1" {
                         if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
                             st.play_next(id);
                             dirty = true;

@@ -130,6 +130,18 @@ public final class A extends Activity {
 
     static android.animation.ValueAnimator anim;
 
+    /** Redémarre l'appli (après déconnexion : écran de connexion). */
+    static void rs() {
+        final A a = me;
+        if (a == null) return;
+        Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+        if (i == null) i = new Intent(a, A.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(a, 1, i, android.app.PendingIntent.FLAG_CANCEL_CURRENT);
+        ((android.app.AlarmManager) a.getSystemService(Context.ALARM_SERVICE)).set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 400, pi);
+        System.exit(0);
+    }
+
     /** Recrée la surface vidéo (sa file de tampons garde parfois la mémoire 4K d'un décodeur qui a échoué). */
     static void vre() {
         final A a = me;

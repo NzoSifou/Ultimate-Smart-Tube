@@ -368,6 +368,47 @@ const KB: [[&str; 32]; 3] = [
 ];
 const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 
+// ---------- paramètres ----------
+
+/// Valeurs par défaut des réglages.
+const PREF_DEF: [(&str, &str); 4] = [("autoplay", "1"), ("quality", "2160"), ("codec", "av01"), ("resume", "1")];
+
+pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
+    let mut m: std::collections::HashMap<String, String> = PREF_DEF.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    if let Ok(s) = std::fs::read_to_string(format!("{files}/settings.txt")) {
+        for l in s.lines() {
+            if let Some((k, v)) = l.split_once('=') {
+                m.insert(k.trim().to_owned(), v.trim().to_owned());
+            }
+        }
+    }
+    m
+}
+
+/// Entrée de la page Paramètres : intertitre, choix (clé, options), information, action.
+enum SetE {
+    Hdr(&'static str),
+    Choice { key: &'static str, title: &'static str, desc: &'static str, icon: u32, opts: &'static [(&'static str, &'static str)] },
+    Info { id: u8, title: &'static str, desc: &'static str, icon: u32 },
+    Action { id: u8, title: &'static str, desc: &'static str, icon: u32, button: &'static str },
+}
+
+const SETTINGS: &[SetE] = &[
+    SetE::Hdr("LECTURE"),
+    SetE::Choice { key: "autoplay", title: "Lecture automatique de la vidéo suivante", desc: "À la fin d'une vidéo, la vidéo suivante démarre automatiquement", icon: ic::PLAYLIST_PLAY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
+    SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
+    SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
+    SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
+    SetE::Hdr("COMPTE"),
+    SetE::Info { id: 0, title: "Compte", desc: "Compte YouTube connecté sur cette TV", icon: ic::ACCOUNT_CIRCLE },
+    SetE::Action { id: 1, title: "Se déconnecter", desc: "Cette TV oublie le compte. Vous pourrez vous reconnecter avec un code", icon: ic::LOGOUT, button: "Se déconnecter" },
+    SetE::Hdr("HISTORIQUE ET DONNÉES"),
+    SetE::Action { id: 2, title: "Effacer les positions de reprise", desc: "Les vidéos commencées sur cette TV repartiront du début", icon: ic::REPLAY, button: "Effacer" },
+    SetE::Hdr("À PROPOS"),
+    SetE::Info { id: 1, title: "Version de l'application", desc: "Ultimate Smart Tube", icon: ic::SMART_DISPLAY },
+    SetE::Info { id: 2, title: "Serveur", desc: "API du home lab utilisée par cette TV", icon: ic::SETTINGS },
+];
+
 /// Durée de l'animation vidéo plein écran <-> cadre (identique côté Java).
 /// Le plan vidéo matériel de la TV n'applique que la première et la dernière position d'un redimensionnement
 /// continu (pilote « HWComposerMMVideo ») : la vidéo s'efface, le plan saute pendant qu'elle est cachée, un cadre
@@ -2088,6 +2129,235 @@ impl St {
             gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
             let t = if page.title.is_empty() { self.lstack.iter().rev().nth(1).and_then(|p| p.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == page.b).map(|i| i.title.clone())).unwrap_or_default() } else { page.title.clone() };
             gl.text(&t, x0 + 18.0, 119.0, 45, 2, FOC, 1400.0);
+        }
+    }
+
+    pub(super) fn pref(&self, k: &str) -> &str {
+        self.prefs.get(k).map(|s| s.as_str()).unwrap_or("")
+    }
+
+    /// Capacités envoyées au serveur : celles imposées au lancement (tests), sinon d'après les réglages.
+    pub(super) fn caps(&self) -> String {
+        const DEF: &str = "c=av01,vp9,avc1&h=2160&fps=60&hdr=0&ac=opus,mp4a";
+        if self.c.caps != DEF {
+            return self.c.caps.clone();
+        }
+        let c = match self.pref("codec") {
+            "vp9" => "vp9,avc1",
+            "avc1" => "avc1",
+            _ => "av01,vp9,avc1",
+        };
+        format!("c={c}&h={}&fps=60&hdr=0&ac=opus,mp4a", self.pref("quality"))
+    }
+
+    fn set_pref(&mut self, k: &str, v: &str) {
+        self.prefs.insert(k.to_owned(), v.to_owned());
+        let s: String = self.prefs.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let _ = std::fs::write(format!("{}/settings.txt", self.c.files), s);
+        if k == "quality" || k == "codec" {
+            // les adresses déjà résolues ne correspondent plus aux nouvelles capacités
+            self.res.clear();
+            self.asked.clear();
+            self.prepared = None;
+        }
+    }
+
+    pub(super) fn open_settings(&mut self) {
+        self.tab = 5;
+        self.rail = false;
+        self.set_in = false;
+        self.set_confirm = false;
+        if matches!(SETTINGS.get(self.set_i), Some(SetE::Hdr(_)) | None) {
+            self.set_i = 1;
+        }
+    }
+
+    fn set_opts(&self) -> usize {
+        match &SETTINGS[self.set_i] {
+            SetE::Choice { opts, .. } => opts.len(),
+            SetE::Action { .. } => 1,
+            _ => 0,
+        }
+    }
+
+    /// Touches des Paramètres : liste à gauche, choix à droite (OK applique).
+    pub(super) fn key_settings(&mut self, k: i32) -> bool {
+        let ok = matches!(k, 23 | 66 | 96);
+        if self.set_confirm {
+            self.set_confirm = false;
+            if ok {
+                self.logout();
+            }
+            return true;
+        }
+        if self.set_in {
+            let n = self.set_opts();
+            match k {
+                4 | 111 | 21 => self.set_in = false,
+                19 => self.set_o = self.set_o.saturating_sub(1),
+                20 => self.set_o = (self.set_o + 1).min(n.saturating_sub(1)),
+                _ if ok => match &SETTINGS[self.set_i] {
+                    SetE::Choice { key, opts, .. } => {
+                        let (key, v) = (*key, opts[self.set_o].1);
+                        self.set_pref(key, v);
+                    }
+                    SetE::Action { id: 1, .. } => self.set_confirm = true,
+                    SetE::Action { id: 2, .. } => {
+                        self.pos.clear();
+                        self.pos_loaded = true;
+                        let _ = std::fs::remove_file(format!("{}/pos.txt", self.c.files));
+                        self.toast("Positions de reprise effacées");
+                        self.set_in = false;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+            return true;
+        }
+        match k {
+            4 | 111 | 21 => {
+                self.rail = true;
+                self.ri = 11;
+            }
+            19 | 20 => {
+                let mut i = self.set_i as isize;
+                loop {
+                    i += if k == 19 { -1 } else { 1 };
+                    if i < 0 || i as usize >= SETTINGS.len() {
+                        break;
+                    }
+                    if !matches!(SETTINGS[i as usize], SetE::Hdr(_)) {
+                        self.set_i = i as usize;
+                        break;
+                    }
+                }
+            }
+            _ if ok || k == 22 => {
+                if self.set_opts() > 0 {
+                    self.set_in = true;
+                    // focus sur la valeur actuelle
+                    self.set_o = match &SETTINGS[self.set_i] {
+                        SetE::Choice { key, opts, .. } => opts.iter().position(|o| o.1 == self.pref(key)).unwrap_or(0),
+                        _ => 0,
+                    };
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn logout(&mut self) {
+        let c = self.c.clone();
+        thread::spawn(move || {
+            let _ = net::http(&c.srv, &format!("/v1/logout?dev={}", c.dev));
+            for f in ["home.txt", "feed.txt", "subspage.txt", "me.txt", "pos.txt", "search.txt"] {
+                let _ = std::fs::remove_file(format!("{}/{f}", c.files));
+            }
+            crate::jv::rs();
+        });
+        self.toast("Déconnexion…");
+    }
+
+    /// Page Paramètres (mise en page de l'appli TV) : titre gras 45, liste à gauche (intertitres, pastille
+    /// blanche 420×76 sur l'entrée sélectionnée), trait à 589, à droite icône, titre, description et choix.
+    pub(super) fn draw_settings(&mut self, gl: &mut Gl, sx: f32) {
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
+        // liste
+        let ys: Vec<f32> = {
+            let mut y = 232.0;
+            SETTINGS
+                .iter()
+                .map(|e| {
+                    let r = if matches!(e, SetE::Hdr(_)) { y - 10.0 } else { y };
+                    y += if matches!(e, SetE::Hdr(_)) { 52.0 } else { 78.0 };
+                    r
+                })
+                .collect()
+        };
+        self.aset.set((ys[self.set_i] - 900.0).max(0.0));
+        let off = self.aset.v;
+        let x0 = 166.0 + sx;
+        for (i, e) in SETTINGS.iter().enumerate() {
+            let y = ys[i] - off;
+            if !(150.0..1100.0).contains(&y) {
+                continue;
+            }
+            match e {
+                SetE::Hdr(t) => {
+                    gl.text(t, x0, y + 8.0, 22, 2, TXT, 400.0);
+                }
+                SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => {
+                    let foc = i == self.set_i && !self.set_in && !self.rail;
+                    let shown = i == self.set_i && (self.set_in || self.rail);
+                    if foc {
+                        gl.rrect(146.0 + sx, y - 38.0, 420.0, 76.0, 16.0, FOC);
+                    } else if shown {
+                        gl.rrect(146.0 + sx, y - 38.0, 420.0, 76.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
+                    }
+                    gl.text(title, x0, y + 11.0, 30, 1, if foc { BLACK } else { FOC }, 380.0);
+                }
+            }
+        }
+        gl.rect(0.0, 0.0, 1920.0, 170.0, BGC);
+        gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
+        gl.rect(589.0 + sx, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
+        // détail à droite
+        let cx = 1260.0 + sx * 0.5;
+        let (title, desc, icon) = match &SETTINGS[self.set_i] {
+            SetE::Choice { title, desc, icon, .. } | SetE::Info { title, desc, icon, .. } | SetE::Action { title, desc, icon, .. } => (*title, *desc, *icon),
+            SetE::Hdr(_) => return,
+        };
+        gl.circle(cx, 290.0, 96.0, [0.16, 0.16, 0.16, 1.0]);
+        gl.icon(icon, cx, 290.0, 110, true, FOC);
+        let tw = gl.measure(title, 50, 2).min(1200.0);
+        gl.text(title, cx - tw / 2.0, 488.0, 50, 2, FOC, 1200.0);
+        for (k, l) in wrap(gl, desc, 26, 0, 900.0, 2).iter().enumerate() {
+            let w = gl.measure(l, 26, 0);
+            gl.text(l, cx - w / 2.0, 540.0 + 38.0 * k as f32, 26, 0, TXT, 900.0);
+        }
+        let oy = 600.0 + if desc.len() > 70 { 38.0 } else { 0.0 };
+        let pill = |gl: &mut Gl, i: usize, label: &str, on: bool, foc: bool| {
+            let y = oy + 108.0 * i as f32;
+            gl.rrect(cx - 313.0, y, 626.0, 96.0, 48.0, if foc { FOC } else { OPT });
+            let c = if foc { BLACK } else { FOC };
+            gl.text(label, cx - 313.0 + 58.0, y + 58.0, 30, 1, c, 480.0);
+            if on {
+                gl.icon(ic::CHECK, cx + 313.0 - 66.0, y + 48.0, 40, false, c);
+            }
+        };
+        match &SETTINGS[self.set_i] {
+            SetE::Choice { key, opts, .. } => {
+                let cur = self.pref(key).to_owned();
+                for (i, (l, v)) in opts.iter().enumerate() {
+                    pill(gl, i, l, *v == cur, self.set_in && self.set_o == i);
+                }
+            }
+            SetE::Action { button, .. } => pill(gl, 0, button, false, self.set_in),
+            SetE::Info { id, .. } => {
+                let v = match id {
+                    0 => self.me.as_ref().map(|m| m.1.clone()).unwrap_or_else(|| "—".into()),
+                    1 => format!("Version {}", env!("CARGO_PKG_VERSION")),
+                    _ => self.c.srv.clone(),
+                };
+                let w = gl.measure(&v, 32, 2);
+                gl.rrect(cx - 313.0, oy, 626.0, 96.0, 48.0, OPT);
+                gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, 600.0);
+            }
+            SetE::Hdr(_) => {}
+        }
+        if self.set_confirm {
+            gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
+            let (w, h) = (760.0, 300.0);
+            let (x, y) = ((gl.w - w) / 2.0, (gl.h - h) / 2.0);
+            gl.rrect(x, y, w, h, 28.0, [0.13, 0.13, 0.13, 1.0]);
+            gl.text("Se déconnecter de cette TV ?", x + 48.0, y + 84.0, 34, 1, WHITE, w - 96.0);
+            let bw = gl.measure("Se déconnecter", 26, 1) + 56.0;
+            gl.rrect(x + w - bw - 48.0, y + h - 104.0, bw, 60.0, 30.0, WHITE);
+            gl.text("Se déconnecter", x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
+            gl.text("OK : confirmer  •  Retour : annuler", x + 48.0, y + h - 64.0, 22, 0, [0.7, 0.7, 0.7, 1.0], w - bw - 120.0);
         }
     }
 
