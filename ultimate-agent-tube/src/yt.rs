@@ -327,8 +327,7 @@ pub fn cc_text(id: &str, i: usize) -> Result<String, String> {
     if s.trim().is_empty() {
         return Err("sous-titres vides".into());
     }
-    let v: Value = serde_json::from_str(&s).map_err(|e| format!("sous-titres : {e} ({})", s.chars().take(160).collect::<String>().replace('
-', " ")))?;
+    let v: Value = serde_json::from_str(&s).map_err(|e| format!("sous-titres : {e} ({})", s.chars().take(160).collect::<String>().replace(['\n', '\r'], " ")))?;
     let mut o = String::with_capacity(s.len() / 3);
     for e in v["events"].as_array().into_iter().flatten() {
         let t: String = e["segs"].as_array().into_iter().flatten().filter_map(|x| x["utf8"].as_str()).collect();
