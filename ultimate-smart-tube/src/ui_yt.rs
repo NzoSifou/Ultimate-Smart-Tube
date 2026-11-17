@@ -170,16 +170,30 @@ fn grouped(n: u64) -> String {
 
 /// Découpe un texte en lignes de largeur `w` (au plus `max` lignes, la dernière garde le reste).
 fn wrap(gl: &mut Gl, s: &str, px: u16, f: u8, w: f32, max: usize) -> Vec<String> {
+    // largeur cumulée mot par mot (chaque mot mesuré une seule fois) ; la dernière ligne s'arrête
+    // dès qu'elle déborde (le texte la termine par « … »)
+    let sp = gl.measure(" ", px, f);
     let mut out: Vec<String> = Vec::new();
-    let mut line = String::new();
+    let (mut line, mut lw) = (String::new(), 0.0f32);
     for word in s.split(' ') {
-        let t = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-        if !line.is_empty() && gl.measure(&t, px, f) > w && out.len() + 1 < max {
-            out.push(std::mem::take(&mut line));
-            line = word.to_owned();
-        } else {
-            line = t;
+        let ww = gl.measure(word, px, f);
+        let nw = if line.is_empty() { ww } else { lw + sp + ww };
+        if !line.is_empty() && nw > w {
+            if out.len() + 1 < max {
+                out.push(std::mem::take(&mut line));
+                line = word.to_owned();
+                lw = ww;
+                continue;
+            }
+            line.push(' ');
+            line.push_str(word);
+            break;
         }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+        lw = nw;
     }
     if !line.is_empty() || out.is_empty() {
         out.push(line);
@@ -354,7 +368,10 @@ const KB: [[&str; 32]; 3] = [
 const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 
 /// Durée de l'animation vidéo plein écran <-> cadre (identique côté Java).
-pub const VB_MS: i32 = 300;
+/// Le plan vidéo matériel de la TV n'applique que la première et la dernière position d'un redimensionnement
+/// continu (pilote « HWComposerMMVideo ») : la vidéo s'efface, le plan saute pendant qu'elle est cachée, un cadre
+/// noir glisse vers sa place, puis la vidéo réapparaît. Fondu 0–25 %, glissement 25–75 %, retour 75–100 %.
+pub const VB_MS: i32 = 440;
 /// Cadre de la vidéo réduite (fiche, commentaires), mesuré sur l'appli TV.
 const VBOX: (f32, f32, f32, f32) = (54.0, 219.0, 1146.0, 645.0);
 /// Colonne de droite : cartes de 612 px, texte à 24 px du bord.
@@ -600,23 +617,48 @@ impl St {
     }
 
     /// Avancement (adouci) de la réduction de la vidéo : 0 plein écran, 1 cadre.
+    fn vb_u(&self) -> f32 {
+        (self.vb.2.elapsed().as_secs_f32() * 1000.0 / VB_MS as f32).min(1.0)
+    }
+
+    /// Position du cadre : 0 = vidéo à sa place normale, 1 = cadre de la fiche.
     pub(super) fn vid_p(&self) -> f32 {
-        let (a, b, t0) = self.vb;
-        let u = (t0.elapsed().as_secs_f32() * 1000.0 / VB_MS as f32).min(1.0);
-        a + (b - a) * (1.0 - (1.0 - u).powi(3))
+        let (a, b, _) = self.vb;
+        let t = ((self.vb_u() - 0.25) / 0.5).clamp(0.0, 1.0);
+        a + (b - a) * (1.0 - (1.0 - t).powi(3))
+    }
+
+    /// Voile noir sur la vidéo pendant la transition.
+    pub(super) fn vid_cover(&self) -> f32 {
+        if self.vb.0 == self.vb.1 {
+            return 0.0;
+        }
+        let u = self.vb_u();
+        if u < 0.25 { u / 0.25 } else if u < 0.75 { 1.0 } else { (1.0 - u) / 0.25 }
     }
 
     fn vid_to(&mut self, to: f32) {
         let cur = self.vid_p();
         self.vb = (cur, to, Instant::now());
         let (x, y, w, h) = if to > 0.5 { VBOX } else if self.reel { self.reel_rect() } else { (0.0, 0.0, 1920.0, 1080.0) };
-        crate::jv::vr(x as i32, y as i32, w as i32, h as i32, VB_MS);
+        // le plan vidéo saute une fois la vidéo cachée (voir VB_MS)
+        self.vbr = Some((x as i32, y as i32, w as i32, h as i32));
+    }
+
+    /// Appelé à chaque image : déplace le plan vidéo quand le voile est opaque.
+    pub(super) fn vb_tick(&mut self) {
+        if self.vbr.is_some() && self.vb_u() >= 0.25 {
+            if let Some((x, y, w, h)) = self.vbr.take() {
+                crate::jv::vr(x, y, w, h, 0);
+            }
+        }
     }
 
     /// Vidéo remise en plein écran sans animation (fin de lecture).
     pub(super) fn full_video(&mut self) {
-        if self.vid_p() > 0.0 || self.vb.1 > 0.0 {
+        if self.vid_p() > 0.0 || self.vb.1 > 0.0 || self.vbr.is_some() {
             self.vb = (0.0, 0.0, Instant::now());
+            self.vbr = None;
             crate::jv::vr(0, 0, 1920, 1080, 0);
         }
         self.pstack.clear();
@@ -1009,10 +1051,16 @@ impl St {
     /// cadre arrondi à gauche (la SurfaceView est animée côté Java, le masque suit ici la même courbe),
     /// une colonne de cartes à droite.
     pub(super) fn draw_panel(&mut self, gl: &mut Gl, e: f32) {
-        // masque : fond partout sauf le cadre de la vidéo (coins arrondis)
+        // masque : fond partout sauf le cadre de la vidéo (coins arrondis), voile noir pendant la transition
         let (fx, fy, fw, fh) = VBOX;
-        let (x, y, w, h) = (fx * e, fy * e, 1920.0 + (fw - 1920.0) * e, 1080.0 + (fh - 1080.0) * e);
+        let (rx, ry, rw, rh) = if self.reel { self.reel_rect() } else { (0.0, 0.0, 1920.0, 1080.0) };
+        let lerp = |a: f32, b: f32| a + (b - a) * e;
+        let (x, y, w, h) = (lerp(rx, fx), lerp(ry, fy), lerp(rw, fw), lerp(rh, fh));
         let r = 30.0 * e;
+        let cover = self.vid_cover();
+        if cover > 0.0 {
+            gl.rrect(x, y, w, h, r, [0.0, 0.0, 0.0, cover]);
+        }
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         gl.rect(0.0, 0.0, gl.w, y, BGC);
         gl.rect(0.0, y + h, gl.w, gl.h - y - h, BGC);

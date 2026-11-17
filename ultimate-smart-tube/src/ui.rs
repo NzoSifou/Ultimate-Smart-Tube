@@ -410,6 +410,8 @@ struct St {
     apan: Anim,
     /// vidéo réduite : (de, vers, départ) — 0 plein écran, 1 cadre de la fiche
     vb: (f32, f32, Instant),
+    /// position du plan vidéo à appliquer une fois la vidéo cachée
+    vbr: Option<(i32, i32, i32, i32)>,
     /// lignes des commentaires, découpées à la largeur des cartes
     cwrap: Vec<Vec<String>>,
     /// vidéos suggérées sous le lecteur (grille de 3 colonnes), vidéo suivante, focus dans la grille
@@ -541,6 +543,7 @@ impl St {
     }
     fn step(&mut self, dt: f32) -> bool {
         let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5);
+        self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
             any |= a.step(dt, 0.002);
@@ -1017,7 +1020,7 @@ impl St {
             return;
         }
         let vp = self.vid_p();
-        if self.panel != 0 || vp > 0.001 {
+        if self.panel != 0 || vp > 0.001 || self.vid_cover() > 0.001 {
             self.draw_panel(gl, vp);
             self.draw_toast(gl, 980.0);
             self.draw_confirm(gl);
@@ -1168,6 +1171,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         pstack: vec![],
         apan: Anim { v: 0.0, to: 0.0 },
         vb: (0.0, 0.0, Instant::now()),
+        vbr: None,
         cwrap: vec![],
         sugg: vec![],
         sugg_for: None,
@@ -1608,7 +1612,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 st.sync_thumbs(g, &ttx);
             }
             if dirty {
+                let td = Instant::now();
                 st.draw(g);
+                if td.elapsed() > Duration::from_millis(40) {
+                    crate::l!("dessin lent {} ms", td.elapsed().as_millis());
+                }
                 animating |= st.apan.v != st.apan.to || st.alist.v != st.alist.to;
                 dirty = false;
                 if !st.drawn_once && !st.rows().is_empty() {
