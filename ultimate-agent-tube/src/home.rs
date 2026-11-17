@@ -312,3 +312,9 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     println!("chaîne {ch} « {} » : {} rangées, {n} vidéos en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
     Ok(o)
 }
+
+/// TEMPORAIRE (inspection) : réponse brute d'un browse TV.
+pub fn raw(a: &Acct, id: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    call("browse", &tok, json!({"context": ctx(), "browseId": id})).map(|v| v.to_string())
+}
