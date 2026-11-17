@@ -149,7 +149,7 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
     for sh in v.iter() {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start));
         }
     }
     println!("home dev={d} « {} » : {} rangées ({} ms)", a.name, v.len(), t.elapsed().as_millis());
@@ -167,7 +167,7 @@ fn next(q: &HashMap<&str, &str>) -> Result<String, String> {
     for sh in &v {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start));
         }
     }
     Ok(o)

@@ -22,6 +22,8 @@ pub struct Tile {
     /// part déjà regardée (%), miniature (playlist : vidéo de couverture ; tuile : couleurs du dégradé)
     pub pct: u8,
     pub th: String,
+    /// position de reprise donnée par YouTube (s)
+    pub start: u32,
 }
 
 #[derive(Clone)]
@@ -56,7 +58,7 @@ fn tile(t: &Value) -> Option<Tile> {
         let g = hd["backgroundGradient"].as_str().unwrap_or("");
         let cols: Vec<&str> = g.split('#').skip(1).filter_map(|c| c.get(..6)).collect();
         let title = find(&hd["thumbnailOverlays"], "title").map(text).unwrap_or_default();
-        return Some(Tile { id: b.to_owned(), title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" ") });
+        return Some(Tile { id: b.to_owned(), title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" "), start: 0 });
     }
     if let Some(b) = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("VL")) {
         // playlist : couverture = première vidéo, badge « 1 288 vidéos »
@@ -64,7 +66,7 @@ fn tile(t: &Value) -> Option<Tile> {
         let lines: Vec<String> = md["lines"].as_array().into_iter().flatten().map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten().map(|i| text(&i["lineItemRenderer"]["text"])).filter(|s| !s.trim().is_empty() && s.trim() != "•").collect::<Vec<_>>().join(" • ")).filter(|s| !s.is_empty()).collect();
         let cover = find(&hd["thumbnail"], "url").and_then(|u| u.as_str()).and_then(|u| u.split("/vi/").nth(1)).and_then(|r| r.get(..11)).unwrap_or("").to_owned();
         let count = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").map(|o| text(&o["text"])).unwrap_or_default();
-        return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover });
+        return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0 });
     }
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
     let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
@@ -91,7 +93,8 @@ fn tile(t: &Value) -> Option<Tile> {
     let ov = find(&t["header"], "thumbnailOverlayTimeStatusRenderer");
     let dur = ov.map(|o| text(&o["text"])).unwrap_or_default();
     let live = ov.is_some_and(|o| o["style"].as_str() == Some("LIVE")) || dur.eq_ignore_ascii_case("live") || dur.eq_ignore_ascii_case("en direct");
-    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th: String::new() })
+    let start = oc["watchEndpoint"]["startTimeSeconds"].as_u64().unwrap_or(0) as u32;
+    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th: String::new(), start })
 }
 
 /// Carte au nouveau format (`lockupViewModel`, résultats de recherche) : vidéo, Short ou chaîne.
@@ -123,6 +126,7 @@ fn lockup(l: &Value) -> Option<Tile> {
         short: ty == "LOCKUP_CONTENT_TYPE_SHORT" && !wide,
         pct: find(&l["contentImage"], "thumbnailOverlayProgressBarViewModel").and_then(|p| p["startPercent"].as_u64()).unwrap_or(0).min(100) as u8,
         th: String::new(),
+        start: find(l, "startTimeSeconds").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
     })
 }
 
@@ -381,7 +385,7 @@ fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
         o.push_str(&format!("r\t{}\n", clean(&sh.title)));
         for x in &sh.items {
             n += 1;
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8, x.pct, x.th));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8, x.pct, x.th, x.start));
         }
     }
     n
