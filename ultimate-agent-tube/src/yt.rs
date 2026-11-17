@@ -90,8 +90,6 @@ pub struct Player {
     pub fmts: Vec<Fmt>,
     pub exp: Instant,
     pub live: bool,
-    /// URL de suivi de lecture (vue, temps regardé)
-    pub track: (String, String),
 }
 
 static CACHE: OnceLock<Mutex<HashMap<String, Player>>> = OnceLock::new();
@@ -156,9 +154,7 @@ fn parse(v: &Value) -> Result<Player, String> {
     if fmts.is_empty() {
         return Err("aucun format à URL directe".into());
     }
-    let tr = |k: &str| v["playbackTracking"][k]["baseUrl"].as_str().unwrap_or("").to_owned();
     Ok(Player {
-        track: (tr("videostatsPlaybackUrl"), tr("videostatsWatchtimeUrl")),
         title: v["videoDetails"]["title"].as_str().unwrap_or("").to_owned(),
         dur_ms: sd["adaptiveFormats"][0]["approxDurationMs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
         fmts,
