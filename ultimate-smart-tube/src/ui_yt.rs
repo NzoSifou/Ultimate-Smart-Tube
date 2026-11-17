@@ -1,7 +1,7 @@
 //! Fonctions « YouTube complet » de l'interface : barre du lecteur (chaîne, description, abonnement,
 //! j'aime / je n'aime pas, commentaires), panneaux latéraux, page de chaîne.
 //! Module enfant de `ui` : accède directement à l'état `St`.
-use super::{BLACK, DIM, Ev, FOC, GHOST, Item, RED, Row, St, TXT, WHITE, send};
+use super::{BLACK, DIM, Ev, FOC, Item, Row, St, TXT, WHITE, send};
 use crate::ic;
 use crate::gl::{Gl, Rgba};
 use crate::net;
@@ -57,6 +57,12 @@ pub struct Chan {
     pub count: u64,
     pub handle: String,
     pub items: Vec<Item>,
+    /// page de l'appli TV : « 2,11 M d'abonnés », description, bannière, vidéo du mix, rangées
+    pub subs_txt: String,
+    pub desc: String,
+    pub banner: String,
+    pub mix: Option<String>,
+    pub rows: Vec<Row>,
 }
 
 /// Comme YouTube (tronqué, jamais arrondi) : 7512 -> « 7,5 k », 280040 -> « 280 k », 16900000 -> « 16 M ».
@@ -235,6 +241,18 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
             let mut k = Chan { id: ch.clone(), ..Default::default() };
             for l in s.lines() {
                 let f: Vec<&str> = l.split('\t').collect();
+                // page de l'appli TV : rangées « r » et cartes « h »
+                if f.len() >= 2 && f[0] == "r" {
+                    k.rows.push(Row { title: f[1].into(), items: vec![] });
+                    continue;
+                }
+                if f.len() >= 8 && f[0] == "h" {
+                    if let Some(r) = k.rows.last_mut() {
+                        r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: f[7] == "1" });
+                    }
+                    continue;
+                }
+                // repli API officielle : « f »
                 if f.len() >= 8 && f[0] == "f" {
                     let ts: i64 = f[2].parse().unwrap_or(0);
                     let views = super::views(f[3].parse().unwrap_or(0));
@@ -244,12 +262,22 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
                 let (key, x) = l.split_at(l.len().min(2));
                 match key.trim() {
                     "n" => k.name = x.into(),
-                    "s" => k.subs = x.parse().unwrap_or(0),
+                    "s" => match x.parse() {
+                        Ok(n) => k.subs = n,
+                        Err(_) => k.subs_txt = x.into(),
+                    },
                     "S" => k.subbed = x == "1",
                     "k" => k.count = x.parse().unwrap_or(0),
-                    "h" => k.handle = x.into(),
+                    "h" | "H" => k.handle = x.into(),
+                    "d" => k.desc = x.into(),
+                    "B" => k.banner = x.into(),
+                    "m" => k.mix = Some(x.into()),
                     _ => {}
                 }
+            }
+            k.rows.retain(|r| !r.items.is_empty());
+            if k.subs_txt.is_empty() && k.subs > 0 {
+                k.subs_txt = format!("{} d'abonnés", count(k.subs));
             }
             send(Ev::Chan(k));
         }
@@ -257,8 +285,23 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
     });
 }
 
+/// Bannière de chaîne (plein écran, 1280×720).
+pub fn fetch_banner(c: &super::Cfg, u: &str) {
+    let (c, u) = (c.clone(), u.to_owned());
+    thread::spawn(move || {
+        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={u}&w=1280&h=720")) else { return };
+        let mut d = zune_jpeg::JpegDecoder::new(&b);
+        let Ok(px) = d.decode() else { return };
+        let Some(i) = d.info() else { return };
+        send(Ev::Avatar(u, i.width as i32, i.height as i32, px));
+    });
+}
+
 /// Rangées d'une page de chaîne : vidéos puis Shorts.
 pub fn chan_rows(k: &Chan) -> Vec<Row> {
+    if !k.rows.is_empty() {
+        return k.rows.clone();
+    }
     let (s, v): (Vec<Item>, Vec<Item>) = k.items.iter().cloned().partition(|x| x.short);
     [("Vidéos", v), ("Shorts", s)].into_iter().filter(|r| !r.1.is_empty()).map(|(t, items)| Row { title: t.into(), items }).collect()
 }
@@ -300,6 +343,7 @@ impl St {
         self.rail = false;
         self.hdr = true;
         self.chan = Some(Chan { id: ch.into(), ..Default::default() });
+        self.hb = 0;
         self.chan_rows.clear();
         self.reset_focus();
         self.want_avatar(ch);
@@ -975,30 +1019,188 @@ impl St {
         }
     }
 
-    /// En-tête de la page de chaîne (avatar, nom, abonnés, bouton S'abonner) ; glisse vers le haut en descendant.
-    pub(super) fn draw_chan_header(&self, gl: &mut Gl, sx: f32, dy: f32) {
-        let Some(k) = &self.chan else { return };
-        let (x, y) = (156.0 + sx, 70.0 + dy);
-        match self.avatars.get(&k.id) {
-            Some(&t) => gl.rimage(t, x, y, 132.0, 132.0, 66.0, 1.0),
-            None => gl.circle(x + 66.0, y + 66.0, 66.0, [0.2, 0.2, 0.2, 1.0]),
+    pub(super) fn want_banner(&mut self, u: &str) {
+        if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
+            fetch_banner(&self.c, u);
         }
-        let name = if k.name.is_empty() { "Chargement…" } else { &k.name };
-        gl.text(name, x + 164.0, y + 52.0, 44, 1, WHITE, 1300.0);
-        if !k.name.is_empty() {
-            let line = format!("{} • {} d'abonnés • {} vidéos", k.handle, count(k.subs), count(k.count));
-            gl.text(&line, x + 164.0, y + 92.0, 24, 0, [0.7, 0.7, 0.7, 1.0], 1300.0);
-            let foc = self.hdr && !self.rail;
-            let label = if k.subbed { "Abonné" } else { "S'abonner" };
-            let w = gl.measure(label, 26, 1) + 56.0;
-            let bg = if foc { WHITE } else if k.subbed { GHOST } else { [0.95, 0.95, 0.95, 0.9] };
-            gl.rrect(x + 164.0, y + 112.0, w, 56.0, 28.0, bg);
-            gl.text(label, x + 192.0, y + 149.0, 26, 1, if foc || !k.subbed { BLACK } else { WHITE }, w);
-            if foc {
-                gl.ring(x + 158.0, y + 106.0, w + 12.0, 68.0, 34.0, 4.0, [1.0, 1.0, 1.0, 0.6]);
+    }
+
+    /// Page de chaîne : touches (pas de menu : Retour revient à l'écran précédent).
+    pub(super) fn key_channel(&mut self, k: i32) -> bool {
+        if matches!(k, 4 | 111) {
+            self.close_channel();
+            return true;
+        }
+        let n = self.chan_rows.len();
+        let ok = matches!(k, 23 | 66 | 96);
+        let mix = self.chan.as_ref().and_then(|c| c.mix.clone());
+        if self.hdr || n == 0 {
+            match k {
+                21 if mix.is_some() => self.hb = 0,
+                22 => self.hb = 1,
+                20 if n > 0 => self.hdr = false,
+                _ if ok => match (self.hb, mix) {
+                    (0, Some(id)) => self.play(id, None),
+                    _ => {
+                        let ch = self.chan.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+                        self.toggle_sub(&ch);
+                    }
+                },
+                _ => {}
+            }
+            return true;
+        }
+        let c = self.cols.get(self.r).copied().unwrap_or(0);
+        let len = self.chan_rows.get(self.r).map_or(0, |r| r.items.len());
+        match k {
+            19 if self.r == 0 => self.hdr = true,
+            19 => self.r -= 1,
+            20 if self.r + 1 < n => self.r += 1,
+            21 if c > 0 => self.cols[self.r] = c - 1,
+            22 if c + 1 < len => self.cols[self.r] = c + 1,
+            _ if ok => {
+                if let Some(id) = self.chan_rows.get(self.r).and_then(|r| r.items.get(c)).map(|x| x.id.clone()) {
+                    self.play(id, Some((self.r, c)));
+                }
+            }
+            _ => {}
+        }
+        self.focus_at = Instant::now();
+        true
+    }
+
+    /// Short (carte verticale 306×458, titre gras 30 sur 2 lignes), mesuré sur l'appli TV.
+    fn draw_short(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
+        let (w, h) = (306.0, 458.0);
+        match self.tex.get(&format!("s/{}", it.id)) {
+            Some(&t) => gl.rimage(t, x, y, w, h, 13.0, 1.0),
+            None => gl.rrect(x, y, w, h, 13.0, [0.15, 0.15, 0.15, 1.0]),
+        }
+        if foc {
+            gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, 21.5, 9.0, FOC);
+        }
+        gl.text_wrap(&it.title, x, y + h + 56.0, 42.0, 30, 2, if foc { FOC } else { TXT }, w, 2);
+    }
+
+    /// Page de chaîne de l'appli TV : bannière plein écran (fondue à gauche et en bas), avatar 72, nom gras 36,
+    /// « @identifiant • abonnés », description sur 3 lignes, boutons Lire le mix / Abonné, puis les rangées
+    /// (cartes 528 px, Shorts verticaux). En descendant, l'en-tête remonte et laisse la place aux rangées.
+    pub(super) fn draw_channel(&self, gl: &mut Gl) {
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        const CLEAR: Rgba = [0.059, 0.059, 0.059, 0.0];
+        let Some(k) = self.chan.clone() else { return };
+        let a = self.ahdr.v;
+        let dyh = -690.0 * (1.0 - a);
+        // bannière
+        if a > 0.01 {
+            if let Some(&t) = self.avatars.get(&k.banner) {
+                gl.alpha = a;
+                gl.rimage(t, 0.0, 0.0, 1920.0, 1080.0, 0.0, 1.0);
+                gl.hgrad(0.0, 0.0, 980.0, 1080.0, BGC, CLEAR);
+                gl.grad(0.0, 620.0, 1920.0, 460.0, CLEAR, [0.059, 0.059, 0.059, 0.7]);
+                gl.alpha = 1.0;
             }
         }
-        let _ = RED;
+        // rangées
+        let rows = &self.chan_rows;
+        let pitch = |i: usize| if rows[i].items.iter().all(|x| x.short) { 740.0 } else { 618.0 };
+        let ry = self.ay.v.max(0.0);
+        let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
+        let cum = |i: usize| (0..i).map(|j| pitch(j)).sum::<f32>();
+        let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(base) };
+        for (r, row) in rows.iter().enumerate() {
+            let ty = 222.0 + cum(r) - scroll + 690.0 * a;
+            if ty > 1100.0 {
+                break;
+            }
+            if ty < -800.0 {
+                continue;
+            }
+            let foc_row = !self.hdr && r == self.r;
+            gl.text(&row.title, 96.0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1700.0);
+            let cf = self.ax.get(r).map_or(0.0, |x| x.v);
+            let c = self.cols.get(r).copied().unwrap_or(0);
+            for (j, it) in row.items.iter().enumerate() {
+                let step = if it.short { 342.0 } else { 564.0 };
+                let x = 96.0 + (j as f32 - cf) * step;
+                if x < -600.0 {
+                    continue;
+                }
+                if x > 1920.0 {
+                    break;
+                }
+                let foc = foc_row && j == c;
+                if it.short {
+                    self.draw_short(gl, it, x, ty + 38.0, foc);
+                } else {
+                    self.draw_card(gl, it, x, ty + 38.0, foc, 528.0 / 720.0);
+                }
+            }
+        }
+        // en-tête (remonte quand on descend dans les rangées)
+        if a > 0.01 {
+            gl.alpha = a;
+            match self.avatars.get(&k.id) {
+                Some(&t) => gl.rimage(t, 96.0, 450.0 + dyh, 72.0, 72.0, 36.0, 1.0),
+                None => gl.circle(132.0, 486.0 + dyh, 36.0, [0.2, 0.2, 0.2, 1.0]),
+            }
+            let name = if k.name.is_empty() { "Chargement…" } else { k.name.as_str() };
+            gl.text(name, 187.0, 480.0 + dyh, 36, 2, FOC, 1500.0);
+            let hw = gl.text(&k.handle, 187.0, 519.0 + dyh, 24, 0, FOC, 700.0);
+            if !k.subs_txt.is_empty() {
+                let sep = if k.handle.is_empty() { k.subs_txt.clone() } else { format!(" • {}", k.subs_txt) };
+                gl.text(&sep, 187.0 + hw, 519.0 + dyh, 24, 0, TXT, 700.0);
+            }
+            let flat = k.desc.replace(" ⏎ ", " ").replace('⏎', " ");
+            for (i, l) in wrap(gl, &flat, 27, 0, 1000.0, 3).iter().enumerate() {
+                gl.text(l, 96.0, 591.0 + 38.0 * i as f32 + dyh, 27, 0, FOC, 1000.0);
+            }
+            if !k.name.is_empty() {
+                let mut x = 96.0;
+                let cy = 762.0 + dyh;
+                let mut btn = |gl: &mut Gl, label: &str, icon: Option<u32>, foc: bool| {
+                    let tw = gl.measure(label, 25, 1);
+                    let w = if icon.is_some() { 73.0 + tw + 36.0 } else { tw + 72.0 };
+                    if foc {
+                        gl.rrect(x, cy - 36.0, w, 72.0, 36.0, FOC);
+                    } else {
+                        Self::glass(gl, x, cy - 36.0, w, 72.0, 36.0);
+                    }
+                    let col = if foc { BLACK } else { FOC };
+                    let tx = match icon {
+                        Some(ic) => {
+                            gl.icon(ic, x + 42.0, cy, 36, false, col);
+                            x + 73.0
+                        }
+                        None => x + 36.0,
+                    };
+                    gl.text(label, tx, cy + 9.0, 25, 1, col, w);
+                    x += w + 24.0;
+                };
+                let hf = self.hdr && !self.rail;
+                if k.mix.is_some() {
+                    btn(gl, "Lire le mix", Some(ic::SENSORS), hf && self.hb == 0);
+                }
+                if k.subbed {
+                    btn(gl, "Abonné", Some(ic::NOTIFICATIONS), hf && self.hb == 1);
+                } else {
+                    btn(gl, "S'abonner", None, hf && self.hb == 1);
+                }
+            }
+            gl.alpha = 1.0;
+        }
+        // bandeau du haut : micro et recherche (fond plein une fois l'en-tête parti)
+        gl.alpha = 1.0 - a;
+        gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
+        gl.alpha = 1.0;
+        const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
+        gl.circle(132.0, 102.0, 36.0, SB);
+        gl.icon(ic::MIC, 132.0, 101.0, 42, false, FOC);
+        gl.rrect(186.0, 66.0, 630.0, 72.0, 36.0, SB);
+        gl.text("Rechercher", 218.0, 114.0, 36, 2, TXT, 560.0);
+        self.draw_toast(gl, 980.0);
+        self.draw_confirm(gl);
+        gl.present(BGC);
     }
 
     pub(super) fn after_comments(&mut self) {

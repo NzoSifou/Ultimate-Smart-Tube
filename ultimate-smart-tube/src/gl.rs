@@ -302,6 +302,17 @@ impl Gl {
         self.call(mode, tex, st, 6);
     }
 
+    /// Dégradé horizontal (couleur `l` à gauche, `r` à droite).
+    pub fn hgrad(&mut self, x: f32, y: f32, w: f32, h: f32, l: Rgba, r: Rgba) {
+        let (cl, cr) = (pm(l, self.alpha), pm(r, self.alpha));
+        let st = (self.verts.len() / VF) as i32;
+        let (x1, y1) = (x + w, y + h);
+        for (px, py, lx, ly, c) in [(x, y, 0.0, 0.0, cl), (x1, y, w, 0.0, cr), (x, y1, 0.0, h, cl), (x1, y, w, 0.0, cr), (x1, y1, w, h, cr), (x, y1, 0.0, h, cl)] {
+            self.verts.extend_from_slice(&[px, py, 0.0, 0.0, c[0], c[1], c[2], c[3], lx, ly, w, h, 0.0, 0.0]);
+        }
+        self.call(0, 0, st, 6);
+    }
+
     fn quad(&mut self, mode: i32, tex: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], c: Rgba) {
         self.quad2(mode, tex, x, y, w, h, uv, c, c, 0.0, 0.0);
     }

@@ -239,7 +239,11 @@ fn boot(c: Cfg) {
 fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
     loop {
         let Ok(id) = rx.lock().unwrap().recv() else { return };
-        let Ok(b) = net::http(&srv, &format!("/v1/thumb?id={id}&w=640")) else { continue };
+        let path = match id.strip_prefix("s/") {
+            Some(v) => format!("/v1/thumb?id={v}&s=1"),
+            None => format!("/v1/thumb?id={id}&w=640"),
+        };
+        let Ok(b) = net::http(&srv, &path) else { continue };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { continue };
         let Some(i) = d.info() else { continue };
@@ -269,7 +273,6 @@ const DIM: Rgba = [0.667, 0.667, 0.667, 1.0];
 const BG: Rgba = [0.059, 0.059, 0.059, 1.0];
 const CARD: Rgba = [0.15, 0.15, 0.15, 1.0];
 const RED: Rgba = [0.8, 0.0, 0.0, 1.0];
-const GHOST: Rgba = [1.0, 1.0, 1.0, 0.16];
 
 /// Menu de gauche (appli TV) : replié, icônes à y = 232 + 78·i (Paramètres en bas, à 984) ;
 /// déplié, les entrées remontent (194 + 78·i) avec un séparateur de 38 px après Bibliothèque.
@@ -391,6 +394,9 @@ struct St {
     agr: Anim,
     /// vidéos lues avant celle-ci (bouton Précédente)
     phist: Vec<String>,
+    /// page de chaîne : bouton sélectionné dans l'en-tête (0 mix, 1 abonnement), en-tête affiché (animé)
+    hb: usize,
+    ahdr: Anim,
     comments: Vec<yt::Cmt>,
     cnext: Option<String>,
     cload: bool,
@@ -453,13 +459,14 @@ impl St {
         }
         self.arail.set(if self.rail { 1.0 } else { 0.0 });
         self.asg.set(if self.sg.is_some() { 1.0 } else { 0.0 });
+        self.ahdr.set(if self.hdr { 1.0 } else { 0.0 });
         if let Some((r, _)) = self.sg {
             self.agr.set(r as f32);
         }
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002);
+        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003);
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
             any |= a.step(dt, 0.002);
@@ -562,30 +569,8 @@ impl St {
             return self.key_play(k);
         }
         let n = self.rows().len();
-        if self.tab == 2 && !self.rail {
-            if matches!(k, 4 | 111) {
-                self.close_channel();
-                return true;
-            }
-            if self.hdr || n == 0 {
-                match k {
-                    20 if n > 0 => self.hdr = false,
-                    21 => {
-                        self.rail = true;
-                        self.ri = 1;
-                    }
-                    23 | 66 | 96 => {
-                        let ch = self.chan.as_ref().map(|c| c.id.clone()).unwrap_or_default();
-                        self.toggle_sub(&ch);
-                    }
-                    _ => {}
-                }
-                return true;
-            }
-            if k == 19 && self.r == 0 {
-                self.hdr = true;
-                return true;
-            }
+        if self.tab == 2 {
+            return self.key_channel(k);
         }
         if n == 0 {
             return false;
@@ -642,12 +627,13 @@ impl St {
             let c = self.cols.get(k).copied().unwrap_or(0);
             let it = &rows[k].items;
             for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
-                keep.insert(it[j].id.clone());
+                let key = if self.tab == 2 && it[j].short { format!("s/{}", it[j].id) } else { it[j].id.clone() };
+                keep.insert(key.clone());
                 // d'abord ce qui est à l'écran
                 if (k == self.r || k == self.r + 1) && j >= c && j < c + 3 {
-                    need.insert(0, it[j].id.clone());
+                    need.insert(0, key);
                 } else {
-                    need.push(it[j].id.clone());
+                    need.push(key);
                 }
             }
         }
@@ -771,11 +757,6 @@ impl St {
                 }
                 self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c, sc);
             }
-        }
-        if self.tab == 2 {
-            let dy = -250.0 * ry.min(1.0);
-            gl.rect(0.0, 0.0, gl.w, (160.0 + extra).max(0.0), BG);
-            self.draw_chan_header(gl, sx, dy);
         }
         // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
         if self.tab != 2 {
@@ -929,6 +910,9 @@ impl St {
         if self.playing.is_some() {
             return self.draw_overlay(gl);
         }
+        if self.tab == 2 {
+            return self.draw_channel(gl);
+        }
         if self.rows().is_empty() && self.tab != 2 {
             if self.login.is_some() {
                 return self.draw_login(gl);
@@ -1004,6 +988,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         asg: Anim { v: 0.0, to: 0.0 },
         agr: Anim { v: 0.0, to: 0.0 },
         phist: vec![],
+        hb: 0,
+        ahdr: Anim { v: 1.0, to: 1.0 },
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1133,6 +1119,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Chan(k) => {
                     if st.chan.as_ref().is_some_and(|c| c.id == k.id) {
+                        let b = k.banner.clone();
+                        st.want_banner(&b);
+                        st.hb = if k.mix.is_some() { 0 } else { 1 };
                         st.chan_rows = yt::chan_rows(&k);
                         st.chan = Some(k);
                         st.reset_focus();
