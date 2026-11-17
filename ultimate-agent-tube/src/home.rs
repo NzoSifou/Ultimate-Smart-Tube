@@ -47,7 +47,8 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 fn tile(t: &Value) -> Option<Tile> {
     let oc = &t["onSelectCommand"];
     let short = oc["reelWatchEndpoint"]["videoId"].is_string();
-    let id = oc["watchEndpoint"]["videoId"].as_str().or(oc["reelWatchEndpoint"]["videoId"].as_str())?.to_owned();
+    let chan = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.len() == 24 && b.starts_with("UC"));
+    let id = oc["watchEndpoint"]["videoId"].as_str().or(oc["reelWatchEndpoint"]["videoId"].as_str()).or(chan)?.to_owned();
     let md = &t["metadata"]["tileMetadataRenderer"];
     let mut lines: Vec<String> = md["lines"]
         .as_array()
@@ -324,6 +325,34 @@ fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
         }
     }
     n
+}
+
+/// Recherche (InnerTube `search` client TV) : rangées comme l'appli (résultats, déjà regardées…).
+pub fn search(a: &Acct, q: &str) -> Result<String, String> {
+    let t0 = Instant::now();
+    let tok = acct::token(a)?;
+    let v = call("search", &tok, json!({"context": ctx(), "query": q}))?;
+    let (rows, _) = shelves(&v);
+    let mut o = String::with_capacity(64 << 10);
+    let n = rows_txt(&rows, &mut o);
+    println!("recherche « {q} » ({}) : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
+    Ok(o)
+}
+
+/// Suggestions de recherche (service public de complétion YouTube).
+pub fn suggest(q: &str) -> Result<String, String> {
+    let enc: String = q.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let mut r = agent()
+        .get(&format!("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=fr&gl=fr&q={enc}"))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let s = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
+    let mut o = String::new();
+    for x in v[1].as_array().into_iter().flatten().filter_map(|x| x.as_str()).take(8) {
+        o.push_str(&format!("q {}\n", clean(x)));
+    }
+    Ok(o)
 }
 
 /// Page Abonnements de l'appli TV : liste des chaînes (« c TAB genre TAB jeton TAB nom TAB avatar TAB nouveau »,

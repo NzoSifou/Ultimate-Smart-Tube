@@ -51,6 +51,30 @@ fn chan<'a>(q: &HashMap<&str, &'a str>) -> Result<&'a str, String> {
     q.get("ch").copied().filter(|s| s.len() == 24 && s.starts_with("UC") && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).ok_or_else(|| "chaîne manquante".to_owned())
 }
 
+/// Décodage des paramètres d'URL (%XX en UTF-8, + = espace).
+fn pct(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        match b[i] {
+            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    o.push(h << 4 | l);
+                    i += 3;
+                    continue;
+                }
+                _ => o.push(b'%'),
+            },
+            b'+' => o.push(b' '),
+            c => o.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
 fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ")
 }
@@ -202,6 +226,14 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
+        "/v1/search" => acct_of(&q).and_then(|a| {
+            let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
+            if s.is_empty() || s.len() > 200 { Err("recherche vide".into()) } else { home::search(&a, &s) }
+        }),
+        "/v1/suggest" => {
+            let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
+            if s.is_empty() || s.len() > 200 { Ok(String::new()) } else { home::suggest(&s) }
+        }
         "/v1/subspage" => acct_of(&q).and_then(|a| home::subs_page(&a)),
         "/v1/subtab" => acct_of(&q).and_then(|a| home::subs_tab(&a, q.get("c").copied().unwrap_or(""))),
         // YouTube complet (API officielle Data v3)
