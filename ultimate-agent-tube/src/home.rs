@@ -66,7 +66,8 @@ fn tile(t: &Value) -> Option<Tile> {
         let count = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").map(|o| text(&o["text"])).unwrap_or_default();
         return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover });
     }
-    let short = oc["reelWatchEndpoint"]["videoId"].is_string();
+    // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
+    let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
     let chan = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.len() == 24 && b.starts_with("UC"));
     let id = oc["watchEndpoint"]["videoId"].as_str().or(oc["reelWatchEndpoint"]["videoId"].as_str()).or(chan)?.to_owned();
     let md = &t["metadata"]["tileMetadataRenderer"];
