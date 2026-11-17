@@ -339,6 +339,43 @@ fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+pub fn fetch_cc_list(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = net::http(&c.srv, &format!("/v1/cc?id={id}")).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return };
+        let tr = s
+            .lines()
+            .filter_map(|l| l.strip_prefix("t "))
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                Some((f.first()?.parse().ok()?, f.get(1)?.to_string(), f.get(2)?.to_string(), f.get(3) == Some(&"1")))
+            })
+            .collect();
+        send(Ev::CcList(id, tr));
+    });
+}
+
+pub fn fetch_cc(c: &super::Cfg, id: &str, i: usize) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || match net::http(&c.srv, &format!("/v1/cc?id={id}&i={i}")).map(|b| String::from_utf8_lossy(&b).into_owned()) {
+        Ok(s) => {
+            let cues = s
+                .lines()
+                .filter_map(|l| l.strip_prefix("c "))
+                .filter_map(|l| {
+                    let mut f = l.splitn(3, '\t');
+                    Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.to_string()))
+                })
+                .collect();
+            send(Ev::CcText(id, i, cues));
+        }
+        Err(e) => send(Ev::Err(format!("Sous-titres : {e}"))),
+    });
+}
+
+/// Vitesses proposées (comme l'appli TV).
+const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
 pub fn fetch_suggest(c: &super::Cfg, q: &str) {
     let (c, q) = (c.clone(), q.to_owned());
     thread::spawn(move || {
@@ -812,6 +849,9 @@ impl St {
         if self.reel {
             return self.key_reel(k);
         }
+        if self.sheet != 0 {
+            return self.key_sheet(k);
+        }
         let vis = self.ov_visible();
         if !vis {
             self.sg = None;
@@ -893,8 +933,18 @@ impl St {
                 B_DISLIKE => self.toggle_rate("dislike"),
                 B_COMM => self.open_panel(2),
                 B_SAVE => self.toast("Enregistrer : bientôt disponible"),
-                B_CC => self.toast("Sous-titres : bientôt disponibles"),
-                B_SET => self.toast("Paramètres de lecture : bientôt disponibles"),
+                B_CC => {
+                    self.sheet = 1;
+                    self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
+                }
+                B_SET => {
+                    if self.playing.as_ref().is_some_and(|p| p.live) {
+                        self.toast("Vitesse : indisponible en direct");
+                    } else {
+                        self.sheet = 2;
+                        self.sheet_i = SPEEDS.iter().position(|s| *s == self.speed).unwrap_or(3);
+                    }
+                }
                 _ => self.paused = crate::play_pause(),
             },
             _ => {}
@@ -2359,6 +2409,112 @@ impl St {
             gl.text("Se déconnecter", x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
             gl.text("OK : confirmer  •  Retour : annuler", x + 48.0, y + h - 64.0, 22, 0, [0.7, 0.7, 0.7, 1.0], w - bw - 120.0);
         }
+    }
+
+    /// Repère des sous-titres affichés (pour ne redessiner qu'au changement).
+    pub(super) fn cue_key(&self) -> (usize, usize) {
+        let t = crate::play_pos_ms().unwrap_or(0);
+        let n = self.cues.iter().filter(|c| c.0 <= t && t < c.0 + c.1).count();
+        let last = self.cues.iter().rposition(|c| c.0 <= t && t < c.0 + c.1).unwrap_or(usize::MAX);
+        (n, last)
+    }
+
+    /// Sous-titres (comme l'appli TV) : texte blanc sur fond noir translucide, centré en bas ; remontés au-dessus
+    /// des commandes quand elles sont affichées. Au plus les 2 derniers textes actifs.
+    pub(super) fn draw_cc(&self, gl: &mut Gl, raised: bool) {
+        if self.cues.is_empty() || self.cc_sel.is_none() {
+            return;
+        }
+        let t = crate::play_pos_ms().unwrap_or(0);
+        let act: Vec<&(i64, i64, String)> = self.cues.iter().filter(|c| c.0 <= t && t < c.0 + c.1).collect();
+        let lines: Vec<String> = act.iter().rev().take(2).rev().flat_map(|c| c.2.split(" ⏎ ").map(str::to_owned).collect::<Vec<_>>()).collect();
+        let lines: Vec<String> = lines.into_iter().rev().take(3).rev().collect();
+        let a = gl.alpha;
+        gl.alpha = 1.0;
+        let bottom = if raised { 620.0 } else { 1000.0 };
+        let n = lines.len();
+        for (i, l) in lines.iter().enumerate() {
+            let w = gl.measure(l, 40, 1).min(1700.0);
+            let y = bottom - 58.0 * (n - 1 - i) as f32;
+            gl.rect(960.0 - w / 2.0 - 12.0, y - 44.0, w + 24.0, 58.0, [0.03, 0.03, 0.03, 0.75]);
+            gl.text(l, 960.0 - w / 2.0, y, 40, 1, WHITE, 1700.0);
+        }
+        gl.alpha = a;
+    }
+
+    fn sheet_len(&self) -> usize {
+        if self.sheet == 1 { self.cc_tracks.len() + 1 } else { SPEEDS.len() }
+    }
+
+    /// Panneau du lecteur (sous-titres ou vitesse) : haut/bas, OK choisit, Retour ou gauche ferme.
+    fn key_sheet(&mut self, k: i32) -> bool {
+        let n = self.sheet_len();
+        match k {
+            4 | 111 | 21 => self.sheet = 0,
+            19 => self.sheet_i = self.sheet_i.saturating_sub(1),
+            20 => self.sheet_i = (self.sheet_i + 1).min(n.saturating_sub(1)),
+            23 | 66 | 96 => {
+                if self.sheet == 1 {
+                    if self.sheet_i == 0 {
+                        self.cc_sel = None;
+                        self.cues.clear();
+                        self.set_pref("cc", "off");
+                    } else if let Some((i, lang, ..)) = self.cc_tracks.get(self.sheet_i - 1).cloned() {
+                        self.cc_sel = Some(i);
+                        self.cues.clear();
+                        let id = self.cc_for.clone().unwrap_or_default();
+                        fetch_cc(&self.c, &id, i);
+                        self.set_pref("cc", lang.split('-').next().unwrap_or(&lang));
+                    }
+                } else {
+                    self.speed = SPEEDS[self.sheet_i];
+                    crate::set_speed(self.speed);
+                }
+                self.sheet = 0;
+            }
+            _ => {}
+        }
+        self.show_ov();
+        true
+    }
+
+    /// Panneau à droite par-dessus la vidéo : titre gras, choix en pastilles (coche sur le choix actuel).
+    pub(super) fn draw_sheet(&self, gl: &mut Gl) {
+        if self.sheet == 0 {
+            return;
+        }
+        let a = gl.alpha;
+        gl.alpha = 1.0;
+        let (x0, w) = (1240.0, 640.0);
+        gl.rrect(x0, 40.0, w, 1000.0, 24.0, [0.09, 0.09, 0.09, 0.94]);
+        let title = if self.sheet == 1 { "Sous-titres" } else { "Vitesse de lecture" };
+        gl.text(title, x0 + 40.0, 116.0, 36, 2, FOC, w - 80.0);
+        let items: Vec<(String, bool)> = if self.sheet == 1 {
+            std::iter::once(("Désactivés".to_string(), self.cc_sel.is_none()))
+                .chain(self.cc_tracks.iter().map(|t| (t.2.clone(), self.cc_sel == Some(t.0))))
+                .collect()
+        } else {
+            SPEEDS.iter().map(|s| (if *s == 1.0 { "Normale".to_string() } else { format!("{}", s).replace('.', ",") + "×" }, *s == self.speed)).collect()
+        };
+        if self.sheet == 1 && self.cc_tracks.is_empty() {
+            gl.text("Aucun sous-titre pour cette vidéo", x0 + 40.0, 180.0, 24, 0, TXT, w - 80.0);
+        }
+        let top = if self.sheet == 1 && self.cc_tracks.is_empty() { 220.0 } else { 160.0 };
+        let off = (self.sheet_i as f32 * 100.0 - 700.0).max(0.0);
+        for (i, (l, on)) in items.iter().enumerate() {
+            let y = top + 100.0 * i as f32 - off;
+            if !(120.0..1000.0).contains(&y) {
+                continue;
+            }
+            let foc = i == self.sheet_i;
+            gl.rrect(x0 + 24.0, y, w - 48.0, 88.0, 44.0, if foc { FOC } else { [0.2, 0.2, 0.2, 1.0] });
+            let c = if foc { BLACK } else { FOC };
+            gl.text(l, x0 + 64.0, y + 55.0, 28, 1, c, w - 160.0);
+            if *on {
+                gl.icon(ic::CHECK, x0 + w - 84.0, y + 44.0, 40, false, c);
+            }
+        }
+        gl.alpha = a;
     }
 
     pub(super) fn want_banner(&mut self, u: &str) {

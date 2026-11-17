@@ -24,6 +24,12 @@ static VREADY: AtomicBool = AtomicBool::new(false);
 /// Audio session id de l'AudioTrack HW_AV_SYNC (mode tunneled), 0 = pas encore
 static SID: AtomicI32 = AtomicI32::new(0);
 
+/// Vitesse de lecture (bits d'un f32) : l'horloge avance d'autant, le son est étiré sans changer de hauteur.
+pub static SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+fn speed() -> f64 {
+    f32::from_bits(SPEED.load(Relaxed)) as f64
+}
+
 fn set_clock(m: i64, t: i64) {
     *CLOCK.lock().unwrap() = (m, t, true);
     HASCLK.store(true, Relaxed);
@@ -31,7 +37,7 @@ fn set_clock(m: i64, t: i64) {
 fn freeze_clock() {
     let mut c = CLOCK.lock().unwrap();
     if c.2 {
-        *c = (c.0 + (now_ns() - c.1) / 1000, 0, false);
+        *c = (c.0 + ((now_ns() - c.1) as f64 / 1000.0 * speed()) as i64, 0, false);
     }
 }
 fn media_now() -> Option<i64> {
@@ -39,7 +45,7 @@ fn media_now() -> Option<i64> {
         return None;
     }
     let c = *CLOCK.lock().unwrap();
-    Some(if c.2 { c.0 + (now_ns() - c.1) / 1000 } else { c.0 })
+    Some(if c.2 { c.0 + ((now_ns() - c.1) as f64 / 1000.0 * speed()) as i64 } else { c.0 })
 }
 fn clock_running() -> bool {
     CLOCK.lock().unwrap().2
@@ -1018,7 +1024,8 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
             match media_now() {
                 Some(mn) if clock_running() => {
                     let now = now_ns();
-                    let d = (pts - mn) * 1000;
+                    // écart en temps réel : l'écart en temps média divisé par la vitesse
+                    let d = ((pts - mn) as f64 * 1000.0 / speed()) as i64;
                     if d < -40_000_000 {
                         if d < -150_000_000 && p.len() < 256 << 10 && !p.ended() && !UPAUSE.load(Relaxed) {
                             // famine réseau : horloge gelée, son en pause, on attend des données
@@ -1100,7 +1107,10 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
     };
     ARATE.store(rate, Relaxed);
     let mut info = BufInfo::default();
-    let (mut inp, mut base, mut started, mut nclk, mut f0) = (true, None::<i64>, false, 0u32, 0i64);
+    let (mut inp, mut started, mut nclk) = (true, false, 0u32);
+    // (trame de sortie, temps média µs, vitesse) : la position jouée donne le temps média
+    let mut map: std::collections::VecDeque<(i64, i64, f64)> = std::collections::VecDeque::new();
+    let (mut cur_sp, mut sx, mut smedia0) = (1.0f64, None::<crate::stretch::Stretch>, None::<i64>);
     while !STOP.load(Relaxed) {
         if s.p.dead() {
             // saut : sortie audio vidée (sans la fermer), décodeur vidé, en-tête relu ; on repart avec la vidéo
@@ -1115,7 +1125,12 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
             s = Src::new(np);
             let Some(d2) = ademux(&mut s, mp4) else { break };
             dm = d2;
-            (inp, base, started) = (true, None, false);
+            (inp, started) = (true, false);
+            map.clear();
+            if sx.is_some() {
+                sx = Some(crate::stretch::Stretch::new(ch as usize, rate as usize, cur_sp));
+                smedia0 = None;
+            }
             continue;
         }
         if inp {
@@ -1136,13 +1151,30 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
         unsafe {
             let mut cap = 0;
             let b = AMediaCodec_getOutputBuffer(c, o as usize, &mut cap).add(info.offset as usize);
-            let fr = info.size / (2 * ch);
-            if base.is_none() {
-                base = Some(info.pts);
+            let sp = speed();
+            if sp != cur_sp {
+                cur_sp = sp;
+                sx = if sp == 1.0 { None } else { Some(crate::stretch::Stretch::new(ch as usize, rate as usize, sp)) };
+                smedia0 = None;
             }
+            let w0 = AAudioStream_getFramesWritten(st);
+            let (b, fr) = match sx.as_mut() {
+                Some(x) => {
+                    let m0 = *smedia0.get_or_insert(info.pts);
+                    x.out.clear();
+                    x.push(std::slice::from_raw_parts(b as *const i16, (info.size / 2) as usize));
+                    for (o, ip) in x.marks.drain(..) {
+                        map.push_back((w0 + o as i64, m0 + (ip * 1e6 / rate as f64) as i64, cur_sp));
+                    }
+                    (x.out.as_ptr() as *mut u8, (x.out.len() / ch as usize) as i32)
+                }
+                None => {
+                    map.push_back((w0, info.pts, 1.0));
+                    (b, info.size / (2 * ch))
+                }
+            };
             let mut done = 0;
             if !started {
-                f0 = AAudioStream_getFramesWritten(st);
                 done = AAudioStream_write(st, b as _, fr, 0).max(0);
                 while !VREADY.load(Relaxed) && !STOP.load(Relaxed) {
                     sleep(Duration::from_millis(1));
@@ -1167,7 +1199,12 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
             AMediaCodec_releaseOutputBuffer(c, o as usize, false);
             let (mut pos, mut tn) = (0i64, 0i64);
             if !UPAUSE.load(Relaxed) && !PAUSE.load(Relaxed) && AAudioStream_getTimestamp(st, 1, &mut pos, &mut tn) == 0 && tn > RESUMED.load(Relaxed) {
-                set_clock(base.unwrap() + (pos - f0).max(0) * 1_000_000 / rate as i64, tn);
+                while map.len() > 1 && map[1].0 <= pos {
+                    map.pop_front();
+                }
+                if let Some(&(o, m, s)) = map.front().filter(|x| x.0 <= pos) {
+                    set_clock(m + ((pos - o) as f64 * 1e6 / rate as f64 * s) as i64, tn);
+                }
             }
             nclk += 1;
             if nclk % 500 == 0 {

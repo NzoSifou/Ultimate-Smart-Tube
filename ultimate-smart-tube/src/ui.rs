@@ -41,6 +41,9 @@ pub enum Ev {
     Search(String, Vec<Row>),
     /// page de la Bibliothèque (id, titre, rangées)
     Page(String, String, Vec<Row>),
+    /// pistes de sous-titres d'une vidéo (indice, langue, nom, automatiques), texte d'une piste
+    CcList(String, Vec<(usize, String, String, bool)>),
+    CcText(String, usize, Vec<(i64, i64, String)>),
     /// fil de Shorts : (vidéos, jeton de la suite, ajout à la liste)
     Shorts(Vec<String>, Option<String>, bool),
     /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
@@ -474,6 +477,16 @@ struct St {
     set_in: bool,
     set_confirm: bool,
     aset: Anim,
+    /// sous-titres : pistes de la vidéo en cours, piste affichée, textes, repère du dernier affichage
+    cc_tracks: Vec<(usize, String, String, bool)>,
+    cc_for: Option<String>,
+    cc_sel: Option<usize>,
+    cues: Vec<(i64, i64, String)>,
+    cue_last: (usize, usize),
+    /// panneau du lecteur : 0 aucun, 1 sous-titres, 2 vitesse ; entrée sélectionnée ; vitesse
+    sheet: u8,
+    sheet_i: usize,
+    speed: f32,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
     replay: Option<(String, Option<(usize, usize)>)>,
     wait_gen: Option<u64>,
@@ -534,7 +547,7 @@ impl St {
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
     }
     fn ov_visible(&self) -> bool {
-        self.seek.is_some() || self.ov_until > Instant::now() || (self.paused && !self.ov_hide)
+        self.sheet != 0 || self.seek.is_some() || self.ov_until > Instant::now() || (self.paused && !self.ov_hide)
     }
     fn show_ov(&mut self) {
         self.ov_until = Instant::now() + Duration::from_secs(5);
@@ -672,6 +685,21 @@ impl St {
         self.ov_focus = yt::PLAY;
         self.info_for(id);
         self.full_video();
+        self.sheet = 0;
+        if self.cc_for.as_deref() != Some(id) {
+            self.cc_for = Some(id.to_owned());
+            self.cc_tracks.clear();
+            self.cc_sel = None;
+            self.cues.clear();
+            if !self.reel {
+                yt::fetch_cc_list(&self.c, id);
+            }
+        }
+        if it.live || dur == 0 {
+            crate::set_speed(1.0);
+        } else {
+            crate::set_speed(self.speed);
+        }
         if self.reel {
             let (x, y, w, h) = self.reel_rect();
             crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
@@ -1160,6 +1188,8 @@ impl St {
         let Some(p) = &self.playing else { return };
         let a = self.aov.v;
         if a <= 0.0 {
+            self.draw_cc(gl, false);
+            self.draw_sheet(gl);
             self.draw_toast(gl, 900.0);
             gl.present([0.0; 4]);
             return;
@@ -1201,6 +1231,10 @@ impl St {
         gl.alpha = a;
         self.draw_sugg(gl);
         gl.alpha = 1.0;
+        if self.sg.is_none() {
+            self.draw_cc(gl, true);
+        }
+        self.draw_sheet(gl);
         self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
     }
@@ -1337,6 +1371,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         set_in: false,
         set_confirm: false,
         aset: Anim { v: 0.0, to: 0.0 },
+        cc_tracks: vec![],
+        cc_for: None,
+        cc_sel: None,
+        cues: vec![],
+        cue_last: (0, 0),
+        sheet: 0,
+        sheet_i: 0,
+        speed: 1.0,
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1361,7 +1403,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         let wait = if animating {
             Duration::ZERO
         } else if st.playing.is_some() {
-            if st.ov_visible() || st.toast.is_some() { Duration::from_millis(250) } else { Duration::from_secs(1) }
+            if !st.cues.is_empty() {
+                Duration::from_millis(100)
+            } else if st.ov_visible() || st.toast.is_some() {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(1)
+            }
         } else if st.rows().is_empty() {
             Duration::from_secs(1)
         } else {
@@ -1449,6 +1497,27 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.reel = reel;
                         st.fresh_surface();
                         st.replay = Some((id, at));
+                        dirty = true;
+                    }
+                }
+                Ev::CcList(id, tr) => {
+                    if st.cc_for.as_deref() == Some(id.as_str()) {
+                        // choix mémorisé : même langue, piste manuelle de préférence
+                        let want = st.pref("cc").to_owned();
+                        if !want.is_empty() && want != "off" {
+                            let pick = tr.iter().filter(|t| t.1.split('-').next() == Some(want.as_str())).min_by_key(|t| t.3).map(|t| t.0);
+                            if let Some(i) = pick {
+                                st.cc_sel = Some(i);
+                                yt::fetch_cc(&st.c, &id, i);
+                            }
+                        }
+                        st.cc_tracks = tr;
+                        dirty = true;
+                    }
+                }
+                Ev::CcText(id, i, cues) => {
+                    if st.cc_for.as_deref() == Some(id.as_str()) && st.cc_sel == Some(i) {
+                        st.cues = cues;
                         dirty = true;
                     }
                 }
@@ -1705,6 +1774,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         if st.toast.as_ref().is_some_and(|t| t.1.elapsed() > Duration::from_secs(3)) {
             st.toast = None;
             dirty = true;
+        }
+        // sous-titres : on redessine quand le texte à l'écran change
+        if st.playing.is_some() && !st.cues.is_empty() {
+            let k = st.cue_key();
+            if k != st.cue_last {
+                st.cue_last = k;
+                dirty = true;
+            }
         }
         // position de reprise notée toutes les 5 s (écrite toutes les 30 s et à l'arrêt)
         if st.playing.is_some() && st.pos_at.elapsed() >= Duration::from_secs(5) && st.seek.is_none() {

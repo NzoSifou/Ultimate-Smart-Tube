@@ -9,6 +9,7 @@ mod jv;
 mod mp4;
 mod net;
 mod play;
+mod stretch;
 mod ui;
 mod webm;
 
@@ -147,6 +148,11 @@ pub fn prepare(r: net::Res) {
         play::warm(&r.mime, r.w, r.h, w);
         play::prefetch(r.v, r.a);
     });
+}
+
+/// Vitesse de lecture (0,25 à 2).
+pub fn set_speed(s: f32) {
+    play::SPEED.store(s.clamp(0.25, 2.0).to_bits(), Relaxed);
 }
 
 pub fn play_pos_ms() -> Option<i64> {
