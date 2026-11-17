@@ -132,6 +132,26 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
     Ok(o)
 }
 
+/// Suggestions : "a id_suivante", puis rangées comme /v1/home.
+fn next(q: &HashMap<&str, &str>) -> Result<String, String> {
+    let a = acct_of(q)?;
+    let (v, auto) = home::next(&a, vid(q)?)?;
+    let mut o = String::with_capacity(16 << 10);
+    if let Some(x) = auto {
+        o.push_str(&format!("a {x}
+"));
+    }
+    for sh in &v {
+        o.push_str(&format!("s	{}
+", clean(&sh.title)));
+        for x in &sh.items {
+            o.push_str(&format!("h	{}	{}	{}	{}	{}	{}
+", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title)));
+        }
+    }
+    Ok(o)
+}
+
 fn handle(mut s: TcpStream) {
     let _ = s.set_nodelay(true);
     let mut line = String::new();
@@ -178,6 +198,7 @@ fn handle(mut s: TcpStream) {
         "/v1/me" => acct_of(&q).map(|a| format!("c {}\nn {}\n", a.id, clean(&a.name))),
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
+        "/v1/next" => next(&q),
         // YouTube complet (API officielle Data v3)
         "/v1/video" => acct_of(&q).and_then(|a| api::video(&a, vid(&q)?)),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),

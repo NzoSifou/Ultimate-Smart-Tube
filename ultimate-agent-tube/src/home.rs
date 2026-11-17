@@ -120,8 +120,12 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
 }
 
 fn browse(tok: &str, body: Value) -> Result<Value, String> {
+    call("browse", tok, body)
+}
+
+fn call(ep: &str, tok: &str, body: Value) -> Result<Value, String> {
     let mut r = agent()
-        .post("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+        .post(&format!("https://www.youtube.com/youtubei/v1/{ep}?prettyPrint=false"))
         .header("Authorization", &format!("Bearer {tok}"))
         .header("User-Agent", TV_UA)
         .header("Content-Type", "application/json")
@@ -133,7 +137,7 @@ fn browse(tok: &str, body: Value) -> Result<Value, String> {
     let st = r.status().as_u16();
     let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
     if st != 200 {
-        return Err(format!("browse {st} : {}", s.chars().take(300).collect::<String>()));
+        return Err(format!("{ep} {st} : {}", s.chars().take(300).collect::<String>()));
     }
     serde_json::from_str(&s).map_err(|e| e.to_string())
 }
@@ -206,4 +210,44 @@ pub fn get(a: &Acct) -> Result<Arc<Vec<Shelf>>, String> {
     let ids: Vec<String> = v.iter().flat_map(|s| s.items.iter().take(8)).filter(|t| !t.live).map(|t| t.id.clone()).take(40).collect();
     std::thread::spawn(move || crate::yt::prefetch(ids));
     Ok(v)
+}
+
+/// Suggestions sous le lecteur (InnerTube `next`, comme l'appli TV) : rangées de cartes + vidéo lue ensuite.
+pub fn next(a: &Acct, id: &str) -> Result<(Vec<Shelf>, Option<String>), String> {
+    let t0 = Instant::now();
+    let tok = acct::token(a)?;
+    let v = call("next", &tok, json!({"context": ctx(), "videoId": id}))?;
+    let (rows, _) = shelves(&v);
+    let mut out: Vec<Shelf> = rows.into_iter().map(|r| r.0).filter(|s| !s.items.is_empty()).collect();
+    // la vidéo elle-même n'est pas une suggestion
+    for s in out.iter_mut() {
+        s.items.retain(|t| t.id != id);
+    }
+    out.retain(|s| !s.items.is_empty());
+    if out.is_empty() {
+        // réponse sans rangées : toutes les cartes à plat
+        let mut items = Vec::new();
+        tiles(&v, &mut items);
+        items.retain(|t| t.id != id);
+        if !items.is_empty() {
+            out.push(Shelf { title: String::new(), items });
+        }
+    }
+    let auto = find(&v, "autoplayVideo")
+        .and_then(|x| find(x, "videoId"))
+        .and_then(|x| x.as_str())
+        .map(str::to_owned)
+        .or_else(|| out.first().and_then(|s| s.items.iter().find(|t| !t.live)).map(|t| t.id.clone()));
+    println!(
+        "suggestions {id} « {} » : {} rangées ({}), {} vidéos, suivante {:?} en {} ms",
+        a.name,
+        out.len(),
+        out.iter().map(|s| s.title.as_str()).collect::<Vec<_>>().join(" | "),
+        out.iter().map(|s| s.items.len()).sum::<usize>(),
+        auto,
+        t0.elapsed().as_millis()
+    );
+    let ids: Vec<String> = out.iter().flat_map(|s| s.items.iter().take(6)).filter(|t| !t.live).map(|t| t.id.clone()).take(12).collect();
+    std::thread::spawn(move || crate::yt::prefetch(ids));
+    Ok((out, auto))
 }
