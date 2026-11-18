@@ -286,7 +286,12 @@ fn check_update(c: &Cfg, offered: &mut i64) {
     let mut f = s.split_whitespace();
     let (Some(vc), name) = (f.next().and_then(|v| v.parse::<i64>().ok()), f.next().unwrap_or("").to_owned()) else { return };
     let mine = crate::jv::ver();
-    if vc <= mine || vc == *offered {
+    if vc <= mine {
+        // déjà à jour : le fichier de la mise à jour précédente ne sert plus
+        let _ = std::fs::remove_file(format!("{}/update.apk", c.files));
+        return;
+    }
+    if vc == *offered {
         return;
     }
     crate::l!("mise à jour disponible : {name} ({vc}, installée {mine})");
