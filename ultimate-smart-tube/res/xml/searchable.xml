@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- recherche de l'appli : l'Assistant Google (micro de la télécommande) peut lui transmettre une recherche vocale -->
+<searchable xmlns:android="http://schemas.android.com/apk/res/android"
+    android:label="@string/app"
+    android:hint="@string/hint"
+    android:voiceSearchMode="showVoiceSearchButton|launchRecognizer"
+    android:includeInGlobalSearch="false" />

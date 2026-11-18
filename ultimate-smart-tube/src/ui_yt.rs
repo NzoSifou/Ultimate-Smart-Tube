@@ -1645,6 +1645,20 @@ impl St {
     /// Événements de la reconnaissance vocale.
     pub(super) fn on_voice(&mut self, s: i32, t: String, lvl: f32) {
         match s {
+            // recherche transmise par l'Assistant : résultats directs (la lecture en cours s'arrête)
+            10 => {
+                self.picker = None;
+                if self.playing.is_some() {
+                    self.stop_playing();
+                }
+                self.open_search();
+                self.sq = t.clone();
+                self.run_search(t);
+            }
+            -3 if self.playing.is_none() => {
+                self.open_search();
+                self.start_voice();
+            }
             3 if self.vlisten => self.vtext = t,
             6 if self.vlisten => self.vlvl.set(lvl),
             4 if self.vlisten => {

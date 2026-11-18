@@ -270,6 +270,15 @@ pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: 
     ours as jboolean
 }
 
+/// Recherche transmise par l'Assistant Google.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_vq(env: *mut JNIEnv, _c: jclass, q: jstring) {
+    if let Some(q) = unsafe { jstr(env, q) } {
+        l!("recherche reçue de l'Assistant : {q}");
+        ui::send(ui::Ev::Voice(10, q, 0.0));
+    }
+}
+
 /// Recherche vocale (état, texte, niveau sonore).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_vo(env: *mut JNIEnv, _c: jclass, st: jint, t: jstring, lvl: jni_sys::jfloat) {

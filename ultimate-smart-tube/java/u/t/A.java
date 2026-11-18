@@ -34,6 +34,8 @@ public final class A extends Activity {
     static native void x();
     /** Recherche vocale : état (1 prêt, 2 parole, 3 texte partiel, 4 texte final, 5 fin, 6 niveau, -1 erreur, -2 permission demandée). */
     static native void vo(int st, String t, float lvl);
+    /** Recherche reçue de l'extérieur (Assistant Google, recherche Android). */
+    static native void vq(String q);
 
     static A me;
     static AudioTrack at;
@@ -77,6 +79,29 @@ public final class A extends Activity {
                 }
             }
         }, new android.content.IntentFilter("u.t.INSTALL"));
+        query(it);
+    }
+
+    /** Appli déjà ouverte (singleTask) : nouvelle recherche transmise par l'Assistant. */
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        query(i);
+    }
+
+    static void query(Intent i) {
+        if (i == null) return;
+        String a = i.getAction();
+        if (Intent.ACTION_SEARCH.equals(a) || "com.google.android.gms.actions.SEARCH_ACTION".equals(a)) {
+            String q = i.getStringExtra(android.app.SearchManager.QUERY);
+            if (q != null && !q.trim().isEmpty()) vq(q.trim());
+        }
+    }
+
+    /** Touche Rechercher d'Android : notre recherche vocale. */
+    @Override public boolean onSearchRequested() {
+        vo(-3, "", 0f);
+        return true;
     }
 
     static android.speech.SpeechRecognizer sr;
