@@ -92,6 +92,9 @@ pub struct Row {
 
 #[derive(Clone)]
 pub struct Cfg {
+    /// dossier de l'appli et identifiant d'origine de la TV ; chaque compte a son identifiant (profil)
+    pub base: String,
+    pub dev0: String,
     pub files: String,
     pub srv: String,
     pub dev: String,
@@ -111,15 +114,60 @@ pub fn send(e: Ev) {
     }
 }
 
+/// Profils de la TV (un identifiant serveur par compte), le dernier utilisé en premier.
+pub fn profiles(c: &Cfg) -> Vec<String> {
+    let v: Vec<String> = std::fs::read_to_string(format!("{}/profiles.txt", c.base))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .collect();
+    if v.is_empty() { vec![c.dev0.clone()] } else { v }
+}
+
+pub fn save_profiles(c: &Cfg, v: &[String]) {
+    let _ = std::fs::write(format!("{}/profiles.txt", c.base), v.join("\n"));
+}
+
+/// Configuration d'un profil : son identifiant et son dossier (le profil d'origine garde le dossier de l'appli).
+pub fn prof_cfg(c: &Cfg, dev: &str) -> Cfg {
+    let files = if dev == c.dev0 { c.base.clone() } else { format!("{}/p_{dev}", c.base) };
+    let _ = std::fs::create_dir_all(&files);
+    Cfg { files, dev: dev.to_owned(), auto: None, ..c.clone() }
+}
+
+/// Nom et chaîne d'un profil, d'après son cache (me.txt).
+pub fn prof_me(c: &Cfg, dev: &str) -> Option<(String, String)> {
+    let s = std::fs::read_to_string(format!("{}/me.txt", prof_cfg(c, dev).files)).ok()?;
+    let g = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
+    if g("c ").is_empty() { None } else { Some((g("c "), g("n "))) }
+}
+
+/// Génération du fil de démarrage : un changement de compte arrête l'ancien.
+pub static BOOT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn bsend(bg: u64, e: Ev) {
+    if BOOT_GEN.load(Relaxed) == bg {
+        send(e);
+    }
+}
+
+pub fn spawn_boot(c: Cfg, bg: u64) {
+    thread::Builder::new().name("boot".into()).spawn(move || boot(c, bg)).unwrap();
+}
+
 pub fn start(c: Cfg) {
     if TX.get().is_some() {
         return;
     }
+    // compte utilisé en dernier
+    let cur = profiles(&c)[0].clone();
+    let c = prof_cfg(&c, &cur);
     let (tx, rx) = channel();
     let _ = TX.set(Mutex::new(tx));
     let c2 = c.clone();
     thread::Builder::new().name("ui".into()).spawn(move || run(c, rx)).unwrap();
-    thread::Builder::new().name("boot".into()).spawn(move || boot(c2)).unwrap();
+    spawn_boot(c2, 0);
 }
 
 fn now_unix() -> i64 {
@@ -196,7 +244,9 @@ fn subs_rows(v: &[Item]) -> Vec<Row> {
 }
 
 /// Caches disque (affichage immédiat), connexion, puis rafraîchissements depuis le serveur.
-fn boot(c: Cfg) {
+fn boot(c: Cfg, bg: u64) {
+    let alive = || BOOT_GEN.load(Relaxed) == bg;
+    let send = |e: Ev| bsend(bg, e);
     let (fs, fh) = (format!("{}/feed.txt", c.files), format!("{}/home.txt", c.files));
     let fp = format!("{}/subspage.txt", c.files);
     if let Ok(s) = std::fs::read_to_string(&fp) {
@@ -249,9 +299,15 @@ fn boot(c: Cfg) {
             None => send(Ev::Err(format!("serveur {} injoignable", c.srv))),
         }
         thread::sleep(Duration::from_secs(3));
+        if !alive() {
+            return;
+        }
     }
     let mut offered = 0i64;
     loop {
+        if !alive() {
+            return;
+        }
         check_update(&c, &mut offered);
         match net::http(&c.srv, &format!("/v1/home?dev={}", c.dev)) {
             Ok(b) => {
@@ -275,7 +331,12 @@ fn boot(c: Cfg) {
                 send(Ev::Subs(parse_subs(&s), true));
             }
         }
-        thread::sleep(Duration::from_secs(300));
+        for _ in 0..300 {
+            thread::sleep(Duration::from_secs(1));
+            if !alive() {
+                return;
+            }
+        }
     }
 }
 
@@ -535,6 +596,8 @@ struct St {
     qpos: usize,
     /// mise à jour en attente (installée hors lecture)
     update: Option<(String, String)>,
+    /// écran « Qui regarde ? » : comptes (profil, chaîne, nom), sélection, ouvert au démarrage
+    picker: Option<(Vec<(String, String, String)>, usize, bool)>,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
     replay: Option<(String, Option<(usize, usize)>)>,
     wait_gen: Option<u64>,
@@ -590,7 +653,13 @@ impl St {
         self.toast = Some((s.into(), Instant::now()));
     }
     fn sync_back(&self) {
-        let exits = self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)));
+        let exits = match &self.picker {
+            Some(p) => p.2,
+            None => {
+                let adding = self.login.is_some() && profiles(&self.c).len() > 1;
+                !adding && self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)))
+            }
+        };
         BACK_EXITS.store(exits, Relaxed);
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
     }
@@ -865,8 +934,16 @@ impl St {
     }
 
     fn key(&mut self, k: i32) -> bool {
+        if self.picker.is_some() {
+            return self.key_picker(k);
+        }
         if self.confirm.is_some() {
             return self.key_confirm(k);
+        }
+        // écran de code pendant l'ajout d'un compte : Retour annule l'ajout
+        if self.login.is_some() && self.rows().is_empty() && matches!(k, 4 | 111) && profiles(&self.c).len() > 1 {
+            self.cancel_add();
+            return true;
         }
         if self.menu.is_some() {
             return self.key_menu(k);
@@ -895,6 +972,7 @@ impl St {
         }
         if self.rail {
             match k {
+                19 if self.ri == 0 => self.open_picker(false),
                 19 => self.ri = self.ri.saturating_sub(1),
                 20 => self.ri = (self.ri + 1).min(RAIL.len() - 1),
                 22 | 4 | 111 => self.rail = false,
@@ -1044,6 +1122,9 @@ impl St {
         center(gl, &short, 450.0, 54, 1, WHITE);
         center(gl, "et saisissez le code", 600.0, 30, 0, [0.9, 0.9, 0.9, 1.0]);
         center(gl, if code.is_empty() { "…" } else { &code }, 720.0, 88, 1, WHITE);
+        if profiles(&self.c).len() > 1 {
+            gl.text("Ajout d'un compte  •  Retour : annuler", 145.0, 980.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 900.0);
+        }
         gl.present(BG);
     }
 
@@ -1313,6 +1394,9 @@ impl St {
     }
 
     fn draw(&mut self, gl: &mut Gl) {
+        if self.picker.is_some() {
+            return self.draw_picker(gl);
+        }
         if self.playing.is_none() && self.replay.is_some() {
             let s = "Chargement…";
             let w = gl.measure(s, 32, 0);
@@ -1347,15 +1431,9 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
 }
 
-fn run(c: Cfg, rx: Receiver<Ev>) {
-    let (ttx, trx) = channel::<String>();
-    let trx = Arc::new(Mutex::new(trx));
-    for i in 0..3 {
-        let (s, r) = (c.srv.clone(), trx.clone());
-        thread::Builder::new().name(format!("thumb{i}")).spawn(move || thumbs(s, r)).unwrap();
-    }
+fn new_st(c: Cfg) -> St {
     let now = Instant::now();
-    let mut st = St {
+    St {
         c: c.clone(),
         login: None,
         toast: None,
@@ -1457,6 +1535,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         queue: vec![],
         qpos: 0,
         update: None,
+        picker: None,
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1468,7 +1547,20 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         chan_for_video: None,
         me: None,
         confirm: None,
-    };
+    }
+}
+
+fn run(c: Cfg, rx: Receiver<Ev>) {
+    let (ttx, trx) = channel::<String>();
+    let trx = Arc::new(Mutex::new(trx));
+    for i in 0..3 {
+        let (s, r) = (c.srv.clone(), trx.clone());
+        thread::Builder::new().name(format!("thumb{i}")).spawn(move || thumbs(s, r)).unwrap();
+    }
+    let mut st = new_st(c.clone());
+    if profiles(&c).len() > 1 {
+        st.open_picker(true);
+    }
     let mut auto = c.auto.clone();
     let mut gl: Option<Gl> = None;
     let mut win = 0usize;
@@ -1704,6 +1796,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Me(id, name) => {
+                    let mut v = profiles(&st.c);
+                    v.retain(|d| *d != st.c.dev);
+                    v.insert(0, st.c.dev.clone());
+                    save_profiles(&st.c, &v);
                     st.want_avatar(&id);
                     st.me = Some((id, name));
                     dirty = true;

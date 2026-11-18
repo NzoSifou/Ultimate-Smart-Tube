@@ -144,7 +144,8 @@ pub fn vre() {
     }
 }
 
-/// Redémarre l'appli.
+/// Redémarre l'appli (gardé pour usage futur).
+#[allow(dead_code)]
 pub fn rs() {
     unsafe {
         let e = env();

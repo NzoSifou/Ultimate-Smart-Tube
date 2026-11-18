@@ -190,10 +190,13 @@ pub unsafe extern "system" fn Java_u_t_A_i(env: *mut JNIEnv, c: jclass, files: j
     unsafe { jv::init(env, c) };
     let (files, srv, dev, auto, caps) = unsafe { (jstr(env, files), jstr(env, srv), jstr(env, dev), jstr(env, auto), jstr(env, caps)) };
     l!("init ({} ms)", ms());
+    let (files, dev) = (files.unwrap_or_default(), dev.unwrap_or_default());
     ui::start(ui::Cfg {
-        files: files.unwrap_or_default(),
+        base: files.clone(),
+        dev0: dev.clone(),
+        files,
         srv: srv.unwrap_or_else(|| "192.168.1.124:47820".into()),
-        dev: dev.unwrap_or_default(),
+        dev,
         auto,
         // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR
         caps: caps.unwrap_or_else(|| "c=av01,vp9,avc1&h=2160&fps=60&hdr=0&ac=opus,mp4a".into()),

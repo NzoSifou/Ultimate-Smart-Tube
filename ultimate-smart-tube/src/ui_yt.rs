@@ -533,7 +533,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Hdr("COMPTE"),
-    SetE::Info { id: 0, title: "Compte", desc: "Compte YouTube connecté sur cette TV", icon: ic::ACCOUNT_CIRCLE },
+    SetE::Action { id: 3, title: "Changer de compte", desc: "Choisir un autre compte de cette TV ou en ajouter un", icon: ic::ACCOUNT_CIRCLE, button: "Choisir un compte" },
     SetE::Action { id: 1, title: "Se déconnecter", desc: "Cette TV oublie le compte. Vous pourrez vous reconnecter avec un code", icon: ic::LOGOUT, button: "Se déconnecter" },
     SetE::Hdr("HISTORIQUE ET DONNÉES"),
     SetE::Action { id: 2, title: "Effacer les positions de reprise", desc: "Les vidéos commencées sur cette TV repartiront du début", icon: ic::REPLAY, button: "Effacer" },
@@ -2369,6 +2369,10 @@ impl St {
                         self.set_pref(key, v);
                     }
                     SetE::Action { id: 1, .. } => self.set_confirm = true,
+                    SetE::Action { id: 3, .. } => {
+                        self.set_in = false;
+                        self.open_picker(false);
+                    }
                     SetE::Action { id: 2, .. } => {
                         self.pos.clear();
                         self.pos_loaded = true;
@@ -2415,16 +2419,152 @@ impl St {
         true
     }
 
+    /// Déconnexion du compte courant : le serveur l'oublie, ses caches sont effacés ; on passe au compte suivant
+    /// (ou à l'écran de code s'il n'en reste aucun).
     fn logout(&mut self) {
         let c = self.c.clone();
-        thread::spawn(move || {
-            let _ = net::http(&c.srv, &format!("/v1/logout?dev={}", c.dev));
-            for f in ["home.txt", "feed.txt", "subspage.txt", "me.txt", "pos.txt", "search.txt"] {
-                let _ = std::fs::remove_file(format!("{}/{f}", c.files));
+        let _ = net::http(&c.srv, &format!("/v1/logout?dev={}", c.dev));
+        for f in ["home.txt", "feed.txt", "subspage.txt", "me.txt", "pos.txt", "search.txt"] {
+            let _ = std::fs::remove_file(format!("{}/{f}", c.files));
+        }
+        if c.dev != c.dev0 {
+            let _ = std::fs::remove_dir_all(&c.files);
+        }
+        let mut v = super::profiles(&c);
+        v.retain(|d| *d != c.dev);
+        if v.is_empty() {
+            v.push(c.dev0.clone());
+        }
+        super::save_profiles(&c, &v);
+        let next = v[0].clone();
+        self.switch_profile(&next);
+        if v.len() > 1 {
+            self.open_picker(true);
+        }
+        self.toast("Compte déconnecté de cette TV");
+    }
+
+    /// Passe sur un autre compte : nouvel état, nouveau fil de démarrage ; les images déjà chargées restent.
+    pub(super) fn switch_profile(&mut self, dev: &str) {
+        if self.playing.is_some() {
+            self.stop_playing();
+        }
+        let bg = super::BOOT_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let c = super::prof_cfg(&self.c, dev);
+        let mut v = super::profiles(&c);
+        v.retain(|d| d != dev);
+        v.insert(0, dev.to_owned());
+        super::save_profiles(&c, &v);
+        let mut n = super::new_st(c.clone());
+        n.tex = std::mem::take(&mut self.tex);
+        n.avatars = std::mem::take(&mut self.avatars);
+        n.avatar_asked = std::mem::take(&mut self.avatar_asked);
+        *self = n;
+        crate::l!("compte : profil {dev}");
+        super::spawn_boot(c, bg);
+    }
+
+    /// Nouveau compte : nouvel identifiant, écran de code ; Retour l'annule.
+    fn add_account(&mut self) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1);
+        let dev = format!("{:016x}", (t as u64) ^ 0x5bd1_e995_9e37_79b9);
+        self.switch_profile(&dev);
+    }
+
+    /// Abandon de l'ajout d'un compte (écran de code) : retour au compte précédent.
+    pub(super) fn cancel_add(&mut self) {
+        let c = self.c.clone();
+        let mut v = super::profiles(&c);
+        if super::prof_me(&c, &c.dev).is_none() && v.len() > 1 {
+            v.retain(|d| *d != c.dev);
+            super::save_profiles(&c, &v);
+            if c.dev != c.dev0 {
+                let _ = std::fs::remove_dir_all(&c.files);
             }
-            crate::jv::rs();
-        });
-        self.toast("Déconnexion…");
+            let prev = v[0].clone();
+            self.switch_profile(&prev);
+            self.open_picker(true);
+        }
+    }
+
+    /// Écran « Qui regarde ? » : comptes connectés de la TV, le dernier utilisé sélectionné.
+    pub(super) fn open_picker(&mut self, start: bool) {
+        let c = self.c.clone();
+        let mut acc: Vec<(String, String, String)> = Vec::new();
+        for d in super::profiles(&c) {
+            match super::prof_me(&c, &d) {
+                Some((ch, name)) => acc.push((d, ch, name)),
+                // profil sans compte : seul le courant est gardé (connexion en cours)
+                None if d == c.dev => acc.push((d, String::new(), "Compte à connecter".into())),
+                None => {}
+            }
+        }
+        let sel = acc.iter().position(|a| a.0 == c.dev).unwrap_or(0);
+        self.rail = false;
+        self.picker = Some((acc, sel, start));
+    }
+
+    pub(super) fn key_picker(&mut self, k: i32) -> bool {
+        let Some((acc, sel, start)) = self.picker.as_mut() else { return false };
+        let n = acc.len() + 1; // + « Ajouter un compte »
+        match k {
+            21 => *sel = sel.saturating_sub(1),
+            22 => *sel = (*sel + 1).min(n - 1),
+            4 | 111 if !*start => self.picker = None,
+            23 | 66 | 96 => {
+                if *sel == acc.len() {
+                    self.picker = None;
+                    self.add_account();
+                } else {
+                    let dev = acc[*sel].0.clone();
+                    self.picker = None;
+                    if dev != self.c.dev {
+                        self.switch_profile(&dev);
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// « Qui regarde ? » (appli TV) : avatars ronds de 296 px, anneau blanc sur le compte sélectionné, nom en gras.
+    pub(super) fn draw_picker(&mut self, gl: &mut Gl) {
+        let Some((acc, sel, _)) = self.picker.clone() else { return };
+        gl.grad(0.0, 0.0, gl.w, gl.h, [0.07, 0.06, 0.07, 1.0], [0.16, 0.06, 0.12, 1.0]);
+        let t = "Qui regarde ?";
+        let tw = gl.measure(t, 50, 2);
+        gl.text(t, 960.0 - tw / 2.0, 190.0, 50, 2, FOC, 1200.0);
+        let n = acc.len() + 1;
+        let (d, step) = (296.0, 350.0);
+        let x0 = 960.0 - step * (n as f32 - 1.0) / 2.0;
+        for i in 0..n {
+            let cx = (x0 + step * i as f32).max(200.0 + step * i as f32 - step * sel.saturating_sub(3) as f32);
+            let (cy, foc) = (500.0, i == sel);
+            if i < acc.len() {
+                let (_, ch, name) = &acc[i];
+                if !ch.is_empty() {
+                    self.want_avatar(ch);
+                }
+                self.avatar(gl, ch, name, cx - d / 2.0, cy - d / 2.0, d);
+                let nw = gl.measure(name, 36, 2).min(330.0);
+                gl.text(name, cx - nw / 2.0, cy + d / 2.0 + 70.0, 36, 2, if foc { FOC } else { TXT }, 330.0);
+            } else {
+                gl.circle(cx, cy, d / 2.0, [0.22, 0.2, 0.22, 1.0]);
+                gl.icon(ic::ADD, cx, cy, 140, false, FOC);
+                let l = "Ajouter un compte";
+                let nw = gl.measure(l, 32, 2).min(330.0);
+                gl.text(l, cx - nw / 2.0, cy + d / 2.0 + 70.0, 32, 2, if foc { FOC } else { TXT }, 330.0);
+            }
+            if foc {
+                gl.ring(cx - d / 2.0 - 12.0, cy - d / 2.0 - 12.0, d + 24.0, d + 24.0, d / 2.0 + 12.0, 9.0, FOC);
+            }
+        }
+        let h = "OK : choisir   •   Ajouter un compte : connexion avec un code";
+        let hw = gl.measure(h, 24, 0);
+        gl.text(h, 960.0 - hw / 2.0, 960.0, 24, 0, TXT, 1600.0);
+        self.draw_toast(gl, 980.0);
+        gl.present([0.059, 0.059, 0.059, 1.0]);
     }
 
     /// Page Paramètres (mise en page de l'appli TV) : titre gras 45, liste à gauche (intertitres, pastille
@@ -2505,7 +2645,7 @@ impl St {
             SetE::Action { button, .. } => pill(gl, 0, button, false, self.set_in),
             SetE::Info { id, .. } => {
                 let v = match id {
-                    0 => self.me.as_ref().map(|m| m.1.clone()).unwrap_or_else(|| "—".into()),
+                    0 => String::new(),
                     1 => format!("Version {}", env!("CARGO_PKG_VERSION")),
                     _ => self.c.srv.clone(),
                 };
