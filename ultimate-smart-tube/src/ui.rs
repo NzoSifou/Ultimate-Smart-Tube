@@ -50,6 +50,8 @@ pub enum Ev {
     /// pistes de sous-titres d'une vidéo (indice, langue, nom, automatiques), texte d'une piste
     CcList(String, Vec<(usize, String, String, bool)>),
     CcText(String, usize, Vec<(i64, i64, String)>),
+    /// recherche vocale (état, texte, niveau sonore)
+    Voice(i32, String, f32),
     /// mise à jour téléchargée, prête à installer (chemin, nom de version)
     Update(String, String),
     /// fil de Shorts : (vidéos, jeton de la suite, ajout à la liste)
@@ -598,6 +600,10 @@ struct St {
     update: Option<(String, String)>,
     /// écran « Qui regarde ? » : comptes (profil, chaîne, nom), sélection, ouvert au démarrage
     picker: Option<(Vec<(String, String, String)>, usize, bool)>,
+    /// recherche vocale : écoute en cours, texte entendu, niveau sonore (lissé)
+    vlisten: bool,
+    vtext: String,
+    vlvl: Anim,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
     replay: Option<(String, Option<(usize, usize)>)>,
     wait_gen: Option<u64>,
@@ -686,7 +692,7 @@ impl St {
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5);
+        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -936,6 +942,11 @@ impl St {
     fn key(&mut self, k: i32) -> bool {
         if self.picker.is_some() {
             return self.key_picker(k);
+        }
+        if matches!(k, 84 | 231) && self.playing.is_none() {
+            self.open_search();
+            self.start_voice();
+            return true;
         }
         if self.confirm.is_some() {
             return self.key_confirm(k);
@@ -1536,6 +1547,9 @@ fn new_st(c: Cfg) -> St {
         qpos: 0,
         update: None,
         picker: None,
+        vlisten: false,
+        vtext: String::new(),
+        vlvl: Anim { v: 0.0, to: 0.0 },
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1646,6 +1660,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         m.loading = false;
                         dirty = true;
                     }
+                }
+                Ev::Voice(s, t, lvl) => {
+                    st.on_voice(s, t, lvl);
+                    dirty = true;
                 }
                 Ev::Update(path, name) => {
                     st.update = Some((path, name));

@@ -1630,6 +1630,51 @@ impl St {
         }
     }
 
+    pub(super) fn start_voice(&mut self) {
+        self.vlisten = true;
+        self.vtext.clear();
+        self.vlvl.snap(0.0);
+        crate::jv::voice(true);
+    }
+
+    pub(super) fn stop_voice(&mut self) {
+        self.vlisten = false;
+        crate::jv::voice(false);
+    }
+
+    /// Événements de la reconnaissance vocale.
+    pub(super) fn on_voice(&mut self, s: i32, t: String, lvl: f32) {
+        match s {
+            3 if self.vlisten => self.vtext = t,
+            6 if self.vlisten => self.vlvl.set(lvl),
+            4 if self.vlisten => {
+                self.vlisten = false;
+                if t.trim().is_empty() {
+                    self.toast("Je n'ai pas compris");
+                } else {
+                    self.sq = t.clone();
+                    self.run_search(t);
+                }
+            }
+            -2 => {
+                self.vlisten = false;
+                self.toast("Autorisez le micro pour la recherche vocale");
+            }
+            -1 if self.vlisten => {
+                self.vlisten = false;
+                // 7 : rien de reconnu, 6 : pas de parole, 9 : micro refusé
+                let m = match t.as_str() {
+                    "6" | "7" => "Je n'ai pas compris",
+                    "9" | "permission" => "Micro non autorisé",
+                    "indisponible" => "Reconnaissance vocale indisponible sur cette TV",
+                    _ => "Recherche vocale impossible",
+                };
+                self.toast(m);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn open_search(&mut self) {
         self.tab = 3;
         self.rail = false;
@@ -1695,9 +1740,24 @@ impl St {
             }
             return true;
         }
+        // écoute en cours : toute touche l'arrête
+        if self.vlisten {
+            self.stop_voice();
+            return true;
+        }
         let (list, _) = self.slist();
         match self.sfoc {
+            3 => match k {
+                20 => self.sfoc = 1,
+                21 => {
+                    self.rail = true;
+                    self.ri = 0;
+                }
+                _ if ok => self.start_voice(),
+                _ => {}
+            },
             0 => match k {
+                19 if self.sli2 == 0 => self.sfoc = 3,
                 19 => self.sli2 = self.sli2.saturating_sub(1),
                 20 => self.sli2 = (self.sli2 + 1).min(list.len().saturating_sub(1)),
                 22 => {
@@ -1733,6 +1793,7 @@ impl St {
                     22 if r == 4 => self.skey = (self.skey + 1).min(34),
                     19 if r == 4 => self.skey = 24 + [0, 2, 4][self.skey - 32],
                     19 if r > 0 => self.skey -= 8,
+                    19 => self.sfoc = 3,
                     20 if r < 3 => self.skey = if r == 2 && c == 7 { 30 } else { self.skey + 8 },
                     20 if r == 3 => self.skey = 32 + [0, 0, 1, 1, 2, 2, 2, 2][c],
                     20 if r == 4 && !self.rows().is_empty() => {
@@ -1936,13 +1997,30 @@ impl St {
                 self.draw_row_items(gl, 0, 156.0, 580.0, self.sfoc == 2);
             }
         }
+        // écoute : la page s'assombrit, micro rouge qui pulse avec la voix, « Parlez maintenant » (appli TV)
+        if self.vlisten {
+            gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.0, 0.0, 0.0, 0.62]);
+        }
         // retour, micro, barre de saisie
         Self::glass(gl, 42.0, 502.0, 72.0, 72.0, 36.0);
         gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, FOC);
-        gl.circle(192.0, 102.0, 36.0, SB);
-        gl.icon(ic::MIC, 192.0, 101.0, 42, false, FOC);
+        if self.vlisten {
+            let pulse = (self.vlvl.v.clamp(0.0, 10.0) / 10.0) * 16.0;
+            gl.circle(192.0, 102.0, 36.0 + pulse, [1.0, 0.0, 0.2, 0.35]);
+            gl.circle(192.0, 102.0, 36.0, [1.0, 0.0, 0.2, 1.0]);
+            gl.icon(ic::MIC, 192.0, 101.0, 42, true, WHITE);
+        } else if self.sfoc == 3 {
+            gl.circle(192.0, 102.0, 36.0, FOC);
+            gl.icon(ic::MIC, 192.0, 101.0, 42, false, BLACK);
+        } else {
+            gl.circle(192.0, 102.0, 36.0, SB);
+            gl.icon(ic::MIC, 192.0, 101.0, 42, false, FOC);
+        }
         gl.rrect(246.0, 66.0, if results { 630.0 } else { 982.0 }, 72.0, 36.0, SB);
-        if self.sq.is_empty() {
+        if self.vlisten {
+            let t = if self.vtext.is_empty() { "Parlez maintenant" } else { self.vtext.as_str() };
+            gl.text(t, 278.0, 114.0, 36, 2, FOC, 900.0);
+        } else if self.sq.is_empty() {
             gl.text("Rechercher", 278.0, 114.0, 36, 2, [0.35, 0.35, 0.35, 1.0], 900.0);
         } else {
             let w = gl.text(&self.sq, 278.0, 114.0, 36, 2, FOC, 900.0);

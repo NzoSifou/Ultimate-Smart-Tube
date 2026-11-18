@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 12] = [const { AtomicUsize::new(0) }; 12];
+static M: [AtomicUsize; 13] = [const { AtomicUsize::new(0) }; 13];
 
-const SIG: [(&str, &str); 12] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V")];
+const SIG: [(&str, &str); 13] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -172,6 +172,16 @@ pub fn inst(path: &str) {
         let a = [jvalue { l: js }];
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(11), a.as_ptr());
         ((**e).DeleteLocalRef.unwrap())(e, js);
+        exc(e);
+    }
+}
+
+/// Recherche vocale : démarre (true) ou arrête l'écoute.
+pub fn voice(on: bool) {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: on as i32 }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(12), a.as_ptr());
         exc(e);
     }
 }

@@ -263,11 +263,18 @@ pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: 
     if down == 0 {
         return 0;
     }
-    let ours = matches!(code, 19..=23 | 66 | 96 | 85 | 89 | 90 | 126 | 127) || (matches!(code, 4 | 111) && !ui::BACK_EXITS.load(Relaxed));
+    let ours = matches!(code, 19..=23 | 66 | 96 | 84 | 231 | 85 | 89 | 90 | 126 | 127) || (matches!(code, 4 | 111) && !ui::BACK_EXITS.load(Relaxed));
     if ours {
         ui::send(ui::Ev::Key(code));
     }
     ours as jboolean
+}
+
+/// Recherche vocale (état, texte, niveau sonore).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_vo(env: *mut JNIEnv, _c: jclass, st: jint, t: jstring, lvl: jni_sys::jfloat) {
+    let t = unsafe { jstr(env, t) }.unwrap_or_default();
+    ui::send(ui::Ev::Voice(st, t, lvl));
 }
 
 #[unsafe(no_mangle)]

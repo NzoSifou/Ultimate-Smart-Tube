@@ -32,6 +32,8 @@ public final class A extends Activity {
     static native void vg();
     static native boolean k(int code, boolean down, int repeat);
     static native void x();
+    /** Recherche vocale : état (1 prêt, 2 parole, 3 texte partiel, 4 texte final, 5 fin, 6 niveau, -1 erreur, -2 permission demandée). */
+    static native void vo(int st, String t, float lvl);
 
     static A me;
     static AudioTrack at;
@@ -75,6 +77,63 @@ public final class A extends Activity {
                 }
             }
         }, new android.content.IntentFilter("u.t.INSTALL"));
+    }
+
+    static android.speech.SpeechRecognizer sr;
+
+    /** Démarre (1) ou arrête (0) l'écoute : reconnaissance de la TV (Google), en français, textes partiels. */
+    static void voice(final int on) {
+        final A a = me;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                if (on == 0) {
+                    if (sr != null) sr.cancel();
+                    return;
+                }
+                if (a.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    vo(-2, "", 0f);
+                    a.requestPermissions(new String[] { android.Manifest.permission.RECORD_AUDIO }, 7);
+                    return;
+                }
+                if (!android.speech.SpeechRecognizer.isRecognitionAvailable(a)) {
+                    vo(-1, "indisponible", 0f);
+                    return;
+                }
+                if (sr == null) {
+                    sr = android.speech.SpeechRecognizer.createSpeechRecognizer(a);
+                    sr.setRecognitionListener(new android.speech.RecognitionListener() {
+                        public void onReadyForSpeech(Bundle p) { vo(1, "", 0f); }
+                        public void onBeginningOfSpeech() { vo(2, "", 0f); }
+                        public void onRmsChanged(float db) { vo(6, "", db); }
+                        public void onBufferReceived(byte[] b) {}
+                        public void onEndOfSpeech() { vo(5, "", 0f); }
+                        public void onError(int e) { vo(-1, String.valueOf(e), 0f); }
+                        public void onResults(Bundle r) { vo(4, first(r), 0f); }
+                        public void onPartialResults(Bundle r) { vo(3, first(r), 0f); }
+                        public void onEvent(int t, Bundle p) {}
+                    });
+                }
+                Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH);
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "fr-FR");
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, a.getPackageName());
+                sr.startListening(i);
+            }
+        });
+    }
+
+    static String first(Bundle r) {
+        java.util.ArrayList<String> l = r == null ? null : r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+        return l == null || l.isEmpty() ? "" : l.get(0);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] res) {
+        // micro autorisé : on lance l'écoute demandée
+        if (code == 7 && res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) voice(1);
+        else if (code == 7) vo(-1, "permission", 0f);
     }
 
     /** Version installée (versionCode). */
