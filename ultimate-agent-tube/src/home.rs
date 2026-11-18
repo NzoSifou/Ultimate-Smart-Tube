@@ -589,7 +589,7 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     }
     // playlist : propriétaire / visibilité, description
     if let Some(e) = em {
-        let by: Vec<String> = e["bylines"].as_array().into_iter().flatten().map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten().map(|i| text(&i["lineItemRenderer"]["text"])).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" • ")).filter(|s| !s.is_empty()).collect();
+        let by: Vec<String> = e["bylines"].as_array().into_iter().flatten().map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten().map(|i| text(&i["lineItemRenderer"]["text"])).filter(|s| !s.trim().is_empty() && s.trim() != "•").collect::<Vec<_>>().join(" • ")).filter(|s| !s.is_empty()).collect();
         if !by.is_empty() {
             o.push_str(&format!("B {}\n", clean(&by.join(" • "))));
         }
@@ -603,6 +603,19 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         let mut items = Vec::new();
         if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")) {
             tiles(g, &mut items);
+            // suite de la liste (playlists, historique) : jusqu'à 10 pages
+            let mut c = next_cont(g);
+            for _ in 0..10 {
+                let Some(t) = c.take() else { break };
+                let Ok(v2) = browse(&tok, json!({"context": ctx(), "continuation": t})) else { break };
+                let Some(g2) = find(&v2, "playlistVideoListContinuation").or_else(|| find(&v2, "gridContinuation")) else { break };
+                let n0 = items.len();
+                tiles(g2, &mut items);
+                if items.len() == n0 {
+                    break;
+                }
+                c = next_cont(g2);
+            }
         }
         // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; ailleurs, grille de 3
         let per = if b.starts_with("VL") { 1 } else { 3 };
