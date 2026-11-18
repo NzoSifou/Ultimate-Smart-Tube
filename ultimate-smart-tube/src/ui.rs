@@ -50,6 +50,8 @@ pub enum Ev {
     /// pistes de sous-titres d'une vidéo (indice, langue, nom, automatiques), texte d'une piste
     CcList(String, Vec<(usize, String, String, bool)>),
     CcText(String, usize, Vec<(i64, i64, String)>),
+    /// mise à jour téléchargée, prête à installer (chemin, nom de version)
+    Update(String, String),
     /// fil de Shorts : (vidéos, jeton de la suite, ajout à la liste)
     Shorts(Vec<String>, Option<String>, bool),
     /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
@@ -248,7 +250,9 @@ fn boot(c: Cfg) {
         }
         thread::sleep(Duration::from_secs(3));
     }
+    let mut offered = 0i64;
     loop {
+        check_update(&c, &mut offered);
         match net::http(&c.srv, &format!("/v1/home?dev={}", c.dev)) {
             Ok(b) => {
                 let s = String::from_utf8_lossy(&b);
@@ -272,6 +276,29 @@ fn boot(c: Cfg) {
             }
         }
         thread::sleep(Duration::from_secs(300));
+    }
+}
+
+/// Mise à jour publiée sur le serveur (version plus récente que celle installée) : téléchargée puis proposée.
+fn check_update(c: &Cfg, offered: &mut i64) {
+    let Ok(b) = net::http(&c.srv, "/v1/app/version") else { return };
+    let s = String::from_utf8_lossy(&b);
+    let mut f = s.split_whitespace();
+    let (Some(vc), name) = (f.next().and_then(|v| v.parse::<i64>().ok()), f.next().unwrap_or("").to_owned()) else { return };
+    let mine = crate::jv::ver();
+    if vc <= mine || vc == *offered {
+        return;
+    }
+    crate::l!("mise à jour disponible : {name} ({vc}, installée {mine})");
+    let Ok(apk) = net::http(&c.srv, "/v1/app/apk") else { return };
+    if apk.len() < 100_000 || &apk[..2] != b"PK" {
+        crate::l!("mise à jour : fichier invalide ({} o)", apk.len());
+        return;
+    }
+    let path = format!("{}/update.apk", c.files);
+    if std::fs::write(&path, &apk).is_ok() {
+        *offered = vc;
+        send(Ev::Update(path, name));
     }
 }
 
@@ -501,6 +528,8 @@ struct St {
     /// lecture d'une playlist dans l'ordre
     queue: Vec<String>,
     qpos: usize,
+    /// mise à jour en attente (installée hors lecture)
+    update: Option<(String, String)>,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
     replay: Option<(String, Option<(usize, usize)>)>,
     wait_gen: Option<u64>,
@@ -1422,6 +1451,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         sb: None,
         queue: vec![],
         qpos: 0,
+        update: None,
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1519,6 +1549,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         m.loading = false;
                         dirty = true;
                     }
+                }
+                Ev::Update(path, name) => {
+                    st.update = Some((path, name));
+                    dirty = true;
                 }
                 Ev::Msg(s) => {
                     st.toast(s);
@@ -1853,6 +1887,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             let k = st.cue_key();
             if k != st.cue_last {
                 st.cue_last = k;
+                dirty = true;
+            }
+        }
+        if st.playing.is_none() && st.replay.is_none() {
+            if let Some((path, name)) = st.update.take() {
+                crate::l!("installation de la mise à jour {name}");
+                st.toast(format!("Mise à jour {name} : confirmez l'installation"));
+                std::thread::spawn(move || crate::jv::inst(&path));
                 dirty = true;
             }
         }

@@ -61,6 +61,53 @@ public final class A extends Activity {
         Intent it = getIntent();
         String srv = it.getStringExtra("srv");
         i(getFilesDir().getPath(), srv != null ? srv : "192.168.1.124:47820", dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
+        // résultat de l'installation d'une mise à jour : Android demande la confirmation de l'utilisateur
+        registerReceiver(new android.content.BroadcastReceiver() {
+            public void onReceive(Context c, Intent r) {
+                int st = r.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
+                if (st == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent conf = (Intent) r.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (conf != null) { conf.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(conf); }
+                } else if (st != android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+                    String m = r.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
+                    android.util.Log.i("ut", "mise à jour : échec " + st + " " + m);
+                    android.widget.Toast.makeText(c, "Mise à jour impossible : " + m, android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
+        }, new android.content.IntentFilter("u.t.INSTALL"));
+    }
+
+    /** Version installée (versionCode). */
+    static int ver() {
+        try { return me.getPackageManager().getPackageInfo(me.getPackageName(), 0).versionCode; } catch (Exception e) { return 0; }
+    }
+
+    /** Installe l'APK `path` (même signature exigée par Android) ; Android affiche sa confirmation. */
+    static void inst(final String path) {
+        final A a = me;
+        if (a == null) return;
+        try {
+            android.content.pm.PackageInstaller pi = a.getPackageManager().getPackageInstaller();
+            android.content.pm.PackageInstaller.SessionParams sp = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            sp.setAppPackageName(a.getPackageName());
+            int id = pi.createSession(sp);
+            android.content.pm.PackageInstaller.Session s = pi.openSession(id);
+            java.io.File f = new java.io.File(path);
+            java.io.OutputStream o = s.openWrite("ut", 0, f.length());
+            java.io.InputStream in = new java.io.FileInputStream(f);
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+            in.close();
+            s.fsync(o);
+            o.close();
+            Intent r = new Intent("u.t.INSTALL").setPackage(a.getPackageName());
+            android.app.PendingIntent pend = android.app.PendingIntent.getBroadcast(a, 2, r, android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            s.commit(pend.getIntentSender());
+            s.close();
+        } catch (Exception e) {
+            android.util.Log.i("ut", "mise à jour : " + e);
+        }
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {

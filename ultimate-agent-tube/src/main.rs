@@ -186,6 +186,20 @@ fn handle(mut s: TcpStream) {
         h.clear();
     }
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
+    if path == "/v1/app/apk" {
+        // dernière version publiée de l'appli TV (dist/ut.apk, poussée avec le dépôt)
+        match std::fs::read("dist/ut.apk") {
+            Ok(b) => {
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+                let _ = s.write_all(&b);
+                println!("mise à jour : APK envoyé ({} Ko) à {}", b.len() >> 10, q.get("dev").unwrap_or(&"une TV"));
+            }
+            Err(e) => {
+                let _ = write!(s, "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{e}", e.to_string().len());
+            }
+        }
+        return;
+    }
     if path == "/v1/thumb" || path == "/v1/avatar" || path == "/v1/img" {
         // binaire : JPEG (miniature 16:9 ou avatar de chaîne), gardé en cache côté serveur et côté TV
         let r = if path == "/v1/img" {
@@ -212,6 +226,7 @@ fn handle(mut s: TcpStream) {
     }
     let r = match path {
         "/health" => Ok("ok".to_owned()),
+        "/v1/app/version" => std::fs::read_to_string("dist/version.txt").map_err(|_| "aucune version publiée".to_owned()),
         "/v1/play" => play(&q),
         "/v1/login/start" => dev(&q).and_then(acct::login_start).map(|(c, u, x)| format!("c {c}\nu {u}\nx {x}\n")),
         "/v1/login/status" => dev(&q).map(|d| format!("s {}\n", acct::login_status(d))),

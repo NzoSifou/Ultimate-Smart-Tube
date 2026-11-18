@@ -1,6 +1,7 @@
 target/
 /ultimate-smart-tube/build/
 *.apk
+!/dist/ut.apk
 # secrets OAuth et données des comptes : jamais dans git
 /secrets/
 /data/
