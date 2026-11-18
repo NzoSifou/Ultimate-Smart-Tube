@@ -149,7 +149,7 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
     for sh in v.iter() {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges)));
         }
     }
     println!("home dev={d} « {} » : {} rangées ({} ms)", a.name, v.len(), t.elapsed().as_millis());
@@ -167,7 +167,7 @@ fn next(q: &HashMap<&str, &str>) -> Result<String, String> {
     for sh in &v {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges)));
         }
     }
     Ok(o)
@@ -227,6 +227,11 @@ fn handle(mut s: TcpStream) {
             Some(i) => yt::cc_text(id, i),
             None => yt::cc_list(id),
         }),
+        "/v1/menu" => acct_of(&q).and_then(|a| home::menu(&a, vid(&q)?)),
+        "/v1/menu_do" => acct_of(&q).and_then(|a| home::menu_do(&a, vid(&q)?, q.get("i").and_then(|i| i.parse().ok()).ok_or("i")?)),
+        "/v1/playlists" => acct_of(&q).and_then(|a| home::playlists(&a, vid(&q)?)),
+        "/v1/pl_set" => acct_of(&q).and_then(|a| home::playlist_set(&a, vid(&q)?, q.get("pl").copied().unwrap_or(""), q.get("on") == Some(&"1"))),
+        "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if c.len() > 2000 || c.contains(['\n', '\r', '\t']) { Err("jeton invalide".into()) } else { home::shorts(&a, &c) }

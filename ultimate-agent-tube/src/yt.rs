@@ -92,6 +92,8 @@ pub struct Player {
     pub live: bool,
     /// pistes de sous-titres : (langue, nom, adresse, automatiques)
     pub cc: Vec<(String, String, String, bool)>,
+    /// planches de miniatures pour l'avance rapide (spécification YouTube)
+    pub sb: String,
 }
 
 static CACHE: OnceLock<Mutex<HashMap<String, Player>>> = OnceLock::new();
@@ -165,7 +167,9 @@ fn parse(v: &Value) -> Result<Player, String> {
             Some((t["languageCode"].as_str()?.to_owned(), name, t["baseUrl"].as_str()?.to_owned(), t["kind"].as_str() == Some("asr")))
         })
         .collect();
+    let sb = v["storyboards"]["playerStoryboardSpecRenderer"]["spec"].as_str().unwrap_or("").to_owned();
     Ok(Player {
+        sb,
         cc,
         title: v["videoDetails"]["title"].as_str().unwrap_or("").to_owned(),
         dur_ms: sd["adaptiveFormats"][0]["approxDurationMs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -338,6 +342,24 @@ pub fn cc_text(id: &str, i: usize) -> Result<String, String> {
         o.push_str(&format!("c {}\t{}\t{}\n", e["tStartMs"].as_i64().unwrap_or(0), e["dDurationMs"].as_i64().unwrap_or(0), t.replace('\t', " ").replace('\n', " ⏎ ")));
     }
     Ok(o)
+}
+
+/// Planche de miniatures la plus fine : « s largeur hauteur nombre colonnes lignes intervalle_ms », puis « u adresse »
+/// avec $N à remplacer par le numéro de planche (la TV la demande via /v1/img).
+pub fn storyboard(id: &str) -> Result<String, String> {
+    let (p, _) = player(id)?;
+    let mut parts = p.sb.split('|');
+    let base = parts.next().filter(|b| !b.is_empty()).ok_or("pas de miniatures")?;
+    let lv: Vec<&str> = parts.collect();
+    // niveau le plus détaillé (le dernier)
+    let (l, spec) = lv.iter().enumerate().last().ok_or("pas de miniatures")?;
+    let f: Vec<&str> = spec.split('#').collect();
+    if f.len() < 8 {
+        return Err("miniatures illisibles".into());
+    }
+    let name = f[6].replace("$M", "$N");
+    let url = format!("{}&sigh={}", base.replace("$L", &l.to_string()).replace("$N", &name), f[7]);
+    Ok(format!("s {} {} {} {} {} {}\nu {url}\n", f[0], f[1], f[2], f[3], f[4], f[5]))
 }
 
 /// Résout à l'avance (URL valables 6 h) : au clic, /v1/play répond depuis le cache.

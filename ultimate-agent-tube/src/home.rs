@@ -51,6 +51,8 @@ pub struct Tile {
     pub th: String,
     /// position de reprise donnée par YouTube (s)
     pub start: u32,
+    /// badges de la carte (« 4K », « Nouveau »…), séparés par des virgules
+    pub badges: String,
 }
 
 #[derive(Clone)]
@@ -85,7 +87,7 @@ fn tile(t: &Value) -> Option<Tile> {
         let g = hd["backgroundGradient"].as_str().unwrap_or("");
         let cols: Vec<&str> = g.split('#').skip(1).filter_map(|c| c.get(..6)).collect();
         let title = find(&hd["thumbnailOverlays"], "title").map(text).unwrap_or_default();
-        return Some(Tile { id: b.to_owned(), title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" "), start: 0 });
+        return Some(Tile { id: b.to_owned(), title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" "), start: 0, badges: String::new() });
     }
     if let Some(b) = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("VL")) {
         // playlist : couverture = première vidéo, badge « 1 288 vidéos »
@@ -93,7 +95,7 @@ fn tile(t: &Value) -> Option<Tile> {
         let lines: Vec<String> = md["lines"].as_array().into_iter().flatten().map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten().map(|i| text(&i["lineItemRenderer"]["text"])).filter(|s| !s.trim().is_empty() && s.trim() != "•").collect::<Vec<_>>().join(" • ")).filter(|s| !s.is_empty()).collect();
         let cover = find(&hd["thumbnail"], "url").and_then(|u| u.as_str()).and_then(|u| u.split("/vi/").nth(1)).and_then(|r| r.get(..11)).unwrap_or("").to_owned();
         let count = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").map(|o| text(&o["text"])).unwrap_or_default();
-        return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0 });
+        return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0, badges: String::new() });
     }
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
     let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
@@ -121,7 +123,16 @@ fn tile(t: &Value) -> Option<Tile> {
     let dur = ov.map(|o| text(&o["text"])).unwrap_or_default();
     let live = ov.is_some_and(|o| o["style"].as_str() == Some("LIVE")) || dur.eq_ignore_ascii_case("live") || dur.eq_ignore_ascii_case("en direct");
     let start = oc["watchEndpoint"]["startTimeSeconds"].as_u64().unwrap_or(0) as u32;
-    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th: String::new(), start })
+    let badges = md["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten())
+        .filter_map(|i| i["lineItemRenderer"]["badge"]["metadataBadgeRenderer"]["label"].as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    note_menu(&id, t);
+    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th: String::new(), start, badges })
 }
 
 /// Carte au nouveau format (`lockupViewModel`, résultats de recherche) : vidéo, Short ou chaîne.
@@ -154,7 +165,147 @@ fn lockup(l: &Value) -> Option<Tile> {
         pct: find(&l["contentImage"], "thumbnailOverlayProgressBarViewModel").and_then(|p| p["startPercent"].as_u64()).unwrap_or(0).min(100) as u8,
         th: String::new(),
         start: find(l, "startTimeSeconds").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+        badges: md["metadata"]["contentMetadataViewModel"]["metadataRows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|r| r["badges"].as_array().into_iter().flatten())
+            .filter_map(|b| b["badgeViewModel"]["badgeText"].as_str())
+            .collect::<Vec<_>>()
+            .join(","),
     })
+}
+
+// ---------- menus d'options des cartes (appui long), gardés côté serveur ----------
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Vec<(String, Vec<(String, Value)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// compte -> vidéo -> (libellé, action YouTube)
+static MENUS: Mutex<Option<HashMap<String, HashMap<String, Vec<(String, Value)>>>>> = Mutex::new(None);
+
+/// Menu d'une carte (sans « Lire »), mis de côté jusqu'à `save_menus`.
+fn note_menu(id: &str, t: &Value) {
+    let items: Vec<(String, Value)> = t["onLongPressCommand"]["showMenuCommand"]["menu"]["menuRenderer"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|it| {
+            let (r, ep) = if let Some(r) = it.get("menuServiceItemRenderer") {
+                (r, &r["serviceEndpoint"])
+            } else {
+                let r = it.get("menuNavigationItemRenderer")?;
+                (r, &r["navigationEndpoint"])
+            };
+            if ep.get("watchEndpoint").is_some() {
+                return None;
+            }
+            Some((text(&r["text"]), ep.clone()))
+        })
+        .collect();
+    if !items.is_empty() {
+        SCRATCH.with(|s| s.borrow_mut().push((id.to_owned(), items)));
+    }
+}
+
+/// Range les menus vus par ce fil pour le compte.
+fn save_menus(a: &Acct) {
+    let v: Vec<_> = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    let mut g = MENUS.lock().unwrap();
+    let m = g.get_or_insert_default().entry(a.id.clone()).or_default();
+    if m.len() > 8000 {
+        m.clear();
+    }
+    m.extend(v);
+}
+
+/// Menu d'une vidéo : « m indice TAB genre TAB libellé » (genre : fb avis, pe playlist, pl choix de playlist,
+/// ch chaîne avec son id en 4e colonne). Sans menu connu : À regarder plus tard + Enregistrer dans une playlist.
+pub fn menu(a: &Acct, id: &str) -> Result<String, String> {
+    let mut g = MENUS.lock().unwrap();
+    let m = g.get_or_insert_default().entry(a.id.clone()).or_default();
+    let items = m.entry(id.to_owned()).or_insert_with(|| {
+        vec![
+            ("Enregistrer dans « À regarder plus tard »".to_owned(), json!({"playlistEditEndpoint": {"playlistId": "WL", "actions": [{"action": "ACTION_ADD_VIDEO", "addedVideoId": id}]}})),
+            ("Enregistrer dans une playlist".to_owned(), json!({"addToPlaylistEndpoint": {"videoId": id}})),
+        ]
+    });
+    let mut o = String::new();
+    for (i, (label, ep)) in items.iter().enumerate() {
+        let (kind, extra) = if ep.get("feedbackEndpoint").is_some() {
+            ("fb", String::new())
+        } else if ep.get("playlistEditEndpoint").is_some() {
+            ("pe", String::new())
+        } else if ep.get("addToPlaylistEndpoint").is_some() {
+            ("pl", String::new())
+        } else if let Some(b) = ep["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("UC")) {
+            ("ch", b.to_owned())
+        } else {
+            continue;
+        };
+        o.push_str(&format!("m {i}\t{kind}\t{}\t{extra}\n", clean(label)));
+    }
+    Ok(o)
+}
+
+/// Exécute l'entrée `i` du menu (avis ou playlist) ; renvoie le message à afficher.
+pub fn menu_do(a: &Acct, id: &str, i: usize) -> Result<String, String> {
+    let ep = {
+        let g = MENUS.lock().unwrap();
+        g.as_ref().and_then(|m| m.get(&a.id)).and_then(|m| m.get(id)).and_then(|v| v.get(i)).map(|x| x.1.clone()).ok_or("menu inconnu")?
+    };
+    let tok = acct::token(a)?;
+    let msg = if let Some(fb) = ep.get("feedbackEndpoint") {
+        let t = fb["feedbackToken"].as_str().ok_or("avis sans jeton")?;
+        call("feedback", &tok, json!({"context": ctx(), "feedbackTokens": [t]}))?;
+        find(&fb["actions"], "title").map(text).filter(|s| !s.is_empty()).unwrap_or_else(|| "Merci, c'est noté".into())
+    } else if let Some(pe) = ep.get("playlistEditEndpoint") {
+        call("browse/edit_playlist", &tok, json!({"context": ctx(), "playlistId": pe["playlistId"], "actions": pe["actions"]}))?;
+        if pe["playlistId"] == "WL" { "Enregistrée dans « À regarder plus tard »".into() } else { "Playlist mise à jour".into() }
+    } else {
+        return Err("action non prise en charge".into());
+    };
+    println!("menu {id} « {} » : {msg}", a.name);
+    Ok(format!("ok {msg}\n"))
+}
+
+/// Playlists où enregistrer une vidéo : « p id TAB titre TAB contient(0/1) ».
+pub fn playlists(a: &Acct, id: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let v = call("playlist/get_add_to_playlist", &tok, json!({"context": ctx(), "videoIds": [id]}))?;
+    let mut o = String::new();
+    fn walk(v: &Value, o: &mut String) {
+        match v {
+            Value::Object(m) => {
+                if let Some(p) = m.get("playlistAddToOptionRenderer") {
+                    if let Some(pid) = p["playlistId"].as_str() {
+                        o.push_str(&format!("p {pid}\t{}\t{}\n", clean(&text(&p["title"])), (p["containsSelectedVideos"].as_str() == Some("ALL")) as u8));
+                    }
+                    return;
+                }
+                m.values().for_each(|x| walk(x, o));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, o)),
+            _ => {}
+        }
+    }
+    walk(&v, &mut o);
+    if o.is_empty() {
+        return Err("aucune playlist".into());
+    }
+    Ok(o)
+}
+
+/// Ajoute (on) ou retire une vidéo d'une playlist.
+pub fn playlist_set(a: &Acct, id: &str, pl: &str, on: bool) -> Result<String, String> {
+    if pl.is_empty() || pl.len() > 64 || !pl.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return Err("playlist invalide".into());
+    }
+    let tok = acct::token(a)?;
+    let act = if on { json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": id}) } else { json!({"action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID", "removedVideoId": id}) };
+    call("browse/edit_playlist", &tok, json!({"context": ctx(), "playlistId": pl, "actions": [act]}))?;
+    println!("playlist {pl} : {id} {} (« {} »)", if on { "ajoutée" } else { "retirée" }, a.name);
+    Ok("ok\n".into())
 }
 
 /// Toutes les cartes vidéo sous `v`.
@@ -256,6 +407,7 @@ fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
     let v = browse(&tok, json!({"context": ctx(), "browseId": "default"}))?;
     let logged = v["responseContext"]["serviceTrackingParams"].to_string().contains("logged_in\",\"value\":\"1");
     let (mut rows, mut sec) = shelves(&v);
+    save_menus(a);
     // rangées suivantes (comme en faisant défiler l'accueil)
     for _ in 0..MAX_PAGES {
         let Some(c) = sec.take() else { break };
@@ -320,6 +472,7 @@ pub fn next(a: &Acct, id: &str) -> Result<(Vec<Shelf>, Option<String>), String> 
     let tok = acct::token(a)?;
     let v = call("next", &tok, json!({"context": ctx(), "videoId": id}))?;
     let (rows, _) = shelves(&v);
+    save_menus(a);
     let mut out: Vec<Shelf> = rows.into_iter().map(|r| r.0).filter(|s| !s.items.is_empty()).collect();
     // la vidéo elle-même n'est pas une suggestion
     for s in out.iter_mut() {
@@ -401,6 +554,7 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     }
     let (rows, _) = shelves(&v);
     let n = rows_txt(&rows, &mut o);
+    save_menus(a);
     println!("chaîne {ch} « {} » : {} rangées, {n} vidéos en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
     Ok(o)
 }
@@ -412,7 +566,7 @@ fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
         o.push_str(&format!("r\t{}\n", clean(&sh.title)));
         for x in &sh.items {
             n += 1;
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8, x.pct, x.th, x.start));
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8, x.pct, x.th, x.start, clean(&x.badges)));
         }
     }
     n
@@ -430,6 +584,7 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         o.push_str(&format!("T {}\n", clean(&title)));
     }
     let (mut rows, _) = shelves(&v);
+    save_menus(a);
     if rows.iter().all(|r| r.0.items.is_empty()) {
         let mut items = Vec::new();
         if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")) {
@@ -448,6 +603,7 @@ pub fn search(a: &Acct, q: &str) -> Result<String, String> {
     let tok = acct::token(a)?;
     let v = call("search", &tok, json!({"context": ctx(), "query": q}))?;
     let (rows, _) = shelves(&v);
+    save_menus(a);
     let mut o = String::with_capacity(64 << 10);
     let n = rows_txt(&rows, &mut o);
     println!("recherche « {q} » ({}) : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
@@ -508,6 +664,7 @@ pub fn subs_page(a: &Acct) -> Result<String, String> {
             }
         }
     }
+    save_menus(a);
     println!("abonnements « {} » : {} chaînes, {n} vidéos en {} ms", a.name, tabs.len().saturating_sub(2), t0.elapsed().as_millis());
     Ok(o)
 }
@@ -521,6 +678,7 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     let v = browse(&tok, json!({"context": ctx(), "continuation": c}))?;
     let mut o = String::with_capacity(32 << 10);
     rows_txt(&shelves(&v).0, &mut o);
+    save_menus(a);
     Ok(o)
 }
 

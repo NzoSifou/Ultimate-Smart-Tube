@@ -248,6 +248,11 @@ pub fn avatar(a: &Acct, ch: &str) -> Result<Vec<u8>, String> {
 
 /// Avatar quelconque (auteurs des commentaires) : uniquement les serveurs d'images de profil de Google.
 pub fn img(u: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
+    if u.starts_with("https://i.ytimg.com/sb/") && !u.contains(['\r', '\n', ' ']) {
+        // planche de miniatures : telle quelle (JPEG de YouTube)
+        let mut r = agent().get(u).call().map_err(|e| e.to_string())?;
+        return r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string());
+    }
     if !(u.starts_with("https://yt3.ggpht.com/") || u.starts_with("https://yt3.googleusercontent.com/")) || u.contains(['\r', '\n', ' ']) {
         return Err("adresse d'image refusée".into());
     }
