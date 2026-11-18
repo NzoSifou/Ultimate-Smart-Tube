@@ -470,6 +470,9 @@ struct Playing {
     meta: String,
     dur: i64,
     live: bool,
+    /// direct : durée d'un segment et fenêtre de retour en arrière (ms, 0 = pas de DVR)
+    seg: i64,
+    dvr: i64,
     at: Option<(usize, usize)>, // (rangée, carte) d'où vient la vidéo : précédente / suivante
 }
 
@@ -501,6 +504,8 @@ struct St {
     ov_hide: bool,
     ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
     seek: Option<(i64, Instant)>,
+    /// dernière recherche lancée (cible ms, instant) : l'horloge du son met un instant à s'y recaler
+    seek_last: Option<(i64, Instant)>,
     pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
     /// dernière vidéo préparée (décodeur + début des flux)
@@ -807,10 +812,12 @@ impl St {
         }
         self.pos_at = Instant::now();
         let meta = [it.ch, it.meta].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" • ");
-        self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0, at });
+        let (seg, dvr) = self.res.get(id).map_or((5000, 0), |r| (r.0.seg, r.0.dvr));
+        self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0, seg, dvr, at });
         self.playing_id = Some(id.to_owned());
         self.paused = false;
         self.seek = None;
+        self.seek_last = None;
         self.panel = 0;
         self.ov_focus = yt::PLAY;
         self.info_for(id);
@@ -915,14 +922,49 @@ impl St {
     }
 
     fn seek_by(&mut self, d: i64) {
-        if self.playing.as_ref().is_some_and(|p| p.live) {
-            self.toast("Direct : recherche indisponible");
+        if let Some(p) = self.playing.as_ref().filter(|p| p.live) {
+            if p.dvr <= 0 {
+                self.toast("Ce direct ne permet pas de revenir en arrière");
+                return;
+            }
+            let Some(edge) = crate::live_edge_ms() else { return };
+            let (seg, lo) = (p.seg, self.live_lo(edge));
+            // i64::MAX : bord du direct
+            let base = self.seek.map(|s| s.0).or_else(|| self.recent_seek()).or_else(crate::play_pos_ms).unwrap_or(edge).min(edge);
+            let t = (base + d).max(lo);
+            let t = if t >= edge - seg - 2000 { i64::MAX } else { t };
+            self.seek = Some((t, Instant::now()));
             return;
         }
         // appuis cumulés, recherche lancée 600 ms après le dernier (comme l'appli TV)
-        let base = self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0);
+        let base = self.seek.map(|s| s.0).or_else(|| self.recent_seek()).or_else(crate::play_pos_ms).unwrap_or(0);
         let dur = self.playing.as_ref().map_or(i64::MAX, |p| p.dur.max(2000));
         self.seek = Some(((base + d).clamp(0, dur - 1000), Instant::now()));
+    }
+
+    /// Position d'une recherche lancée il y a moins de 2 s (l'horloge peut encore donner l'ancienne position).
+    fn recent_seek(&self) -> Option<i64> {
+        self.seek_last.filter(|s| s.1.elapsed() < Duration::from_secs(2)).map(|s| s.0 + if self.paused { 0 } else { s.1.elapsed().as_millis() as i64 })
+    }
+
+    /// Début de la fenêtre de retour en arrière d'un direct (heure média, ms), avec une marge.
+    fn live_lo(&self, edge: i64) -> i64 {
+        let p = self.playing.as_ref();
+        let (dvr, seg) = p.map_or((0, 5000), |p| (p.dvr, p.seg));
+        if edge > dvr { edge - dvr + 4 * seg + 10_000 } else { 0 }
+    }
+
+    /// Retard sur le direct (ms) et « au direct » (retard normal du bord du direct).
+    fn live_lag(&self) -> (i64, bool) {
+        let seg = self.playing.as_ref().map_or(5000, |p| p.seg);
+        let Some(edge) = crate::live_edge_ms() else { return (0, true) };
+        let pos = match self.seek.map(|s| s.0) {
+            Some(i64::MAX) => return (0, true),
+            Some(t) => t,
+            None => crate::play_pos_ms().unwrap_or(edge),
+        };
+        let lag = (edge - pos).max(0);
+        (lag, lag < 2 * seg + 6000)
     }
 
     /// Surface vidéo recréée : sa file de tampons garde la mémoire 4K du décodeur précédent, et la TV
@@ -1382,7 +1424,25 @@ impl St {
         gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
         gl.alpha = a * (1.0 - tg);
         let fbar = self.ov_focus == 0;
-        if p.live {
+        if p.live && p.dvr > 0 {
+            // direct avec retour en arrière : barre de la fenêtre DVR, badge rouge au direct, gris en retard
+            let (lag, at_live) = self.live_lag();
+            let edge = crate::live_edge_ms().unwrap_or(0);
+            let lo = (edge - p.dvr).max(0);
+            const TC: [f32; 4] = [0.72, 0.72, 0.72, 1.0];
+            let bw = gl.measure("EN DIRECT", 22, 1) + 24.0;
+            gl.rrect(96.0, 654.0, bw, 36.0, 6.0, if at_live { RED } else { [1.0, 1.0, 1.0, 0.22] });
+            gl.text("EN DIRECT", 108.0, 680.0, 22, 1, WHITE, bw);
+            if !at_live {
+                gl.text(&format!("-{}", hms(lag)), 96.0 + bw + 18.0, 680.0, 22, 1, TC, 300.0);
+            }
+            let f = if at_live { 1.0 } else { (1.0 - lag as f32 / (edge - lo).max(1) as f32).clamp(0.0, 1.0) };
+            gl.rrect(96.0, 710.0, 1728.0, 8.0, 4.0, [1.0, 1.0, 1.0, 0.35]);
+            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, if fbar { [1.0, 0.0, 0.2, 1.0] } else { WHITE });
+            if fbar {
+                gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
+            }
+        } else if p.live {
             let bw = gl.measure("EN DIRECT", 24, 1) + 28.0;
             gl.rrect(96.0, 668.0, bw, 40.0, 8.0, RED);
             gl.text("EN DIRECT", 110.0, 697.0, 24, 1, WHITE, bw);
@@ -1490,6 +1550,7 @@ fn new_st(c: Cfg) -> St {
         ov_hide: false,
         ov_focus: yt::PLAY,
         seek: None,
+        seek_last: None,
         pending_play: None,
         drawn_once: false,
         prepared: None,
@@ -2017,7 +2078,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         if let Some((t, at)) = st.seek {
             if at.elapsed() >= Duration::from_millis(600) {
                 st.seek = None;
-                if !crate::play_seek(t) {
+                let edge = crate::live_edge_ms().unwrap_or(0);
+                st.seek_last = Some((if t == i64::MAX { edge - st.playing.as_ref().map_or(0, |p| p.seg) } else { t }, Instant::now()));
+                if let Some(seg) = st.playing.as_ref().filter(|p| p.live).map(|p| p.seg) {
+                    // retour au direct alors qu'on y est déjà : rien à recharger
+                    let at_live = st.live_lag().1;
+                    if t != i64::MAX || !at_live {
+                        crate::play_live_seek(if t == i64::MAX { None } else { Some(t) }, seg);
+                    }
+                } else if !crate::play_seek(t) {
                     st.toast("Recherche impossible sur cette vidéo");
                 }
                 st.paused = false;

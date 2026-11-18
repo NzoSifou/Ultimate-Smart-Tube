@@ -64,14 +64,18 @@ pub struct Res {
     pub h: i32,
     /// HDR : 0 non, 1 PQ (HDR10), 2 HLG
     pub color: i32,
+    /// direct : durée d'un segment (ms), fenêtre de retour en arrière (ms, 0 = pas de DVR)
+    pub seg: i64,
+    pub dvr: i64,
 }
 
 pub struct Resp {
     pub status: u16,
     pub len: Option<u64>,
     pub loc: Option<String>,
-    /// direct : numéro du dernier segment disponible (X-Head-Seqnum)
+    /// direct : numéro du dernier segment disponible (X-Head-Seqnum) et son heure média (X-Head-Time-Millis)
     pub head: Option<u64>,
+    pub head_ms: Option<i64>,
     /// corps en « chunked » (segment de direct envoyé au fil de sa production)
     pub chunked: bool,
 }
@@ -124,7 +128,7 @@ impl Conn {
         let t = String::from_utf8_lossy(&h);
         let mut ls = t.split("\r\n");
         let status = ls.next().and_then(|l| l.split(' ').nth(1)).and_then(|s| s.parse().ok()).ok_or_else(|| io::Error::other("status"))?;
-        let (mut len, mut loc, mut head, mut chunked) = (None, None, None, false);
+        let (mut len, mut loc, mut head, mut head_ms, mut chunked) = (None, None, None, None, false);
         for l in ls {
             if let Some((k, v)) = l.split_once(':') {
                 let v = v.trim();
@@ -134,12 +138,14 @@ impl Conn {
                     loc = Some(v.to_owned());
                 } else if k.eq_ignore_ascii_case("x-head-seqnum") {
                     head = v.parse().ok();
+                } else if k.eq_ignore_ascii_case("x-head-time-millis") {
+                    head_ms = v.parse().ok();
                 } else if k.eq_ignore_ascii_case("transfer-encoding") && v.eq_ignore_ascii_case("chunked") {
                     chunked = true;
                 }
             }
         }
-        Ok(Resp { status, len, loc, head, chunked })
+        Ok(Resp { status, len, loc, head, head_ms, chunked })
     }
 
     #[inline]
@@ -246,7 +252,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
     // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR
     let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&{caps}"))?;
     let body = String::from_utf8_lossy(&b);
-    let (mut d, mut v, mut a, mut mime, mut w, mut h, mut color) = (0i64, None, None, String::new(), 0, 0, 0);
+    let (mut d, mut v, mut a, mut mime, mut w, mut h, mut color, mut seg, mut dvr) = (0i64, None, None, String::new(), 0, 0, 0, 5000i64, 0i64);
     for l in body.lines() {
         match l.split_once(' ') {
             Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
@@ -261,8 +267,16 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
             }
             Some(("a", x)) => a = x.rsplit(' ').next().map(str::to_owned),
             Some(("x", x)) => color = if x.trim() == "hlg" { 2 } else { 1 },
+            // L durée_segment_s dvr fenêtre_s
+            Some(("L", x)) => {
+                let f: Vec<i64> = x.split(' ').filter_map(|s| s.trim().parse().ok()).collect();
+                seg = f.first().copied().unwrap_or(5).max(1) * 1000;
+                // le drapeau DVR de YouTube est ignoré : même « désactivé », googlevideo sert les anciens segments
+                // (un segment sorti de la fenêtre renvoie au bord du direct)
+                dvr = f.get(2).copied().filter(|m| *m > 0).unwrap_or(4 * 3600) * 1000;
+            }
             _ => {}
         }
     }
-    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color })
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr })
 }

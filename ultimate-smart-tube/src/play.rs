@@ -108,6 +108,7 @@ pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<
     SID.store(0, Relaxed);
     *CLOCK.lock().unwrap() = (0, 0, false);
     *SEQ0.lock().unwrap() = None;
+    *HEAD.lock().unwrap() = (0, -1, 0);
     LIVE.store(v.contains("&live=1"), Relaxed);
     HASCLK.store(false, Relaxed);
     PAUSE.store(false, Relaxed);
@@ -369,6 +370,36 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
 static SEQ0: Mutex<Option<u64>> = Mutex::new(None);
 /// Lecture d'un direct (segments) : seuils de tampon réduits.
 static LIVE: AtomicBool = AtomicBool::new(false);
+/// Direct : (dernier segment, son heure média en ms, instant de sa découverte en ns).
+static HEAD: Mutex<(u64, i64, i64)> = Mutex::new((0, -1, 0));
+
+fn note_head(seq: Option<u64>, t: Option<i64>) {
+    if let (Some(s), Some(t)) = (seq, t) {
+        let mut g = HEAD.lock().unwrap();
+        if s > g.0 || g.1 < 0 {
+            *g = (s, t, now_ns());
+        }
+    }
+}
+
+/// Heure média du bord du direct maintenant (ms), d'après le dernier segment annoncé.
+pub fn live_edge_ms() -> Option<i64> {
+    let g = *HEAD.lock().unwrap();
+    if g.1 < 0 { None } else { Some(g.1 + (now_ns() - g.2) / 1_000_000) }
+}
+
+/// Segment qui contient l'heure média `t_ms` (le segment N commence ≈ (tête - N) segments avant la tête).
+pub fn live_seq(t_ms: i64, seg_ms: i64) -> u64 {
+    let (s, h, _) = *HEAD.lock().unwrap();
+    let back = ((h - t_ms).max(0) + seg_ms - 1) / seg_ms.max(1);
+    s.saturating_sub(back as u64)
+}
+
+/// Saut dans un direct : au segment `seq`, ou au bord du direct (None).
+pub fn seek_live(v: String, a: String, seq: Option<u64>, t_us: i64) -> Vec<JoinHandle<()>> {
+    *SEQ0.lock().unwrap() = seq;
+    seek_inplace(v, a, t_us, [None, None])
+}
 
 /// Avant-dernier segment du direct (≈ 5-10 s de retard, démarrage immédiat), via une requête HEAD.
 fn first_seq(c: &mut Option<net::Conn>, host: &str, path: &str) -> u64 {
@@ -385,6 +416,7 @@ fn first_seq(c: &mut Option<net::Conn>, host: &str, path: &str) -> u64 {
         match cc.req("HEAD", &path) {
             Ok(r) if r.head.is_some() => {
                 head = r.head;
+                note_head(r.head, r.head_ms);
                 break;
             }
             Ok(r) => match r.loc {
@@ -431,6 +463,7 @@ fn seg_once(c: &mut Option<net::Conn>, host0: &str, path0: &str, seq: u64, done:
         };
         if let Some(h) = r.head {
             *head = h;
+            note_head(r.head, r.head_ms);
         }
         if (300..400).contains(&r.status) {
             // redirection valable pour ce segment uniquement
@@ -522,6 +555,11 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
             Seg::Missing if !live => {
                 l!("{tag} fin de la rediffusion au segment {seq}");
                 break;
+            }
+            // segment sorti de la fenêtre de retour en arrière : on rejoint le bord du direct
+            Seg::Missing if head != u64::MAX && seq + 3 < head => {
+                l!("{tag} segment {seq} hors de la fenêtre du direct (tête {head}) : retour au bord");
+                seq = head - 1;
             }
             Seg::Missing => sleep(Duration::from_millis(500)),
             Seg::Fail(e) => {

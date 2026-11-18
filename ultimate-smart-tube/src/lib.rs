@@ -102,6 +102,27 @@ pub fn play_seek(t_ms: i64) -> bool {
     true
 }
 
+/// Direct : saut à l'heure média `t_ms`, ou retour au bord du direct (None).
+pub fn play_live_seek(t_ms: Option<i64>, seg_ms: i64) -> bool {
+    let Some((v, a)) = CUR.lock().unwrap().clone() else { return false };
+    if !TH.lock().unwrap().iter().any(|h| !h.is_finished()) {
+        return false;
+    }
+    let (seq, t) = match t_ms {
+        Some(t) => (Some(play::live_seq(t, seg_ms)), t.max(0)),
+        None => (None, 0),
+    };
+    l!("direct : saut {}", t_ms.map_or("au bord du direct".to_owned(), |t| format!("à {:.1} s (segment {:?})", t as f64 / 1000.0, seq)));
+    let hs = play::seek_live(v, a, seq, t * 1000);
+    TH.lock().unwrap().extend(hs);
+    play::PENDING_MS.store(t_ms.unwrap_or_else(|| play::live_edge_ms().unwrap_or(0) - seg_ms).max(0), Relaxed);
+    true
+}
+
+pub fn live_edge_ms() -> Option<i64> {
+    play::live_edge_ms()
+}
+
 /// Démarre la lecture en cours à `t_ms` (reprise) : rien n'est montré ni joué avant la position,
 /// puis saut dès que les index des deux flux sont lus (quelques ms après le début).
 pub fn play_start_at(t_ms: i64) {
