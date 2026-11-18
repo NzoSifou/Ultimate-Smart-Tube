@@ -10,7 +10,8 @@ notifications_active notifications_off mic search home subscriptions video_libra
 newspaper trophy emoji_events skip_previous skip_next pause play_arrow chevron_right chevron_left backspace language history
 schedule playlist_play account_circle add logout check more_vert replay forward_10 replay_10 speed volume_up close keyboard
 space_bar arrow_back favorite share playlist_add music_note live_tv smart_display explore whatshot watch_later
-playlist_add_check lightbulb person tune hd high_quality subtitles queue_music radio_button_checked""".split()
+playlist_add_check lightbulb person tune hd high_quality subtitles queue_music radio_button_checked
+visibility visibility_off swap_vert palette dns view_list exit_to_app""".split()
 cp = {}
 for l in open(os.path.join(dl, 'rounded.codepoints'), encoding='utf8'):
     n, c = l.split()

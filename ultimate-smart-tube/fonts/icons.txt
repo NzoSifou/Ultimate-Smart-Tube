@@ -65,3 +65,10 @@ high_quality e024
 subtitles e048
 queue_music e03d
 radio_button_checked e837
+visibility e8f4
+visibility_off e8f5
+swap_vert e8d5
+palette e40a
+dns e875
+view_list e8ef
+exit_to_app e879

@@ -546,7 +546,49 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 // ---------- paramètres ----------
 
 /// Valeurs par défaut des réglages.
-const PREF_DEF: [(&str, &str); 6] = [("hdr", "1"), ("autoplay", "1"), ("quality", "2160"), ("codec", "av01"), ("resume", "1"), ("sponsorblock", "basic")];
+const PREF_DEF: &[(&str, &str)] = &[
+    ("hdr", "1"),
+    ("autoplay", "1"),
+    ("quality", "2160"),
+    ("codec", "av01"),
+    ("resume", "1"),
+    ("sponsorblock", "basic"),
+    ("okbtn", "ov"),
+    ("vexit2", "0"),
+    ("exit2", "0"),
+    ("barcolor", "yt"),
+    ("dns", "sys"),
+    ("sections", "search,home,shorts,subs,lib,gaming,podcasts,live,music,news,sports"),
+    ("start", "home"),
+];
+
+/// Couleurs de la barre de lecture (partie lue).
+const BAR_OPTS: &[(&str, &str)] = &[
+    ("Comme YouTube", "yt"),
+    ("Rouge", "red"),
+    ("Vert", "green"),
+    ("Bleu", "blue"),
+    ("Violet", "purple"),
+    ("Rose", "pink"),
+    ("Orange", "orange"),
+    ("Jaune", "yellow"),
+    ("Cyan", "cyan"),
+    ("Blanc", "white"),
+];
+
+fn bar_rgba(v: &str) -> Rgba {
+    match v {
+        "red" => [1.0, 0.0, 0.2, 1.0],
+        "green" => [0.15, 0.85, 0.35, 1.0],
+        "blue" => [0.2, 0.55, 1.0, 1.0],
+        "purple" => [0.62, 0.35, 1.0, 1.0],
+        "pink" => [1.0, 0.35, 0.7, 1.0],
+        "orange" => [1.0, 0.55, 0.1, 1.0],
+        "yellow" => [1.0, 0.85, 0.1, 1.0],
+        "cyan" => [0.1, 0.85, 0.95, 1.0],
+        _ => WHITE,
+    }
+}
 
 pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
     let mut m: std::collections::HashMap<String, String> = PREF_DEF.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -557,6 +599,7 @@ pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
             }
         }
     }
+    net::set_dns(m.get("dns").map_or("sys", |s| s.as_str()));
     m
 }
 
@@ -566,6 +609,8 @@ enum SetE {
     Choice { key: &'static str, title: &'static str, desc: &'static str, icon: u32, opts: &'static [(&'static str, &'static str)] },
     Info { id: u8, title: &'static str, desc: &'static str, icon: u32 },
     Action { id: u8, title: &'static str, desc: &'static str, icon: u32, button: &'static str },
+    /// ordre, affichage et section de départ du menu
+    Sections,
 }
 
 const SETTINGS: &[SetE] = &[
@@ -576,6 +621,15 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "sponsorblock", title: "SponsorBlock", desc: "Passer automatiquement les passages signalés par la communauté SponsorBlock", icon: ic::SPEED, opts: &[("Sponsors, autopromo et rappels", "basic"), ("Sponsors uniquement", "sponsor"), ("Tout (intro, générique, aperçus…)", "all"), ("Désactivé", "off")] },
     SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
+    SetE::Hdr("COMMANDES"),
+    SetE::Choice { key: "okbtn", title: "Touche OK pendant la lecture", desc: "Commandes masquées : OK les affiche, met en pause sans les afficher (une flèche les affiche), ou les deux", icon: ic::RADIO_BUTTON_CHECKED, opts: &[("Afficher les commandes", "ov"), ("Pause seulement", "pause"), ("Pause et commandes", "both")] },
+    SetE::Choice { key: "vexit2", title: "Quitter une vidéo", desc: "Appuis sur Retour pour arrêter la vidéo (commandes masquées)", icon: ic::ARROW_BACK, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
+    SetE::Choice { key: "exit2", title: "Quitter l'application", desc: "Appuis sur Retour pour fermer Ultimate Smart Tube", icon: ic::EXIT_TO_APP, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
+    SetE::Hdr("PERSONNALISATION"),
+    SetE::Sections,
+    SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
+    SetE::Hdr("RÉSEAU"),
+    SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
     SetE::Hdr("COMPTE"),
     SetE::Action { id: 3, title: "Changer de compte", desc: "Choisir un autre compte de cette TV ou en ajouter un", icon: ic::ACCOUNT_CIRCLE, button: "Choisir un compte" },
     SetE::Action { id: 1, title: "Se déconnecter", desc: "Cette TV oublie le compte. Vous pourrez vous reconnecter avec un code", icon: ic::LOGOUT, button: "Se déconnecter" },
@@ -1029,7 +1083,11 @@ impl St {
                     self.ov_until = Instant::now();
                     self.ov_hide = true;
                     self.seek = None;
+                } else if self.pref("vexit2") == "1" && !self.back_armed() {
+                    self.back_at = Some(Instant::now());
+                    self.toast("Appuyez de nouveau sur Retour pour quitter la vidéo");
                 } else {
+                    self.back_at = None;
                     self.stop_playing();
                 }
                 return true;
@@ -1037,6 +1095,17 @@ impl St {
             85 | 126 | 127 => self.paused = crate::play_pause(),
             89 => self.seek_by(-10_000),
             90 => self.seek_by(10_000),
+            // touche OK, commandes masquées : selon le réglage
+            23 | 66 | 96 if !vis && self.pref("okbtn") == "pause" => {
+                self.paused = crate::play_pause();
+                self.ov_hide = true;
+                self.ov_until = Instant::now();
+                return true;
+            }
+            23 | 66 | 96 if !vis && self.pref("okbtn") == "both" => {
+                self.paused = crate::play_pause();
+                self.ov_focus = PLAY;
+            }
             _ if !vis => self.ov_focus = PLAY,
             19 => self.ov_focus = 0,
             20 if self.ov_focus == 0 => self.ov_focus = PLAY,
@@ -2329,7 +2398,7 @@ impl St {
                 }
             } else {
                 self.rail = true;
-                self.ri = super::R_LIB;
+                self.ri = self.rail_here();
             }
             return true;
         }
@@ -2345,7 +2414,7 @@ impl St {
             21 if c > 0 => self.cols[self.r] = c - 1,
             21 => {
                 self.rail = true;
-                self.ri = super::R_LIB;
+                self.ri = self.rail_here();
             }
             22 if c + 1 < len => self.cols[self.r] = c + 1,
             _ if ok => {
@@ -2466,6 +2535,148 @@ impl St {
         }
     }
 
+    /// Couleur de la partie lue de la barre de lecture (`foc` : barre sélectionnée).
+    pub(super) fn bar_color(&self, foc: bool) -> Rgba {
+        match self.pref("barcolor") {
+            "yt" | "" => {
+                if foc { [1.0, 0.0, 0.2, 1.0] } else { WHITE }
+            }
+            v => bar_rgba(v),
+        }
+    }
+
+    /// Sections du menu dans l'ordre choisi : (indice de RAIL, affichée).
+    pub(super) fn sections(&self) -> Vec<(usize, bool)> {
+        let mut v: Vec<(usize, bool)> = vec![];
+        for s in self.pref("sections").split(',') {
+            let (hid, k) = match s.trim().strip_prefix('!') {
+                Some(k) => (true, k),
+                None => (false, s.trim()),
+            };
+            if let Some(i) = super::SEC_KEYS.iter().position(|x| *x == k) {
+                if !v.iter().any(|x| x.0 == i) {
+                    v.push((i, !hid));
+                }
+            }
+        }
+        for i in 0..super::SEC_KEYS.len() {
+            if !v.iter().any(|x| x.0 == i) {
+                v.push((i, true));
+            }
+        }
+        v
+    }
+
+    fn save_sections(&mut self, v: &[(usize, bool)]) {
+        let s = v.iter().map(|(i, on)| format!("{}{}", if *on { "" } else { "!" }, super::SEC_KEYS[*i])).collect::<Vec<_>>().join(",");
+        self.set_pref("sections", &s);
+    }
+
+    /// Entrées affichées du menu de gauche (indices de RAIL), Paramètres en dernier.
+    pub(super) fn rail_order(&self) -> Vec<usize> {
+        let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1).map(|x| x.0).collect();
+        o.push(super::RAIL.len() - 1);
+        o
+    }
+
+    fn start_sec(&self) -> usize {
+        super::SEC_KEYS.iter().position(|x| *x == self.pref("start")).unwrap_or(1)
+    }
+
+    /// Section ouverte au démarrage (Accueil : rien à faire).
+    pub(super) fn open_start(&mut self) {
+        let s = self.start_sec();
+        if s != super::R_HOME {
+            crate::l!("section au démarrage : {}", super::SEC_KEYS[s]);
+            self.open_section(s);
+        }
+    }
+
+    /// Page Sections : haut/bas choisit (ou déplace la section saisie), droite/gauche passe du nom à l'œil
+    /// puis à la maison ; OK saisit/pose la section, l'affiche/la masque, ou en fait la section de départ.
+    fn key_sections(&mut self, k: i32) -> bool {
+        let mut v = self.sections();
+        let n = v.len();
+        let (mut r, mut c, mut g) = self.sec;
+        r = r.min(n - 1);
+        match k {
+            19 | 20 => {
+                let to = if k == 19 { r.checked_sub(1) } else { (r + 1 < n).then_some(r + 1) };
+                if let Some(to) = to {
+                    if g {
+                        v.swap(r, to);
+                        self.save_sections(&v);
+                    }
+                    r = to;
+                }
+            }
+            21 if c > 0 => c -= 1,
+            21 if !g => self.set_in = false,
+            22 if !g => c = (c + 1).min(2),
+            4 | 111 if g => g = false,
+            4 | 111 => self.set_in = false,
+            23 | 66 | 96 => match c {
+                0 => g = !g,
+                1 => {
+                    if v[r].1 && super::SEC_KEYS[v[r].0] == self.pref("start") {
+                        self.toast("La section ouverte au démarrage reste affichée");
+                    } else {
+                        v[r].1 = !v[r].1;
+                        self.save_sections(&v);
+                    }
+                }
+                _ => {
+                    if !v[r].1 {
+                        v[r].1 = true;
+                        self.save_sections(&v);
+                    }
+                    self.set_pref("start", super::SEC_KEYS[v[r].0]);
+                }
+            },
+            _ => {}
+        }
+        self.sec = (r, c, g);
+        true
+    }
+
+    /// Page Sections (colonne de droite des Paramètres).
+    fn draw_sections(&self, gl: &mut Gl, cx: f32) {
+        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
+        const OFF: Rgba = [0.5, 0.5, 0.5, 1.0];
+        let t = "Sections du menu";
+        let tw = gl.measure(t, 40, 2);
+        gl.text(t, cx - tw / 2.0, 252.0, 40, 2, FOC, 1200.0);
+        let h = match (self.set_in, self.sec.2) {
+            (false, _) => "Ordre du menu, sections affichées et section ouverte au démarrage",
+            (true, false) => "OK : déplacer  •  → : afficher ou masquer, section au démarrage",
+            (true, true) => "Haut / bas : déplacer  •  OK : poser",
+        };
+        let hw = gl.measure(h, 22, 0);
+        gl.text(h, cx - hw / 2.0, 292.0, 22, 0, TXT, 1200.0);
+        let start = self.start_sec();
+        for (i, (id, on)) in self.sections().into_iter().enumerate() {
+            let y = 322.0 + 64.0 * i as f32;
+            let (label, icon) = super::RAIL[id];
+            let here = self.set_in && self.sec.0 == i;
+            let f0 = here && self.sec.1 == 0;
+            let grab = here && self.sec.2;
+            gl.rrect(cx - 400.0, y, 640.0, 56.0, 28.0, if f0 { FOC } else { OPT });
+            let col = if f0 { BLACK } else if on { FOC } else { OFF };
+            gl.icon(icon, cx - 358.0, y + 28.0, 32, false, col);
+            gl.text(label, cx - 322.0, y + 37.0, 26, 1, col, 470.0);
+            if grab {
+                gl.icon(ic::SWAP_VERT, cx + 200.0, y + 28.0, 34, false, col);
+            }
+            for (k, (ix, x)) in [(if on { ic::VISIBILITY } else { ic::VISIBILITY_OFF }, cx + 292.0), (ic::HOME, cx + 372.0)].into_iter().enumerate() {
+                let f = here && self.sec.1 == k + 1;
+                gl.circle(x, y + 28.0, 28.0, if f { FOC } else { OPT });
+                let st = k == 1 && id == start;
+                let c = if f { BLACK } else if (k == 1 && !st) || !on { OFF } else { FOC };
+                gl.icon(ix, x, y + 28.0, 30, st, c);
+            }
+        }
+    }
+
     pub(super) fn pref(&self, k: &str) -> &str {
         self.prefs.get(k).map(|s| s.as_str()).unwrap_or("")
     }
@@ -2487,6 +2698,9 @@ impl St {
     fn set_pref(&mut self, k: &str, v: &str) {
         self.prefs.insert(k.to_owned(), v.to_owned());
         let s: String = self.prefs.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        if k == "dns" {
+            net::set_dns(v);
+        }
         let _ = std::fs::write(format!("{}/settings.txt", self.c.files), s);
         if k == "quality" || k == "codec" || k == "hdr" {
             // les adresses déjà résolues ne correspondent plus aux nouvelles capacités
@@ -2509,7 +2723,7 @@ impl St {
     fn set_opts(&self) -> usize {
         match &SETTINGS[self.set_i] {
             SetE::Choice { opts, .. } => opts.len(),
-            SetE::Action { .. } => 1,
+            SetE::Action { .. } | SetE::Sections => 1,
             _ => 0,
         }
     }
@@ -2523,6 +2737,9 @@ impl St {
                 self.logout();
             }
             return true;
+        }
+        if self.set_in && matches!(SETTINGS[self.set_i], SetE::Sections) {
+            return self.key_sections(k);
         }
         if self.set_in {
             let n = self.set_opts();
@@ -2574,6 +2791,7 @@ impl St {
             _ if ok || k == 22 => {
                 if self.set_opts() > 0 {
                     self.set_in = true;
+                    self.sec = (0, 0, false);
                     // focus sur la valeur actuelle
                     self.set_o = match &SETTINGS[self.set_i] {
                         SetE::Choice { key, opts, .. } => opts.iter().position(|o| o.1 == self.pref(key)).unwrap_or(0),
@@ -2763,7 +2981,11 @@ impl St {
                 SetE::Hdr(t) => {
                     gl.text(t, x0, y + 8.0, 22, 2, TXT, 400.0);
                 }
-                SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => {
+                _ => {
+                    let title = match e {
+                        SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
+                        _ => "Sections du menu",
+                    };
                     let foc = i == self.set_i && !self.set_in && !self.rail;
                     let shown = i == self.set_i && (self.set_in || self.rail);
                     if foc {
@@ -2780,9 +3002,12 @@ impl St {
         gl.rect(589.0 + sx, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
         // détail à droite
         let cx = 1260.0 + sx * 0.5;
+        if let SetE::Sections = SETTINGS[self.set_i] {
+            return self.draw_sections(gl, cx);
+        }
         let (title, desc, icon) = match &SETTINGS[self.set_i] {
             SetE::Choice { title, desc, icon, .. } | SetE::Info { title, desc, icon, .. } | SetE::Action { title, desc, icon, .. } => (*title, *desc, *icon),
-            SetE::Hdr(_) => return,
+            SetE::Hdr(_) | SetE::Sections => return,
         };
         gl.circle(cx, 290.0, 96.0, [0.16, 0.16, 0.16, 1.0]);
         gl.icon(icon, cx, 290.0, 110, true, FOC);
@@ -2793,11 +3018,18 @@ impl St {
             gl.text(l, cx - w / 2.0, 540.0 + 38.0 * k as f32, 26, 0, TXT, 900.0);
         }
         let oy = 600.0 + if desc.len() > 70 { 38.0 } else { 0.0 };
-        let pill = |gl: &mut Gl, i: usize, label: &str, on: bool, foc: bool| {
+        let pill = |gl: &mut Gl, i: usize, label: &str, on: bool, foc: bool, sw: Option<Rgba>| {
             let y = oy + 108.0 * i as f32;
             gl.rrect(cx - 313.0, y, 626.0, 96.0, 48.0, if foc { FOC } else { OPT });
             let c = if foc { BLACK } else { FOC };
-            gl.text(label, cx - 313.0 + 58.0, y + 58.0, 30, 1, c, 480.0);
+            let mut lx = cx - 313.0 + 58.0;
+            if let Some(s) = sw {
+                // pastille de la couleur (liseré sombre pour le blanc sur fond blanc)
+                gl.circle(lx + 14.0, y + 48.0, 17.0, [0.0, 0.0, 0.0, 0.5]);
+                gl.circle(lx + 14.0, y + 48.0, 15.0, s);
+                lx += 48.0;
+            }
+            gl.text(label, lx, y + 58.0, 30, 1, c, 440.0);
             if on {
                 gl.icon(ic::CHECK, cx + 313.0 - 66.0, y + 48.0, 40, false, c);
             }
@@ -2805,11 +3037,16 @@ impl St {
         match &SETTINGS[self.set_i] {
             SetE::Choice { key, opts, .. } => {
                 let cur = self.pref(key).to_owned();
-                for (i, (l, v)) in opts.iter().enumerate() {
-                    pill(gl, i, l, *v == cur, self.set_in && self.set_o == i);
+                // longues listes (couleurs) : défilement pour garder le choix visé à l'écran
+                let vis = (((1075.0 - oy) / 108.0) as usize).max(1);
+                let at = if self.set_in { self.set_o } else { opts.iter().position(|o| o.1 == cur).unwrap_or(0) };
+                let first = if opts.len() > vis { (at + 1).saturating_sub(vis) } else { 0 };
+                for (i, (l, v)) in opts.iter().enumerate().skip(first).take(vis) {
+                    let sw = (*key == "barcolor").then(|| if *v == "yt" { [1.0, 0.0, 0.2, 1.0] } else { bar_rgba(v) });
+                    pill(gl, i - first, l, *v == cur, self.set_in && self.set_o == i, sw);
                 }
             }
-            SetE::Action { button, .. } => pill(gl, 0, button, false, self.set_in),
+            SetE::Action { button, .. } => pill(gl, 0, button, false, self.set_in, None),
             SetE::Info { id, .. } => {
                 let v = match id {
                     0 => String::new(),
@@ -2820,7 +3057,7 @@ impl St {
                 gl.rrect(cx - 313.0, oy, 626.0, 96.0, 48.0, OPT);
                 gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, 600.0);
             }
-            SetE::Hdr(_) => {}
+            SetE::Hdr(_) | SetE::Sections => {}
         }
         if self.set_confirm {
             gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);

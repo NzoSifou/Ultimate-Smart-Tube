@@ -1,10 +1,115 @@
 use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName};
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::sync::{Arc, OnceLock};
 
 static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+
+/// DNS de la TV pour les serveurs vidéo : 0 système (opérateur), 1 Google, 2 Cloudflare.
+/// Toujours en IPv4 : les adresses googlevideo sont liées à l'IPv4 publique du serveur.
+static DNS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static DCACHE: std::sync::Mutex<Option<std::collections::HashMap<String, (Ipv4Addr, std::time::Instant)>>> = std::sync::Mutex::new(None);
+
+pub fn set_dns(m: &str) {
+    let v = match m {
+        "google" => 1,
+        "cf" => 2,
+        _ => 0,
+    };
+    if DNS.swap(v, std::sync::atomic::Ordering::Relaxed) != v {
+        DCACHE.lock().unwrap().take();
+    }
+}
+
+/// Adresse IPv4 de `host` (port 443) : DNS choisi (requête UDP directe, mise en cache selon sa durée de vie),
+/// repli sur le DNS du système en cas d'échec.
+fn addr4(host: &str) -> io::Result<SocketAddr> {
+    let m = DNS.load(std::sync::atomic::Ordering::Relaxed);
+    if m > 0 {
+        let now = std::time::Instant::now();
+        if let Some((ip, exp)) = DCACHE.lock().unwrap().get_or_insert_default().get(host).copied() {
+            if exp > now {
+                return Ok(SocketAddr::from((ip, 443)));
+            }
+        }
+        let srvs: [[u8; 4]; 2] = if m == 1 { [[8, 8, 8, 8], [8, 8, 4, 4]] } else { [[1, 1, 1, 1], [1, 0, 0, 1]] };
+        for s in srvs {
+            match query_a(host, s) {
+                Ok((ip, ttl)) => {
+                    crate::l!("DNS {}.{}.{}.{} : {host} → {ip} en {} ms", s[0], s[1], s[2], s[3], now.elapsed().as_millis());
+                    let mut g = DCACHE.lock().unwrap();
+                    let c = g.get_or_insert_default();
+                    if c.len() > 500 {
+                        c.clear();
+                    }
+                    c.insert(host.to_owned(), (ip, now + std::time::Duration::from_secs(ttl.clamp(30, 3600))));
+                    return Ok(SocketAddr::from((ip, 443)));
+                }
+                Err(e) => crate::l!("DNS {}.{}.{}.{} : {host} : {e}", s[0], s[1], s[2], s[3]),
+            }
+        }
+        crate::l!("DNS : repli sur le DNS du système pour {host}");
+    }
+    (host, 443).to_socket_addrs()?.find(|a| a.is_ipv4()).ok_or_else(|| io::Error::other("no ipv4"))
+}
+
+/// Requête DNS de type A (UDP, 400 ms au plus) : (adresse, durée de vie en s).
+fn query_a(host: &str, srv: [u8; 4]) -> io::Result<(Ipv4Addr, u64)> {
+    let s = UdpSocket::bind("0.0.0.0:0")?;
+    s.set_read_timeout(Some(std::time::Duration::from_millis(400)))?;
+    let id = (crate::now_ns() >> 10) as u16;
+    let mut q = vec![(id >> 8) as u8, id as u8, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    for l in host.trim_end_matches('.').split('.') {
+        if l.is_empty() || l.len() > 63 {
+            return Err(io::Error::other("nom invalide"));
+        }
+        q.push(l.len() as u8);
+        q.extend_from_slice(l.as_bytes());
+    }
+    q.extend_from_slice(&[0, 0, 1, 0, 1]);
+    s.send_to(&q, SocketAddr::from((srv, 53)))?;
+    let mut buf = [0u8; 1500];
+    loop {
+        let (n, _) = s.recv_from(&mut buf)?;
+        let b = &buf[..n];
+        if n < q.len() || b[..2] != q[..2] {
+            continue;
+        }
+        if b[3] & 0xf != 0 {
+            return Err(io::Error::other(format!("code {}", b[3] & 0xf)));
+        }
+        let an = u16::from_be_bytes([b[6], b[7]]);
+        // la question revient à l'identique : les réponses suivent
+        let mut p = q.len();
+        for _ in 0..an {
+            loop {
+                let l = *b.get(p).ok_or_else(|| io::Error::other("réponse tronquée"))? as usize;
+                if l == 0 {
+                    p += 1;
+                    break;
+                }
+                if l & 0xc0 == 0xc0 {
+                    p += 2;
+                    break;
+                }
+                p += 1 + l;
+            }
+            if p + 10 > n {
+                break;
+            }
+            let t = u16::from_be_bytes([b[p], b[p + 1]]);
+            let ttl = u32::from_be_bytes([b[p + 4], b[p + 5], b[p + 6], b[p + 7]]) as u64;
+            let rl = u16::from_be_bytes([b[p + 8], b[p + 9]]) as usize;
+            p += 10;
+            if t == 1 && rl == 4 && p + 4 <= n {
+                return Ok((Ipv4Addr::new(b[p], b[p + 1], b[p + 2], b[p + 3]), ttl));
+            }
+            p += rl;
+        }
+        return Err(io::Error::other("pas d'adresse IPv4"));
+    }
+}
 
 pub fn cfg() -> Arc<ClientConfig> {
     CFG.get_or_init(|| {
@@ -93,7 +198,7 @@ pub struct Conn {
 impl Conn {
     pub fn open(host: &str) -> io::Result<Self> {
         // IPv4 forcé : les URL googlevideo sont liées à l'IP (cf. NAT IPv4 partagé avec le serveur)
-        let a = (host, 443).to_socket_addrs()?.find(|a| a.is_ipv4()).ok_or_else(|| io::Error::other("no ipv4"))?;
+        let a = addr4(host)?;
         let t = TcpStream::connect(a)?;
         t.set_nodelay(true)?;
         t.set_read_timeout(Some(std::time::Duration::from_millis(300)))?;

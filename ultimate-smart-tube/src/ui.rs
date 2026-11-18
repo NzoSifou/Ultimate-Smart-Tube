@@ -430,11 +430,22 @@ const RAIL: [(&str, u32); 12] = [
 const R_HOME: usize = 1;
 const R_SUBS: usize = 3;
 const R_LIB: usize = 4;
-fn rail_y(i: usize, t: f32) -> f32 {
-    let folded = if i == RAIL.len() - 1 { 984.0 } else { 232.0 + 78.0 * i as f32 };
-    let open = 194.0 + 78.0 * i as f32 + if i >= 5 { 38.0 } else { 0.0 };
+/// Entrée `i` sur `n` affichées (la dernière, Paramètres, en bas quand le menu est replié), séparateur après `sep`.
+fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32) -> f32 {
+    let folded = if i + 1 == n { 984.0 } else { 232.0 + 78.0 * i as f32 };
+    let open = 194.0 + 78.0 * i as f32 + if sep.is_some_and(|s| i > s) { 38.0 } else { 0.0 };
     folded + (open - folded) * t
 }
+
+/// Séparateur de l'appli TV (après Bibliothèque) : seulement si les rubriques suivent toutes les sections principales.
+fn rail_sep(o: &[usize]) -> Option<usize> {
+    let body = &o[..o.len().saturating_sub(1)];
+    let s = body.iter().position(|x| *x >= 5)?;
+    (s > 0 && body[s..].iter().all(|x| *x >= 5)).then(|| s - 1)
+}
+
+/// Clés des sections du menu (indices de RAIL ; Paramètres reste toujours en bas).
+const SEC_KEYS: [&str; 11] = ["search", "home", "shorts", "subs", "lib", "gaming", "podcasts", "live", "music", "news", "sports"];
 
 /// Valeur animée : rattrape sa cible de façon amortie (sortie douce, comme l'appli TV).
 #[derive(Clone, Copy, Default)]
@@ -506,6 +517,12 @@ struct St {
     seek: Option<(i64, Instant)>,
     /// dernière recherche lancée (cible ms, instant) : l'horloge du son met un instant à s'y recaler
     seek_last: Option<(i64, Instant)>,
+    /// premier appui sur Retour (réglages « deux appuis »)
+    back_at: Option<Instant>,
+    /// section de départ à ouvrir dès que l'écran est prêt
+    start_pending: bool,
+    /// page Sections : (ligne, colonne 0 nom / 1 œil / 2 maison, section saisie)
+    sec: (usize, usize, bool),
     pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
     /// dernière vidéo préparée (décodeur + début des flux)
@@ -672,10 +689,7 @@ impl St {
     fn sync_back(&self) {
         let exits = match &self.picker {
             Some(p) => p.2,
-            None => {
-                let adding = self.login.is_some() && profiles(&self.c).len() > 1;
-                !adding && self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)))
-            }
+            None => self.at_root() && (self.pref("exit2") != "1" || self.back_armed()),
         };
         BACK_EXITS.store(exits, Relaxed);
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
@@ -967,6 +981,55 @@ impl St {
         (lag, lag < 2 * seg + 6000)
     }
 
+    /// Ouvre une section du menu (indice de RAIL).
+    fn open_section(&mut self, id: usize) {
+        match id {
+            0 => self.open_search(),
+            2 => self.open_shorts(),
+            R_LIB => self.open_library(),
+            11 => self.open_settings(),
+            5..=10 => {
+                let b = ["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][id - 5];
+                self.open_topic(b);
+            }
+            R_HOME | R_SUBS => {
+                let tab = if id == R_HOME { 0 } else { 1 };
+                let changed = self.tab != tab;
+                self.tab = tab;
+                self.rail = false;
+                if changed {
+                    self.reset_focus();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Entrée du menu de la page affichée (rubrique comprise : Retour depuis Podcasts revient sur Podcasts).
+    fn rail_here(&self) -> usize {
+        match self.tab {
+            1 => R_SUBS,
+            3 => 0,
+            5 => 11,
+            4 => {
+                let b = self.lstack.first().map(|p| p.b.clone()).unwrap_or_default();
+                ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].iter().position(|x| *x == b).map_or(R_LIB, |i| R_LIB + i)
+            }
+            _ => R_HOME,
+        }
+    }
+
+    /// Écran de départ (menu, ou page vide pendant le chargement) : Retour y ferme l'appli.
+    fn at_root(&self) -> bool {
+        let adding = self.login.is_some() && profiles(&self.c).len() > 1;
+        !adding && self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)))
+    }
+
+    /// Premier appui sur Retour fait il y a moins de 3 s (durée du message) (réglages « deux appuis »).
+    fn back_armed(&self) -> bool {
+        self.back_at.is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+    }
+
     /// Surface vidéo recréée : sa file de tampons garde la mémoire 4K du décodeur précédent, et la TV
     /// n'en a pas assez pour un second décodeur 4K. Les lectures attendent la nouvelle surface.
     fn fresh_surface(&mut self) {
@@ -999,6 +1062,12 @@ impl St {
     fn key(&mut self, k: i32) -> bool {
         if self.picker.is_some() {
             return self.key_picker(k);
+        }
+        // « deux appuis pour quitter » : le premier Retour prévient (le second ferme l'appli, côté Android)
+        if matches!(k, 4 | 111) && self.at_root() && self.pref("exit2") == "1" {
+            self.back_at = Some(Instant::now());
+            self.toast("Appuyez de nouveau sur Retour pour quitter l'application");
+            return true;
         }
         if matches!(k, 84 | 231) && self.playing.is_none() {
             self.open_search();
@@ -1040,30 +1109,17 @@ impl St {
         }
         if self.rail {
             match k {
-                19 if self.ri == 0 => self.open_picker(false),
-                19 => self.ri = self.ri.saturating_sub(1),
-                20 => self.ri = (self.ri + 1).min(RAIL.len() - 1),
+                19 | 20 => {
+                    let o = self.rail_order();
+                    let p = o.iter().position(|x| *x == self.ri).unwrap_or(0);
+                    if k == 19 && p == 0 {
+                        self.open_picker(false);
+                    } else {
+                        self.ri = o[if k == 19 { p - 1 } else { (p + 1).min(o.len() - 1) }];
+                    }
+                }
                 22 | 4 | 111 => self.rail = false,
-                23 | 66 | 96 => match self.ri {
-                    0 => self.open_search(),
-                    2 => self.open_shorts(),
-                    R_LIB => self.open_library(),
-                    11 => self.open_settings(),
-                    5..=10 => {
-                        let b = ["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][self.ri - 5];
-                        self.open_topic(b);
-                    }
-                    R_HOME | R_SUBS => {
-                        let tab = if self.ri == R_HOME { 0 } else { 1 };
-                        let changed = self.tab != tab;
-                        self.tab = tab;
-                        self.rail = false;
-                        if changed {
-                            self.reset_focus();
-                        }
-                    }
-                    _ => self.toast("Bientôt disponible"),
-                },
+                23 | 66 | 96 => self.open_section(self.ri),
                 _ => return false,
             }
             return true;
@@ -1076,16 +1132,7 @@ impl St {
             21 if c > 0 => self.cols[self.r] = c - 1,
             21 | 4 | 111 => {
                 self.rail = true;
-                self.ri = match self.tab {
-                    1 => R_SUBS,
-                    3 => 0,
-                    5 => 11,
-                    4 => {
-                        let b = self.lstack.first().map(|p| p.b.clone()).unwrap_or_default();
-                        ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].iter().position(|x| *x == b).map_or(R_LIB, |i| R_LIB + i)
-                    }
-                    _ => R_HOME,
-                };
+                self.ri = self.rail_here();
             }
             22 if c + 1 < len => self.cols[self.r] = c + 1,
             23 | 66 | 96 | 85 | 126 => {
@@ -1329,25 +1376,29 @@ impl St {
             gl.alpha = 1.0;
         }
         // déplié : on fait défiler la liste pour garder l'entrée sélectionnée à l'écran (Paramètres)
-        let scroll = (rail_y(self.ri, 1.0) - 1010.0).max(0.0) * t;
-        for (i, (label, icon)) in RAIL.iter().enumerate() {
-            let y = rail_y(i, t) - scroll;
-            // replié : Actualités et Sport n'ont pas la place (Paramètres en bas)
-            let a = if i == 9 || i == 10 { t } else { 1.0 };
+        let order = self.rail_order();
+        let (n, sep) = (order.len(), rail_sep(&order));
+        let rp = order.iter().position(|x| *x == self.ri).unwrap_or(0);
+        let scroll = (rail_y(rp, n, sep, 1.0) - 1010.0).max(0.0) * t;
+        for (i, &id) in order.iter().enumerate() {
+            let (label, icon) = RAIL[id];
+            let y = rail_y(i, n, sep, t) - scroll;
+            // replié : les entrées au-delà de la 9e n'ont pas la place (Paramètres en bas)
+            let a = if i >= 9 && i + 1 < n { t } else { 1.0 };
             if a <= 0.01 || y > 1100.0 || y < 150.0 {
                 continue;
             }
             gl.alpha = a;
-            let active = (i == R_HOME && self.tab == 0) || (i == R_SUBS && self.tab == 1) || (i == 0 && self.tab == 3) || (i == 11 && self.tab == 5)
-                || (self.tab == 4 && self.lstack.first().is_some_and(|p| ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].get(i.wrapping_sub(R_LIB)) == Some(&p.b.as_str())));
-            let sel = i == self.ri && t > 0.01;
+            let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == 11 && self.tab == 5)
+                || (self.tab == 4 && self.lstack.first().is_some_and(|p| ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].get(id.wrapping_sub(R_LIB)) == Some(&p.b.as_str())));
+            let sel = id == self.ri && t > 0.01;
             if sel {
                 gl.alpha = t * a;
                 gl.rrect(33.0, y - 38.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
                 gl.alpha = a;
             }
             let c = if sel { mix(FOC, BLACK, t) } else { FOC };
-            gl.icon(*icon, 78.0, y, 42, active, c);
+            gl.icon(icon, 78.0, y, 42, active, c);
             if t > 0.01 {
                 gl.alpha = t * a;
                 gl.text(label, 122.0, y + 12.0, 30, 1, c, 340.0);
@@ -1356,7 +1407,9 @@ impl St {
         }
         if t > 0.01 {
             gl.alpha = t;
-            gl.rect(33.0, 565.0 - scroll, 444.0, 2.0, [0.25, 0.25, 0.25, 1.0]);
+            if let Some(s) = sep {
+                gl.rect(33.0, 253.0 + 78.0 * s as f32 - scroll, 444.0, 2.0, [0.25, 0.25, 0.25, 1.0]);
+            }
             gl.alpha = 1.0;
         }
         self.draw_toast(gl, 980.0);
@@ -1438,7 +1491,7 @@ impl St {
             }
             let f = if at_live { 1.0 } else { (1.0 - lag as f32 / (edge - lo).max(1) as f32).clamp(0.0, 1.0) };
             gl.rrect(96.0, 710.0, 1728.0, 8.0, 4.0, [1.0, 1.0, 1.0, 0.35]);
-            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, if fbar { [1.0, 0.0, 0.2, 1.0] } else { WHITE });
+            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, self.bar_color(fbar));
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
@@ -1456,7 +1509,7 @@ impl St {
             gl.text(&d, 1824.0 - dw, 685.0, 22, 1, TC, 300.0);
             // barre de 8 px ; sélectionnée (avance rapide) : partie lue rouge + curseur blanc
             gl.rrect(96.0, 710.0, 1728.0, 8.0, 4.0, [1.0, 1.0, 1.0, 0.35]);
-            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, if fbar { [1.0, 0.0, 0.2, 1.0] } else { WHITE });
+            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, self.bar_color(fbar));
             for (a, b, cat) in self.skips.iter().filter(|g| self.skip_on(&g.2)) {
                 let (x0, x1) = (96.0 + 1728.0 * (*a as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0), 96.0 + 1728.0 * (*b as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0));
                 gl.rect(x0, 710.0, (x1 - x0).max(3.0), 8.0, yt::skip_color(cat));
@@ -1551,6 +1604,9 @@ fn new_st(c: Cfg) -> St {
         ov_focus: yt::PLAY,
         seek: None,
         seek_last: None,
+        back_at: None,
+        start_pending: true,
+        sec: (0, 0, false),
         pending_play: None,
         drawn_once: false,
         prepared: None,
@@ -2136,6 +2192,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             }
             dirty = true;
         }
+        if st.start_pending && crate::vwin_ready() && st.picker.is_none() {
+            st.start_pending = false;
+            if auto.is_none() {
+                st.open_start();
+                dirty = true;
+            }
+        }
         if let Some(id) = auto.take_if(|_| crate::vwin_ready()) {
             st.play(id, None);
             dirty = true;
@@ -2161,6 +2224,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         last = now;
         animating = st.step(dt);
         dirty |= animating;
+        // entrée du menu masquée (page ouverte autrement) : on se place sur la première affichée
+        if st.rail && !st.rail_order().contains(&st.ri) {
+            st.ri = st.rail_order()[0];
+        }
         st.sync_back();
         if let Some(g) = gl.as_mut() {
             // pendant la lecture : seulement quand l'écran change (suggestions affichées)
