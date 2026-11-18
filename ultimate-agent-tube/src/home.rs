@@ -216,6 +216,9 @@ fn save_menus(a: &Acct) {
     if m.len() > 8000 {
         m.clear();
     }
+    if !v.is_empty() {
+        println!("menus « {} » : {} cartes", a.name, v.len());
+    }
     m.extend(v);
 }
 
@@ -584,7 +587,6 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         o.push_str(&format!("T {}\n", clean(&title)));
     }
     let (mut rows, _) = shelves(&v);
-    save_menus(a);
     if rows.iter().all(|r| r.0.items.is_empty()) {
         let mut items = Vec::new();
         if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")) {
@@ -594,6 +596,7 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     }
     let n = rows_txt(&rows, &mut o);
     println!("page {b} « {} » : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
+    save_menus(a);
     Ok(o)
 }
 
