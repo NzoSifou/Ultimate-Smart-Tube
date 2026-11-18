@@ -364,6 +364,11 @@ impl Gl {
     }
 
     /// Image aux coins arrondis (miniatures).
+    /// Partie `uv` (u0, v0, u1, v1) d'une image (planche de miniatures).
+    pub fn rimage_uv(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, rad: f32, uv: [f32; 4]) {
+        self.quad2(1, t, x, y, w, h, uv, [1.0; 4], [1.0; 4], rad, 0.0);
+    }
+
     pub fn rimage(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, rad: f32, a: f32) {
         self.quad2(1, t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], [a; 4], [a; 4], rad, 0.0);
     }

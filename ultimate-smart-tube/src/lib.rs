@@ -30,6 +30,7 @@ static TH: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 /// Fenêtre de la SurfaceView vidéo (référence détenue tant que la surface existe)
 static VWIN: AtomicUsize = AtomicUsize::new(0);
 /// Instant de l'appui sur OK (détection de l'appui long)
+static LONG_SENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OK_AT: AtomicI64 = AtomicI64::new(0);
 
 #[inline]
@@ -245,8 +246,12 @@ pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: 
         if down != 0 {
             if rep == 0 {
                 OK_AT.store(now_ns(), Relaxed);
+                LONG_SENT.store(false, Relaxed);
+            } else if !LONG_SENT.swap(true, Relaxed) {
+                // touche maintenue (répétition) : appui long tout de suite, sans attendre le relâchement
+                ui::send(ui::Ev::LongOk);
             }
-        } else {
+        } else if !LONG_SENT.swap(false, Relaxed) {
             let held = (now_ns() - OK_AT.load(Relaxed)) / 1_000_000;
             ui::send(if held >= 600 { ui::Ev::LongOk } else { ui::Ev::Key(code) });
         }

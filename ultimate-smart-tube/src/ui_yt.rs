@@ -238,6 +238,7 @@ fn parse_rows(s: &str) -> Vec<Row> {
                         pct: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0),
                         th: f.get(9).unwrap_or(&"").to_string(),
                         start: f.get(10).and_then(|p| p.parse().ok()).unwrap_or(0),
+                        badges: f.get(11).unwrap_or(&"").to_string(),
                     });
                 }
             }
@@ -280,7 +281,8 @@ pub fn fetch_page(c: &super::Cfg, b: &str) {
     thread::spawn(move || match q(&c, &format!("/v1/browse?b={b}")) {
         Ok(s) => {
             let title = s.lines().find_map(|l| l.strip_prefix("T ")).unwrap_or("").to_owned();
-            send(Ev::Page(b, title, parse_rows(&s)));
+            let by = s.lines().find_map(|l| l.strip_prefix("B ")).unwrap_or("").to_owned();
+            send(Ev::Page(b, format!("{title}\u{1}{by}"), parse_rows(&s)));
         }
         Err(e) => send(Ev::Err(format!("Bibliothèque : {e}"))),
     });
@@ -370,6 +372,100 @@ pub fn fetch_cc(c: &super::Cfg, id: &str, i: usize) {
             send(Ev::CcText(id, i, cues));
         }
         Err(e) => send(Ev::Err(format!("Sous-titres : {e}"))),
+    });
+}
+
+/// Menu d'options d'une vidéo : entrées du serveur (indice, genre, libellé, chaîne), puis choix de playlist.
+pub struct MenuSt {
+    pub id: String,
+    pub title: String,
+    pub sub: String,
+    pub items: Vec<(usize, String, String, String)>,
+    pub pls: Vec<(String, String, bool)>,
+    /// 0 options, 1 playlists
+    pub mode: u8,
+    pub sel: usize,
+    pub loading: bool,
+}
+
+/// Planches de miniatures : largeur, hauteur, nombre, colonnes, lignes, intervalle (ms), adresse ($N = planche).
+#[derive(Clone)]
+pub struct Sb {
+    pub w: f32,
+    pub h: f32,
+    pub n: usize,
+    pub cols: usize,
+    pub rows: usize,
+    pub every: i64,
+    pub url: String,
+}
+
+pub fn fetch_menu(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = q(&c, &format!("/v1/menu?id={id}")) else { return };
+        let items = s
+            .lines()
+            .filter_map(|l| l.strip_prefix("m "))
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                Some((f.first()?.parse().ok()?, f.get(1)?.to_string(), f.get(2)?.to_string(), f.get(3).unwrap_or(&"").to_string()))
+            })
+            .collect();
+        send(Ev::Menu(id, items));
+    });
+}
+
+pub fn fetch_pls(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/playlists?id={id}")) {
+        Ok(s) => {
+            let pls = s
+                .lines()
+                .filter_map(|l| l.strip_prefix("p "))
+                .filter_map(|l| {
+                    let f: Vec<&str> = l.split('\t').collect();
+                    Some((f.first()?.to_string(), f.get(1)?.to_string(), f.get(2) == Some(&"1")))
+                })
+                .collect();
+            send(Ev::Pls(id, pls));
+        }
+        Err(e) => send(Ev::Msg(format!("Playlists : {e}"))),
+    });
+}
+
+/// Action d'écriture sur le compte (avis, playlist) : message de YouTube ou erreur.
+fn menu_act(c: &super::Cfg, path: String, ok: Option<String>) {
+    let c = c.clone();
+    thread::spawn(move || match q(&c, &path) {
+        Ok(s) => send(Ev::Msg(ok.unwrap_or_else(|| s.lines().find_map(|l| l.strip_prefix("ok ")).unwrap_or("C'est fait").to_owned()))),
+        Err(e) => send(Ev::Msg(format!("Action impossible : {e}"))),
+    });
+}
+
+pub fn fetch_sb(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = net::http(&c.srv, &format!("/v1/sb?id={id}")).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return };
+        let Some(f) = s.lines().find_map(|l| l.strip_prefix("s ")).map(|l| l.split(' ').map(str::to_owned).collect::<Vec<_>>()) else { return };
+        let Some(url) = s.lines().find_map(|l| l.strip_prefix("u ")) else { return };
+        let p = |i: usize| f.get(i).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+        if p(0) <= 0.0 || p(3) <= 0.0 || p(4) <= 0.0 {
+            return;
+        }
+        send(Ev::Sb(id, Sb { w: p(0) as f32, h: p(1) as f32, n: p(2) as usize, cols: p(3) as usize, rows: p(4) as usize, every: p(5) as i64, url: url.to_owned() }));
+    });
+}
+
+/// Planche de miniatures (JPEG tel quel), rangée avec les avatars sous la clé « sb/vidéo/n ».
+fn fetch_sheet(c: &super::Cfg, key: &str, url: &str) {
+    let (c, key, url) = (c.clone(), key.to_owned(), url.to_owned());
+    thread::spawn(move || {
+        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={}", enc(&url))) else { return };
+        let mut d = zune_jpeg::JpegDecoder::new(&b);
+        let Ok(px) = d.decode() else { return };
+        let Some(i) = d.info() else { return };
+        send(Ev::Avatar(key, i.width as i32, i.height as i32, px));
     });
 }
 
@@ -925,6 +1021,11 @@ impl St {
                     Some(id) => self.play(id, None),
                     None => self.adjacent(-1),
                 },
+                B_NEXT if self.qpos + 1 < self.queue.len() && self.playing_id.as_deref() == self.queue.get(self.qpos).map(|s| s.as_str()) => {
+                    self.qpos += 1;
+                    let id = self.queue[self.qpos].clone();
+                    self.play_next(id);
+                }
                 B_NEXT => match self.sugg_auto.clone().or_else(|| self.sugg.first().map(|x| x.id.clone())) {
                     Some(id) => self.play_next(id),
                     None => self.adjacent(1),
@@ -932,7 +1033,14 @@ impl St {
                 B_LIKE => self.toggle_rate("like"),
                 B_DISLIKE => self.toggle_rate("dislike"),
                 B_COMM => self.open_panel(2),
-                B_SAVE => self.toast("Enregistrer : bientôt disponible"),
+                B_SAVE => {
+                    let (id, t) = (self.playing_id.clone().unwrap_or_default(), self.playing.as_ref().map(|p| p.title.clone()).unwrap_or_default());
+                    self.open_menu(&id, &t, "");
+                    if let Some(m) = self.menu.as_mut() {
+                        m.mode = 1;
+                    }
+                    fetch_pls(&self.c, &id);
+                }
                 B_CC => {
                     self.sheet = 1;
                     self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
@@ -2081,6 +2189,12 @@ impl St {
                         self.open_channel(&id);
                     } else if self.cur().is_some_and(|x| x.short) {
                         self.open_reel_from_row();
+                    } else if self.lstack.last().is_some_and(|p| p.b.starts_with("VL")) {
+                        let ids: Vec<String> = self.rows().iter().flat_map(|r| r.items.iter()).map(|x| x.id.clone()).collect();
+                        let pos = ids.iter().position(|x| *x == id).unwrap_or(0);
+                        self.queue = ids;
+                        self.qpos = pos;
+                        self.play(id, None);
                     } else {
                         self.play(id, Some((self.r, c)));
                     }
@@ -2121,6 +2235,9 @@ impl St {
     pub(super) fn draw_lib(&mut self, gl: &mut Gl, sx: f32) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         let Some(page) = self.lstack.last().cloned() else { return };
+        if page.b.starts_with("VL") {
+            return self.draw_playlist(gl, sx, &page);
+        }
         let x0 = 156.0 + sx;
         let head = if self.lstack.len() > 1 { 100.0 } else { 0.0 };
         let rows = page.rows;
@@ -2515,6 +2632,192 @@ impl St {
             }
         }
         gl.alpha = a;
+    }
+
+    pub(super) fn open_menu(&mut self, id: &str, title: &str, sub: &str) {
+        self.menu = Some(MenuSt { id: id.into(), title: title.into(), sub: sub.into(), items: vec![], pls: vec![], mode: 0, sel: 0, loading: true });
+        fetch_menu(&self.c, id);
+    }
+
+    /// Menu d'options : haut/bas, OK agit, Retour ferme (ou revient aux options depuis les playlists).
+    pub(super) fn key_menu(&mut self, k: i32) -> bool {
+        let Some(m) = self.menu.as_mut() else { return false };
+        let n = if m.mode == 0 { m.items.len() } else { m.pls.len() };
+        match k {
+            4 | 111 | 21 => {
+                if m.mode == 1 && !m.items.is_empty() {
+                    m.mode = 0;
+                    m.sel = 0;
+                } else {
+                    self.menu = None;
+                }
+            }
+            19 => m.sel = m.sel.saturating_sub(1),
+            20 => m.sel = (m.sel + 1).min(n.saturating_sub(1)),
+            23 | 66 | 96 if !m.loading && n > 0 => {
+                let id = m.id.clone();
+                if m.mode == 0 {
+                    let (i, kind, _, extra) = m.items[m.sel].clone();
+                    match kind.as_str() {
+                        "pl" => {
+                            m.loading = true;
+                            fetch_pls(&self.c, &id);
+                        }
+                        "ch" => {
+                            self.menu = None;
+                            if self.playing.is_some() {
+                                self.stop_playing();
+                            }
+                            self.open_channel(&extra);
+                        }
+                        _ => {
+                            self.menu = None;
+                            menu_act(&self.c, format!("/v1/menu_do?id={id}&i={i}"), None);
+                        }
+                    }
+                } else {
+                    let p = &mut m.pls[m.sel];
+                    p.2 = !p.2;
+                    let (pl, on, name) = (p.0.clone(), p.2, p.1.clone());
+                    let msg = if on { format!("Enregistrée dans « {name} »") } else { format!("Retirée de « {name} »") };
+                    menu_act(&self.c, format!("/v1/pl_set?id={id}&pl={pl}&on={}", on as u8), Some(msg));
+                }
+            }
+            _ => {}
+        }
+        if self.playing.is_some() {
+            self.show_ov();
+        }
+        true
+    }
+
+    /// Menu d'options (appli TV) : fenêtre centrée, titre de la vidéo, chaîne, entrées en pastilles.
+    pub(super) fn draw_menu(&self, gl: &mut Gl) {
+        let Some(m) = &self.menu else { return };
+        let a = gl.alpha;
+        gl.alpha = 1.0;
+        gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
+        let labels: Vec<(String, Option<bool>)> = if m.mode == 0 {
+            m.items.iter().map(|x| (x.2.clone(), None)).collect()
+        } else {
+            m.pls.iter().map(|p| (p.1.clone(), Some(p.2))).collect()
+        };
+        let (w, x) = (760.0, 580.0);
+        let shown = labels.len().min(7);
+        let h = 200.0 + 100.0 * shown.max(1) as f32;
+        let y = (1080.0 - h) / 2.0;
+        gl.rrect(x, y, w, h, 28.0, [0.13, 0.13, 0.13, 1.0]);
+        let head = if m.mode == 1 { "Enregistrer dans…" } else { m.title.as_str() };
+        gl.text(head, x + 48.0, y + 74.0, 32, 2, FOC, w - 96.0);
+        let sub = if m.mode == 1 { m.title.as_str() } else { m.sub.as_str() };
+        gl.text(sub, x + 48.0, y + 114.0, 24, 0, TXT, w - 96.0);
+        if m.loading && labels.is_empty() {
+            gl.text("Chargement…", x + 48.0, y + 190.0, 26, 0, TXT, w - 96.0);
+        }
+        let off = m.sel.saturating_sub(shown.saturating_sub(1));
+        for (k, (l, chk)) in labels.iter().enumerate().skip(off).take(shown) {
+            let yy = y + 150.0 + 100.0 * (k - off) as f32;
+            let foc = k == m.sel;
+            gl.rrect(x + 32.0, yy, w - 64.0, 84.0, 42.0, if foc { FOC } else { [0.2, 0.2, 0.2, 1.0] });
+            let c = if foc { BLACK } else { FOC };
+            gl.text(l, x + 72.0, yy + 53.0, 28, 1, c, w - 220.0);
+            if *chk == Some(true) {
+                gl.icon(ic::CHECK, x + w - 92.0, yy + 42.0, 40, false, c);
+            }
+        }
+        gl.alpha = a;
+    }
+
+    /// Aperçu pendant l'avance rapide : miniature de la position visée au-dessus de la barre.
+    pub(super) fn draw_seek_preview(&mut self, gl: &mut Gl, t: i64, dur: i64) {
+        let Some((id, sb)) = self.sb.clone() else { return };
+        let idx = if sb.every > 0 { (t / sb.every) as usize } else { (t * sb.n as i64 / dur.max(1)) as usize }.min(sb.n.saturating_sub(1));
+        let per = (sb.cols * sb.rows).max(1);
+        let (sheet, cell) = (idx / per, idx % per);
+        let key = format!("sb/{id}/{sheet}");
+        let f = (t as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
+        let (pw, ph) = (384.0, 384.0 * sb.h / sb.w.max(1.0));
+        let px = (96.0 + 1728.0 * f - pw / 2.0).clamp(96.0, 1824.0 - pw);
+        let py = 676.0 - 26.0 - ph;
+        match self.avatars.get(&key) {
+            Some(&tx) => {
+                let (c, r) = ((cell % sb.cols) as f32, (cell / sb.cols) as f32);
+                let (cw, rh) = (1.0 / sb.cols as f32, 1.0 / sb.rows as f32);
+                gl.rrect(px - 4.0, py - 4.0, pw + 8.0, ph + 8.0, 12.0, FOC);
+                gl.rimage_uv(tx, px, py, pw, ph, 8.0, [c * cw, r * rh, (c + 1.0) * cw, (r + 1.0) * rh]);
+            }
+            None => {
+                if self.avatar_asked.insert(key.clone()) {
+                    fetch_sheet(&self.c, &key, &sb.url.replace("$N", &sheet.to_string()));
+                }
+            }
+        }
+    }
+
+    /// Page d'une playlist (appli TV) : à gauche titre, propriétaire, nombre de vidéos ; à droite la liste verticale
+    /// (miniature 284×160, titre, chaîne, méta), la vidéo sélectionnée en haut de la liste.
+    fn draw_playlist(&mut self, gl: &mut Gl, sx: f32, page: &LPage) {
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        let items: Vec<Item> = page.rows.iter().flat_map(|r| r.items.iter().cloned()).collect();
+        let x0 = 156.0 + sx;
+        // fond : miniature de la vidéo sélectionnée, très assombrie (l'appli TV fait de même)
+        let cur = self.r.min(items.len().saturating_sub(1));
+        if let Some(&t) = items.get(cur).and_then(|it| self.tex.get(&it.id)) {
+            gl.rimage(t, 0.0, 0.0, 1920.0, 1080.0, 0.0, 1.0);
+            gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.06, 0.06, 0.06, 0.86]);
+            gl.hgrad(0.0, 0.0, 900.0, 1080.0, BGC, [0.06, 0.06, 0.06, 0.0]);
+        }
+        let (title, by) = page.title.split_once('\u{1}').unwrap_or((page.title.as_str(), ""));
+        let n = wrap(gl, title, 45, 2, 560.0, 3);
+        for (k, l) in n.iter().enumerate() {
+            gl.text(l, x0, 240.0 + 58.0 * k as f32, 45, 2, FOC, 600.0);
+        }
+        let y = 240.0 + 58.0 * n.len() as f32;
+        for (k, l) in wrap(gl, by, 26, 0, 560.0, 3).iter().enumerate() {
+            gl.text(l, x0, y + 8.0 + 38.0 * k as f32, 26, 0, TXT, 560.0);
+        }
+        if items.is_empty() {
+            gl.text(if page.loading { "Chargement…" } else { "Playlist vide" }, 780.0 + sx, 260.0, 28, 0, TXT, 900.0);
+            return;
+        }
+        // liste : défilement continu (animation de la rangée)
+        let ry = self.ay.v;
+        let lx = 780.0 + sx * 0.5;
+        for (i, it) in items.iter().enumerate() {
+            let y = 140.0 + (i as f32 - ry) * 196.0;
+            if y < -200.0 {
+                continue;
+            }
+            if y > 1080.0 {
+                break;
+            }
+            let foc = i == self.r && !self.rail;
+            if foc {
+                gl.rrect(lx - 20.0, y - 18.0, 1040.0, 196.0, 20.0, [1.0, 1.0, 1.0, 0.1]);
+            }
+            match self.tex.get(&it.id) {
+                Some(&t) => gl.rimage(t, lx, y, 284.0, 160.0, 10.0, 1.0),
+                None => gl.rrect(lx, y, 284.0, 160.0, 10.0, [0.15, 0.15, 0.15, 1.0]),
+            }
+            if foc {
+                gl.ring(lx - 6.0, y - 6.0, 296.0, 172.0, 16.0, 6.0, FOC);
+            }
+            if !it.dur.is_empty() {
+                let bw = gl.measure(&it.dur, 20, 2) + 12.0;
+                gl.rrect(lx + 284.0 - 8.0 - bw, y + 160.0 - 36.0, bw, 28.0, 5.0, [0.0, 0.0, 0.0, 0.7]);
+                gl.text(&it.dur, lx + 284.0 - 2.0 - bw, y + 160.0 - 15.0, 20, 2, FOC, bw);
+            }
+            if it.pct > 0 {
+                gl.rect(lx, y + 156.0, 284.0 * it.pct as f32 / 100.0, 4.0, [1.0, 0.0, 0.2, 1.0]);
+            }
+            let tl = wrap(gl, &it.title, 30, 2, 680.0, 2);
+            for (k, l) in tl.iter().enumerate() {
+                gl.text(l, lx + 314.0, y + 38.0 + 40.0 * k as f32, 30, 2, if foc { FOC } else { TXT }, 680.0);
+            }
+            let my = y + 38.0 + 40.0 * tl.len() as f32 + 4.0;
+            gl.text(&it.ch, lx + 314.0, my, 24, 0, DIM, 680.0);
+            gl.text(&it.meta, lx + 314.0, my + 34.0, 24, 0, DIM, 680.0);
+        }
     }
 
     pub(super) fn want_banner(&mut self, u: &str) {

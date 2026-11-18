@@ -41,6 +41,12 @@ pub enum Ev {
     Search(String, Vec<Row>),
     /// page de la Bibliothèque (id, titre, rangées)
     Page(String, String, Vec<Row>),
+    /// menu d'options d'une vidéo, playlists où l'enregistrer, message à afficher
+    Menu(String, Vec<(usize, String, String, String)>),
+    Pls(String, Vec<(String, String, bool)>),
+    Msg(String),
+    /// planches de miniatures : (vidéo, largeur, hauteur, nombre, colonnes, lignes, intervalle ms, adresse)
+    Sb(String, yt::Sb),
     /// pistes de sous-titres d'une vidéo (indice, langue, nom, automatiques), texte d'une piste
     CcList(String, Vec<(usize, String, String, bool)>),
     CcText(String, usize, Vec<(i64, i64, String)>),
@@ -72,6 +78,8 @@ pub struct Item {
     pub th: String,
     /// position de reprise donnée par YouTube (s)
     pub start: u32,
+    /// badges (« 4K », « Nouveau »), séparés par des virgules
+    pub badges: String,
 }
 
 #[derive(Clone)]
@@ -162,7 +170,7 @@ fn parse_home(s: &str) -> Vec<Row> {
             Some(&"s") => rows.push(Row { title: f.get(1).unwrap_or(&"").to_string(), items: vec![] }),
             Some(&"h") if f.len() >= 7 => {
                 if let Some(r) = rows.last_mut() {
-                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false, pct: f.get(7).and_then(|p| p.parse().ok()).unwrap_or(0), th: String::new(), start: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0) });
+                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false, pct: f.get(7).and_then(|p| p.parse().ok()).unwrap_or(0), th: String::new(), start: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0), badges: f.get(9).unwrap_or(&"").to_string() });
                 }
             }
             _ => {}
@@ -487,6 +495,12 @@ struct St {
     sheet: u8,
     sheet_i: usize,
     speed: f32,
+    /// menu d'options ouvert (appui long, bouton Enregistrer), planches de miniatures de la vidéo en cours
+    menu: Option<yt::MenuSt>,
+    sb: Option<(String, yt::Sb)>,
+    /// lecture d'une playlist dans l'ordre
+    queue: Vec<String>,
+    qpos: usize,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
     replay: Option<(String, Option<(usize, usize)>)>,
     wait_gen: Option<u64>,
@@ -686,6 +700,13 @@ impl St {
         self.info_for(id);
         self.full_video();
         self.sheet = 0;
+        self.menu = None;
+        if self.sb.as_ref().is_none_or(|s| s.0 != id) {
+            self.sb = None;
+            if !it.live && !self.reel {
+                yt::fetch_sb(&self.c, id);
+            }
+        }
         if self.cc_for.as_deref() != Some(id) {
             self.cc_for = Some(id.to_owned());
             self.cc_tracks.clear();
@@ -813,6 +834,9 @@ impl St {
         if self.confirm.is_some() {
             return self.key_confirm(k);
         }
+        if self.menu.is_some() {
+            return self.key_menu(k);
+        }
         if self.playing.is_some() {
             return self.key_play(k);
         }
@@ -900,7 +924,9 @@ impl St {
         let rows = self.rows();
         let mut need: Vec<String> = Vec::new();
         let mut keep: HashSet<String> = HashSet::new();
-        for k in self.r.saturating_sub(1)..(self.r + 3).min(rows.len()) {
+        // liste verticale d'une playlist : une vidéo par rangée, on en prépare davantage
+        let ahead = if self.tab == 4 && self.lstack.last().is_some_and(|p| p.b.starts_with("VL")) { 8 } else { 3 };
+        for k in self.r.saturating_sub(1)..(self.r + ahead).min(rows.len()) {
             let c = self.cols.get(k).copied().unwrap_or(0);
             let it = &rows[k].items;
             for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
@@ -1025,7 +1051,14 @@ impl St {
         let n = gl.text_wrap(&it.title, x, y + h + 61.0, 46.0, 36, 2, col, w, 2).max(1);
         let b = y + h + 61.0 + 46.0 * (n - 1) as f32 + 40.0;
         gl.text(&it.ch, x, b, 24, 0, DIM, w);
-        gl.text(&it.meta, x, b + 39.0, 24, 0, DIM, w);
+        let mut mx = x;
+        for bd in it.badges.split(',').filter(|s| !s.is_empty()).take(2) {
+            let bw = gl.measure(bd, 20, 2) + 16.0;
+            gl.rrect(mx, b + 39.0 - 23.0, bw, 30.0, 4.0, [1.0, 1.0, 1.0, 0.12]);
+            gl.text(bd, mx + 8.0, b + 39.0, 20, 2, DIM, bw);
+            mx += bw + 8.0;
+        }
+        gl.text(&it.meta, mx, b + 39.0, 24, 0, DIM, w - (mx - x));
     }
 
     fn draw_browse(&mut self, gl: &mut Gl) {
@@ -1145,6 +1178,7 @@ impl St {
         }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
+        self.draw_menu(gl);
         gl.present(BG);
     }
 
@@ -1225,16 +1259,21 @@ impl St {
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
+            if let Some((t, _)) = self.seek {
+                let dur = p.dur;
+                self.draw_seek_preview(gl, t, dur);
+            }
         }
         // boutons : chaîne, description, abonnement, précédente / lecture / suivante, j'aime, je n'aime pas, commentaires
         self.draw_buttons(gl);
         gl.alpha = a;
         self.draw_sugg(gl);
         gl.alpha = 1.0;
-        if self.sg.is_none() {
+        if self.sg.is_none() && self.seek.is_none() {
             self.draw_cc(gl, true);
         }
         self.draw_sheet(gl);
+        self.draw_menu(gl);
         self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
     }
@@ -1379,6 +1418,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         sheet: 0,
         sheet_i: 0,
         speed: 1.0,
+        menu: None,
+        sb: None,
+        queue: vec![],
+        qpos: 0,
         comments: vec![],
         cnext: None,
         cload: false,
@@ -1453,14 +1496,37 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Key(k) => dirty |= st.key(k),
                 Ev::LongOk => {
-                    // appui long sur une carte : aller sur la chaîne de la vidéo
-                    if st.playing.is_none() && !st.rail {
-                        if let Some(id) = st.cur().map(|x| x.id.clone()) {
-                            st.chan_for_video = Some(id.clone());
-                            yt::fetch_info(&st.c, &id);
-                            st.toast("Ouverture de la chaîne…");
+                    // appui long sur une carte vidéo : menu d'options (comme l'appli TV)
+                    if st.playing.is_none() && !st.rail && st.menu.is_none() && !(st.tab == 1 && st.sin) {
+                        if let Some(it) = st.cur().cloned().filter(|x| x.id.len() == 11) {
+                            st.open_menu(&it.id, &it.title, &it.ch);
                             dirty = true;
                         }
+                    }
+                }
+                Ev::Menu(id, items) => {
+                    if let Some(m) = st.menu.as_mut().filter(|m| m.id == id) {
+                        m.items = items;
+                        m.loading = false;
+                        dirty = true;
+                    }
+                }
+                Ev::Pls(id, pls) => {
+                    if let Some(m) = st.menu.as_mut().filter(|m| m.id == id) {
+                        m.pls = pls;
+                        m.mode = 1;
+                        m.sel = 0;
+                        m.loading = false;
+                        dirty = true;
+                    }
+                }
+                Ev::Msg(s) => {
+                    st.toast(s);
+                    dirty = true;
+                }
+                Ev::Sb(id, sb) => {
+                    if st.playing_id.as_deref() == Some(id.as_str()) {
+                        st.sb = Some((id, sb));
                     }
                 }
                 Ev::Next(id, items, auto) => {
@@ -1530,6 +1596,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Ended => {
                     st.note_pos(true);
                     st.save_pos();
+                    if st.qpos + 1 < st.queue.len() && st.playing_id.as_deref() == st.queue.get(st.qpos).map(|s| s.as_str()) {
+                        st.qpos += 1;
+                        let id = st.queue[st.qpos].clone();
+                        st.play_next(id);
+                        dirty = true;
+                        continue;
+                    }
                     // lecture automatique : la vidéo suivante proposée par YouTube
                     if st.playing.as_ref().is_some_and(|p| !p.live) && st.pref("autoplay") == "1" {
                         if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
@@ -1583,7 +1656,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Page(b, title, rows) => {
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.rows = rows;
-                        p.title = title;
+                        p.title = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
                         p.loading = false;
                         if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
                             st.reset_focus();
