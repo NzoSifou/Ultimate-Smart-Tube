@@ -96,6 +96,10 @@ pub struct Player {
     pub cc: Vec<(String, String, String, bool)>,
     /// planches de miniatures pour l'avance rapide (spécification YouTube)
     pub sb: String,
+    /// direct : durée d'un segment (s), retour en arrière possible (DVR), fenêtre maximale (s)
+    pub seg: i64,
+    pub dvr: bool,
+    pub maxdvr: i64,
 }
 
 static CACHE: OnceLock<Mutex<HashMap<String, Player>>> = OnceLock::new();
@@ -171,8 +175,13 @@ fn parse(v: &Value) -> Result<Player, String> {
         })
         .collect();
     let sb = v["storyboards"]["playerStoryboardSpecRenderer"]["spec"].as_str().unwrap_or("").to_owned();
+    let f0 = &sd["adaptiveFormats"][0];
+    let numv = |x: &Value| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
     Ok(Player {
         sb,
+        seg: numv(&f0["targetDurationSec"]),
+        dvr: v["videoDetails"]["isLiveDvrEnabled"].as_bool() == Some(true),
+        maxdvr: numv(&f0["maxDvrDurationSec"]),
         cc,
         title: v["videoDetails"]["title"].as_str().unwrap_or("").to_owned(),
         dur_ms: sd["adaptiveFormats"][0]["approxDurationMs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),

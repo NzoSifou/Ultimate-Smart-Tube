@@ -93,6 +93,9 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
     let (p, cached) = yt::player(id)?;
     let (v, a) = yt::pick(&p, &caps);
     let (v, a) = (v.ok_or("aucune vidéo compatible")?, a.ok_or("aucune audio")?);
+    if p.live {
+        println!("play {id} : direct, segments de {} s, DVR {} ({} s)", p.seg, p.dvr, p.maxdvr);
+    }
     println!(
         "play {id} dev={} : {}p{} {}{} + {} ({} ms{})",
         q.get("dev").unwrap_or(&"-"),
@@ -123,7 +126,8 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         a.codec,
         a.clen,
         a.url
-    ) + &if v.hdr { format!("x {}
+    ) + &if p.live { format!("L {} {} {}\n", p.seg.max(1), p.dvr as u8, p.maxdvr) } else { String::new() }
+        + &if v.hdr { format!("x {}
 ", v.tf) } else { String::new() })
 }
 
