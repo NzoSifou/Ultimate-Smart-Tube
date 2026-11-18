@@ -190,7 +190,7 @@ fn handle(mut s: TcpStream) {
         // binaire : JPEG (miniature 16:9 ou avatar de chaîne), gardé en cache côté serveur et côté TV
         let r = if path == "/v1/img" {
             let dim = |k: &str| q.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(176).clamp(32, 1280);
-            api::img(q.get("u").copied().unwrap_or(""), dim("w"), dim("h")).map(std::sync::Arc::new)
+            api::img(&pct(q.get("u").copied().unwrap_or("")), dim("w"), dim("h")).map(std::sync::Arc::new)
         } else if path == "/v1/avatar" {
             let ch = q.get("ch").copied().unwrap_or("");
             acct_of(&q).and_then(|a| api::avatar(&a, ch)).map(std::sync::Arc::new)
