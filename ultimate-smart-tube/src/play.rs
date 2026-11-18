@@ -977,7 +977,13 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
             unsafe { AMediaCodec_flush(c) };
             held = None;
             p = np;
-            let Some((s2, d2, ..)) = vopen(&p, mp4) else { break };
+            // un autre saut pendant la lecture de l'en-tête : on passe au plus récent au lieu d'abandonner
+            let Some((s2, d2, ..)) = vopen(&p, mp4) else {
+                if p.dead() && !STOP.load(Relaxed) {
+                    continue;
+                }
+                break;
+            };
             (s, dm) = (s2, d2);
             (inp, first, skipped) = (true, true, 0);
             continue;
@@ -1123,7 +1129,12 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
                 AMediaCodec_flush(c);
             }
             s = Src::new(np);
-            let Some(d2) = ademux(&mut s, mp4) else { break };
+            let Some(d2) = ademux(&mut s, mp4) else {
+                if s.p.dead() && !STOP.load(Relaxed) {
+                    continue;
+                }
+                break;
+            };
             dm = d2;
             (inp, started) = (true, false);
             map.clear();

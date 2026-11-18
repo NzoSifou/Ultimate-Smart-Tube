@@ -472,6 +472,48 @@ fn fetch_sheet(c: &super::Cfg, key: &str, url: &str) {
 /// Vitesses proposées (comme l'appli TV).
 const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
+pub fn fetch_skip(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(b) = net::http(&c.srv, &format!("/v1/skip?id={id}")) else { return };
+        let s = String::from_utf8_lossy(&b);
+        let v = s
+            .lines()
+            .filter_map(|l| l.strip_prefix("g "))
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split(' ').collect();
+                Some((f.first()?.parse().ok()?, f.get(1)?.parse().ok()?, f.get(2)?.to_string()))
+            })
+            .collect();
+        send(Ev::Skip(id, v));
+    });
+}
+
+/// Couleurs de SponsorBlock (comme SmartTube / l'extension).
+pub fn skip_color(cat: &str) -> Rgba {
+    match cat {
+        "sponsor" => [0.0, 0.83, 0.0, 1.0],
+        "selfpromo" => [1.0, 1.0, 0.0, 1.0],
+        "interaction" => [0.8, 0.0, 1.0, 1.0],
+        "intro" => [0.0, 1.0, 1.0, 1.0],
+        "outro" => [0.01, 0.05, 0.93, 1.0],
+        "preview" => [0.0, 0.56, 0.84, 1.0],
+        _ => [1.0, 0.6, 0.0, 1.0],
+    }
+}
+
+fn skip_label(cat: &str) -> &'static str {
+    match cat {
+        "sponsor" => "Sponsor ignoré",
+        "selfpromo" => "Autopromotion ignorée",
+        "interaction" => "Rappel d'abonnement ignoré",
+        "intro" => "Introduction ignorée",
+        "outro" => "Générique de fin ignoré",
+        "preview" => "Aperçu ignoré",
+        _ => "Passage hors musique ignoré",
+    }
+}
+
 pub fn fetch_suggest(c: &super::Cfg, q: &str) {
     let (c, q) = (c.clone(), q.to_owned());
     thread::spawn(move || {
@@ -504,7 +546,7 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 // ---------- paramètres ----------
 
 /// Valeurs par défaut des réglages.
-const PREF_DEF: [(&str, &str); 4] = [("autoplay", "1"), ("quality", "2160"), ("codec", "av01"), ("resume", "1")];
+const PREF_DEF: [(&str, &str); 5] = [("autoplay", "1"), ("quality", "2160"), ("codec", "av01"), ("resume", "1"), ("sponsorblock", "basic")];
 
 pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
     let mut m: std::collections::HashMap<String, String> = PREF_DEF.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -531,6 +573,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "autoplay", title: "Lecture automatique de la vidéo suivante", desc: "À la fin d'une vidéo, la vidéo suivante démarre automatiquement", icon: ic::PLAYLIST_PLAY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
+    SetE::Choice { key: "sponsorblock", title: "SponsorBlock", desc: "Passer automatiquement les passages signalés par la communauté SponsorBlock", icon: ic::SPEED, opts: &[("Sponsors, autopromo et rappels", "basic"), ("Sponsors uniquement", "sponsor"), ("Tout (intro, générique, aperçus…)", "all"), ("Désactivé", "off")] },
     SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Hdr("COMPTE"),
     SetE::Action { id: 3, title: "Changer de compte", desc: "Choisir un autre compte de cette TV ou en ajouter un", icon: ic::ACCOUNT_CIRCLE, button: "Choisir un compte" },
@@ -1628,6 +1671,37 @@ impl St {
         if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
             fetch_small_img(&self.c, u);
         }
+    }
+
+    /// Catégorie sautée selon le réglage SponsorBlock.
+    pub(super) fn skip_on(&self, cat: &str) -> bool {
+        match self.pref("sponsorblock") {
+            "off" => false,
+            "sponsor" => cat == "sponsor",
+            "all" => true,
+            _ => matches!(cat, "sponsor" | "selfpromo" | "interaction"),
+        }
+    }
+
+    /// Position dans un segment à sauter (une seule fois par segment) : saut à sa fin.
+    pub(super) fn check_skip(&mut self) -> bool {
+        let Some(t) = crate::play_pos_ms() else { return false };
+        let dur = self.playing.as_ref().map_or(0, |p| p.dur);
+        let hit = self.skips.iter().enumerate().find(|(i, g)| !self.skipped.contains(i) && self.skip_on(&g.2) && t >= g.0 && t < g.1 - 500).map(|(i, g)| (i, g.1, g.2.clone()));
+        let Some((i, end, cat)) = hit else { return false };
+        self.skipped.insert(i);
+        // segment jusqu'à la fin : vidéo suivante (comme la fin naturelle)
+        if dur > 0 && end >= dur - 1500 {
+            crate::l!("SponsorBlock : {cat} jusqu'à la fin");
+            self.toast(skip_label(&cat));
+            super::send(Ev::Ended);
+            return true;
+        }
+        crate::l!("SponsorBlock : {cat} {:.1} → {:.1} s", t as f64 / 1000.0, end as f64 / 1000.0);
+        if crate::play_seek(end) {
+            self.toast(skip_label(&cat));
+        }
+        true
     }
 
     pub(super) fn start_voice(&mut self) {

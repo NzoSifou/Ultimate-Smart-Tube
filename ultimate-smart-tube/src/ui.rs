@@ -50,6 +50,8 @@ pub enum Ev {
     /// pistes de sous-titres d'une vidéo (indice, langue, nom, automatiques), texte d'une piste
     CcList(String, Vec<(usize, String, String, bool)>),
     CcText(String, usize, Vec<(i64, i64, String)>),
+    /// segments SponsorBlock d'une vidéo : (début ms, fin ms, catégorie)
+    Skip(String, Vec<(i64, i64, String)>),
     /// recherche vocale (état, texte, niveau sonore)
     Voice(i32, String, f32),
     /// mise à jour téléchargée, prête à installer (chemin, nom de version)
@@ -164,7 +166,7 @@ pub fn start(c: Cfg) {
     }
     // compte utilisé en dernier
     let cur = profiles(&c)[0].clone();
-    let c = prof_cfg(&c, &cur);
+    let c = Cfg { auto: c.auto.clone(), ..prof_cfg(&c, &cur) };
     let (tx, rx) = channel();
     let _ = TX.set(Mutex::new(tx));
     let c2 = c.clone();
@@ -602,6 +604,10 @@ struct St {
     picker: Option<(Vec<(String, String, String)>, usize, bool)>,
     /// recherche vocale : écoute en cours, texte entendu, niveau sonore (lissé)
     vlisten: bool,
+    /// SponsorBlock : segments de la vidéo en cours, déjà sautés (on peut y revenir à la main)
+    skips: Vec<(i64, i64, String)>,
+    skips_for: Option<String>,
+    skipped: HashSet<usize>,
     vtext: String,
     vlvl: Anim,
     /// vidéo à lancer une fois la surface vidéo recréée, et numéro de l'ancienne surface
@@ -810,6 +816,14 @@ impl St {
         self.full_video();
         self.sheet = 0;
         self.menu = None;
+        if self.skips_for.as_deref() != Some(id) {
+            self.skips.clear();
+            self.skipped.clear();
+            self.skips_for = Some(id.to_owned());
+            if !it.live && !self.reel && self.pref("sponsorblock") != "off" {
+                yt::fetch_skip(&self.c, id);
+            }
+        }
         if self.sb.as_ref().is_none_or(|s| s.0 != id) {
             self.sb = None;
             if !it.live && !self.reel {
@@ -1382,6 +1396,10 @@ impl St {
             // barre de 8 px ; sélectionnée (avance rapide) : partie lue rouge + curseur blanc
             gl.rrect(96.0, 710.0, 1728.0, 8.0, 4.0, [1.0, 1.0, 1.0, 0.35]);
             gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, if fbar { [1.0, 0.0, 0.2, 1.0] } else { WHITE });
+            for (a, b, cat) in self.skips.iter().filter(|g| self.skip_on(&g.2)) {
+                let (x0, x1) = (96.0 + 1728.0 * (*a as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0), 96.0 + 1728.0 * (*b as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0));
+                gl.rect(x0, 710.0, (x1 - x0).max(3.0), 8.0, yt::skip_color(cat));
+            }
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
@@ -1548,6 +1566,9 @@ fn new_st(c: Cfg) -> St {
         update: None,
         picker: None,
         vlisten: false,
+        skips: vec![],
+        skips_for: None,
+        skipped: HashSet::new(),
         vtext: String::new(),
         vlvl: Anim { v: 0.0, to: 0.0 },
         comments: vec![],
@@ -1587,7 +1608,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         let wait = if animating {
             Duration::ZERO
         } else if st.playing.is_some() {
-            if !st.cues.is_empty() {
+            if !st.cues.is_empty() || !st.skips.is_empty() {
                 Duration::from_millis(100)
             } else if st.ov_visible() || st.toast.is_some() {
                 Duration::from_millis(250)
@@ -1658,6 +1679,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         m.mode = 1;
                         m.sel = 0;
                         m.loading = false;
+                        dirty = true;
+                    }
+                }
+                Ev::Skip(id, v) => {
+                    if st.skips_for.as_deref() == Some(id.as_str()) {
+                        st.skips = v;
                         dirty = true;
                     }
                 }
@@ -2000,6 +2027,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         if st.toast.as_ref().is_some_and(|t| t.1.elapsed() > Duration::from_secs(3)) {
             st.toast = None;
             dirty = true;
+        }
+        if st.playing.is_some() && !st.skips.is_empty() && st.seek.is_none() && !st.paused {
+            if st.check_skip() {
+                dirty = true;
+            }
         }
         // sous-titres : on redessine quand le texte à l'écran change
         if st.playing.is_some() && !st.cues.is_empty() {
