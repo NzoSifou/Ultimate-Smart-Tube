@@ -19,6 +19,7 @@ mod acct;
 mod api;
 mod feed;
 mod home;
+mod sponsor;
 mod yt;
 
 use std::collections::HashMap;
@@ -247,6 +248,7 @@ fn handle(mut s: TcpStream) {
         "/v1/playlists" => acct_of(&q).and_then(|a| home::playlists(&a, vid(&q)?)),
         "/v1/pl_set" => acct_of(&q).and_then(|a| home::playlist_set(&a, vid(&q)?, q.get("pl").copied().unwrap_or(""), q.get("on") == Some(&"1"))),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
+        "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if c.len() > 2000 || c.contains(['\n', '\r', '\t']) { Err("jeton invalide".into()) } else { home::shorts(&a, &c) }

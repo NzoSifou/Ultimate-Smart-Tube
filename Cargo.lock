@@ -376,6 +376,7 @@ name = "ut-agent"
 version = "0.1.0"
 dependencies = [
  "image",
+ "ring",
  "serde_json",
  "ureq",
 ]
