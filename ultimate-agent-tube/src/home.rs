@@ -582,9 +582,21 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     let tok = acct::token(a)?;
     let v = browse(&tok, json!({"context": ctx(), "browseId": b}))?;
     let mut o = String::with_capacity(64 << 10);
-    let title = find(&v, "entityMetadataRenderer").map(|e| text(&e["title"])).unwrap_or_default();
+    let em = find(&v, "entityMetadataRenderer");
+    let title = em.map(|e| text(&e["title"])).unwrap_or_default();
     if !title.is_empty() {
         o.push_str(&format!("T {}\n", clean(&title)));
+    }
+    // playlist : propriétaire / visibilité, description
+    if let Some(e) = em {
+        let by: Vec<String> = e["bylines"].as_array().into_iter().flatten().map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten().map(|i| text(&i["lineItemRenderer"]["text"])).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" • ")).filter(|s| !s.is_empty()).collect();
+        if !by.is_empty() {
+            o.push_str(&format!("B {}\n", clean(&by.join(" • "))));
+        }
+        let d = text(&e["description"]);
+        if !d.is_empty() {
+            o.push_str(&format!("D {}\n", clean(&d)));
+        }
     }
     let (mut rows, _) = shelves(&v);
     if rows.iter().all(|r| r.0.items.is_empty()) {
@@ -592,7 +604,9 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")) {
             tiles(g, &mut items);
         }
-        rows = items.chunks(3).map(|c| (Shelf { title: String::new(), items: c.to_vec() }, None)).collect();
+        // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; ailleurs, grille de 3
+        let per = if b.starts_with("VL") { 1 } else { 3 };
+        rows = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec() }, None)).collect();
     }
     let n = rows_txt(&rows, &mut o);
     println!("page {b} « {} » : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
