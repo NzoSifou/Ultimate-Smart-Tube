@@ -546,7 +546,7 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 // ---------- paramètres ----------
 
 /// Valeurs par défaut des réglages.
-const PREF_DEF: [(&str, &str); 5] = [("autoplay", "1"), ("quality", "2160"), ("codec", "av01"), ("resume", "1"), ("sponsorblock", "basic")];
+const PREF_DEF: [(&str, &str); 6] = [("hdr", "1"), ("autoplay", "1"), ("quality", "2160"), ("codec", "av01"), ("resume", "1"), ("sponsorblock", "basic")];
 
 pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
     let mut m: std::collections::HashMap<String, String> = PREF_DEF.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -572,6 +572,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Hdr("LECTURE"),
     SetE::Choice { key: "autoplay", title: "Lecture automatique de la vidéo suivante", desc: "À la fin d'une vidéo, la vidéo suivante démarre automatiquement", icon: ic::PLAYLIST_PLAY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
+    SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "sponsorblock", title: "SponsorBlock", desc: "Passer automatiquement les passages signalés par la communauté SponsorBlock", icon: ic::SPEED, opts: &[("Sponsors, autopromo et rappels", "basic"), ("Sponsors uniquement", "sponsor"), ("Tout (intro, générique, aperçus…)", "all"), ("Désactivé", "off")] },
     SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
@@ -2480,14 +2481,14 @@ impl St {
             "avc1" => "avc1",
             _ => "av01,vp9,avc1",
         };
-        format!("c={c}&h={}&fps=60&hdr=0&ac=opus,mp4a", self.pref("quality"))
+        format!("c={c}&h={}&fps=60&hdr={}&ac=opus,mp4a", self.pref("quality"), (self.pref("hdr") != "0") as u8)
     }
 
     fn set_pref(&mut self, k: &str, v: &str) {
         self.prefs.insert(k.to_owned(), v.to_owned());
         let s: String = self.prefs.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
         let _ = std::fs::write(format!("{}/settings.txt", self.c.files), s);
-        if k == "quality" || k == "codec" {
+        if k == "quality" || k == "codec" || k == "hdr" {
             // les adresses déjà résolues ne correspondent plus aux nouvelles capacités
             self.res.clear();
             self.asked.clear();

@@ -609,7 +609,7 @@ impl Dm {
     }
 }
 
-unsafe fn codec(mime: &str, w: i32, h: i32, csd: &[&[u8]], audio: (i32, i32), win: *mut ANativeWindow, sid: i32) -> Option<*mut AMediaCodec> {
+unsafe fn codec(mime: &str, w: i32, h: i32, csd: &[&[u8]], audio: (i32, i32), win: *mut ANativeWindow, sid: i32, col: i32) -> Option<*mut AMediaCodec> {
     unsafe {
         let mc = CString::new(mime).unwrap();
         let c = AMediaCodec_createDecoderByType(mc.as_ptr());
@@ -628,6 +628,12 @@ unsafe fn codec(mime: &str, w: i32, h: i32, csd: &[&[u8]], audio: (i32, i32), wi
             AMediaFormat_setInt32(f, c"width".as_ptr(), w);
             AMediaFormat_setInt32(f, c"height".as_ptr(), h);
             AMediaFormat_setInt32(f, c"max-input-size".as_ptr(), 4 << 20);
+            if col > 0 {
+                // BT.2020, PQ (ST 2084) ou HLG, plage limitée : le plan vidéo passe en HDR
+                AMediaFormat_setInt32(f, c"color-standard".as_ptr(), 6);
+                AMediaFormat_setInt32(f, c"color-transfer".as_ptr(), if col == 2 { 7 } else { 6 });
+                AMediaFormat_setInt32(f, c"color-range".as_ptr(), 2);
+            }
         } else {
             AMediaFormat_setInt32(f, c"sample-rate".as_ptr(), audio.0);
             AMediaFormat_setInt32(f, c"channel-count".as_ptr(), audio.1);
@@ -728,6 +734,8 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
 
 /// Décodeur vidéo préparé d'avance (focus sur une miniature) : (mime, largeur, hauteur, décodeur).
 static WARM: Mutex<Option<(String, i32, i32, usize)>> = Mutex::new(None);
+/// HDR de la vidéo à lire (0 SDR, 1 PQ, 2 HLG) : transmis au décodeur, qui bascule l'écran en HDR.
+pub static VCOLOR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 /// Débuts de flux préchargés : (url vidéo, octets vidéo, octets audio), les plus récents à la fin.
 static PRE: Mutex<Vec<(String, Arc<Vec<u8>>, Arc<Vec<u8>>)>> = Mutex::new(Vec::new());
 const PRE_V: u64 = 1 << 20;
@@ -735,12 +743,13 @@ const PRE_A: u64 = 64 << 10;
 
 /// Prépare le décodeur vidéo (créé, configuré sur la surface, démarré) pour la vidéo sélectionnée.
 /// H.264 exclu : sa configuration (SPS/PPS) n'existe que dans le fichier.
-pub fn warm(mime: &str, w: i32, h: i32, win: usize) {
+pub fn warm(mime: &str, w: i32, h: i32, col: i32, win: usize) {
     if mime == "video/avc" || w <= 0 || win == 0 {
         return;
     }
+    let key = format!("{mime}#{col}");
     let mut g = WARM.lock().unwrap();
-    if g.as_ref().is_some_and(|x| x.0 == mime && x.1 == w && x.2 == h) {
+    if g.as_ref().is_some_and(|x| x.0 == key && x.1 == w && x.2 == h) {
         return;
     }
     if let Some((.., c)) = g.take() {
@@ -750,9 +759,9 @@ pub fn warm(mime: &str, w: i32, h: i32, win: usize) {
         }
     }
     let t = now_ns();
-    if let Some(c) = unsafe { codec(mime, w, h, &[], (0, 0), win as *mut ANativeWindow, 0) } {
-        l!("décodeur {mime} {w}x{h} préparé d'avance en {} ms", (now_ns() - t) / 1_000_000);
-        *g = Some((mime.to_owned(), w, h, c as usize));
+    if let Some(c) = unsafe { codec(mime, w, h, &[], (0, 0), win as *mut ANativeWindow, 0, col) } {
+        l!("décodeur {mime} {w}x{h}{} préparé d'avance en {} ms", if col > 0 { " HDR" } else { "" }, (now_ns() - t) / 1_000_000);
+        *g = Some((key, w, h, c as usize));
     }
 }
 
@@ -767,8 +776,9 @@ pub fn drop_warm() {
 }
 
 fn take_warm(mime: &str, w: i32, h: i32) -> Option<*mut AMediaCodec> {
+    let key = format!("{mime}#{}", VCOLOR.load(Relaxed));
     let mut g = WARM.lock().unwrap();
-    if g.as_ref().is_some_and(|x| x.0 == mime && x.1 == w && x.2 == h) {
+    if g.as_ref().is_some_and(|x| x.0 == key && x.1 == w && x.2 == h) {
         return g.take().map(|x| x.3 as *mut AMediaCodec);
     }
     None
@@ -905,7 +915,7 @@ fn aopen(s: &mut Src, mp4: bool) -> Option<(*mut AMediaCodec, Dm, i32, i32)> {
         let (rate, ch) = (if m.rate > 0 { m.rate } else { 44100 }, m.ch.max(1));
         l!("a en-tête {} {rate} Hz {ch} can. {} ms", m.mime, ms());
         let cs: Vec<&[u8]> = m.csd.iter().map(|x| x.as_slice()).collect();
-        let c = unsafe { codec(m.mime, 0, 0, &cs, (rate, ch), null_mut(), 0)? };
+        let c = unsafe { codec(m.mime, 0, 0, &cs, (rate, ch), null_mut(), 0, 0)? };
         if !m.idx.is_empty() {
             IDX.lock().unwrap()[1] = Some((m.hdr_end, m.idx.clone()));
         }
@@ -921,7 +931,7 @@ fn aopen(s: &mut Src, mp4: bool) -> Option<(*mut AMediaCodec, Dm, i32, i32)> {
         let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
         let private = t.private.clone();
         l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
-        let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
+        let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0, 0)? };
         if !wb.idx.is_empty() {
             IDX.lock().unwrap()[1] = Some((wb.hdr_end, wb.idx.clone()));
         }
@@ -951,7 +961,7 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                 if k > 0 {
                     sleep(Duration::from_millis(400));
                 }
-                got = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0) };
+                got = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0, VCOLOR.load(Relaxed)) };
                 if got.is_some() {
                     break;
                 }
@@ -1242,7 +1252,7 @@ fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
     }
     let sid = SID.load(Relaxed);
     let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
-    let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, sid)? };
+    let c = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, sid, VCOLOR.load(Relaxed))? };
     l!("v décodeur TUNNELED prêt {} ms (session {sid})", ms());
     let mut info = BufInfo::default();
     let (mut inp, mut last, mut started) = (true, now_ns(), 0i64);
@@ -1320,7 +1330,7 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
         let (rate, ch) = (if m.rate > 0 { m.rate } else { 44100 }, m.ch.max(1));
         l!("a en-tête {} {rate} Hz {ch} can. {} ms", m.mime, ms());
         let cs: Vec<&[u8]> = m.csd.iter().map(|x| x.as_slice()).collect();
-        let c = unsafe { codec(m.mime, 0, 0, &cs, (rate, ch), null_mut(), 0)? };
+        let c = unsafe { codec(m.mime, 0, 0, &cs, (rate, ch), null_mut(), 0, 0)? };
         if jv::ao(rate, ch, sid) <= 0 {
             return None;
         }
@@ -1341,7 +1351,7 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
         let (d1, d2) = ((delay as i64).to_le_bytes(), (preroll as i64).to_le_bytes());
         let private = t.private.clone();
         l!("a en-tête opus {rate} Hz {ch} can. {} ms", ms());
-        let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0)? };
+        let c = unsafe { codec("audio/opus", 0, 0, &[&private, &d1, &d2], (rate, ch), null_mut(), 0, 0)? };
         if jv::ao(rate, ch, sid) <= 0 {
             return None;
         }

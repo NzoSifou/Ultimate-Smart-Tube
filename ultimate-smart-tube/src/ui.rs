@@ -795,6 +795,7 @@ impl St {
 
     fn start_play(&mut self, id: &str, dur: i64, v: String, a: String, at: Option<(usize, usize)>) {
         let it = self.find_item(id).unwrap_or_default();
+        crate::set_vcolor(self.res.get(id).map_or(0, |r| r.0.color));
         crate::play_urls(v, a);
         // reprise : la position la plus avancée entre celle de YouTube et celle de cette TV
         if !self.reel && !it.live && dur > 0 && self.pref("resume") == "1" {

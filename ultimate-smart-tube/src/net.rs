@@ -62,6 +62,8 @@ pub struct Res {
     pub mime: String,
     pub w: i32,
     pub h: i32,
+    /// HDR : 0 non, 1 PQ (HDR10), 2 HLG
+    pub color: i32,
 }
 
 pub struct Resp {
@@ -244,7 +246,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
     // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR
     let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&{caps}"))?;
     let body = String::from_utf8_lossy(&b);
-    let (mut d, mut v, mut a, mut mime, mut w, mut h) = (0i64, None, None, String::new(), 0, 0);
+    let (mut d, mut v, mut a, mut mime, mut w, mut h, mut color) = (0i64, None, None, String::new(), 0, 0, 0);
     for l in body.lines() {
         match l.split_once(' ') {
             Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
@@ -258,8 +260,9 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
                 h = f.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
             }
             Some(("a", x)) => a = x.rsplit(' ').next().map(str::to_owned),
+            Some(("x", x)) => color = if x.trim() == "hlg" { 2 } else { 1 },
             _ => {}
         }
     }
-    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h })
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color })
 }

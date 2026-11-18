@@ -146,9 +146,14 @@ pub fn play_pause() -> bool {
 pub fn prepare(r: net::Res) {
     let w = VWIN.load(Relaxed);
     std::thread::spawn(move || {
-        play::warm(&r.mime, r.w, r.h, w);
+        play::warm(&r.mime, r.w, r.h, r.color, w);
         play::prefetch(r.v, r.a);
     });
+}
+
+/// HDR de la prochaine vidéo (0 SDR, 1 PQ, 2 HLG).
+pub fn set_vcolor(c: i32) {
+    play::VCOLOR.store(c, Relaxed);
 }
 
 /// Vitesse de lecture (0,25 à 2).
