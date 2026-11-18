@@ -94,11 +94,12 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
     let (v, a) = yt::pick(&p, &caps);
     let (v, a) = (v.ok_or("aucune vidéo compatible")?, a.ok_or("aucune audio")?);
     println!(
-        "play {id} dev={} : {}p{} {} + {} ({} ms{})",
+        "play {id} dev={} : {}p{} {}{} + {} ({} ms{})",
         q.get("dev").unwrap_or(&"-"),
         v.h,
         v.fps,
         v.codec,
+        if v.hdr { " HDR" } else { "" },
         a.codec,
         t.elapsed().as_millis(),
         if cached { ", cache" } else { "" }

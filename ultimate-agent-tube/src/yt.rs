@@ -227,7 +227,8 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
         .fmts
         .iter()
         .filter(|f| f.mime.starts_with("video/") && f.h <= c.max_h && f.fps <= c.max_fps && (c.hdr || !f.hdr) && rank(f).is_some())
-        .max_by_key(|f| (f.h, rank(f).unwrap(), f.fps, f.br));
+        // HDR accepté : à hauteur égale, la version HDR passe devant
+        .max_by_key(|f| (f.h, c.hdr && f.hdr, rank(f).unwrap(), f.fps, f.br));
     let a = p
         .fmts
         .iter()
