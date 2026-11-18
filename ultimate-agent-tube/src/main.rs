@@ -123,7 +123,8 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         a.codec,
         a.clen,
         a.url
-    ))
+    ) + &if v.hdr { format!("x {}
+", v.tf) } else { String::new() })
 }
 
 fn subs(q: &HashMap<&str, &str>) -> Result<String, String> {

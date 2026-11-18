@@ -78,6 +78,8 @@ pub struct Fmt {
     pub br: i64,
     pub clen: u64,
     pub hdr: bool,
+    /// courbe HDR : « pq » (HDR10) ou « hlg »
+    pub tf: &'static str,
     pub drc: bool,
     pub def_audio: bool,
     pub url: String,
@@ -150,6 +152,7 @@ fn parse(v: &Value) -> Result<Player, String> {
             br: num("bitrate"),
             clen: num("contentLength") as u64,
             hdr,
+            tf: if tc.contains("ARIB_STD_B67") { "hlg" } else if hdr { "pq" } else { "" },
             drc: f["isDrc"].as_bool().unwrap_or(false),
             def_audio: f["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true),
             url: url.to_owned(),
