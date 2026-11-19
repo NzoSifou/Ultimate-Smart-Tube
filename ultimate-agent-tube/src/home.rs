@@ -465,7 +465,14 @@ pub fn watched(a: &Acct) -> std::collections::HashMap<String, u8> {
     }
     let m: std::collections::HashMap<String, u8> = acct::token(a)
         .and_then(|tok| browse(&tok, json!({"context": ctx(), "browseId": "FEhistory"})))
-        .map(|v| shelves(&v).0.iter().flat_map(|(s, _)| s.items.iter()).filter(|t| t.pct > 0).map(|t| (t.id.clone(), t.pct as u8)).collect())
+        .map(|v| {
+            let mut items: Vec<Tile> = shelves(&v).0.into_iter().flat_map(|(s, _)| s.items).collect();
+            // l'historique est souvent une grille plutôt que des rangées
+            if let Some(g) = find(&v, "gridRenderer") {
+                tiles(g, &mut items);
+            }
+            items.iter().filter(|t| t.pct > 0).map(|t| (t.id.clone(), t.pct as u8)).collect()
+        })
         .unwrap_or_default();
     W.lock().unwrap().get_or_insert_default().insert(a.id.clone(), (Instant::now(), m.clone()));
     m
