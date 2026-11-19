@@ -22,6 +22,7 @@ mod home;
 mod cast;
 mod dearrow;
 mod history;
+mod ryd;
 mod sponsor;
 mod yt;
 
@@ -316,7 +317,20 @@ fn handle(mut s: TcpStream) {
         "/v1/subspage" => acct_of(&q).and_then(|a| home::subs_page(&a)),
         "/v1/subtab" => acct_of(&q).and_then(|a| home::subs_tab(&a, q.get("c").copied().unwrap_or(""))),
         // YouTube complet (API officielle Data v3)
-        "/v1/video" => acct_of(&q).and_then(|a| api::video(&a, vid(&q)?)),
+        "/v1/video" => acct_of(&q).and_then(|a| {
+            let id = vid(&q)?;
+            // Return YouTube Dislike demandé en parallèle de la fiche
+            let rd = (q.get("ryd") == Some(&"1")).then(|| {
+                let id = id.to_owned();
+                thread::spawn(move || ryd::dislikes(&id))
+            });
+            let mut s = api::video(&a, id)?;
+            if let Some(d) = rd.and_then(|h| h.join().ok().flatten()) {
+                s.push_str(&format!("x {d}
+"));
+            }
+            Ok(s)
+        }),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
         "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),
         "/v1/sub" => acct_of(&q).and_then(|a| api::subscribe(&a, chan(&q)?, q.get("on") == Some(&"1"))),
