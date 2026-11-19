@@ -21,6 +21,7 @@ mod feed;
 mod home;
 mod cast;
 mod dearrow;
+mod history;
 mod sponsor;
 mod yt;
 
@@ -190,10 +191,21 @@ fn handle(mut s: TcpStream) {
         return;
     }
     // lire tous les en-têtes : fermer avec des octets non lus provoque un RST qui écrase la réponse
-    let mut h = String::new();
+    let (mut h, mut clen) = (String::new(), 0usize);
     while rd.read_line(&mut h).is_ok_and(|n| n > 2) {
+        if let Some((k, v)) = h.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                clen = v.trim().parse().unwrap_or(0);
+            }
+        }
         h.clear();
     }
+    // corps (session web de l'historique) : 32 Ko au plus
+    let mut body_in = vec![0u8; clen.min(32 << 10)];
+    if !body_in.is_empty() && std::io::Read::read_exact(&mut rd, &mut body_in).is_err() {
+        return;
+    }
+    let body_in = String::from_utf8_lossy(&body_in).into_owned();
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
     // DeArrow demandé par la TV : 1 titres, 2 miniatures
     let da: u8 = q.get("da").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -275,6 +287,12 @@ fn handle(mut s: TcpStream) {
         "/v1/cast/pair" => dev(&q).and_then(|d| cast::pair(d, q.get("code").copied().unwrap_or(""), &pct(q.get("name").copied().unwrap_or("")))),
         "/v1/cast/forget" => dev(&q).and_then(cast::forget),
         "/v1/cast/stop" => dev(&q).and_then(cast::stop),
+        // historique YouTube : session web du compte dans le corps de la requête (jamais enregistrée ici)
+        "/v1/history/check" => history::check(&body_in),
+        "/v1/history/ping" => dev(&q).and_then(|d| {
+            let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"))
+        }),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
