@@ -12,7 +12,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
   l'historique au démarrage, puis temps regardé (pause/reprise, toutes les 60 s, arrêt).
 - [x] Historique : validé le 19 nov. avec la session de NzoSifou (vidéo ajoutée, progression 10 % → 100 % après
   183 s sur 213 s : YouTube la considère terminée au-delà d'environ 85 %).
-- [ ] Historique : vérifier une reprise en cours de vidéo sur un autre appareil (arrêt vers le milieu).
+- [x] Historique dans l'autre sens (vidéo entamée sur le PC → barre rouge sur la TV) : l'accueil restait en cache
+  jusqu'à 10 min et le fil « Tous » des abonnements n'avait aucune progression. Corrigé le 19 nov. : accueil
+  redemandé à YouTube au démarrage et au retour dans l'appli, part regardée ajoutée au fil d'après l'historique.
+- [ ] Historique : vérifier une reprise en cours de vidéo de la TV vers le téléphone (arrêt vers le milieu).
 - [ ] Historique : Google renouvelle les cookies de session ; si la session expire, la TV devra le signaler
   (aujourd'hui l'erreur n'est visible que dans le journal) et proposer de la lier de nouveau.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :

@@ -220,7 +220,8 @@ fn parse_subs(s: &str) -> Vec<Item> {
             let (id, ts, vw, ch) = (f.next()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?);
             let title = f.next().unwrap_or("").into();
             let short = f.next() == Some("1");
-            Some(Item { id: id.into(), ts, ch: ch.into(), meta: format!("{} • {}", views(vw), age(ts)), title, short, ..Default::default() })
+            let pct = f.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+            Some(Item { id: id.into(), ts, ch: ch.into(), meta: format!("{} • {}", views(vw), age(ts)), title, short, pct, ..Default::default() })
         })
         .collect()
 }
@@ -322,7 +323,8 @@ fn boot(c: Cfg, bg: u64) {
             return;
         }
         check_update(&c, &mut offered);
-        match net::http(&c.srv, &format!("/v1/home?dev={}", c.dev)) {
+        // fresh : la progression des vidéos (regardées ailleurs) doit être à jour
+        match net::http(&c.srv, &format!("/v1/home?dev={}&fresh=1", c.dev)) {
             Ok(b) => {
                 let s = String::from_utf8_lossy(&b);
                 let _ = std::fs::write(&fh, s.as_bytes());
@@ -1795,6 +1797,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
     let mut auto = c.auto.clone();
     let mut gl: Option<Gl> = None;
     let mut win = 0usize;
+    let mut win_seen = false;
     let mut dirty = true;
     let mut animating = false;
     let mut last = Instant::now();
@@ -1832,6 +1835,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         g.resize(ww, hh);
                     } else {
                         gl = Gl::new(w, ww, hh);
+                        // retour dans l'appli : accueil et abonnements redemandés (progression regardée ailleurs)
+                        if win_seen && st.picker.is_none() {
+                            let bg = BOOT_GEN.fetch_add(1, Relaxed) + 1;
+                            spawn_boot(st.c.clone(), bg);
+                        }
+                        win_seen = true;
                         win = w;
                         crate::l!("interface {ww}x{hh} prête ({} ms)", ms());
                     }
