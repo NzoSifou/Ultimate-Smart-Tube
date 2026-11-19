@@ -200,6 +200,6 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Resu
         )
     };
     ping(&url, &c)?;
-    let _ = st;
+    println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}", if paused { " (pause)" } else { "" });
     Ok("ok\n".into())
 }
