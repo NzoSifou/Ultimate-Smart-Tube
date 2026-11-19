@@ -455,10 +455,26 @@ fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
     Ok(out)
 }
 
-/// Accueil du compte, gardé 5 min.
-pub fn get(a: &Acct) -> Result<Arc<Vec<Shelf>>, String> {
+/// Vidéos entamées ou vues (id -> part regardée en %), d'après la première page de l'historique ; 60 s.
+pub fn watched(a: &Acct) -> std::collections::HashMap<String, u8> {
+    static W: Mutex<Option<HashMap<String, (Instant, std::collections::HashMap<String, u8>)>>> = Mutex::new(None);
+    if let Some((t, m)) = W.lock().unwrap().get_or_insert_default().get(&a.id) {
+        if t.elapsed() < Duration::from_secs(60) {
+            return m.clone();
+        }
+    }
+    let m: std::collections::HashMap<String, u8> = acct::token(a)
+        .and_then(|tok| browse(&tok, json!({"context": ctx(), "browseId": "FEhistory"})))
+        .map(|v| shelves(&v).0.iter().flat_map(|(s, _)| s.items.iter()).filter(|t| t.pct > 0).map(|t| (t.id.clone(), t.pct as u8)).collect())
+        .unwrap_or_default();
+    W.lock().unwrap().get_or_insert_default().insert(a.id.clone(), (Instant::now(), m.clone()));
+    m
+}
+
+/// Accueil du compte, gardé 5 min (`fresh` : redemandé à YouTube, la progression des vidéos a pu changer).
+pub fn get(a: &Acct, fresh: bool) -> Result<Arc<Vec<Shelf>>, String> {
     if let Some((t, v)) = CACHE.lock().unwrap().get_or_insert_default().get(&a.id) {
-        if t.elapsed() < Duration::from_secs(300) {
+        if !fresh && t.elapsed() < Duration::from_secs(300) {
             return Ok(v.clone());
         }
     }

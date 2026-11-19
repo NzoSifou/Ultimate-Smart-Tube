@@ -140,10 +140,12 @@ fn subs(q: &HashMap<&str, &str>) -> Result<String, String> {
     let n: usize = q.get("n").and_then(|s| s.parse().ok()).unwrap_or(100);
     let t = Instant::now();
     let v = feed::get(&a)?;
+    // le flux RSS ne dit pas ce qui a été regardé : part regardée d'après l'historique du compte
+    let w = home::watched(&a);
     let mut o = String::with_capacity(n * 120);
     for x in v.iter().take(n) {
-        // dernière colonne : 1 = Short
-        o.push_str(&format!("f\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, x.ts, x.views, clean(&x.ch), clean(&x.title), x.short as u8));
+        // colonnes : …, 1 = Short, part regardée (%)
+        o.push_str(&format!("f\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, x.ts, x.views, clean(&x.ch), clean(&x.title), x.short as u8, w.get(&x.id).copied().unwrap_or(0)));
     }
     println!("subs dev={d} « {} » : {} vidéos ({} ms)", a.name, v.len().min(n), t.elapsed().as_millis());
     Ok(o)
@@ -154,7 +156,7 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
     let d = dev(q)?;
     let a = acct::account_of(d).ok_or("TV non connectée à un compte")?;
     let t = Instant::now();
-    let v = home::get(&a)?;
+    let v = home::get(&a, q.get("fresh") == Some(&"1"))?;
     let mut o = String::with_capacity(32 << 10);
     for sh in v.iter() {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
