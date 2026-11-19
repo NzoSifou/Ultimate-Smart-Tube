@@ -557,10 +557,25 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("vexit2", "0"),
     ("exit2", "0"),
     ("barcolor", "yt"),
+    ("preview", "1"),
+    ("cast", "1"),
+    ("dial", "1"),
+    ("dearrow_t", "0"),
+    ("dearrow_i", "0"),
     ("dns", "sys"),
     ("sections", "search,home,shorts,subs,lib,gaming,podcasts,live,music,news,sports"),
     ("start", "home"),
 ];
+
+/// Aperçu vidéo d'une carte (lecture muette à la place de la miniature).
+pub struct Prev {
+    pub id: String,
+    pub rect: (f32, f32, f32, f32),
+    pub res: Option<net::Res>,
+    pub started: bool,
+    /// première image affichée : la miniature laisse place à la vidéo
+    pub shown: bool,
+}
 
 /// Couleurs de la barre de lecture (partie lue).
 const BAR_OPTS: &[(&str, &str)] = &[
@@ -600,6 +615,8 @@ pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
         }
     }
     net::set_dns(m.get("dns").map_or("sys", |s| s.as_str()));
+    crate::cast::set_flags(m.get("cast").is_none_or(|v| v == "1"), m.get("dial").is_none_or(|v| v == "1"));
+    net::set_da((m.get("dearrow_t").is_some_and(|v| v == "1") as u8) | ((m.get("dearrow_i").is_some_and(|v| v == "1") as u8) << 1));
     m
 }
 
@@ -618,6 +635,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "autoplay", title: "Lecture automatique de la vidéo suivante", desc: "À la fin d'une vidéo, la vidéo suivante démarre automatiquement", icon: ic::PLAYLIST_PLAY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
     SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre sans le son à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "sponsorblock", title: "SponsorBlock", desc: "Passer automatiquement les passages signalés par la communauté SponsorBlock", icon: ic::SPEED, opts: &[("Sponsors, autopromo et rappels", "basic"), ("Sponsors uniquement", "sponsor"), ("Tout (intro, générique, aperçus…)", "all"), ("Désactivé", "off")] },
     SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
@@ -628,8 +646,15 @@ const SETTINGS: &[SetE] = &[
     SetE::Hdr("PERSONNALISATION"),
     SetE::Sections,
     SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
+    SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
+    SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
     SetE::Hdr("RÉSEAU"),
     SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
+    SetE::Hdr("CAST"),
+    SetE::Choice { key: "cast", title: "Cast depuis un téléphone", desc: "L'appli YouTube du téléphone envoie ses vidéos et sa liste de lecture à cette TV, et la pilote", icon: ic::LIVE_TV, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Choice { key: "dial", title: "Visible dans la liste de diffusion", desc: "La TV apparaît d'elle-même dans l'appli YouTube des téléphones du même réseau (DIAL)", icon: ic::SENSORS, opts: &[("Activée", "1"), ("Désactivée", "0")] },
+    SetE::Action { id: 4, title: "Associer un appareil", desc: "Dans l'appli YouTube : Paramètres → Regarder sur la télé → Saisir le code TV", icon: ic::ADD, button: "Afficher le code TV" },
+    SetE::Action { id: 5, title: "Oublier tous les appareils", desc: "Les téléphones associés à cette TV devront être associés de nouveau", icon: ic::CLOSE, button: "Oublier les appareils" },
     SetE::Hdr("COMPTE"),
     SetE::Action { id: 3, title: "Changer de compte", desc: "Choisir un autre compte de cette TV ou en ajouter un", icon: ic::ACCOUNT_CIRCLE, button: "Choisir un compte" },
     SetE::Action { id: 1, title: "Se déconnecter", desc: "Cette TV oublie le compte. Vous pourrez vous reconnecter avec un code", icon: ic::LOGOUT, button: "Se déconnecter" },
@@ -2535,6 +2560,168 @@ impl St {
         }
     }
 
+    /// Capacités de l'aperçu : basse définition (carte de 720 px), sans HDR, démarrage rapide.
+    fn preview_caps(&self) -> String {
+        let c = match self.pref("codec") {
+            "vp9" => "vp9,avc1",
+            "avc1" => "avc1",
+            _ => "av01,vp9,avc1",
+        };
+        format!("c={c}&h=480&fps=30&hdr=0&ac=opus,mp4a")
+    }
+
+    fn stop_preview(&mut self) {
+        if let Some(p) = self.pv.take() {
+            if p.started {
+                crate::play_stop_bg();
+                crate::jv::vr(0, 0, 1920, 1080, 0);
+                crate::jv::keep_on(false);
+            }
+        }
+    }
+
+    /// Aperçu vidéo de la carte sélectionnée : démarre après 1,5 s d'immobilité, s'arrête dès que la sélection
+    /// bouge. true = à redessiner.
+    pub(super) fn tick_preview(&mut self, animating: bool) -> bool {
+        let ok = self.pref("preview") == "1"
+            && self.playing.is_none()
+            && !self.rail
+            && !self.reel
+            && self.menu.is_none()
+            && self.picker.is_none()
+            && self.wait_gen.is_none()
+            && self.replay.is_none()
+            && self.pending_play.is_none()
+            && matches!(self.tab, 0 | 1 | 3 | 4);
+        let fc = self.foc_card.borrow().clone();
+        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && !c.live && !c.short));
+        if let Some(p) = &self.pv {
+            let same = target.as_ref().is_some_and(|t| t.0 == p.id && (t.1 - p.rect.0).abs() < 2.0 && (t.2 - p.rect.1).abs() < 2.0 && (t.3 - p.rect.2).abs() < 2.0);
+            if !same {
+                self.stop_preview();
+                return true;
+            }
+            if p.started && !p.shown && crate::video_ready() {
+                self.pv.as_mut().unwrap().shown = true;
+                return true;
+            }
+            if !p.started {
+                if let Some(r) = p.res.clone() {
+                    let (x, y, w, h) = p.rect;
+                    crate::l!("aperçu {} ({}x{})", p.id, r.w, r.h);
+                    crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
+                    crate::play_preview(r.v);
+                    self.pv.as_mut().unwrap().started = true;
+                }
+            }
+            return false;
+        }
+        let Some((id, x, y, w, h)) = target else { return false };
+        if animating || self.focus_at.elapsed() < Duration::from_millis(1500) {
+            return false;
+        }
+        self.pv = Some(Prev { id: id.clone(), rect: (x, y, w, h), res: None, started: false, shown: false });
+        let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.preview_caps());
+        thread::spawn(move || {
+            if let Ok(r) = net::resolve(&srv, &id, &dev, &caps) {
+                send(Ev::PrevRes(id, r));
+            }
+        });
+        false
+    }
+
+    /// Commande reçue d'un téléphone (cast).
+    pub(super) fn on_cast(&mut self, l: &str) {
+        let f: Vec<&str> = l.split('\t').collect();
+        let arg = |i: usize| f.get(i).copied().unwrap_or("");
+        match arg(0) {
+            "p" => {
+                let id = arg(1).to_owned();
+                if id.len() != 11 {
+                    return;
+                }
+                let t = (arg(2).parse::<f64>().unwrap_or(0.0) * 1000.0) as i64;
+                let mut ids: Vec<String> = arg(4).split(',').filter(|s| s.len() == 11).map(str::to_owned).collect();
+                if ids.is_empty() {
+                    ids.push(id.clone());
+                }
+                self.qpos = ids.iter().position(|x| *x == id).unwrap_or(0);
+                self.queue = ids;
+                self.cast_active = true;
+                self.picker = None;
+                self.menu = None;
+                self.pv = None;
+                if self.playing.is_some() && self.playing_id.as_deref() == Some(id.as_str()) {
+                    crate::play_seek(t);
+                    self.show_ov();
+                    return;
+                }
+                if self.reel {
+                    self.exit_reel();
+                }
+                self.cast_at = Some((id.clone(), t));
+                self.play_next(id);
+            }
+            "q" => {
+                let ids: Vec<String> = arg(1).split(',').filter(|s| s.len() == 11).map(str::to_owned).collect();
+                if !ids.is_empty() {
+                    if let Some(cur) = self.playing_id.clone() {
+                        self.qpos = ids.iter().position(|x| *x == cur).unwrap_or(self.qpos);
+                    }
+                    self.queue = ids;
+                }
+            }
+            "play" if self.playing.is_some() && self.paused => self.paused = crate::play_pause(),
+            "pause" if self.playing.is_some() && !self.paused => {
+                self.paused = crate::play_pause();
+                self.show_ov();
+            }
+            "seek" if self.playing.is_some() => {
+                let t = (arg(1).parse::<f64>().unwrap_or(0.0) * 1000.0) as i64;
+                if self.playing.as_ref().is_some_and(|p| p.live) {
+                    crate::play_live_seek(Some(t), self.playing.as_ref().map_or(5000, |p| p.seg));
+                } else {
+                    crate::play_seek(t);
+                }
+                self.show_ov();
+            }
+            "next" | "prev" => {
+                let n = self.qpos as isize + if arg(0) == "next" { 1 } else { -1 };
+                if let Some(id) = (n >= 0).then(|| self.queue.get(n as usize).cloned()).flatten() {
+                    self.qpos = n as usize;
+                    self.play_next(id);
+                }
+            }
+            "stop" if self.playing.is_some() => self.stop_playing(),
+            "conn" => {
+                self.cast_active = true;
+                self.toast(format!("{} est connecté à la TV", if arg(1).is_empty() { "Un appareil" } else { arg(1) }));
+            }
+            "disc" => self.toast(format!("{} s'est déconnecté", if arg(1).is_empty() { "Un appareil" } else { arg(1) })),
+            _ => {}
+        }
+    }
+
+    /// État de la lecture renvoyé aux téléphones : à chaque changement, et toutes les 5 s pendant la lecture.
+    pub(super) fn cast_tick(&mut self) {
+        if !self.cast_active || !crate::cast::enabled() {
+            return;
+        }
+        let (id, st) = match (&self.playing_id, &self.playing) {
+            (Some(id), Some(_)) => (id.clone(), if self.paused { 2 } else if crate::video_ready() { 1 } else { 3 }),
+            _ => (String::new(), -1),
+        };
+        let same = self.cast_sig == (id.clone(), st);
+        if same && (st != 1 || self.cast_sent.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        let t = crate::play_pos_ms().unwrap_or(0) as f64 / 1000.0;
+        let d = self.playing.as_ref().map_or(0, |p| p.dur) as f64 / 1000.0;
+        crate::cast::state(&id, t, d, st, self.qpos);
+        self.cast_sig = (id, st);
+        self.cast_sent = Instant::now();
+    }
+
     /// Couleur de la partie lue de la barre de lecture (`foc` : barre sélectionnée).
     pub(super) fn bar_color(&self, foc: bool) -> Rgba {
         match self.pref("barcolor") {
@@ -2701,6 +2888,16 @@ impl St {
         if k == "dns" {
             net::set_dns(v);
         }
+        if k == "cast" || k == "dial" {
+            crate::cast::set_flags(self.pref("cast") == "1", self.pref("dial") == "1");
+        }
+        if k.starts_with("dearrow") {
+            // titres et miniatures redemandés au serveur avec le nouveau réglage
+            net::set_da(((self.pref("dearrow_t") == "1") as u8) | (((self.pref("dearrow_i") == "1") as u8) << 1));
+            self.flush_tex = true;
+            let bg = super::BOOT_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            super::spawn_boot(self.c.clone(), bg);
+        }
         let _ = std::fs::write(format!("{}/settings.txt", self.c.files), s);
         if k == "quality" || k == "codec" || k == "hdr" {
             // les adresses déjà résolues ne correspondent plus aux nouvelles capacités
@@ -2753,6 +2950,19 @@ impl St {
                         self.set_pref(key, v);
                     }
                     SetE::Action { id: 1, .. } => self.set_confirm = true,
+                    SetE::Action { id: 4, .. } => {
+                        if self.pref("cast") != "1" {
+                            self.toast("Activez d'abord le cast");
+                        } else {
+                            self.cast_code = None;
+                            crate::cast::code();
+                        }
+                    }
+                    SetE::Action { id: 5, .. } => {
+                        self.cast_code = None;
+                        crate::cast::forget();
+                        self.set_in = false;
+                    }
                     SetE::Action { id: 3, .. } => {
                         self.set_in = false;
                         self.open_picker(false);
@@ -3046,7 +3256,18 @@ impl St {
                     pill(gl, i - first, l, *v == cur, self.set_in && self.set_o == i, sw);
                 }
             }
-            SetE::Action { button, .. } => pill(gl, 0, button, false, self.set_in, None),
+            SetE::Action { button, id, .. } => {
+                pill(gl, 0, button, false, self.set_in, None);
+                if *id == 4 {
+                    if let Some(c) = &self.cast_code {
+                        let w = gl.measure(c, 64, 2);
+                        gl.text(c, cx - w / 2.0, oy + 210.0, 64, 2, FOC, 900.0);
+                        let h = "Code valable quelques minutes";
+                        let hw = gl.measure(h, 24, 0);
+                        gl.text(h, cx - hw / 2.0, oy + 258.0, 24, 0, TXT, 900.0);
+                    }
+                }
+            }
             SetE::Info { id, .. } => {
                 let v = match id {
                     0 => String::new(),

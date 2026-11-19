@@ -11,6 +11,13 @@ static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
 static DNS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static DCACHE: std::sync::Mutex<Option<std::collections::HashMap<String, (Ipv4Addr, std::time::Instant)>>> = std::sync::Mutex::new(None);
 
+/// DeArrow demandé au serveur (1 titres, 2 miniatures), ajouté à chaque requête.
+static DA: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_da(v: u8) {
+    DA.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn set_dns(m: &str) {
     let v = match m {
         "google" => 1,
@@ -327,6 +334,14 @@ impl Conn {
 
 /// GET HTTP clair vers le serveur ut-agent (réseau local). Corps si 200, sinon le message d'erreur du serveur.
 pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
+    let da = DA.load(std::sync::atomic::Ordering::Relaxed);
+    let pq;
+    let path = if da > 0 {
+        pq = format!("{path}{}da={da}", if path.contains('?') { '&' } else { '?' });
+        pq.as_str()
+    } else {
+        path
+    };
     let r = (|| -> io::Result<Vec<u8>> {
         let mut s = TcpStream::connect(srv)?;
         s.set_nodelay(true)?;

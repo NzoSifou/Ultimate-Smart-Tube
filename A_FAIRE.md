@@ -24,7 +24,7 @@ faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Serveur
 
-- [ ] Retirer le journal de diagnostic `direct : isLiveDvrEnabled = …` (yt.rs) à la prochaine mise à jour.
+- [x] Retirer le journal de diagnostic `direct : isLiveDvrEnabled = …` (yt.rs).
 - [ ] Très grandes playlists : chargées jusqu'à 165 vidéos seulement.
 - [ ] **Configuration du serveur depuis la TV** (compte administrateur protégé par un mot de passe) :
   réglages du serveur (DNS du serveur, durée des caches, comptes…) modifiables depuis une page de l'appli.
@@ -47,7 +47,23 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] DNS chiffré (DNS over HTTPS) si un opérateur intercepte le port 53 (plus lent : une poignée de main TLS).
 - [ ] Pile réseau : pas de réglage (pile Rust maison, déjà au débit maximal de l'Ethernet 100 Mbit/s de la TV) ;
   à reconsidérer seulement si une instabilité apparaît (HTTP/2 ou QUIC vers googlevideo).
-- [ ] Ensuite : les réglages plus simples que l'utilisateur donnera.
+- [x] Réglages de personnalisation (couleur de barre, etc.) : faits.
+
+## Demandés le 19 nov. 2026
+
+- [x] **Cast depuis le téléphone** : la TV est un écran YouTube (protocole Lounge, session tenue par le serveur),
+  visible dans la liste de diffusion (DIAL/SSDP, port 56791 : 56790 est pris par le DIAL MediaTek de la TV).
+  Liste de lecture, lecture/pause, avance, suivante/précédente, arrêt ; état renvoyé aux téléphones.
+  Réglages : activer, visible (DIAL), associer avec un code TV, oublier tous les appareils.
+- [ ] Cast quand l'appli est fermée ou en arrière-plan : service Android + autorisation de premier plan
+  (aujourd'hui l'appli doit être ouverte).
+- [ ] Cast : volume du téléphone (setVolume) non appliqué à la TV ; sous-titres demandés par le téléphone ignorés.
+- [ ] Cast : appareils un par un (YouTube ne permet que « tout oublier » côté écran : nouvel identifiant d'écran).
+- [x] **DeArrow** : titres (serveur) et miniatures (image de la vidéo), activables séparément.
+- [ ] DeArrow : premier chargement partiel (DeArrow lent à froid, 8 requêtes à la fois) — préchauffer le cache
+  en arrière-plan pour l'accueil des TV qui l'ont activé ; titres aussi dans le lecteur et la page de chaîne.
+- [x] **Aperçu vidéo** : après 1,5 s sur une carte, la vidéo démarre sans le son à sa place (480p).
+- [ ] Aperçu : garder le son coupé mais montrer une barre de progression fine, comme l'appli YouTube.
 
 ## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui)
 
@@ -58,3 +74,6 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - HDR : rendu à l'écran.
 - Son aux différentes vitesses.
 - Quitter une vidéo en deux appuis sur Retour (réglage fait, pas essayé sur la TV).
+- Cast depuis le vrai téléphone (testé depuis le PC en télécommande Lounge, et découverte réseau vérifiée).
+- Aperçu vidéo : rendu à l'écran (la capture d'écran ne voit pas le plan vidéo).
+- DeArrow : miniatures (titres vérifiés).

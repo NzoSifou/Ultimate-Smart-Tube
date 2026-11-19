@@ -2,6 +2,7 @@
 macro_rules! l { ($($t:tt)*) => { $crate::ffi::log(&format!($($t)*)) } }
 
 mod buf;
+mod cast;
 mod ffi;
 mod gl;
 mod ic;
@@ -27,6 +28,8 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 pub static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static T0: AtomicI64 = AtomicI64::new(0);
 static TH: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+/// Lectures arrêtées sans attendre (aperçus) dont les fils finissent encore.
+static DYING: AtomicUsize = AtomicUsize::new(0);
 /// Fenêtre de la SurfaceView vidéo (référence détenue tant que la surface existe)
 static VWIN: AtomicUsize = AtomicUsize::new(0);
 /// Instant de l'appui sur OK (détection de l'appui long)
@@ -60,6 +63,49 @@ fn stop() {
     for h in TH.lock().unwrap().drain(..) {
         let _ = h.join();
     }
+    // un aperçu arrêté en arrière-plan doit être fini avant de relancer (STOP reste levé jusque-là)
+    while DYING.load(Relaxed) > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Aperçu muet sur une carte : vidéo seule, sans son ni sortie audio.
+pub fn play_preview(v: String) {
+    *CUR.lock().unwrap() = None;
+    play::PENDING_MS.store(-1, Relaxed);
+    play::SKIP_US.store(-1, Relaxed);
+    *play::IDX.lock().unwrap() = [None, None];
+    play::SPEED.store(1.0f32.to_bits(), Relaxed);
+    play::VCOLOR.store(0, Relaxed);
+    T0.store(now_ns(), Relaxed);
+    stop();
+    STOP.store(false, Relaxed);
+    let w = VWIN.load(Relaxed);
+    if w == 0 {
+        return;
+    }
+    unsafe { ffi::ANativeWindow_acquire(w as _) };
+    *TH.lock().unwrap() = play::start(w, v, None, false, [None, None]);
+}
+
+/// Arrêt sans attendre (aperçu quitté en parcourant les cartes) : les fils finissent en arrière-plan.
+pub fn play_stop_bg() {
+    STOP.store(true, Relaxed);
+    let hs: Vec<JoinHandle<()>> = TH.lock().unwrap().drain(..).collect();
+    if hs.is_empty() {
+        return;
+    }
+    DYING.fetch_add(1, Relaxed);
+    std::thread::spawn(move || {
+        for h in hs {
+            let _ = h.join();
+        }
+        DYING.fetch_sub(1, Relaxed);
+    });
+}
+
+pub fn video_ready() -> bool {
+    play::video_ready()
 }
 
 /// Numéro de la surface vidéo (incrémenté à chaque nouvelle surface).

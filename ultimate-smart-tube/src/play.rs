@@ -21,6 +21,10 @@ static HASCLK: AtomicBool = AtomicBool::new(false);
 static PAUSE: AtomicBool = AtomicBool::new(false);
 /// Première image vidéo décodée : le son peut démarrer
 static VREADY: AtomicBool = AtomicBool::new(false);
+/// Première image de la lecture en cours affichée.
+pub fn video_ready() -> bool {
+    VREADY.load(Relaxed)
+}
 /// Audio session id de l'AudioTrack HW_AV_SYNC (mode tunneled), 0 = pas encore
 static SID: AtomicI32 = AtomicI32::new(0);
 

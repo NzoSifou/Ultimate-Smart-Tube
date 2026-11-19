@@ -28,6 +28,11 @@ pub enum Ev {
     Login(String, String),
     Thumb(String, i32, i32, Vec<u8>),
     Resolved(String, net::Res, bool),
+    /// commande du téléphone (cast) ; code d'association reçu (None : échec)
+    Cast(String),
+    CastCode(Option<String>),
+    /// adresses basse définition de l'aperçu d'une carte
+    PrevRes(String, net::Res),
     Stopped,
     Err(String),
     Info(yt::VInfo),
@@ -172,6 +177,7 @@ pub fn start(c: Cfg) {
     let c2 = c.clone();
     thread::Builder::new().name("ui".into()).spawn(move || run(c, rx)).unwrap();
     spawn_boot(c2, 0);
+    crate::cast::start();
 }
 
 fn now_unix() -> i64 {
@@ -523,6 +529,18 @@ struct St {
     start_pending: bool,
     /// page Sections : (ligne, colonne 0 nom / 1 œil / 2 maison, section saisie)
     sec: (usize, usize, bool),
+    /// miniatures à recharger (réglage DeArrow changé)
+    flush_tex: bool,
+    /// aperçu vidéo muet de la carte sélectionnée
+    pv: Option<yt::Prev>,
+    /// carte sélectionnée au dernier dessin : (id, x, y, l, h de la miniature)
+    foc_card: std::cell::RefCell<Option<(String, f32, f32, f32, f32)>>,
+    /// cast : un téléphone pilote la TV ; position de départ demandée ; dernier état envoyé ; code affiché
+    cast_active: bool,
+    cast_at: Option<(String, i64)>,
+    cast_sig: (String, i32),
+    cast_sent: Instant,
+    cast_code: Option<String>,
     pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
     /// dernière vidéo préparée (décodeur + début des flux)
@@ -813,11 +831,19 @@ impl St {
     }
 
     fn start_play(&mut self, id: &str, dur: i64, v: String, a: String, at: Option<(usize, usize)>) {
+        // aperçu en cours : la vraie lecture le remplace (play_urls arrête ses fils), vidéo en plein écran
+        if self.pv.take().is_some() {
+            crate::jv::vr(0, 0, 1920, 1080, 0);
+        }
         let it = self.find_item(id).unwrap_or_default();
         crate::set_vcolor(self.res.get(id).map_or(0, |r| r.0.color));
         crate::play_urls(v, a);
         // reprise : la position la plus avancée entre celle de YouTube et celle de cette TV
-        if !self.reel && !it.live && dur > 0 && self.pref("resume") == "1" {
+        let cast_t = self.cast_at.take().filter(|x| x.0 == id).map(|x| x.1);
+        if let Some(t) = cast_t.filter(|t| *t > 1000) {
+            // cast : départ à la position du téléphone
+            crate::play_start_at(t);
+        } else if cast_t.is_none() && !self.reel && !it.live && dur > 0 && self.pref("resume") == "1" {
             self.load_pos();
             let t = self.pos.get(id).copied().unwrap_or(0).max(it.start as i64 * 1000);
             if t >= 10_000 && t < dur - 20_000 {
@@ -1148,6 +1174,14 @@ impl St {
     }
 
     fn sync_thumbs(&mut self, gl: &Gl, tx: &Sender<String>) {
+        if self.flush_tex {
+            self.flush_tex = false;
+            for t in self.tex.values() {
+                gl.tex_free(*t);
+            }
+            self.tex.clear();
+            self.want.clear();
+        }
         let rows = self.rows();
         let mut need: Vec<String> = Vec::new();
         let mut keep: HashSet<String> = HashSet::new();
@@ -1254,20 +1288,32 @@ impl St {
             gl.rrect(x + 24.0, y - 14.0, w - 48.0, 20.0, 8.0, [0.42, 0.42, 0.42, 1.0]);
             gl.rrect(x + 12.0, y - 7.0, w - 24.0, 20.0, 8.0, [0.6, 0.6, 0.6, 1.0]);
         }
-        match self.tex.get(if pl { &it.th } else { &it.id }) {
-            Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
-            None => gl.rrect(x, y, w, h, RAD, CARD),
+        if foc && !pl && it.id.len() == 11 {
+            *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, w, h));
         }
-        if it.pct > 0 && !pl {
+        // aperçu en cours sur cette carte : la vidéo remplace la miniature
+        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
+            gl.punch(x, y, w, h, RAD);
+            if foc {
+                gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
+            }
+        } else {
+            match self.tex.get(if pl { &it.th } else { &it.id }) {
+                Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
+                None => gl.rrect(x, y, w, h, RAD, CARD),
+            }
+        }
+        let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id);
+        if it.pct > 0 && !pl && !pv {
             // déjà regardée : barre rouge en bas de la miniature
             gl.rect(x + 2.0, y + h - 6.0, w - 4.0, 6.0, [1.0, 1.0, 1.0, 0.3]);
             gl.rect(x + 2.0, y + h - 6.0, (w - 4.0) * it.pct as f32 / 100.0, 6.0, [1.0, 0.0, 0.2, 1.0]);
         }
-        if foc {
+        if foc && !pv {
             gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
         }
         let (label, bg) = if it.live { ("EN DIRECT", RED) } else { (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65]) };
-        if !label.is_empty() {
+        if !label.is_empty() && !pv {
             let iw = if pl { 30.0 } else { 0.0 };
             let bw = gl.measure(label, 23, 2) + 14.0 + iw;
             let (bx, by) = (x + w - 12.0 - bw, y + h - 44.0);
@@ -1537,6 +1583,7 @@ impl St {
     }
 
     fn draw(&mut self, gl: &mut Gl) {
+        *self.foc_card.borrow_mut() = None;
         if self.picker.is_some() {
             return self.draw_picker(gl);
         }
@@ -1576,6 +1623,7 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 fn new_st(c: Cfg) -> St {
     let now = Instant::now();
+    crate::cast::set_cfg(&c.srv, &c.dev, &c.dev0);
     St {
         c: c.clone(),
         login: None,
@@ -1607,6 +1655,14 @@ fn new_st(c: Cfg) -> St {
         back_at: None,
         start_pending: true,
         sec: (0, 0, false),
+        flush_tex: false,
+        pv: None,
+        foc_card: std::cell::RefCell::new(None),
+        cast_active: false,
+        cast_at: None,
+        cast_sig: (String::new(), -9),
+        cast_sent: now,
+        cast_code: None,
         pending_play: None,
         drawn_once: false,
         prepared: None,
@@ -1885,6 +1941,25 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // les Shorts tournent en boucle
                     if let Some(id) = st.rlist.get(st.ridx).cloned() {
                         st.play(id, None);
+                    }
+                }
+                // fin d'un aperçu (aucune lecture en cours) : rien à enchaîner
+                Ev::Ended if st.playing.is_none() => {}
+                Ev::Cast(l) => {
+                    st.on_cast(&l);
+                    dirty = true;
+                }
+                Ev::CastCode(c) => {
+                    match c.as_deref() {
+                        Some("oublié") => st.toast("Appareils oubliés : associez-les de nouveau pour caster"),
+                        Some(_) => st.cast_code = c,
+                        None => st.toast("Code indisponible : serveur ou YouTube injoignable"),
+                    }
+                    dirty = true;
+                }
+                Ev::PrevRes(id, r) => {
+                    if let Some(p) = st.pv.as_mut().filter(|p| p.id == id) {
+                        p.res = Some(r);
                     }
                 }
                 Ev::Ended => {
@@ -2203,6 +2278,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             st.play(id, None);
             dirty = true;
         }
+        dirty |= st.tick_preview(animating);
+        st.cast_tick();
         // préchargement : focus immobile depuis 300 ms -> URL résolues avant le clic
         if st.playing.is_none() && !st.rail && st.focus_at.elapsed() >= Duration::from_millis(300) && st.stopped_at.elapsed() >= Duration::from_secs(2) && st.wait_gen.is_none() {
             if let Some(id) = st.cur().map(|x| x.id.clone()) {

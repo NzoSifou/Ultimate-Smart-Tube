@@ -136,9 +136,6 @@ fn parse(v: &Value) -> Result<Player, String> {
     }
     // direct en cours : la TV rejoint le bord du direct ; rediffusion non traitée (segments) : elle part du début
     let live = v["videoDetails"]["isLive"].as_bool() == Some(true);
-    if live {
-        println!("direct : isLiveDvrEnabled = {}, latence {}", v["videoDetails"]["isLiveDvrEnabled"], v["videoDetails"]["latencyClass"]);
-    }
     let sd = &v["streamingData"];
     let exp = sd["expiresInSeconds"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(21600);
     let mut fmts = Vec::new();

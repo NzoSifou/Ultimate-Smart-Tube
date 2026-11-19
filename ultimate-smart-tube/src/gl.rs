@@ -331,6 +331,11 @@ impl Gl {
         self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, t);
     }
 
+    /// Découpe arrondie : la zone devient transparente (aperçu vidéo sous l'interface).
+    pub fn punch(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32) {
+        self.quad2(9, 0, x, y, w, h, [0.0; 4], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0], rad, 0.0);
+    }
+
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
         self.rrect(cx - r, cy - r, 2.0 * r, 2.0 * r, r, c);
     }
@@ -579,11 +584,18 @@ impl Gl {
             glBufferData(0x8892, (self.verts.len() * 4) as isize, self.verts.as_ptr() as _, 0x88E0);
             glActiveTexture(0x84C0);
             for &(m, t, st, n) in &self.calls {
-                glUniform1i(self.um, m);
-                if m != 0 {
+                // 9 : découpe (zone rendue transparente, la vidéo du plan matériel apparaît dessous)
+                glUniform1i(self.um, if m == 9 { 0 } else { m });
+                if m != 0 && m != 9 {
                     glBindTexture(0x0DE1, t);
                 }
+                if m == 9 {
+                    glBlendFunc(0, 0x0303);
+                }
                 glDrawArrays(4, st, n);
+                if m == 9 {
+                    glBlendFunc(1, 0x0303);
+                }
             }
             eglSwapBuffers(self.dpy, self.surf);
         }
