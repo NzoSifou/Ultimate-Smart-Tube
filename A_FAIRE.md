@@ -80,7 +80,7 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 ### Grosses fonctionnalités et API externes
 
-- [ ] **Return YouTube Dislike** (API publique returnyoutubedislikeapi.com) : remet le nombre de « Je n'aime pas »
+- [x] **Return YouTube Dislike** (fait le 19 nov. : fiche « J'aime / Je n'aime pas », bulle du bouton, réglage ; affichage à l'écran pas encore vu) (API publique returnyoutubedislikeapi.com) : remet le nombre de « Je n'aime pas »
   sous la vidéo, que YouTube a masqué. Même logique que SponsorBlock (un appel par vidéo, cache serveur).
 - [ ] **SponsorBlock, le reste de l'API** : « Aller au moment fort » (catégorie poi_highlight, un bouton ou une
   touche), étiquette « vidéo entièrement sponsorisée / accès exclusif » sur les cartes, passages « remplissage »

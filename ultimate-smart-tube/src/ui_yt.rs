@@ -31,6 +31,8 @@ pub struct VInfo {
     pub subbed: bool,
     pub views: u64,
     pub likes: u64,
+    /// « Je n'aime pas » (Return YouTube Dislike), si demandé
+    pub dislikes: Option<u64>,
     pub rating: String,
     pub ts: i64,
     pub desc: Vec<String>,
@@ -92,7 +94,8 @@ fn q(c: &super::Cfg, path: &str) -> Result<String, String> {
 pub fn fetch_info(c: &super::Cfg, id: &str) {
     let (c, id) = (c.clone(), id.to_owned());
     thread::spawn(move || {
-        let Ok(s) = q(&c, &format!("/v1/video?id={id}")) else { return };
+        let ryd = if RYD.load(std::sync::atomic::Ordering::Relaxed) { "&ryd=1" } else { "" };
+        let Ok(s) = q(&c, &format!("/v1/video?id={id}{ryd}")) else { return };
         let mut v = VInfo { id: id.clone(), ..Default::default() };
         for l in s.lines() {
             let (k, x) = l.split_at(l.len().min(2));
@@ -103,6 +106,7 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
                 "S" => v.subbed = x == "1",
                 "v" => v.views = x.parse().unwrap_or(0),
                 "l" => v.likes = x.parse().unwrap_or(0),
+                "x" => v.dislikes = x.parse().ok(),
                 "r" => v.rating = x.into(),
                 "p" => v.ts = x.parse().unwrap_or(0),
                 "D" => v.desc.push(x.into()),
@@ -559,6 +563,7 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("barcolor", "yt"),
     ("preview", "1"),
     ("hist", "1"),
+    ("ryd", "1"),
     ("cast", "1"),
     ("dial", "1"),
     ("dearrow_t", "0"),
@@ -577,6 +582,9 @@ pub struct Prev {
     /// première image affichée : la miniature laisse place à la vidéo
     pub shown: bool,
 }
+
+/// Return YouTube Dislike activé (lu par le fil qui charge la fiche de la vidéo).
+static RYD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Couleurs de la barre de lecture (partie lue).
 const BAR_OPTS: &[(&str, &str)] = &[
@@ -616,6 +624,7 @@ pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
         }
     }
     net::set_dns(m.get("dns").map_or("sys", |s| s.as_str()));
+    RYD.store(m.get("ryd").is_none_or(|v| v == "1"), std::sync::atomic::Ordering::Relaxed);
     crate::cast::set_flags(m.get("cast").is_none_or(|v| v == "1"), m.get("dial").is_none_or(|v| v == "1"));
     net::set_da((m.get("dearrow_t").is_some_and(|v| v == "1") as u8) | ((m.get("dearrow_i").is_some_and(|v| v == "1") as u8) << 1));
     m
@@ -647,6 +656,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Hdr("PERSONNALISATION"),
     SetE::Sections,
     SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
+    SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
     SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
     SetE::Hdr("RÉSEAU"),
@@ -1343,7 +1353,7 @@ impl St {
         let label = match f {
             B_CHAN => info.map(|i| i.ch_name.clone()),
             B_LIKE => Some(info.map_or("J'aime".into(), |i| format!("J'aime • {}", count(i.likes)))),
-            B_DISLIKE => Some("Je n'aime pas".into()),
+            B_DISLIKE => Some(info.and_then(|i| i.dislikes).map_or("Je n'aime pas".into(), |d| format!("Je n'aime pas • {}", count(d)))),
             B_COMM => Some("Commentaires".into()),
             B_SAVE => Some("Enregistrer".into()),
             B_CC => Some("Sous-titres".into()),
@@ -1430,7 +1440,12 @@ impl St {
                     return;
                 };
                 let (dm, yr) = day_month(i.ts);
-                for (cx, v, l) in [(1372.0, count(i.likes), "J'aime".to_string()), (1560.0, grouped(i.views), "Vues".to_string()), (1748.0, dm, yr)] {
+                // Return YouTube Dislike : « J'aime / Je n'aime pas » dans la même colonne
+                let (lv, ll) = match i.dislikes {
+                    Some(d) => (format!("{} / {}", count(i.likes), count(d)), "J'aime / Je n'aime pas".to_string()),
+                    None => (count(i.likes), "J'aime".to_string()),
+                };
+                for (cx, v, l) in [(1372.0, lv, ll), (1560.0, grouped(i.views), "Vues".to_string()), (1748.0, dm, yr)] {
                     let vw = gl.measure(&v, 30, 2);
                     gl.text(&v, cx - vw / 2.0, 198.0 + dy, 30, 2, FOC, 200.0);
                     let lw = gl.measure(&l, 21, 1);
@@ -2921,6 +2936,9 @@ impl St {
     fn set_pref(&mut self, k: &str, v: &str) {
         self.prefs.insert(k.to_owned(), v.to_owned());
         let s: String = self.prefs.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        if k == "ryd" {
+            RYD.store(v == "1", std::sync::atomic::Ordering::Relaxed);
+        }
         if k == "dns" {
             net::set_dns(v);
         }
