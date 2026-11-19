@@ -1,0 +1,536 @@
+//! Cast depuis l'appli YouTube du téléphone : la TV est un « écran » du protocole Lounge de YouTube.
+//! Le serveur tient la session avec YouTube (bind longue durée) pour chaque TV et lui relaie les commandes
+//! en lignes simples (/v1/cast/poll) ; la TV renvoie son état (/v1/cast/state), retransmis aux téléphones.
+//! Découverte sur le réseau (DIAL) : faite par la TV, qui transmet ici le code d'association reçu.
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
+use std::io::Read;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use ureq::Agent;
+
+const BASE: &str = "https://www.youtube.com/api/lounge";
+const APP: &str = "ytcr";
+
+fn agent() -> &'static Agent {
+    static A: OnceLock<Agent> = OnceLock::new();
+    A.get_or_init(|| {
+        Agent::config_builder()
+            .ip_family(ureq::config::IpFamily::Ipv4Only)
+            // écoute longue : YouTube garde la requête ouverte plusieurs minutes
+            .timeout_global(Some(Duration::from_secs(600)))
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .http_status_as_error(false)
+            .build()
+            .into()
+    })
+}
+
+#[derive(Default)]
+struct St {
+    screen: String,
+    uuid: String,
+    name: String,
+    token: String,
+    token_at: Option<Instant>,
+    sid: String,
+    gsid: String,
+    rid: u64,
+    aid: i64,
+    ofs: u64,
+    /// commandes pour la TV
+    cmds: VecDeque<String>,
+    last_poll: Option<Instant>,
+    running: bool,
+    stop: bool,
+    /// état de la TV : (vidéo, position s, durée s, état, indice)
+    now: (String, f64, f64, i32, i64),
+    list_id: String,
+    remotes: Vec<String>,
+}
+
+struct Screen {
+    st: Mutex<St>,
+    cv: Condvar,
+}
+
+static SCREENS: Mutex<Option<HashMap<String, Arc<Screen>>>> = Mutex::new(None);
+
+fn path(dev: &str) -> String {
+    format!("data/cast_{dev}.txt")
+}
+
+fn rnd() -> u64 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let mut x = t.as_nanos() as u64 ^ 0x9E37_79B9_7F4A_7C15;
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51afd7ed558ccd);
+    x ^ (x >> 29)
+}
+
+fn zx() -> String {
+    format!("{:012x}", rnd() & 0xffff_ffff_ffff)
+}
+
+fn new_screen_id() -> Result<String, String> {
+    let mut r = agent().get(&format!("{BASE}/pairing/generate_screen_id")).call().map_err(|e| e.to_string())?;
+    let s = r.body_mut().read_to_string().map_err(|e| e.to_string())?.trim().to_owned();
+    if s.is_empty() || s.len() > 200 || s.contains(['<', ' ']) {
+        return Err(format!("identifiant d'écran invalide : {}", &s[..s.len().min(80)]));
+    }
+    Ok(s)
+}
+
+/// Écran de cette TV (créé au besoin, gardé dans data/cast_<dev>.txt : identifiant d'écran, uuid).
+fn screen(dev: &str) -> Result<Arc<Screen>, String> {
+    if let Some(s) = SCREENS.lock().unwrap().get_or_insert_default().get(dev) {
+        return Ok(s.clone());
+    }
+    let saved = std::fs::read_to_string(path(dev)).unwrap_or_default();
+    let mut l = saved.lines();
+    let (mut sid, mut uuid) = (l.next().unwrap_or("").to_owned(), l.next().unwrap_or("").to_owned());
+    if sid.is_empty() {
+        sid = new_screen_id()?;
+        uuid = format!("{:016x}{:016x}", rnd(), rnd() ^ 0x5555);
+        let _ = std::fs::write(path(dev), format!("{sid}\n{uuid}\n"));
+        println!("cast {dev} : nouvel écran {sid}");
+    }
+    let s = Arc::new(Screen { st: Mutex::new(St { screen: sid, uuid, rid: 41000 + rnd() % 8000, aid: 3, ..Default::default() }), cv: Condvar::new() });
+    SCREENS.lock().unwrap().get_or_insert_default().insert(dev.to_owned(), s.clone());
+    Ok(s)
+}
+
+fn token(s: &Screen) -> Result<String, String> {
+    let sid = {
+        let g = s.st.lock().unwrap();
+        if g.token_at.is_some_and(|t| t.elapsed() < Duration::from_secs(6 * 3600)) && !g.token.is_empty() {
+            return Ok(g.token.clone());
+        }
+        g.screen.clone()
+    };
+    let mut r = agent().post(&format!("{BASE}/pairing/get_lounge_token_batch")).send_form([("screen_ids", sid.as_str())]).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&r.body_mut().read_to_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let t = v["screens"][0]["loungeToken"].as_str().ok_or("pas de jeton lounge")?.to_owned();
+    let mut g = s.st.lock().unwrap();
+    g.token = t.clone();
+    g.token_at = Some(Instant::now());
+    Ok(t)
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+const DEVINFO: &str = r#"{"brand":"Xiaomi","model":"Ultimate Smart Tube","year":0,"os":"Android","osVersion":"10","chipset":"","clientName":"TVHTML5","dialAdditionalDataSupportLevel":"unsupported","mdxDialServerType":"MDX_DIAL_SERVER_TYPE_UNKNOWN"}"#;
+
+/// Paramètres de bind : 0 ouverture de session, 1 envoi, 2 écoute.
+fn bind_url(g: &mut St, kind: u8) -> String {
+    let mut u = format!(
+        "{BASE}/bc/bind?device=LOUNGE_SCREEN&id={}&obfuscatedGaiaId=&name={}&app={APP}&theme=cl&capabilities=dsp%2Cmic%2Cdpa%2Cntb&cst=m&mdxVersion=2&loungeIdToken={}&VER=8&v=2&zx={}&t=1",
+        enc(&g.uuid),
+        enc(&g.name),
+        enc(&g.token),
+        zx()
+    );
+    match kind {
+        0 => {
+            u.push_str(&format!("&deviceInfo={}&RID={}&CVER=1", enc(DEVINFO), g.rid));
+            g.rid += 1;
+        }
+        1 => {
+            u.push_str(&format!("&deviceInfo={}&SID={}&RID={}&AID={}&gsessionid={}", enc(DEVINFO), enc(&g.sid), g.rid, g.aid, enc(&g.gsid)));
+            g.rid += 1;
+        }
+        _ => u.push_str(&format!("&RID=rpc&SID={}&CI=0&AID={}&gsessionid={}&TYPE=xmlhttp", enc(&g.sid), g.aid, enc(&g.gsid))),
+    }
+    u
+}
+
+/// Envoie des messages aux téléphones : (nom, [(clé, valeur)]).
+fn send(s: &Screen, msgs: &[(&str, Vec<(&str, String)>)]) {
+    let (url, form) = {
+        let mut g = s.st.lock().unwrap();
+        if g.sid.is_empty() {
+            return;
+        }
+        let url = bind_url(&mut g, 1);
+        let mut f: Vec<(String, String)> = vec![("count".into(), msgs.len().to_string()), ("ofs".into(), g.ofs.to_string())];
+        for (i, (name, kv)) in msgs.iter().enumerate() {
+            f.push((format!("req{i}__sc"), name.to_string()));
+            for (k, v) in kv {
+                f.push((format!("req{i}_{k}"), v.clone()));
+            }
+        }
+        g.ofs += msgs.len() as u64;
+        (url, f)
+    };
+    let body: String = form.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&");
+    match agent().post(&url).header("Content-Type", "application/x-www-form-urlencoded").send(body) {
+        Ok(r) if r.status().as_u16() >= 400 => println!("cast : envoi {} : HTTP {}", msgs.first().map_or("", |m| m.0), r.status()),
+        Err(e) => println!("cast : envoi : {e}"),
+        _ => {}
+    }
+}
+
+fn now_playing(g: &St) -> Vec<(&'static str, String)> {
+    let (v, t, d, st, i) = &g.now;
+    if v.is_empty() {
+        return vec![];
+    }
+    let mut kv = vec![
+        ("videoId", v.clone()),
+        ("currentTime", format!("{t:.3}")),
+        ("duration", format!("{d:.3}")),
+        ("cpn", "ust".into()),
+        ("loadedTime", format!("{d:.3}")),
+        ("state", st.to_string()),
+        ("seekableStartTime", "0".into()),
+        ("seekableEndTime", format!("{d:.3}")),
+    ];
+    if !g.list_id.is_empty() {
+        kv.push(("listId", g.list_id.clone()));
+        kv.push(("currentIndex", i.to_string()));
+    }
+    kv
+}
+
+fn state_change(g: &St) -> Vec<(&'static str, String)> {
+    let (_, t, d, st, _) = &g.now;
+    vec![
+        ("state", st.to_string()),
+        ("currentTime", format!("{t:.3}")),
+        ("duration", format!("{d:.3}")),
+        ("cpn", "ust".into()),
+        ("loadedTime", format!("{d:.3}")),
+        ("seekableStartTime", "0".into()),
+        ("seekableEndTime", format!("{d:.3}")),
+    ]
+}
+
+fn push(s: &Screen, cmd: String) {
+    let mut g = s.st.lock().unwrap();
+    if g.cmds.len() > 50 {
+        g.cmds.pop_front();
+    }
+    g.cmds.push_back(cmd);
+    s.cv.notify_all();
+}
+
+fn field(p: &Value, k: &str) -> String {
+    match &p[k] {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        v => v.to_string(),
+    }
+}
+
+/// Message reçu d'un téléphone.
+fn handle(s: &Screen, name: &str, p: &Value) {
+    match name {
+        "c" => s.st.lock().unwrap().sid = p.as_array().and_then(|a| a.first()).and_then(|x| x.as_str()).unwrap_or("").to_owned(),
+        "S" => s.st.lock().unwrap().gsid = p.as_str().or_else(|| p.as_array().and_then(|a| a.first()).and_then(|x| x.as_str())).unwrap_or("").to_owned(),
+        "loungeStatus" => {
+            let devs: Value = serde_json::from_str(p["devices"].as_str().unwrap_or("[]")).unwrap_or(Value::Null);
+            let names: Vec<String> = devs.as_array().into_iter().flatten().filter(|d| d["type"] == "REMOTE_CONTROL").filter_map(|d| d["name"].as_str().map(str::to_owned)).collect();
+            s.st.lock().unwrap().remotes = names;
+            let np = now_playing(&s.st.lock().unwrap());
+            send(s, &[("onHasPreviousNextChanged", vec![("hasPrevious", "true".into()), ("hasNext", "true".into())]), ("nowPlaying", np)]);
+        }
+        "remoteConnected" => {
+            let n = field(p, "name");
+            println!("cast : {n} connecté");
+            push(s, format!("conn\t{n}"));
+            let np = now_playing(&s.st.lock().unwrap());
+            send(s, &[("nowPlaying", np)]);
+        }
+        "remoteDisconnected" => push(s, format!("disc\t{}", field(p, "name"))),
+        "getNowPlaying" => {
+            let np = now_playing(&s.st.lock().unwrap());
+            send(s, &[("nowPlaying", np)]);
+        }
+        "setPlaylist" | "updatePlaylist" => {
+            let (v, t, i, ids, list) = (field(p, "videoId"), field(p, "currentTime"), field(p, "currentIndex"), field(p, "videoIds"), field(p, "listId"));
+            s.st.lock().unwrap().list_id = list;
+            if name == "setPlaylist" && v.len() == 11 {
+                push(s, format!("p\t{v}\t{}\t{}\t{ids}", t.parse::<f64>().unwrap_or(0.0), i.parse::<i64>().unwrap_or(0)));
+            } else if !ids.is_empty() {
+                push(s, format!("q\t{ids}"));
+            }
+        }
+        "play" => push(s, "play".into()),
+        "pause" => push(s, "pause".into()),
+        "stopVideo" => push(s, "stop".into()),
+        "next" => push(s, "next".into()),
+        "previous" => push(s, "prev".into()),
+        "seekTo" => push(s, format!("seek\t{}", field(p, "newTime").parse::<f64>().unwrap_or(0.0))),
+        "setVolume" => {
+            let v = field(p, "volume");
+            push(s, format!("vol\t{v}"));
+            send(s, &[("onVolumeChanged", vec![("volume", v), ("muted", "false".into())])]);
+        }
+        "getVolume" => send(s, &[("onVolumeChanged", vec![("volume", "100".into()), ("muted", "false".into())])]),
+        "setAutoplayMode" => send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]),
+        "noop" => {}
+        _ => println!("cast : message {name} ignoré"),
+    }
+}
+
+/// Découpe le flux du bind (« longueur\n[[aid,[nom,…]],…] ») en messages complets.
+fn parse(buf: &mut String, s: &Screen) {
+    loop {
+        let t = buf.trim_start_matches(|c: char| c.is_ascii_digit() || c.is_whitespace());
+        let skip = buf.len() - t.len();
+        if !t.starts_with('[') {
+            buf.drain(..skip);
+            return;
+        }
+        // fin du tableau de premier niveau (crochets hors chaînes)
+        let (mut depth, mut instr, mut esc, mut end) = (0i32, false, false, None);
+        for (i, ch) in t.char_indices() {
+            if instr {
+                if esc {
+                    esc = false;
+                } else if ch == '\\' {
+                    esc = true;
+                } else if ch == '"' {
+                    instr = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => instr = true,
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(e) = end else { return };
+        let chunk = t[..e].to_owned();
+        buf.drain(..skip + e);
+        let Ok(Value::Array(v)) = serde_json::from_str::<Value>(&chunk) else { continue };
+        for m in v {
+            let aid = m[0].as_i64().unwrap_or(0);
+            let Some(arr) = m[1].as_array() else { continue };
+            let name = arr.first().and_then(|x| x.as_str()).unwrap_or("");
+            let p = match arr.len() {
+                0 | 1 => Value::Null,
+                2 => arr[1].clone(),
+                _ => Value::Array(arr[1..].to_vec()),
+            };
+            {
+                let mut g = s.st.lock().unwrap();
+                g.aid = g.aid.max(aid);
+            }
+            handle(s, name, &p);
+        }
+    }
+}
+
+/// Session Lounge d'une TV : ouverture, puis écoutes successives ; s'arrête quand la TV ne demande plus rien.
+fn run(dev: String, s: Arc<Screen>) {
+    let mut fails = 0u32;
+    loop {
+        {
+            let g = s.st.lock().unwrap();
+            if g.stop || g.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(90)) {
+                drop(g);
+                let mut g = s.st.lock().unwrap();
+                g.running = false;
+                g.sid.clear();
+                println!("cast {dev} : session fermée");
+                return;
+            }
+        }
+        if fails > 0 {
+            std::thread::sleep(Duration::from_secs((2u64 << fails.min(5)).min(60)));
+        }
+        let r = (|| -> Result<(), String> {
+            token(&s)?;
+            let need_init = s.st.lock().unwrap().sid.is_empty();
+            if need_init {
+                let url = {
+                    let mut g = s.st.lock().unwrap();
+                    g.ofs = 0;
+                    g.aid = 3;
+                    bind_url(&mut g, 0)
+                };
+                let mut r = agent().post(&url).header("Content-Type", "application/x-www-form-urlencoded").send("count=0").map_err(|e| e.to_string())?;
+                if r.status().as_u16() >= 400 {
+                    // jeton refusé : on le redemande
+                    s.st.lock().unwrap().token_at = None;
+                    return Err(format!("ouverture : HTTP {}", r.status()));
+                }
+                let mut b = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+                parse(&mut b, &s);
+                let g = s.st.lock().unwrap();
+                if g.sid.is_empty() || g.gsid.is_empty() {
+                    return Err("session sans identifiant".into());
+                }
+                println!("cast {dev} : session ouverte");
+            }
+            let url = bind_url(&mut s.st.lock().unwrap(), 2);
+            let mut r = agent().get(&url).call().map_err(|e| e.to_string())?;
+            if r.status().as_u16() >= 400 {
+                // session expirée : on en rouvre une
+                s.st.lock().unwrap().sid.clear();
+                return Err(format!("écoute : HTTP {}", r.status()));
+            }
+            let mut rd = r.body_mut().as_reader();
+            let (mut buf, mut tmp) = (String::new(), [0u8; 8192]);
+            let mut pend: Vec<u8> = Vec::new();
+            loop {
+                let n = rd.read(&mut tmp).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    return Ok(());
+                }
+                pend.extend_from_slice(&tmp[..n]);
+                // UTF-8 complet seulement
+                let ok = match std::str::from_utf8(&pend) {
+                    Ok(_) => pend.len(),
+                    Err(e) => e.valid_up_to(),
+                };
+                buf.push_str(std::str::from_utf8(&pend[..ok]).unwrap_or(""));
+                pend.drain(..ok);
+                parse(&mut buf, &s);
+                let g = s.st.lock().unwrap();
+                if g.stop || g.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(90)) {
+                    return Ok(());
+                }
+            }
+        })();
+        match r {
+            Ok(()) => fails = 0,
+            Err(e) => {
+                fails += 1;
+                println!("cast {dev} : {e} (essai {fails})");
+            }
+        }
+    }
+}
+
+fn ensure(dev: &str, name: &str) -> Result<Arc<Screen>, String> {
+    let s = screen(dev)?;
+    let start = {
+        let mut g = s.st.lock().unwrap();
+        g.last_poll = Some(Instant::now());
+        g.stop = false;
+        if !name.is_empty() {
+            g.name = name.chars().take(60).collect();
+        }
+        if g.name.is_empty() {
+            g.name = "Ultimate Smart Tube".into();
+        }
+        !std::mem::replace(&mut g.running, true)
+    };
+    if start {
+        let (d, s2) = (dev.to_owned(), s.clone());
+        std::thread::spawn(move || run(d, s2));
+    }
+    Ok(s)
+}
+
+/// Commandes pour la TV (attend jusqu'à 25 s) ; garde la session ouverte.
+pub fn poll(dev: &str, name: &str) -> Result<String, String> {
+    let s = ensure(dev, name)?;
+    let t0 = Instant::now();
+    let mut g = s.st.lock().unwrap();
+    while g.cmds.is_empty() && t0.elapsed() < Duration::from_secs(25) {
+        g = s.cv.wait_timeout(g, Duration::from_secs(1)).unwrap().0;
+        g.last_poll = Some(Instant::now());
+    }
+    let o: String = g.cmds.drain(..).map(|c| c + "\n").collect();
+    Ok(o)
+}
+
+/// État de la lecture sur la TV, retransmis aux téléphones connectés.
+pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64) -> Result<String, String> {
+    let s = screen(dev)?;
+    let (np, sc) = {
+        let mut g = s.st.lock().unwrap();
+        let changed = g.now.0 != v;
+        g.now = (v.to_owned(), t, d, st, i);
+        if g.sid.is_empty() {
+            return Ok(String::new());
+        }
+        (if changed { now_playing(&g) } else { vec![] }, state_change(&g))
+    };
+    let s2 = s.clone();
+    std::thread::spawn(move || {
+        if np.is_empty() {
+            send(&s2, &[("onStateChange", sc)]);
+        } else {
+            send(&s2, &[("nowPlaying", np), ("onStateChange", sc)]);
+        }
+    });
+    Ok(String::new())
+}
+
+/// Code à saisir dans l'appli YouTube (Regarder sur la TV → Associer avec un code TV).
+pub fn code(dev: &str, name: &str) -> Result<String, String> {
+    let s = ensure(dev, name)?;
+    let tok = token(&s)?;
+    let (sid, uuid, name) = {
+        let g = s.st.lock().unwrap();
+        (g.screen.clone(), g.uuid.clone(), g.name.clone())
+    };
+    let mut r = agent()
+        .post(&format!("{BASE}/pairing/get_pairing_code?ctx=pair"))
+        .send_form([("access_type", "permanent"), ("app", APP), ("lounge_token", tok.as_str()), ("screen_id", sid.as_str()), ("screen_name", name.as_str()), ("device_id", uuid.as_str())])
+        .map_err(|e| e.to_string())?;
+    let c = r.body_mut().read_to_string().map_err(|e| e.to_string())?.trim().to_owned();
+    if c.len() < 8 || !c.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("code refusé ({})", &c[..c.len().min(60)]));
+    }
+    Ok(format!("c {c}\n"))
+}
+
+/// Code d'association envoyé par un téléphone (lancement DIAL sur le réseau local).
+pub fn pair(dev: &str, code: &str, name: &str) -> Result<String, String> {
+    if code.is_empty() || code.len() > 64 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return Err("code invalide".into());
+    }
+    let s = ensure(dev, name)?;
+    let (sid, uuid, name) = {
+        let g = s.st.lock().unwrap();
+        (g.screen.clone(), g.uuid.clone(), g.name.clone())
+    };
+    let r = agent()
+        .post(&format!("{BASE}/pairing/register_pairing_code"))
+        .send_form([("access_type", "permanent"), ("app", APP), ("pairing_code", code), ("screen_id", sid.as_str()), ("screen_name", name.as_str()), ("device_id", uuid.as_str())])
+        .map_err(|e| e.to_string())?;
+    println!("cast {dev} : association DIAL : HTTP {}", r.status());
+    if r.status().as_u16() >= 400 { Err(format!("association refusée (HTTP {})", r.status())) } else { Ok("ok\n".into()) }
+}
+
+/// Oublie tous les téléphones associés : nouvel écran (les anciennes associations ne mènent plus nulle part).
+pub fn forget(dev: &str) -> Result<String, String> {
+    if let Some(s) = SCREENS.lock().unwrap().get_or_insert_default().remove(dev) {
+        let mut g = s.st.lock().unwrap();
+        g.stop = true;
+        s.cv.notify_all();
+    }
+    let _ = std::fs::remove_file(path(dev));
+    screen(dev)?;
+    println!("cast {dev} : appareils oubliés (nouvel écran)");
+    Ok("ok\n".into())
+}
+
+/// Cast désactivé sur la TV : la session se ferme.
+pub fn stop(dev: &str) -> Result<String, String> {
+    if let Some(s) = SCREENS.lock().unwrap().get_or_insert_default().get(dev) {
+        s.st.lock().unwrap().stop = true;
+        s.cv.notify_all();
+    }
+    Ok("ok\n".into())
+}

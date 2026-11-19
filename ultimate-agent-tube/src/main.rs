@@ -19,6 +19,7 @@ mod acct;
 mod api;
 mod feed;
 mod home;
+mod cast;
 mod dearrow;
 mod sponsor;
 mod yt;
@@ -263,6 +264,17 @@ fn handle(mut s: TcpStream) {
         "/v1/menu_do" => acct_of(&q).and_then(|a| home::menu_do(&a, vid(&q)?, q.get("i").and_then(|i| i.parse().ok()).ok_or("i")?)),
         "/v1/playlists" => acct_of(&q).and_then(|a| home::playlists(&a, vid(&q)?)),
         "/v1/pl_set" => acct_of(&q).and_then(|a| home::playlist_set(&a, vid(&q)?, q.get("pl").copied().unwrap_or(""), q.get("on") == Some(&"1"))),
+        // cast depuis le téléphone (protocole Lounge de YouTube)
+        "/v1/cast/poll" => dev(&q).and_then(|d| cast::poll(d, &pct(q.get("name").copied().unwrap_or("")))),
+        "/v1/cast/state" => dev(&q).and_then(|d| {
+            let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            let v = q.get("v").copied().filter(|v| v.len() == 11).unwrap_or("");
+            cast::state(d, v, f("t"), f("d"), f("st") as i32, f("i") as i64)
+        }),
+        "/v1/cast/code" => dev(&q).and_then(|d| cast::code(d, &pct(q.get("name").copied().unwrap_or("")))),
+        "/v1/cast/pair" => dev(&q).and_then(|d| cast::pair(d, q.get("code").copied().unwrap_or(""), &pct(q.get("name").copied().unwrap_or("")))),
+        "/v1/cast/forget" => dev(&q).and_then(cast::forget),
+        "/v1/cast/stop" => dev(&q).and_then(cast::stop),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
