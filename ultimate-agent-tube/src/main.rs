@@ -19,6 +19,7 @@ mod acct;
 mod api;
 mod feed;
 mod home;
+mod dearrow;
 mod sponsor;
 mod yt;
 
@@ -193,6 +194,8 @@ fn handle(mut s: TcpStream) {
         h.clear();
     }
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
+    // DeArrow demandé par la TV : 1 titres, 2 miniatures
+    let da: u8 = q.get("da").and_then(|v| v.parse().ok()).unwrap_or(0);
     if path == "/v1/app/apk" {
         // dernière version publiée de l'appli TV (dist/ut.apk, poussée avec le dépôt)
         match std::fs::read("dist/ut.apk") {
@@ -217,7 +220,14 @@ fn handle(mut s: TcpStream) {
             acct_of(&q).and_then(|a| api::avatar(&a, ch)).map(std::sync::Arc::new)
         } else {
             q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| {
-                if q.get("s") == Some(&"1") { yt::thumb_short(id) } else { yt::thumb(id, q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0)) }
+                let w = q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0);
+                if q.get("s") == Some(&"1") {
+                    yt::thumb_short(id)
+                } else if let Some(b) = (da & 2 != 0).then(|| dearrow::thumb(id, w)).flatten() {
+                    Ok(b)
+                } else {
+                    yt::thumb(id, w)
+                }
             })
         };
         match r {
@@ -287,6 +297,11 @@ fn handle(mut s: TcpStream) {
             })
         }),
         _ => Err("route inconnue".to_owned()),
+    };
+    let r = if da & 1 != 0 && matches!(path, "/v1/home" | "/v1/next" | "/v1/subs" | "/v1/browse" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
+        r.map(dearrow::apply)
+    } else {
+        r
     };
     let (code, body) = match r {
         Ok(b) => ("200 OK", b),
