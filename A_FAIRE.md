@@ -16,8 +16,12 @@ faits ; une fois faits, on les retire au bout d'un moment.
   jusqu'à 10 min et le fil « Tous » des abonnements n'avait aucune progression. Corrigé le 19 nov. : accueil
   redemandé à YouTube au démarrage et au retour dans l'appli, part regardée ajoutée au fil d'après l'historique.
 - [ ] Historique : vérifier une reprise en cours de vidéo de la TV vers le téléphone (arrêt vers le milieu).
-- [ ] Historique : Google renouvelle les cookies de session ; si la session expire, la TV devra le signaler
-  (aujourd'hui l'erreur n'est visible que dans le journal) et proposer de la lier de nouveau.
+- [x] Historique : session renouvelée automatiquement (accounts.google.com/RotateCookies, cookies « 1P »,
+  au plus une fois par heure, au démarrage et toutes les heures), la TV garde le cookie neuf ; session expirée
+  signalée à l'écran et dans les Paramètres. Page de liaison : fichier cookies.txt accepté.
+- [ ] Historique : mesurer la durée de vie réelle de la session (date de liaison : 19 nov. 2026, 21 h 01).
+- [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
+  sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
   Google refuse la connexion dans les vues web intégrées aux applis. D'où le passage par un ordinateur.
 
@@ -107,7 +111,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 ### Lecteur
 
-- [ ] Minuteur de mise en veille (fin de la vidéo, 15/30/60 min).
+- [x] Minuteur de mise en veille (fait le 19 nov. : ⚙ du lecteur → Minuteur ; fin de la vidéo, 15 min à 2 h ;
+  pas encore vu à l'écran).
 - [ ] Lecture en boucle de la vidéo, répétition A-B.
 - [ ] Image par image en pause (gauche/droite).
 - [ ] Mode audio seul (musique, podcasts : écran éteint ou pochette).

@@ -66,7 +66,11 @@ fn rotate(dev: &str, c: &str) -> String {
             o.push_str(&format!("k {kv}\n"));
         }
     }
-    println!("historique {dev} : session renouvelée (HTTP {st}, {} cookies)", o.lines().count());
+    if st == 200 {
+        println!("historique {dev} : session renouvelée ({} cookies)", o.lines().count());
+    } else {
+        println!("historique {dev} : renouvellement refusé (HTTP {st})");
+    }
     o
 }
 

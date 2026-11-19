@@ -87,10 +87,11 @@ const PAGE: &str = r#"<!doctype html><html lang="fr"><head><meta charset="utf-8"
 <ol>
 <li>Ouvrez une <b>fenêtre de navigation privée</b>, allez sur <b>youtube.com</b> et connectez-vous avec le compte utilisé sur la TV.</li>
 <li>Appuyez sur <b>F12</b> → onglet <b>Réseau</b>, rechargez la page, cliquez sur la première requête <code>www.youtube.com</code> et copiez la valeur de l'en-tête de requête <b>cookie</b>.<br><span class="n">Autre possibilité : un fichier cookies.txt de youtube.com (extension « Get cookies.txt LOCALLY »).</span></li>
-<li>Collez-la ci-dessous et envoyez.</li>
-<li><b>Fermez ensuite la fenêtre privée sans vous déconnecter</b> (se déconnecter invaliderait la session).</li>
+<li>Collez-la ci-dessous (ou choisissez le fichier cookies.txt) et envoyez.</li>
+<li><b>Fermez ensuite la fenêtre privée sans vous déconnecter</b> (se déconnecter invaliderait la session). La TV renouvelle ensuite la session d'elle-même : à faire une seule fois.</li>
 </ol>
-<form method="post" action="/historique"><textarea name="c" placeholder="Cookie : VISITOR_INFO1_LIVE=…; SAPISID=…; …" required></textarea><br><button type="submit">Envoyer à la TV</button></form>
+<p><input type="file" accept=".txt,text/plain" onchange="var f=this.files[0];if(f){var r=new FileReader();r.onload=function(){document.getElementById('c').value=r.result};r.readAsText(f)}"></p>
+<form method="post" action="/historique"><textarea id="c" name="c" placeholder="Cookie : VISITOR_INFO1_LIVE=…; SAPISID=…; …" required></textarea><br><button type="submit">Envoyer à la TV</button></form>
 </body></html>"#;
 
 pub fn set_flags(on: bool, dial: bool) {

@@ -475,6 +475,8 @@ fn fetch_sheet(c: &super::Cfg, key: &str, url: &str) {
 
 /// Vitesses proposées (comme l'appli TV).
 const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+/// Minuteur de mise en veille : (libellé, minutes ; -1 = fin de la vidéo, 0 = désactivé).
+const SLEEPS: [(&str, i64); 8] = [("Désactivé", 0), ("À la fin de la vidéo", -1), ("15 min", 15), ("30 min", 30), ("45 min", 45), ("1 h", 60), ("1 h 30", 90), ("2 h", 120)];
 
 pub fn fetch_skip(c: &super::Cfg, id: &str) {
     let (c, id) = (c.clone(), id.to_owned());
@@ -581,6 +583,37 @@ pub struct Prev {
     pub started: bool,
     /// première image affichée : la miniature laisse place à la vidéo
     pub shown: bool,
+}
+
+/// Cookies renouvelés dans une réponse du serveur (« k nom=valeur ») : transmis à l'interface.
+fn cookies_from(s: &str) {
+    let kv: Vec<String> = s.lines().filter_map(|l| l.strip_prefix("k ")).map(str::to_owned).collect();
+    if !kv.is_empty() {
+        send(Ev::WebCookies(kv));
+    }
+}
+
+/// Vérifie la session web (nom du compte) et la fait renouveler ; `linking` : liaison en cours (message).
+pub fn web_check(c: &super::Cfg, cookie: String, linking: bool) {
+    let (srv, dev) = (c.srv.clone(), c.dev.clone());
+    thread::spawn(move || match net::http_post(&srv, &format!("/v1/history/check?dev={dev}"), &cookie) {
+        Ok(s) => {
+            cookies_from(&s);
+            match s.lines().find_map(|l| l.strip_prefix("n ").map(str::to_owned)) {
+                Some(n) if linking => send(Ev::WebName(Ok(n))),
+                Some(_) => {}
+                None if linking => send(Ev::WebName(Err("réponse invalide".into()))),
+                None => {}
+            }
+        }
+        Err(e) if linking => send(Ev::WebName(Err(e))),
+        Err(e) => {
+            crate::l!("historique : vérification : {e}");
+            if e.contains("non connectée") || e.contains("expir") {
+                send(Ev::WebExpired(e));
+            }
+        }
+    });
 }
 
 /// Return YouTube Dislike activé (lu par le fil qui charge la fiche de la vidéo).
@@ -1199,12 +1232,9 @@ impl St {
                     self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
                 }
                 B_SET => {
-                    if self.playing.as_ref().is_some_and(|p| p.live) {
-                        self.toast("Vitesse : indisponible en direct");
-                    } else {
-                        self.sheet = 2;
-                        self.sheet_i = SPEEDS.iter().position(|s| *s == self.speed).unwrap_or(3);
-                    }
+                    // menu Paramètres du lecteur : vitesse, minuteur
+                    self.sheet = 4;
+                    self.sheet_i = 0;
                 }
                 _ => self.paused = crate::play_pause(),
             },
@@ -2722,6 +2752,23 @@ impl St {
         }
     }
 
+    /// Remplace dans la session web les cookies renouvelés par le serveur, et l'enregistre.
+    pub(super) fn merge_cookies(&mut self, kv: &[String]) {
+        let Some(c) = self.web_cookie.clone() else { return };
+        let mut v: Vec<String> = c.split(';').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect();
+        for n in kv {
+            let Some((k, _)) = n.split_once('=') else { continue };
+            match v.iter_mut().find(|x| x.split_once('=').is_some_and(|(a, _)| a == k)) {
+                Some(x) => *x = n.clone(),
+                None => v.push(n.clone()),
+            }
+        }
+        let h = v.join("; ");
+        let _ = std::fs::write(format!("{}/cookies.txt", self.c.files), &h);
+        crate::l!("historique : session renouvelée ({} cookies)", kv.len());
+        self.web_cookie = Some(h);
+    }
+
     /// Historique YouTube : déclaration au début de la vidéo, à chaque pause/reprise et toutes les 60 s.
     pub(super) fn hist_tick(&mut self) {
         if self.web_cookie.is_none() || self.pref("hist") != "1" || self.reel {
@@ -2747,8 +2794,14 @@ impl St {
         let (srv, dev) = (self.c.srv.clone(), self.c.dev.clone());
         thread::spawn(move || {
             let p = format!("/v1/history/ping?dev={dev}&id={id}&t={t:.1}&d={d:.1}&p={}", paused as u8);
-            if let Err(e) = net::http_post(&srv, &p, &c) {
-                crate::l!("historique : {e}");
+            match net::http_post(&srv, &p, &c) {
+                Ok(s) => cookies_from(&s),
+                Err(e) => {
+                    crate::l!("historique : {e}");
+                    if e.contains("non connectée") || e.contains("expir") {
+                        send(Ev::WebExpired(e));
+                    }
+                }
             }
         });
     }
@@ -3330,6 +3383,7 @@ impl St {
                 if *id == 6 {
                     // état de la session, puis adresse de la page à ouvrir sur l'ordinateur
                     let st = match (&self.web_cookie, &self.web_name) {
+                        _ if self.web_bad => "Session expirée : liez-la de nouveau".to_owned(),
                         (Some(_), Some(n)) => format!("Session liée : {n}"),
                         (Some(_), None) => "Session reçue, en vérification".to_owned(),
                         _ => "Aucune session liée : historique non envoyé".to_owned(),
@@ -3414,7 +3468,26 @@ impl St {
     }
 
     fn sheet_len(&self) -> usize {
-        if self.sheet == 1 { self.cc_tracks.len() + 1 } else { SPEEDS.len() }
+        match self.sheet {
+            1 => self.cc_tracks.len() + 1,
+            3 => SLEEPS.len(),
+            4 => 2,
+            _ => SPEEDS.len(),
+        }
+    }
+
+    /// État du minuteur pour le menu (« 23 min », « fin de la vidéo », « désactivé »).
+    fn sleep_label(&self) -> String {
+        if self.sleep_end {
+            return "à la fin de la vidéo".into();
+        }
+        match self.sleep_at {
+            Some(t) => {
+                let m = t.saturating_duration_since(Instant::now()).as_secs().div_ceil(60);
+                if m >= 60 { format!("{} h {:02}", m / 60, m % 60) } else { format!("{m} min") }
+            }
+            None => "désactivé".into(),
+        }
     }
 
     /// Panneau du lecteur (sous-titres ou vitesse) : haut/bas, OK choisit, Retour ou gauche ferme.
@@ -3425,6 +3498,31 @@ impl St {
             19 => self.sheet_i = self.sheet_i.saturating_sub(1),
             20 => self.sheet_i = (self.sheet_i + 1).min(n.saturating_sub(1)),
             23 | 66 | 96 => {
+                if self.sheet == 4 {
+                    if self.sheet_i == 0 {
+                        if self.playing.as_ref().is_some_and(|p| p.live) {
+                            self.toast("Vitesse : indisponible en direct");
+                            self.sheet = 0;
+                        } else {
+                            self.sheet = 2;
+                            self.sheet_i = SPEEDS.iter().position(|s| *s == self.speed).unwrap_or(3);
+                        }
+                    } else {
+                        self.sheet = 3;
+                        self.sheet_i = if self.sleep_end { 1 } else if self.sleep_at.is_some() { 99 } else { 0 }.min(SLEEPS.len() - 1);
+                    }
+                    return true;
+                }
+                if self.sheet == 3 {
+                    let m = SLEEPS[self.sheet_i].1;
+                    self.sleep_end = m == -1;
+                    self.sleep_at = (m > 0).then(|| Instant::now() + Duration::from_secs(m as u64 * 60));
+                    if m != 0 {
+                        self.toast(format!("Minuteur : arrêt {}", if m == -1 { "à la fin de la vidéo".to_string() } else { format!("dans {}", SLEEPS[self.sheet_i].0) }));
+                    }
+                    self.sheet = 0;
+                    return true;
+                }
                 if self.sheet == 1 {
                     if self.sheet_i == 0 {
                         self.cc_sel = None;
@@ -3458,12 +3556,22 @@ impl St {
         gl.alpha = 1.0;
         let (x0, w) = (1240.0, 640.0);
         gl.rrect(x0, 40.0, w, 1000.0, 24.0, [0.09, 0.09, 0.09, 0.94]);
-        let title = if self.sheet == 1 { "Sous-titres" } else { "Vitesse de lecture" };
+        let title = match self.sheet {
+            1 => "Sous-titres",
+            3 => "Minuteur de mise en veille",
+            4 => "Paramètres",
+            _ => "Vitesse de lecture",
+        };
         gl.text(title, x0 + 40.0, 116.0, 36, 2, FOC, w - 80.0);
         let items: Vec<(String, bool)> = if self.sheet == 1 {
             std::iter::once(("Désactivés".to_string(), self.cc_sel.is_none()))
                 .chain(self.cc_tracks.iter().map(|t| (t.2.clone(), self.cc_sel == Some(t.0))))
                 .collect()
+        } else if self.sheet == 4 {
+            let sp = if self.speed == 1.0 { "normale".to_string() } else { format!("{}", self.speed).replace('.', ",") + "×" };
+            vec![(format!("Vitesse : {sp}"), false), (format!("Minuteur : {}", self.sleep_label()), false)]
+        } else if self.sheet == 3 {
+            SLEEPS.iter().map(|(l, m)| (l.to_string(), (*m == -1 && self.sleep_end) || (*m == 0 && !self.sleep_end && self.sleep_at.is_none()))).collect()
         } else {
             SPEEDS.iter().map(|s| (if *s == 1.0 { "Normale".to_string() } else { format!("{}", s).replace('.', ",") + "×" }, *s == self.speed)).collect()
         };

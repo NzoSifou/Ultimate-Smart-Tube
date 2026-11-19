@@ -34,6 +34,9 @@ pub enum Ev {
     /// historique : session web collée sur la page de la TV ; résultat de sa vérification (nom du compte ou erreur)
     WebSession(String),
     WebName(Result<String, String>),
+    /// cookies renouvelés par le serveur (« nom=valeur ») ; session refusée par YouTube
+    WebCookies(Vec<String>),
+    WebExpired(String),
     /// adresses basse définition de l'aperçu d'une carte
     PrevRes(String, net::Res),
     Stopped,
@@ -549,6 +552,12 @@ struct St {
     /// historique YouTube : session web du compte (cookies), nom du compte web, adresse de la page de liaison,
     /// vidéo déclarée, instant du dernier envoi, état de pause envoyé
     web_cookie: Option<String>,
+    /// session web refusée par YouTube (à relier) ; dernière vérification
+    web_bad: bool,
+    web_checked: Option<Instant>,
+    /// minuteur de mise en veille : arrêt à cet instant, ou à la fin de la vidéo en cours
+    sleep_at: Option<Instant>,
+    sleep_end: bool,
     web_name: Option<String>,
     web_link: Option<String>,
     hist_id: Option<String>,
@@ -1684,6 +1693,10 @@ fn new_st(c: Cfg) -> St {
         web_cookie: std::fs::read_to_string(format!("{}/cookies.txt", c.files)).ok().filter(|s| s.contains("SAPISID")),
         web_name: std::fs::read_to_string(format!("{}/webname.txt", c.files)).ok().filter(|s| !s.is_empty()),
         web_link: None,
+        web_bad: false,
+        web_checked: None,
+        sleep_at: None,
+        sleep_end: false,
         hist_id: None,
         hist_at: now,
         hist_paused: false,
@@ -1976,6 +1989,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 // fin d'un aperçu (aucune lecture en cours) : rien à enchaîner
                 Ev::Ended if st.playing.is_none() => {}
+                // minuteur « fin de la vidéo » : on s'arrête là
+                Ev::Ended if st.sleep_end => {
+                    st.sleep_end = false;
+                    st.note_pos(true);
+                    st.save_pos();
+                    st.stop_playing();
+                    st.toast("Minuteur : lecture arrêtée");
+                    dirty = true;
+                }
                 Ev::Cast(l) => {
                     st.on_cast(&l);
                     dirty = true;
@@ -1984,16 +2006,24 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.web_cookie = Some(h.clone());
                     st.web_link = None;
                     st.toast("Session web reçue : vérification…");
-                    let srv = st.c.srv.clone();
-                    thread::spawn(move || {
-                        let r = net::http_post(&srv, "/v1/history/check", &h).and_then(|s| s.lines().find_map(|l| l.strip_prefix("n ").map(str::to_owned)).ok_or_else(|| "réponse invalide".to_owned()));
-                        send(Ev::WebName(r));
-                    });
+                    st.web_checked = Some(Instant::now());
+                    yt::web_check(&st.c, h, true);
                     dirty = true;
+                }
+                Ev::WebCookies(kv) => {
+                    st.merge_cookies(&kv);
+                }
+                Ev::WebExpired(e) => {
+                    if !st.web_bad {
+                        st.web_bad = true;
+                        st.toast(format!("Historique YouTube : session expirée ({e}), reliez-la dans les Paramètres"));
+                        dirty = true;
+                    }
                 }
                 Ev::WebName(r) => {
                     match r {
                         Ok(n) => {
+                            st.web_bad = false;
                             let _ = std::fs::write(format!("{}/webname.txt", st.c.files), &n);
                             st.toast(format!("Historique YouTube : session de « {n} » liée"));
                             st.web_name = Some(n);
@@ -2337,6 +2367,19 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         }
         dirty |= st.tick_preview(animating);
         st.cast_tick();
+        // session web : vérifiée (et renouvelée) au démarrage puis toutes les heures, même sans regarder de vidéo
+        if let Some(c) = st.web_cookie.clone().filter(|_| st.web_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600))) {
+            st.web_checked = Some(Instant::now());
+            yt::web_check(&st.c, c, false);
+        }
+        if st.sleep_at.is_some_and(|t| Instant::now() >= t) {
+            st.sleep_at = None;
+            if st.playing.is_some() {
+                st.stop_playing();
+                st.toast("Minuteur : lecture arrêtée");
+                dirty = true;
+            }
+        }
         st.hist_tick();
         // préchargement : focus immobile depuis 300 ms -> URL résolues avant le clic
         if st.playing.is_none() && !st.rail && st.focus_at.elapsed() >= Duration::from_millis(300) && st.stopped_at.elapsed() >= Duration::from_secs(2) && st.wait_gen.is_none() {
