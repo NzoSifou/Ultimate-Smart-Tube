@@ -291,7 +291,7 @@ fn handle(mut s: TcpStream) {
         "/v1/cast/forget" => dev(&q).and_then(cast::forget),
         "/v1/cast/stop" => dev(&q).and_then(cast::stop),
         // historique YouTube : session web du compte dans le corps de la requête (jamais enregistrée ici)
-        "/v1/history/check" => history::check(&body_in),
+        "/v1/history/check" => history::check(q.get("dev").copied().filter(|d| d.len() <= 64 && d.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or(""), &body_in),
         "/v1/history/ping" => dev(&q).and_then(|d| {
             let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"))

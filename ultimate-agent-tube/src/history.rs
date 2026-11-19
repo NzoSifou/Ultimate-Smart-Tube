@@ -24,6 +24,45 @@ struct Track {
 /// TV -> suivi de la vidéo en cours (sans cookies)
 static TRACKS: Mutex<Option<HashMap<String, Track>>> = Mutex::new(None);
 static WEB_VER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// dernier renouvellement de la session web par TV
+static ROTATED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// Renouvelle les cookies de session comme le fait le navigateur (accounts.google.com/RotateCookies) :
+/// sans cela, __Secure-1PSIDTS finit par expirer. Au plus une fois par heure et par TV ; renvoie
+/// « k nom=valeur » par cookie renouvelé (la TV les remplace dans sa copie).
+fn rotate(dev: &str, c: &str) -> String {
+    {
+        let mut g = ROTATED.lock().unwrap();
+        let m = g.get_or_insert_default();
+        if m.get(dev).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) {
+            return String::new();
+        }
+        m.insert(dev.to_owned(), Instant::now());
+    }
+    let r = agent()
+        .post("https://accounts.google.com/RotateCookies")
+        .header("Cookie", c)
+        .header("User-Agent", UA)
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://accounts.google.com")
+        .send("[000,\"-0000000000000000000\"]");
+    let r = match r {
+        Ok(r) => r,
+        Err(e) => {
+            println!("historique {dev} : renouvellement : {e}");
+            return String::new();
+        }
+    };
+    let st = r.status().as_u16();
+    let mut o = String::new();
+    for h in r.headers().get_all("set-cookie") {
+        if let Some(kv) = h.to_str().ok().and_then(|v| v.split(';').next()).map(str::trim).filter(|kv| kv.contains('=') && !kv.contains(['\r', '\n'])) {
+            o.push_str(&format!("k {kv}\n"));
+        }
+    }
+    println!("historique {dev} : session renouvelée (HTTP {st}, {} cookies)", o.lines().count());
+    o
+}
 
 /// Version du client web de YouTube (relue une fois par jour).
 fn web_ver() -> String {
@@ -124,7 +163,7 @@ fn find_text(v: &Value, key: &str) -> Option<String> {
 }
 
 /// Vérifie la session web : nom du compte (« n Nom »).
-pub fn check(c: &str) -> Result<String, String> {
+pub fn check(dev: &str, c: &str) -> Result<String, String> {
     let c = clean(c)?;
     let v = innertube("account/account_menu", &c, json!({}))?;
     if logged_out(&v) {
@@ -133,7 +172,8 @@ pub fn check(c: &str) -> Result<String, String> {
     let n = find_text(&v, "accountName").ok_or("compte introuvable dans la session web")?;
     let h = find_text(&v, "channelHandle").unwrap_or_default();
     println!("historique : session web de « {n} » vérifiée");
-    Ok(format!("n {n}\nh {h}\n"))
+    let k = if dev.is_empty() { String::new() } else { rotate(dev, &c) };
+    Ok(format!("n {n}\nh {h}\n{k}"))
 }
 
 fn cpn() -> String {
@@ -200,6 +240,7 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Resu
         )
     };
     ping(&url, &c)?;
+    let k = rotate(dev, &c);
     println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}", if paused { " (pause)" } else { "" });
-    Ok("ok\n".into())
+    Ok(format!("ok\n{k}"))
 }
