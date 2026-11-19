@@ -65,6 +65,58 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] **Aperçu vidéo** : après 1,5 s sur une carte, la vidéo démarre sans le son à sa place (480p).
 - [ ] Aperçu : garder le son coupé mais montrer une barre de progression fine, comme l'appli YouTube.
 
+## Idées proposées (19 nov. 2026, à choisir — rien n'est validé)
+
+### Grosses fonctionnalités et API externes
+
+- **Return YouTube Dislike** (API publique returnyoutubedislikeapi.com) : remet le nombre de « Je n'aime pas »
+  sous la vidéo, que YouTube a masqué. Même logique que SponsorBlock (un appel par vidéo, cache serveur).
+- **SponsorBlock, le reste de l'API** : « Aller au moment fort » (catégorie poi_highlight, un bouton ou une
+  touche), étiquette « vidéo entièrement sponsorisée / accès exclusif » sur les cartes, passages « remplissage »
+  (filler) et chapitres de la communauté quand la vidéo n'en a pas.
+- **Chapitres YouTube** : découpage de la barre de lecture, titre du chapitre en avance rapide, saut au suivant.
+- **Chat en direct** pour les directs (lu via InnerTube), affiché sur le côté, réglable (taille, transparence).
+- **Pistes audio doublées** : choix de la langue audio quand YouTube en propose plusieurs (doublage auto).
+- **Volume stable** : préférer les pistes audio normalisées (« DRC ») déjà repérées par le serveur.
+- **Paroles synchronisées** (API LRCLIB, libre) pour les clips musicaux, affichées comme des sous-titres.
+- **Traduction des sous-titres en local** : un LibreTranslate sur le home lab (Proxmox) au lieu de Google.
+- **Sous-titres générés** quand une vidéo n'en a aucun : whisper.cpp sur le home lab (lent sur le CPU, à mesurer).
+- **Home Assistant** (déjà sur le home lab) : la vidéo se met en pause quand on sonne, lumières tamisées à la
+  lecture, « Lire sur la TV » depuis HA ; via un webhook du serveur.
+- **Page web de télécommande** servie par le serveur : chercher depuis un PC/téléphone et envoyer à la TV,
+  sans passer par YouTube (complète le cast).
+- **Rangée « Prochaines vidéos » sur l'écran d'accueil d'Android TV** (canaux Leanback / Watch Next) et
+  notification des nouvelles vidéos des abonnements.
+- **Vidéos « À regarder plus tard » préchargées sur le serveur** (début ou totalité) : démarrage instantané
+  depuis le réseau local même si la connexion est lente.
+- **Filtres de contenu** : masquer les Shorts partout, les vidéos déjà vues, les directs, des chaînes ou des
+  mots-clés (liste noire), une durée minimale.
+- **Profil enfant / code PIN** par compte, avec les filtres ci-dessus imposés.
+- **Synchronisation des réglages** entre les TV via le serveur (et sauvegarde / restauration).
+
+### Lecteur
+
+- Minuteur de mise en veille (fin de la vidéo, 15/30/60 min).
+- Lecture en boucle de la vidéo, répétition A-B.
+- Image par image en pause (gauche/droite).
+- Mode audio seul (musique, podcasts : écran éteint ou pochette).
+- Zoom / format d'image (remplir l'écran pour les vidéos 21:9 ou 4:3).
+- « Statistiques pour les geeks » : codec, définition, débit, tampon, images perdues, serveur googlevideo.
+- Vitesse retenue par chaîne (podcasts en 1,5×, musique en 1×).
+- Compte à rebours avant la vidéo suivante, avec « Annuler ».
+- Langue préférée des sous-titres (déjà retenue) et activation automatique selon la langue de la vidéo.
+
+### Personnalisation simple
+
+- Couleur d'accent de l'interface (bordure de sélection, badges), pas seulement la barre.
+- Style des sous-titres : taille, couleur, fond, position.
+- Taille des cartes / densité (2, 3 ou 4 par rangée), taille du texte.
+- Horloge à l'écran (accueil et lecteur).
+- Masquer la durée, les badges, le nombre de vues, la date sur les cartes.
+- Qualité des miniatures (plus nettes ou plus légères).
+- Délai de l'aperçu vidéo (1 s, 1,5 s, 3 s) et son de l'aperçu (coupé / bas).
+- Économiseur d'écran : miniatures des abonnements qui défilent.
+
 ## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui)
 
 - Menu d'options : À regarder plus tard, Masquer, ajout à une playlist (actions qui écrivent sur le compte).
