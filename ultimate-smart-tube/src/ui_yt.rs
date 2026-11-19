@@ -558,6 +558,7 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("exit2", "0"),
     ("barcolor", "yt"),
     ("preview", "1"),
+    ("hist", "1"),
     ("cast", "1"),
     ("dial", "1"),
     ("dearrow_t", "0"),
@@ -650,6 +651,10 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
     SetE::Hdr("RÉSEAU"),
     SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
+    SetE::Hdr("HISTORIQUE YOUTUBE"),
+    SetE::Choice { key: "hist", title: "Envoyer à l'historique YouTube", desc: "Les vidéos regardées ici apparaissent dans l'historique du compte et reprennent au même endroit ailleurs", icon: ic::HISTORY, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Action { id: 6, title: "Lier la session web", desc: "Nécessaire à l'historique : la session youtube.com de ce compte, collée depuis un ordinateur", icon: ic::ACCOUNT_CIRCLE, button: "Lier depuis un ordinateur" },
+    SetE::Action { id: 7, title: "Oublier la session web", desc: "La TV efface la session web de ce compte ; l'historique n'est plus envoyé", icon: ic::LOGOUT, button: "Oublier la session" },
     SetE::Hdr("CAST"),
     SetE::Choice { key: "cast", title: "Cast depuis un téléphone", desc: "L'appli YouTube du téléphone envoie ses vidéos et sa liste de lecture à cette TV, et la pilote", icon: ic::LIVE_TV, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dial", title: "Visible dans la liste de diffusion", desc: "La TV apparaît d'elle-même dans l'appli YouTube des téléphones du même réseau (DIAL)", icon: ic::SENSORS, opts: &[("Activée", "1"), ("Désactivée", "0")] },
@@ -2702,6 +2707,37 @@ impl St {
         }
     }
 
+    /// Historique YouTube : déclaration au début de la vidéo, à chaque pause/reprise et toutes les 60 s.
+    pub(super) fn hist_tick(&mut self) {
+        if self.web_cookie.is_none() || self.pref("hist") != "1" || self.reel {
+            return;
+        }
+        let Some(id) = self.playing_id.clone().filter(|_| self.playing.as_ref().is_some_and(|p| !p.live && p.dur > 0)) else { return };
+        if !crate::video_ready() || crate::play_pos_ms().is_none() {
+            return;
+        }
+        let new = self.hist_id.as_deref() != Some(id.as_str());
+        if new || self.paused != self.hist_paused || (!self.paused && self.hist_at.elapsed() >= Duration::from_secs(60)) {
+            self.hist_id = Some(id);
+            self.hist_send(self.paused);
+        }
+    }
+
+    pub(super) fn hist_send(&mut self, paused: bool) {
+        let (Some(id), Some(c)) = (self.hist_id.clone(), self.web_cookie.clone()) else { return };
+        let t = crate::play_pos_ms().unwrap_or(0) as f64 / 1000.0;
+        let d = self.playing.as_ref().map_or(0, |p| p.dur) as f64 / 1000.0;
+        self.hist_at = Instant::now();
+        self.hist_paused = paused;
+        let (srv, dev) = (self.c.srv.clone(), self.c.dev.clone());
+        thread::spawn(move || {
+            let p = format!("/v1/history/ping?dev={dev}&id={id}&t={t:.1}&d={d:.1}&p={}", paused as u8);
+            if let Err(e) = net::http_post(&srv, &p, &c) {
+                crate::l!("historique : {e}");
+            }
+        });
+    }
+
     /// État de la lecture renvoyé aux téléphones : à chaque changement, et toutes les 5 s pendant la lecture.
     pub(super) fn cast_tick(&mut self) {
         if !self.cast_active || !crate::cast::enabled() {
@@ -2950,6 +2986,21 @@ impl St {
                         self.set_pref(key, v);
                     }
                     SetE::Action { id: 1, .. } => self.set_confirm = true,
+                    SetE::Action { id: 6, .. } => {
+                        self.web_link = crate::cast::open_link();
+                        if self.web_link.is_none() {
+                            self.toast("Page indisponible (réseau de la TV introuvable)");
+                        }
+                    }
+                    SetE::Action { id: 7, .. } => {
+                        let _ = std::fs::remove_file(format!("{}/cookies.txt", self.c.files));
+                        let _ = std::fs::remove_file(format!("{}/webname.txt", self.c.files));
+                        self.web_cookie = None;
+                        self.web_name = None;
+                        self.web_link = None;
+                        self.toast("Session web oubliée");
+                        self.set_in = false;
+                    }
                     SetE::Action { id: 4, .. } => {
                         if self.pref("cast") != "1" {
                             self.toast("Activez d'abord le cast");
@@ -3258,6 +3309,26 @@ impl St {
             }
             SetE::Action { button, id, .. } => {
                 pill(gl, 0, button, false, self.set_in, None);
+                if *id == 6 {
+                    // état de la session, puis adresse de la page à ouvrir sur l'ordinateur
+                    let st = match (&self.web_cookie, &self.web_name) {
+                        (Some(_), Some(n)) => format!("Session liée : {n}"),
+                        (Some(_), None) => "Session reçue, en vérification".to_owned(),
+                        _ => "Aucune session liée : historique non envoyé".to_owned(),
+                    };
+                    let sw = gl.measure(&st, 26, 1);
+                    gl.text(&st, cx - sw / 2.0, oy + 150.0, 26, 1, TXT, 900.0);
+                    if let Some(u) = &self.web_link {
+                        let h = "Sur un ordinateur du même réseau, ouvrez :";
+                        let hw = gl.measure(h, 24, 0);
+                        gl.text(h, cx - hw / 2.0, oy + 215.0, 24, 0, TXT, 900.0);
+                        let w = gl.measure(u, 44, 2).min(1200.0);
+                        gl.text(u, cx - w / 2.0, oy + 275.0, 44, 2, FOC, 1200.0);
+                        let h2 = "Page ouverte 15 minutes";
+                        let hw2 = gl.measure(h2, 22, 0);
+                        gl.text(h2, cx - hw2 / 2.0, oy + 318.0, 22, 0, TXT, 900.0);
+                    }
+                }
                 if *id == 4 {
                     if let Some(c) = &self.cast_code {
                         let w = gl.measure(c, 64, 2);

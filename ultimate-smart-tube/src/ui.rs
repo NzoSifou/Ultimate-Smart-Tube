@@ -31,6 +31,9 @@ pub enum Ev {
     /// commande du téléphone (cast) ; code d'association reçu (None : échec)
     Cast(String),
     CastCode(Option<String>),
+    /// historique : session web collée sur la page de la TV ; résultat de sa vérification (nom du compte ou erreur)
+    WebSession(String),
+    WebName(Result<String, String>),
     /// adresses basse définition de l'aperçu d'une carte
     PrevRes(String, net::Res),
     Stopped,
@@ -541,6 +544,14 @@ struct St {
     cast_sig: (String, i32),
     cast_sent: Instant,
     cast_code: Option<String>,
+    /// historique YouTube : session web du compte (cookies), nom du compte web, adresse de la page de liaison,
+    /// vidéo déclarée, instant du dernier envoi, état de pause envoyé
+    web_cookie: Option<String>,
+    web_name: Option<String>,
+    web_link: Option<String>,
+    hist_id: Option<String>,
+    hist_at: Instant,
+    hist_paused: bool,
     pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
     /// dernière vidéo préparée (décodeur + début des flux)
@@ -1070,6 +1081,11 @@ impl St {
     }
 
     fn stop_playing(&mut self) {
+        // historique : dernière position regardée
+        if self.hist_id.is_some() {
+            self.hist_send(false);
+            self.hist_id = None;
+        }
         self.note_pos(false);
         self.save_pos();
         let big = self.playing.is_some() && self.big_video();
@@ -1623,7 +1639,7 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 fn new_st(c: Cfg) -> St {
     let now = Instant::now();
-    crate::cast::set_cfg(&c.srv, &c.dev, &c.dev0);
+    crate::cast::set_cfg(&c.srv, &c.dev, &c.dev0, &c.files);
     St {
         c: c.clone(),
         login: None,
@@ -1663,6 +1679,12 @@ fn new_st(c: Cfg) -> St {
         cast_sig: (String::new(), -9),
         cast_sent: now,
         cast_code: None,
+        web_cookie: std::fs::read_to_string(format!("{}/cookies.txt", c.files)).ok().filter(|s| s.contains("SAPISID")),
+        web_name: std::fs::read_to_string(format!("{}/webname.txt", c.files)).ok().filter(|s| !s.is_empty()),
+        web_link: None,
+        hist_id: None,
+        hist_at: now,
+        hist_paused: false,
         pending_play: None,
         drawn_once: false,
         prepared: None,
@@ -1947,6 +1969,32 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Ended if st.playing.is_none() => {}
                 Ev::Cast(l) => {
                     st.on_cast(&l);
+                    dirty = true;
+                }
+                Ev::WebSession(h) => {
+                    st.web_cookie = Some(h.clone());
+                    st.web_link = None;
+                    st.toast("Session web reçue : vérification…");
+                    let srv = st.c.srv.clone();
+                    thread::spawn(move || {
+                        let r = net::http_post(&srv, "/v1/history/check", &h).and_then(|s| s.lines().find_map(|l| l.strip_prefix("n ").map(str::to_owned)).ok_or_else(|| "réponse invalide".to_owned()));
+                        send(Ev::WebName(r));
+                    });
+                    dirty = true;
+                }
+                Ev::WebName(r) => {
+                    match r {
+                        Ok(n) => {
+                            let _ = std::fs::write(format!("{}/webname.txt", st.c.files), &n);
+                            st.toast(format!("Historique YouTube : session de « {n} » liée"));
+                            st.web_name = Some(n);
+                        }
+                        Err(e) => {
+                            let _ = std::fs::remove_file(format!("{}/cookies.txt", st.c.files));
+                            st.web_cookie = None;
+                            st.toast(format!("Session web refusée : {e}"));
+                        }
+                    }
                     dirty = true;
                 }
                 Ev::CastCode(c) => {
@@ -2280,6 +2328,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         }
         dirty |= st.tick_preview(animating);
         st.cast_tick();
+        st.hist_tick();
         // préchargement : focus immobile depuis 300 ms -> URL résolues avant le clic
         if st.playing.is_none() && !st.rail && st.focus_at.elapsed() >= Duration::from_millis(300) && st.stopped_at.elapsed() >= Duration::from_secs(2) && st.wait_gen.is_none() {
             if let Some(id) = st.cur().map(|x| x.id.clone()) {

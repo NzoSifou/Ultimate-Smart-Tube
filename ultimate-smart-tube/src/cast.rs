@@ -18,13 +18,80 @@ static DIAL: AtomicBool = AtomicBool::new(false);
 static PORT: AtomicU16 = AtomicU16::new(0);
 /// (serveur, compte de la TV, identifiant matériel de la TV)
 static CFG: Mutex<(String, String, String)> = Mutex::new((String::new(), String::new(), String::new()));
+/// dossier privé du compte (session web de l'historique)
+static FILES: Mutex<String> = Mutex::new(String::new());
+/// page « historique » ouverte (session web acceptée) jusqu'à cet instant
+static LINK_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 pub const NAME: &str = "Ultimate Smart Tube";
 
-pub fn set_cfg(srv: &str, dev: &str, dev0: &str) {
+pub fn set_cfg(srv: &str, dev: &str, dev0: &str, files: &str) {
     *CFG.lock().unwrap() = (srv.to_owned(), dev.to_owned(), dev0.to_owned());
+    *FILES.lock().unwrap() = files.to_owned();
 }
+
+/// Ouvre la page de liaison de la session web pour 15 min ; adresse à saisir sur l'ordinateur.
+pub fn open_link() -> Option<String> {
+    *LINK_UNTIL.lock().unwrap() = Some(std::time::Instant::now() + Duration::from_secs(900));
+    let srv: SocketAddr = CFG.lock().unwrap().0.parse().ok()?;
+    let ip = local_ip(srv)?;
+    let p = PORT.load(Relaxed);
+    (p > 0).then(|| format!("http://{ip}:{p}/historique"))
+}
+
+/// Session web collée sur la page : fichier cookies.txt (Netscape) ou en-tête « Cookie: a=b; c=d ».
+/// Renvoie l'en-tête normalisé, ou None.
+fn norm_cookies(s: &str) -> Option<String> {
+    let mut kv: Vec<String> = Vec::new();
+    if s.lines().any(|l| l.split('\t').count() >= 7) {
+        for l in s.lines().map(|l| l.strip_prefix("#HttpOnly_").unwrap_or(l)) {
+            let f: Vec<&str> = l.split('\t').collect();
+            if f.len() >= 7 && f[0].ends_with("youtube.com") && !f[5].is_empty() {
+                kv.push(format!("{}={}", f[5].trim(), f[6].trim()));
+            }
+        }
+    } else {
+        let h = s.trim().trim_start_matches("Cookie:").trim_start_matches("cookie:").trim();
+        kv = h.split(';').map(str::trim).filter(|x| x.contains('=')).map(str::to_owned).collect();
+    }
+    let h = kv.join("; ");
+    (h.contains("SAPISID") && !h.contains(['\r', '\n'])).then_some(h)
+}
+
+/// Décodage d'un champ de formulaire (application/x-www-form-urlencoded).
+fn form_dec(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => o.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                    o.push(v);
+                    i += 2;
+                }
+            }
+            c => o.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
+const PAGE: &str = r#"<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ultimate Smart Tube - historique</title>
+<style>body{font-family:system-ui,sans-serif;background:#0f0f0f;color:#f1f1f1;max-width:760px;margin:40px auto;padding:0 16px;line-height:1.5}textarea{width:100%;height:220px;background:#222;color:#f1f1f1;border:1px solid #444;border-radius:8px;padding:8px;font-family:monospace}button{background:#f1f1f1;color:#0f0f0f;border:0;border-radius:20px;padding:10px 24px;font-size:16px;font-weight:600;margin-top:12px;cursor:pointer}li{margin:6px 0}code{background:#222;padding:1px 5px;border-radius:4px}.n{color:#aaa;font-size:14px}</style></head><body>
+<h1>Historique YouTube</h1>
+<p>Pour que ce que vous regardez sur la TV apparaisse dans l'historique du compte, la TV a besoin de la session web de ce compte (ses cookies youtube.com). Elle reste dans le stockage privé de l'appli sur la TV et n'est jamais enregistrée sur le serveur.</p>
+<ol>
+<li>Ouvrez une <b>fenêtre de navigation privée</b>, allez sur <b>youtube.com</b> et connectez-vous avec le compte utilisé sur la TV.</li>
+<li>Appuyez sur <b>F12</b> → onglet <b>Réseau</b>, rechargez la page, cliquez sur la première requête <code>www.youtube.com</code> et copiez la valeur de l'en-tête de requête <b>cookie</b>.<br><span class="n">Autre possibilité : un fichier cookies.txt de youtube.com (extension « Get cookies.txt LOCALLY »).</span></li>
+<li>Collez-la ci-dessous et envoyez.</li>
+<li><b>Fermez ensuite la fenêtre privée sans vous déconnecter</b> (se déconnecter invaliderait la session).</li>
+</ol>
+<form method="post" action="/historique"><textarea name="c" placeholder="Cookie : VISITOR_INFO1_LIVE=…; SAPISID=…; …" required></textarea><br><button type="submit">Envoyer à la TV</button></form>
+</body></html>"#;
 
 pub fn set_flags(on: bool, dial: bool) {
     let was = ON.swap(on, Relaxed);
@@ -143,7 +210,7 @@ fn ssdp_socket() -> std::io::Result<UdpSocket> {
 }
 
 /// Adresse locale utilisée pour joindre `to` (celle à annoncer au téléphone).
-fn local_ip(to: SocketAddr) -> Option<Ipv4Addr> {
+pub fn local_ip(to: SocketAddr) -> Option<Ipv4Addr> {
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect(to).ok()?;
     match s.local_addr().ok()? {
@@ -228,7 +295,7 @@ fn dial_conn(mut c: TcpStream) {
         }
         if let Some((k, v)) = h.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
-                len = v.trim().parse().unwrap_or(0).min(8192);
+                len = v.trim().parse().unwrap_or(0).min(64 << 10);
             }
         }
     }
@@ -242,6 +309,32 @@ fn dial_conn(mut c: TcpStream) {
     let reply = |c: &mut TcpStream, code: &str, extra: &str, ctype: &str, b: &str| {
         let _ = write!(c, "HTTP/1.1 {code}\r\n{extra}Content-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{b}", b.len());
     };
+    // page de liaison de la session web (historique), ouverte depuis les Paramètres
+    if path == "/historique" {
+        let open = LINK_UNTIL.lock().unwrap().is_some_and(|t| std::time::Instant::now() < t);
+        if !open {
+            reply(&mut c, "403 Forbidden", "", "text/html; charset=utf-8", "<p>Page fermée : sur la TV, Paramètres → Historique YouTube → Lier la session web.</p>");
+            return;
+        }
+        if m == "POST" {
+            let b = String::from_utf8_lossy(&body);
+            let raw = b.split('&').find_map(|kv| kv.strip_prefix("c=")).map(form_dec).unwrap_or_default();
+            match norm_cookies(&raw) {
+                Some(h) => {
+                    let f = FILES.lock().unwrap().clone();
+                    let _ = std::fs::write(format!("{f}/cookies.txt"), &h);
+                    *LINK_UNTIL.lock().unwrap() = None;
+                    crate::l!("historique : session web reçue ({} cookies)", h.matches('=').count());
+                    send(Ev::WebSession(h));
+                    reply(&mut c, "200 OK", "", "text/html; charset=utf-8", "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;background:#0f0f0f;color:#f1f1f1;padding:40px'><h1>Session reçue</h1><p>La TV la vérifie auprès de YouTube : regardez l'écran de la TV. Vous pouvez fermer la fenêtre privée (sans vous déconnecter).</p>");
+                }
+                None => reply(&mut c, "400 Bad Request", "", "text/html; charset=utf-8", "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;padding:40px'><p>Session introuvable : il faut les cookies de youtube.com d'un compte connecté (avec SAPISID). <a href='/historique'>Recommencer</a></p>"),
+            }
+        } else {
+            reply(&mut c, "200 OK", "", "text/html; charset=utf-8", PAGE);
+        }
+        return;
+    }
     if !DIAL.load(Relaxed) {
         reply(&mut c, "404 Not Found", "", "text/plain", "");
         return;

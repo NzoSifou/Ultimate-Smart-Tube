@@ -333,6 +333,26 @@ impl Conn {
 }
 
 /// GET HTTP clair vers le serveur ut-agent (réseau local). Corps si 200, sinon le message d'erreur du serveur.
+/// POST au serveur avec un corps texte (session web de l'historique : jamais dans l'adresse).
+pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
+    let r = (|| -> io::Result<Vec<u8>> {
+        let mut s = TcpStream::connect(srv)?;
+        s.set_nodelay(true)?;
+        s.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
+        write!(s, "POST {path} HTTP/1.1\r\nHost: {srv}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+        let mut b = Vec::with_capacity(4096);
+        s.read_to_end(&mut b)?;
+        Ok(b)
+    })()
+    .map_err(|e| format!("serveur injoignable ({e})"))?;
+    let i = r.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse invalide")?;
+    let t = String::from_utf8_lossy(&r[i + 4..]).into_owned();
+    if !r.starts_with(b"HTTP/1.1 200") {
+        return Err(t.trim().trim_start_matches("e ").to_owned());
+    }
+    Ok(t)
+}
+
 pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
     let da = DA.load(std::sync::atomic::Ordering::Relaxed);
     let pq;
