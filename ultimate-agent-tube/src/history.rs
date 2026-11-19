@@ -39,9 +39,15 @@ fn rotate(dev: &str, c: &str) -> String {
         }
         m.insert(dev.to_owned(), Instant::now());
     }
+    // seulement les cookies de session « 1P » (comme le fait le navigateur pour accounts.google.com)
+    let sub: String = ["__Secure-1PSID", "__Secure-1PSIDTS", "__Secure-1PSIDCC", "__Secure-1PAPISID"]
+        .iter()
+        .filter_map(|k| cookie_val(c, k).map(|v| format!("{k}={v}")))
+        .collect::<Vec<_>>()
+        .join("; ");
     let r = agent()
         .post("https://accounts.google.com/RotateCookies")
-        .header("Cookie", c)
+        .header("Cookie", &sub)
         .header("User-Agent", UA)
         .header("Content-Type", "application/json")
         .header("Origin", "https://accounts.google.com")
