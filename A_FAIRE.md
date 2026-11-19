@@ -10,7 +10,9 @@ faits ; une fois faits, on les retire au bout d'un moment.
   gardée dans le stockage privé de l'appli (un fichier par compte), envoyée au serveur dans le corps de chaque
   requête et jamais enregistrée sur le serveur. Le serveur déclare la lecture comme le lecteur web : ajout à
   l'historique au démarrage, puis temps regardé (pause/reprise, toutes les 60 s, arrêt).
-- [ ] Historique : à valider avec une vraie session (pas de test possible sans les cookies du compte).
+- [x] Historique : validé le 19 nov. avec la session de NzoSifou (vidéo ajoutée, progression 10 % → 100 % après
+  183 s sur 213 s : YouTube la considère terminée au-delà d'environ 85 %).
+- [ ] Historique : vérifier une reprise en cours de vidéo sur un autre appareil (arrêt vers le milieu).
 - [ ] Historique : Google renouvelle les cookies de session ; si la session expire, la TV devra le signaler
   (aujourd'hui l'erreur n'est visible que dans le journal) et proposer de la lier de nouveau.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
