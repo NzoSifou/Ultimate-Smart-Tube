@@ -20,6 +20,23 @@ static CACHE: Mutex<Option<HashMap<String, (Instant, Map)>>> = Mutex::new(None);
 /// préfixes en cours de téléchargement (pas deux fois le même)
 static FLIGHT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static THUMBS: Mutex<Option<HashMap<String, Arc<Vec<u8>>>>> = Mutex::new(None);
+/// requêtes simultanées vers DeArrow (au-delà, il coupe les connexions)
+static SLOTS: (Mutex<usize>, std::sync::Condvar) = (Mutex::new(0), std::sync::Condvar::new());
+const MAX_PAR: usize = 8;
+
+fn fetch_limited(pre: &str) -> Result<HashMap<String, Brand>, String> {
+    {
+        let mut n = SLOTS.0.lock().unwrap();
+        while *n >= MAX_PAR {
+            n = SLOTS.1.wait(n).unwrap();
+        }
+        *n += 1;
+    }
+    let r = fetch(pre);
+    *SLOTS.0.lock().unwrap() -= 1;
+    SLOTS.1.notify_one();
+    r
+}
 
 fn prefix(id: &str) -> String {
     let h = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
@@ -83,7 +100,7 @@ pub fn lookup(ids: &[&str], budget: Duration) -> HashMap<String, Brand> {
             launched += 1;
             let (p, tx) = (p.clone(), tx.clone());
             std::thread::spawn(move || {
-                let r = fetch(&p);
+                let r = fetch_limited(&p);
                 // échec : on réessaiera dans 5 min
                 let (ttl, m) = match r {
                     Ok(m) => (3600, m),
