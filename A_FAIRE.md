@@ -45,7 +45,16 @@ faits ; une fois faits, on les retire au bout d'un moment.
 ## Interface
 
 - [x] Retour depuis une rubrique (Jeux vidéo, Podcasts…) : le menu s'ouvrait sur Bibliothèque (corrigé le 18 nov., à vérifier).
-- [ ] Écran de choix du compte au retour dans l'appli (multi-comptes).
+- [x] Retour sur le menu : « Qui regarde ? » en plein écran, Retour y ferme l'appli (fait le 21 nov.).
+- [x] Corrigés le 21 nov. (signalés par l'utilisateur) : haut depuis la 1re rangée de l'accueil → micro / barre
+  de recherche ; recherche ouverte depuis l'accueil : bouton ← (gauche), plus de menu invisible ; recherche
+  ouverte depuis le menu : menu de gauche visible ; compte dans le menu : « Qui regarde ? » à droite (panneau),
+  droite pour y entrer, gauche pour revenir.
+- [ ] Écarts restants avec l'appli TV : « Qui regarde ? » plein écran (YouTube : comptes alignés à gauche,
+  @identifiant, roue des réglages du compte, « Regarder en tant qu'invité ») ; recherche ouverte depuis le menu :
+  le contenu ne glisse pas quand le menu s'ouvre ; pages des rubriques sans barre de recherche en haut.
+- [ ] Audit à finir avec l'accord de l'utilisateur (écrit dans l'historique / les recherches du compte) : lecteur,
+  recherche de chaînes, page de chaîne.
 
 ## Paramètres (demandés le 18 nov. 2026, façon SmartTube)
 

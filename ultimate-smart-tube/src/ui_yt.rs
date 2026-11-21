@@ -1962,14 +1962,58 @@ impl St {
     }
 
     /// Touches de la recherche (appli TV) : liste à gauche, clavier, puis les rangées (recommandations ou résultats).
+    /// Quitte la recherche : retour à la page d'où on l'a ouverte (barre de l'accueil), sinon à l'accueil.
+    fn leave_search(&mut self) {
+        match self.search_back.take() {
+            Some((tab, r, cols)) => {
+                self.tab = tab;
+                self.reset_focus();
+                if r < self.rows().len() {
+                    self.r = r;
+                    self.cols = cols;
+                    self.ax.clear();
+                    self.ay.snap(r as f32);
+                }
+            }
+            None => {
+                self.tab = 0;
+                self.reset_focus();
+            }
+        }
+    }
+
+    /// Gauche depuis le bord de la recherche : bouton ← (ouverte depuis l'accueil) ou menu de gauche.
+    fn search_left(&mut self) {
+        if self.search_back.is_some() {
+            self.sfoc = 4;
+        } else {
+            self.rail = true;
+            self.rail_acct = false;
+            self.ri = 0;
+        }
+    }
+
     pub(super) fn key_search(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
         if matches!(k, 4 | 111) {
             if self.sfoc == 2 && !self.sres.is_empty() {
                 self.sfoc = 1;
             } else {
-                self.tab = 0;
-                self.reset_focus();
+                self.leave_search();
+            }
+            return true;
+        }
+        // bouton ← : OK revient en arrière, droite retourne à la recherche
+        if self.sfoc == 4 {
+            match k {
+                _ if ok => self.leave_search(),
+                22 => self.sfoc = if self.slist().0.is_empty() { 1 } else { 0 },
+                19 => self.sfoc = 3,
+                20 if !self.rows().is_empty() => {
+                    self.sfoc = 2;
+                    self.r = 0;
+                }
+                _ => {}
             }
             return true;
         }
@@ -1982,10 +2026,7 @@ impl St {
         match self.sfoc {
             3 => match k {
                 20 => self.sfoc = 1,
-                21 => {
-                    self.rail = true;
-                    self.ri = 0;
-                }
+                21 => self.search_left(),
                 _ if ok => self.start_voice(),
                 _ => {}
             },
@@ -1997,10 +2038,7 @@ impl St {
                     self.sfoc = 1;
                     self.skey = (self.sli2.min(3)) * 8;
                 }
-                21 => {
-                    self.rail = true;
-                    self.ri = 0;
-                }
+                21 => self.search_left(),
                 _ if ok => {
                     if let Some(q) = list.get(self.sli2).cloned() {
                         self.run_search(q);
@@ -2013,8 +2051,7 @@ impl St {
                 match k {
                     21 if r < 4 && c == 0 => {
                         if list.is_empty() {
-                            self.rail = true;
-                            self.ri = 0;
+                            self.search_left();
                         } else {
                             self.sfoc = 0;
                             self.sli2 = r.min(list.len() - 1);
@@ -2075,10 +2112,7 @@ impl St {
                     19 => self.r -= 1,
                     20 if self.r + 1 < n => self.r += 1,
                     21 if c > 0 => self.cols[self.r] = c - 1,
-                    21 => {
-                        self.rail = true;
-                        self.ri = 0;
-                    }
+                    21 => self.search_left(),
                     22 if c + 1 < len => self.cols[self.r] = c + 1,
                     _ if ok => {
                         if let Some(id) = self.cur().map(|x| x.id.clone()) {
@@ -2234,9 +2268,16 @@ impl St {
         if self.vlisten {
             gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.0, 0.0, 0.0, 0.62]);
         }
-        // retour, micro, barre de saisie
-        Self::glass(gl, 42.0, 502.0, 72.0, 72.0, 36.0);
-        gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, FOC);
+        // retour (recherche ouverte depuis l'accueil), micro, barre de saisie
+        if self.search_back.is_some() {
+            if self.sfoc == 4 {
+                gl.circle(78.0, 538.0, 36.0, FOC);
+                gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, BLACK);
+            } else {
+                Self::glass(gl, 42.0, 502.0, 72.0, 72.0, 36.0);
+                gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, FOC);
+            }
+        }
         if self.vlisten {
             let pulse = (self.vlvl.v.clamp(0.0, 10.0) / 10.0) * 16.0;
             gl.circle(192.0, 102.0, 36.0 + pulse, [1.0, 0.0, 0.2, 0.35]);
@@ -2260,6 +2301,10 @@ impl St {
             if self.sfoc == 1 {
                 gl.rect(280.0 + w, 82.0, 3.0, 42.0, FOC);
             }
+        }
+        // ouverte depuis le menu : le menu de gauche reste là (replié, ou déplié par la gauche)
+        if self.search_back.is_none() {
+            self.draw_rail(gl);
         }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
@@ -3222,12 +3267,23 @@ impl St {
     }
 
     pub(super) fn key_picker(&mut self, k: i32) -> bool {
+        let start0 = self.picker.as_ref().is_some_and(|p| p.2);
+        // écran de sortie : premier Retour = avertissement si « deux appuis pour quitter »
+        if matches!(k, 4 | 111) && start0 && self.pref("exit2") == "1" && !self.back_armed() {
+            self.back_at = Some(Instant::now());
+            self.toast("Appuyez de nouveau sur Retour pour quitter l'application");
+            return true;
+        }
         let Some((acc, sel, start)) = self.picker.as_mut() else { return false };
         let n = acc.len() + 1; // + « Ajouter un compte »
         match k {
+            21 | 4 | 111 if !*start && (*sel == 0 || matches!(k, 4 | 111)) => {
+                self.picker = None;
+                self.rail = true;
+                self.rail_acct = true;
+            }
             21 => *sel = sel.saturating_sub(1),
             22 => *sel = (*sel + 1).min(n - 1),
-            4 | 111 if !*start => self.picker = None,
             23 | 66 | 96 => {
                 if *sel == acc.len() {
                     self.picker = None;
@@ -3243,6 +3299,65 @@ impl St {
             _ => {}
         }
         true
+    }
+
+    /// « Qui regarde ? » depuis le menu (appli TV) : panneau dans la zone de contenu, menu replié à gauche
+    /// (ou déplié, sans sélection, quand le compte est sélectionné dans le menu). Mesuré sur l'appli :
+    /// titre centré à 205, avatars de 296 px tous les 360 px (premier centré à 336), nom à 668, @ à 712.
+    pub(super) fn draw_picker_panel(&mut self, gl: &mut Gl) {
+        let c = self.c.clone();
+        let (acc, sel, active) = match self.picker.clone() {
+            Some((a, s, _)) => (a, s, true),
+            None => {
+                let mut a: Vec<(String, String, String)> = Vec::new();
+                for d in super::profiles(&c) {
+                    if let Some((ch, name)) = super::prof_me(&c, &d) {
+                        a.push((d, ch, name));
+                    }
+                }
+                let s = a.iter().position(|x| x.0 == c.dev).unwrap_or(0);
+                (a, s, false)
+            }
+        };
+        let sx = self.arail.v * super::RAIL_SHIFT;
+        let t = "Qui regarde ?";
+        let tw = gl.measure(t, 56, 0);
+        gl.text(t, 960.0 + sx * 0.5 - tw / 2.0, 226.0, 56, 0, FOC, 1200.0);
+        let n = acc.len() + 1;
+        let d = 296.0;
+        for i in 0..n {
+            let cx = 336.0 + sx + 360.0 * i as f32 - 360.0 * sel.saturating_sub(3) as f32;
+            if cx > gl.w + d {
+                continue;
+            }
+            let foc = active && i == sel;
+            let cy = 460.0;
+            let dim = if foc || (!active && i == sel) { 1.0 } else { 0.55 };
+            if i < acc.len() {
+                let (_, ch, name) = &acc[i];
+                if !ch.is_empty() {
+                    self.want_avatar(ch);
+                }
+                gl.alpha = dim;
+                self.avatar(gl, ch, name, cx - d / 2.0, cy - d / 2.0, d);
+                gl.alpha = 1.0;
+                let col = if foc { FOC } else { [0.67, 0.67, 0.67, dim] };
+                let nw = gl.measure(name, 36, 0).min(330.0);
+                gl.text(name, cx - nw / 2.0, 668.0, 36, 0, col, 330.0);
+            } else {
+                gl.circle(cx, cy, d / 2.0, [0.17, 0.17, 0.17, 1.0]);
+                gl.icon(ic::ADD, cx, cy, 120, false, if foc { FOC } else { [0.8, 0.8, 0.8, 1.0] });
+                let l = "Ajouter un compte";
+                let nw = gl.measure(l, 36, 0).min(330.0);
+                gl.text(l, cx - nw / 2.0, 668.0, 36, 0, if foc { FOC } else { [0.8, 0.8, 0.8, 1.0] }, 330.0);
+            }
+            if foc {
+                gl.ring(cx - d / 2.0 - 10.0, cy - d / 2.0 - 10.0, d + 20.0, d + 20.0, d / 2.0 + 10.0, 9.0, FOC);
+            }
+        }
+        self.draw_rail(gl);
+        self.draw_toast(gl, 980.0);
+        gl.present(super::BG);
     }
 
     /// « Qui regarde ? » (appli TV) : avatars ronds de 296 px, anneau blanc sur le compte sélectionné, nom en gras.

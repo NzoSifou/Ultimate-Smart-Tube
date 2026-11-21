@@ -555,6 +555,12 @@ struct St {
     /// session web refusée par YouTube (à relier) ; dernière vérification
     web_bad: bool,
     web_checked: Option<Instant>,
+    /// menu de gauche : compte sélectionné (au-dessus de Rechercher, « Qui regarde ? » à droite)
+    rail_acct: bool,
+    /// haut de l'accueil sélectionné : 1 micro, 2 barre de recherche (0 : les rangées)
+    hbar: u8,
+    /// recherche ouverte depuis la barre de l'accueil : bouton ← au lieu du menu ; page à retrouver
+    search_back: Option<(usize, usize, Vec<usize>)>,
     /// minuteur de mise en veille : arrêt à cet instant, ou à la fin de la vidéo en cours
     sleep_at: Option<Instant>,
     sleep_end: bool,
@@ -728,7 +734,7 @@ impl St {
     }
     fn sync_back(&self) {
         let exits = match &self.picker {
-            Some(p) => p.2,
+            Some(p) => p.2 && (self.pref("exit2") != "1" || self.back_armed()),
             None => self.at_root() && (self.pref("exit2") != "1" || self.back_armed()),
         };
         BACK_EXITS.store(exits, Relaxed);
@@ -1031,6 +1037,8 @@ impl St {
 
     /// Ouvre une section du menu (indice de RAIL).
     fn open_section(&mut self, id: usize) {
+        self.search_back = None;
+        self.rail_acct = false;
         match id {
             0 => self.open_search(),
             2 => self.open_shorts(),
@@ -1070,7 +1078,7 @@ impl St {
     /// Écran de départ (menu, ou page vide pendant le chargement) : Retour y ferme l'appli.
     fn at_root(&self) -> bool {
         let adding = self.login.is_some() && profiles(&self.c).len() > 1;
-        !adding && self.playing.is_none() && (self.rail || (self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)))
+        !adding && self.playing.is_none() && self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)
     }
 
     /// Premier appui sur Retour fait il y a moins de 3 s (durée du message) (réglages « deux appuis »).
@@ -1157,23 +1165,62 @@ impl St {
         if self.tab == 5 && !self.rail {
             return self.key_settings(k);
         }
-        if n == 0 {
-            return false;
-        }
         if self.rail {
+            // compte (au-dessus de la première entrée) : « Qui regarde ? » s'affiche à droite
+            if self.rail_acct {
+                match k {
+                    20 => self.rail_acct = false,
+                    22 | 23 | 66 | 96 => self.open_picker(false),
+                    4 | 111 => {
+                        self.rail_acct = false;
+                        self.open_picker(true);
+                    }
+                    _ => {}
+                }
+                return true;
+            }
             match k {
                 19 | 20 => {
                     let o = self.rail_order();
                     let p = o.iter().position(|x| *x == self.ri).unwrap_or(0);
                     if k == 19 && p == 0 {
-                        self.open_picker(false);
+                        self.rail_acct = true;
                     } else {
                         self.ri = o[if k == 19 { p - 1 } else { (p + 1).min(o.len() - 1) }];
                     }
                 }
-                22 | 4 | 111 => self.rail = false,
+                22 => self.rail = false,
+                // Retour sur le menu : « Qui regarde ? » en plein écran (comme l'appli TV) ; Retour y ferme l'appli
+                4 | 111 => self.open_picker(true),
                 23 | 66 | 96 => self.open_section(self.ri),
                 _ => return false,
+            }
+            return true;
+        }
+        if n == 0 {
+            return false;
+        }
+        // haut de l'accueil : micro et barre de recherche (comme l'appli TV)
+        if self.hbar > 0 {
+            match k {
+                20 | 4 | 111 => self.hbar = 0,
+                21 if self.hbar == 2 => self.hbar = 1,
+                21 => {
+                    self.hbar = 0;
+                    self.rail = true;
+                    self.ri = self.rail_here();
+                }
+                22 => self.hbar = 2,
+                23 | 66 | 96 => {
+                    let mic = self.hbar == 1;
+                    self.hbar = 0;
+                    self.search_back = Some((self.tab, self.r, self.cols.clone()));
+                    self.open_search();
+                    if mic {
+                        self.start_voice();
+                    }
+                }
+                _ => {}
             }
             return true;
         }
@@ -1181,10 +1228,12 @@ impl St {
         let len = self.rows()[self.r].items.len();
         match k {
             19 if self.r > 0 => self.r -= 1,
+            19 if self.tab == 0 => self.hbar = 1,
             20 if self.r + 1 < n => self.r += 1,
             21 if c > 0 => self.cols[self.r] = c - 1,
             21 | 4 | 111 => {
                 self.rail = true;
+                self.rail_acct = false;
                 self.ri = self.rail_here();
             }
             22 if c + 1 < len => self.cols[self.r] = c + 1,
@@ -1401,7 +1450,7 @@ impl St {
             if !(-700.0..1300.0).contains(&ty) {
                 continue;
             }
-            let foc_row = k == self.r && !self.rail;
+            let foc_row = k == self.r && !self.rail && self.hbar == 0;
             gl.text(&rows[k].title, X0 + sx, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1600.0);
             let cf = self.ax.get(k).map_or(0.0, |a| a.v);
             let c = self.cols.get(k).copied().unwrap_or(0);
@@ -1418,22 +1467,44 @@ impl St {
         if self.tab != 2 && !subs_page {
         gl.rect(0.0, 0.0, gl.w, 160.0, BG);
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
-        gl.circle(192.0 + sx, 102.0, 36.0, SB);
-        gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, FOC);
-        gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, SB);
-        gl.text("Rechercher", 278.0 + sx, 114.0, 36, 2, TXT, 560.0);
+        let hb = if self.tab == 0 && !self.rail { self.hbar } else { 0 };
+        gl.circle(192.0 + sx, 102.0, 36.0, if hb == 1 { FOC } else { SB });
+        gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
+        gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, if hb == 2 { FOC } else { SB });
+        gl.text("Rechercher", 278.0 + sx, 114.0, 36, 2, match hb {
+            2 => BLACK,
+            1 => FOC,
+            _ => TXT,
+        }, 560.0);
         if let Some(e) = &self.home_err {
             if self.tab == 0 {
                 gl.text(e, 940.0 + sx, 112.0, 22, 0, [0.9, 0.5, 0.4, 1.0], 900.0);
             }
         }
         }
+        self.draw_rail(gl);
+        self.draw_toast(gl, 980.0);
+        self.draw_confirm(gl);
+        self.draw_menu(gl);
+        gl.present(BG);
+    }
+
+    /// Menu de gauche (replié : icônes ; déplié : libellés), commun à toutes les pages.
+    pub(super) fn draw_rail(&mut self, gl: &mut Gl) {
+        let t = self.arail.v;
+        let sx = t * RAIL_SHIFT;
         // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
         gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
         if let Some(id) = self.me.as_ref().map(|m| m.0.clone()) {
             self.want_avatar(&id);
         }
         let me = self.me.as_ref();
+        let acct_sel = self.rail && self.rail_acct;
+        if acct_sel && t > 0.01 {
+            gl.alpha = t;
+            gl.rrect(33.0, 64.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
+            gl.alpha = 1.0;
+        }
         match me.and_then(|m| self.avatars.get(&m.0)) {
             Some(&tx) => gl.rimage(tx, 51.0, 75.0, 54.0, 54.0, 27.0, 1.0),
             None => {
@@ -1445,7 +1516,7 @@ impl St {
         }
         if t > 0.01 {
             gl.alpha = t;
-            gl.text(me.map_or("", |m| m.1.as_str()), 122.0, 112.0, 30, 1, FOC, 330.0);
+            gl.text(me.map_or("", |m| m.1.as_str()), 122.0, 112.0, 30, 1, if acct_sel { BLACK } else { FOC }, 330.0);
             gl.alpha = 1.0;
         }
         // déplié : on fait défiler la liste pour garder l'entrée sélectionnée à l'écran (Paramètres)
@@ -1464,7 +1535,7 @@ impl St {
             gl.alpha = a;
             let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == 11 && self.tab == 5)
                 || (self.tab == 4 && self.lstack.first().is_some_and(|p| ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].get(id.wrapping_sub(R_LIB)) == Some(&p.b.as_str())));
-            let sel = id == self.ri && t > 0.01;
+            let sel = id == self.ri && t > 0.01 && !self.rail_acct;
             if sel {
                 gl.alpha = t * a;
                 gl.rrect(33.0, y - 38.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
@@ -1485,10 +1556,6 @@ impl St {
             }
             gl.alpha = 1.0;
         }
-        self.draw_toast(gl, 980.0);
-        self.draw_confirm(gl);
-        self.draw_menu(gl);
-        gl.present(BG);
     }
 
     fn draw_toast(&self, gl: &mut Gl, y: f32) {
@@ -1611,8 +1678,11 @@ impl St {
 
     fn draw(&mut self, gl: &mut Gl) {
         *self.foc_card.borrow_mut() = None;
-        if self.picker.is_some() {
+        if self.picker.as_ref().is_some_and(|p| p.2) {
             return self.draw_picker(gl);
+        }
+        if self.picker.is_some() || (self.rail && self.rail_acct && self.playing.is_none()) {
+            return self.draw_picker_panel(gl);
         }
         if self.playing.is_none() && self.replay.is_some() {
             let s = "Chargement…";
@@ -1696,6 +1766,9 @@ fn new_st(c: Cfg) -> St {
         web_bad: false,
         web_checked: None,
         sleep_at: None,
+        rail_acct: false,
+        hbar: 0,
+        search_back: None,
         sleep_end: false,
         hist_id: None,
         hist_at: now,
@@ -2403,6 +2476,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         animating = st.step(dt);
         dirty |= animating;
         // entrée du menu masquée (page ouverte autrement) : on se place sur la première affichée
+        if !st.rail && st.picker.is_none() {
+            st.rail_acct = false;
+        }
         if st.rail && !st.rail_order().contains(&st.ri) {
             st.ri = st.rail_order()[0];
         }
