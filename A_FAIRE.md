@@ -65,6 +65,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
   page normale (menu, barre) et squelette gris qui pulse seulement si le chargement dépasse 0,35 s ; pages des
   rubriques gardées 5 min ; recherche ouverte depuis le menu : la page glisse avec le menu ; « Qui regarde ? » :
   animation pile de pièces (la pile arrive de derrière le menu, chaque compte sort de derrière le précédent).
+- [x] Section « Historique » dans le menu (21 nov.) : page FEhistory avec son titre, réorganisable comme les autres
+  (ajoutée en fin de liste pour les réglages déjà enregistrés).
 - [ ] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
 - [ ] Retour depuis une page de chaîne ouverte du lecteur : revient à l'accueil (YouTube revient à la vidéo).
 

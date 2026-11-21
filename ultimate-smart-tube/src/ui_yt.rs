@@ -571,7 +571,7 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("dearrow_t", "0"),
     ("dearrow_i", "0"),
     ("dns", "sys"),
-    ("sections", "search,home,shorts,subs,lib,gaming,podcasts,live,music,news,sports"),
+    ("sections", "search,home,shorts,subs,lib,history,gaming,podcasts,live,music,news,sports"),
     ("start", "home"),
 ];
 
@@ -2615,7 +2615,8 @@ impl St {
             return self.draw_playlist(gl, sx, &page);
         }
         let x0 = 156.0 + sx;
-        let head = if self.lstack.len() > 1 { 100.0 } else { 0.0 };
+        // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
+        let head = if self.lstack.len() > 1 || page.b == "FEhistory" { 100.0 } else { 0.0 };
         let rows = page.rows;
         let pitch = |r: &Row| {
             if r.items.iter().all(|x| x.id.starts_with("FE")) {
@@ -2674,7 +2675,7 @@ impl St {
         }
         if head > 0.0 {
             gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
-            let t = if page.title.is_empty() { self.lstack.iter().rev().nth(1).and_then(|p| p.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == page.b).map(|i| i.title.clone())).unwrap_or_default() } else { page.title.clone() };
+            let t = if page.title.is_empty() && page.b == "FEhistory" { "Historique".to_owned() } else if page.title.is_empty() { self.lstack.iter().rev().nth(1).and_then(|p| p.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == page.b).map(|i| i.title.clone())).unwrap_or_default() } else { page.title.clone() };
             gl.text(&t, x0 + 18.0, 119.0, 45, 2, FOC, 1400.0);
         }
     }
@@ -3175,7 +3176,7 @@ impl St {
         match k {
             4 | 111 | 21 => {
                 self.rail = true;
-                self.ri = 11;
+                self.ri = super::R_SET;
             }
             19 | 20 => {
                 let mut i = self.set_i as isize;

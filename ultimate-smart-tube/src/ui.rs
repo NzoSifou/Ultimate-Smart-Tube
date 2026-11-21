@@ -431,7 +431,7 @@ const RED: Rgba = [0.8, 0.0, 0.0, 1.0];
 
 /// Menu de gauche (appli TV) : replié, icônes à y = 232 + 78·i (Paramètres en bas, à 984) ;
 /// déplié, les entrées remontent (194 + 78·i) avec un séparateur de 38 px après Bibliothèque.
-const RAIL: [(&str, u32); 12] = [
+const RAIL: [(&str, u32); 13] = [
     ("Rechercher", ic::SEARCH),
     ("Accueil", ic::HOME),
     ("Shorts", ic::SMART_DISPLAY),
@@ -443,11 +443,30 @@ const RAIL: [(&str, u32); 12] = [
     ("Musique", ic::ALBUM),
     ("Actualités", ic::NEWSPAPER),
     ("Sport", ic::TROPHY),
+    ("Historique", ic::HISTORY),
     ("Paramètres", ic::SETTINGS),
 ];
 const R_HOME: usize = 1;
 const R_SUBS: usize = 3;
 const R_LIB: usize = 4;
+/// Historique (page FEhistory) et Paramètres (toujours en dernier)
+const R_HIST: usize = 11;
+const R_SET: usize = 12;
+
+/// Page InnerTube d'une section du menu (Bibliothèque, Historique, rubriques).
+fn sec_browse(id: usize) -> Option<&'static str> {
+    match id {
+        R_LIB => Some("FElibrary"),
+        R_HIST => Some("FEhistory"),
+        5..=10 => Some(["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][id - 5]),
+        _ => None,
+    }
+}
+
+/// Sections « principales » (au-dessus du séparateur) : Rechercher, Accueil, Shorts, Abonnements, Bibliothèque, Historique.
+fn sec_main(id: usize) -> bool {
+    id <= R_LIB || id == R_HIST
+}
 /// Entrée `i` sur `n` affichées (la dernière, Paramètres, en bas quand le menu est replié), séparateur après `sep`.
 fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32) -> f32 {
     let folded = if i + 1 == n { 984.0 } else { 232.0 + 78.0 * i as f32 };
@@ -458,12 +477,12 @@ fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32) -> f32 {
 /// Séparateur de l'appli TV (après Bibliothèque) : seulement si les rubriques suivent toutes les sections principales.
 fn rail_sep(o: &[usize]) -> Option<usize> {
     let body = &o[..o.len().saturating_sub(1)];
-    let s = body.iter().position(|x| *x >= 5)?;
-    (s > 0 && body[s..].iter().all(|x| *x >= 5)).then(|| s - 1)
+    let s = body.iter().position(|x| !sec_main(*x))?;
+    (s > 0 && body[s..].iter().all(|x| !sec_main(*x))).then(|| s - 1)
 }
 
 /// Clés des sections du menu (indices de RAIL ; Paramètres reste toujours en bas).
-const SEC_KEYS: [&str; 11] = ["search", "home", "shorts", "subs", "lib", "gaming", "podcasts", "live", "music", "news", "sports"];
+const SEC_KEYS: [&str; 12] = ["search", "home", "shorts", "subs", "lib", "gaming", "podcasts", "live", "music", "news", "sports", "history"];
 
 /// Valeur animée : rattrape sa cible de façon amortie (sortie douce, comme l'appli TV).
 #[derive(Clone, Copy, Default)]
@@ -1058,10 +1077,11 @@ impl St {
             0 => self.open_search(),
             2 => self.open_shorts(),
             R_LIB => self.open_library(),
-            11 => self.open_settings(),
-            5..=10 => {
-                let b = ["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][id - 5];
-                self.open_topic(b);
+            R_SET => self.open_settings(),
+            5..=10 | R_HIST => {
+                if let Some(b) = sec_browse(id) {
+                    self.open_topic(b);
+                }
             }
             R_HOME | R_SUBS => {
                 let tab = if id == R_HOME { 0 } else { 1 };
@@ -1122,10 +1142,10 @@ impl St {
         match self.tab {
             1 => R_SUBS,
             3 => 0,
-            5 => 11,
+            5 => R_SET,
             4 => {
                 let b = self.lstack.first().map(|p| p.b.clone()).unwrap_or_default();
-                ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].iter().position(|x| *x == b).map_or(R_LIB, |i| R_LIB + i)
+                (0..R_SET).find(|i| sec_browse(*i) == Some(b.as_str())).unwrap_or(R_LIB)
             }
             _ => R_HOME,
         }
@@ -1602,8 +1622,8 @@ impl St {
                 continue;
             }
             gl.alpha = a;
-            let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == 11 && self.tab == 5)
-                || (self.tab == 4 && self.lstack.first().is_some_and(|p| ["FElibrary", "FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"].get(id.wrapping_sub(R_LIB)) == Some(&p.b.as_str())));
+            let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5)
+                || (self.tab == 4 && self.lstack.first().is_some_and(|p| sec_browse(id) == Some(p.b.as_str())));
             let sel = id == self.ri && t > 0.01 && !self.rail_acct;
             if sel {
                 gl.alpha = t * a;
