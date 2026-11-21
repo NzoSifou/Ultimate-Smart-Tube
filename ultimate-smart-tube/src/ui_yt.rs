@@ -1961,6 +1961,11 @@ impl St {
                 self.shist = s.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect();
             }
         }
+        if self.hshist.is_empty() {
+            if let Ok(s) = std::fs::read_to_string(format!("{}/hsearch.txt", self.c.files)) {
+                self.hshist = s.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect();
+            }
+        }
         self.reset_focus();
     }
 
@@ -1972,14 +1977,58 @@ impl St {
         }
     }
 
-    /// Liste de gauche : suggestions pendant la saisie, sinon les 5 dernières recherches.
-    fn slist(&self) -> (Vec<String>, bool) {
+    /// Liste de gauche (comme l'appli TV) : recherches passées qui commencent par la saisie (icône horloge),
+    /// complétées par les suggestions de YouTube (loupe ; pas dans l'historique). 10 lignes quand rien n'est
+    /// affiché sous le clavier, 5 sinon (recommandations sans saisie, résultats dès 4 caractères).
+    pub(super) fn slist(&self) -> Vec<(String, bool)> {
+        let q = self.sq.trim().to_lowercase();
+        let n = if !self.rows().is_empty() || self.sq.trim().chars().count() >= 4 { 5 } else { 10 };
+        let past = if self.hsearch { &self.hshist } else { &self.shist };
+        let mut v: Vec<(String, bool)> = past.iter().filter(|h| h.to_lowercase().starts_with(&q)).take(n).map(|h| (h.clone(), true)).collect();
+        if !self.hsearch && !q.is_empty() {
+            for s in &self.ssug {
+                if v.len() >= n {
+                    break;
+                }
+                if !v.iter().any(|x| x.0.to_lowercase() == s.to_lowercase()) {
+                    v.push((s.clone(), false));
+                }
+            }
+        }
+        v
+    }
+
+    /// Garde une recherche dans la liste des recherches passées (accueil ou historique).
+    fn remember_search(&mut self, q: &str) {
+        let q = q.trim().to_owned();
+        if q.is_empty() {
+            return;
+        }
+        let (list, file) = if self.hsearch { (&mut self.hshist, "hsearch.txt") } else { (&mut self.shist, "search.txt") };
+        if list.first() == Some(&q) {
+            return;
+        }
+        list.retain(|h| h != &q);
+        list.insert(0, q);
+        list.truncate(30);
+        let _ = std::fs::write(format!("{}/{file}", self.c.files), list.join("\n"));
+    }
+
+    /// Recherche pendant la saisie (dès 4 caractères) : résultats sous le clavier, sans prendre la sélection.
+    pub(super) fn auto_search(&mut self) {
+        let q = self.sq.trim().to_owned();
+        if q.chars().count() < 4 || self.tab != 3 {
+            return;
+        }
+        // la requête envoyée est `sq` tel quel : le résultat n'est gardé que si la saisie n'a pas changé
+        let q = self.sq.clone();
+        self.squiet = q.clone();
         if self.hsearch {
-            (vec![], true)
-        } else if !self.sq.trim().is_empty() && !self.ssug.is_empty() {
-            (self.ssug.iter().take(5).cloned().collect(), false)
+            if let Some(ck) = self.web_cookie.clone() {
+                fetch_hsearch(&self.c, ck, &q);
+            }
         } else {
-            (self.shist.iter().take(5).cloned().collect(), true)
+            fetch_search(&self.c, &q);
         }
     }
 
@@ -1989,6 +2038,8 @@ impl St {
             return;
         }
         self.sq = q.clone();
+        self.squiet.clear();
+        self.remember_search(&q);
         if self.hsearch {
             self.sres.clear();
             match self.web_cookie.clone() {
@@ -2000,18 +2051,20 @@ impl St {
             }
             return;
         }
-        self.shist.retain(|h| h != &q);
-        self.shist.insert(0, q.clone());
-        self.shist.truncate(30);
-        let _ = std::fs::write(format!("{}/search.txt", self.c.files), self.shist.join("\n"));
         self.sres.clear();
         self.toast("Recherche…");
         fetch_search(&self.c, &q);
     }
 
     fn typed(&mut self) {
-        self.sres.clear();
+        // dès 4 caractères, les résultats affichés restent jusqu'à ceux de la nouvelle saisie
+        let n = self.sq.trim().chars().count();
+        if n < 4 {
+            self.sres.clear();
+        }
+        self.sauto = n >= 4;
         self.sask = true;
+        self.sli2 = 0;
         self.focus_at = Instant::now();
     }
 
@@ -2071,7 +2124,7 @@ impl St {
                 22 => {
                     self.sfoc = if self.sfrom == 2 && !self.sres.is_empty() {
                         2
-                    } else if self.slist().0.is_empty() {
+                    } else if self.slist().is_empty() {
                         1
                     } else {
                         0
@@ -2091,7 +2144,7 @@ impl St {
             self.stop_voice();
             return true;
         }
-        let (list, _) = self.slist();
+        let list: Vec<String> = self.slist().into_iter().map(|x| x.0).collect();
         match self.sfoc {
             3 => match k {
                 20 => self.sfoc = 1,
@@ -2185,6 +2238,9 @@ impl St {
                     22 if c + 1 < len => self.cols[self.r] = c + 1,
                     _ if ok => {
                         if let Some(id) = self.cur().map(|x| x.id.clone()) {
+                            // vidéo ouverte depuis une recherche automatique : la recherche est gardée
+                            let q = self.sq.clone();
+                            self.remember_search(&q);
                             if id.len() == 24 && id.starts_with("UC") {
                                 self.open_channel(&id);
                             } else {
@@ -2286,8 +2342,9 @@ impl St {
             gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
         } else {
             // historique / suggestions
-            let (list, hist) = self.slist();
-            for (i, s) in list.iter().enumerate() {
+            let list = self.slist();
+            for (i, (s, hist)) in list.iter().enumerate() {
+                let hist = *hist;
                 let y = 202.0 + 66.0 * i as f32;
                 let foc = self.sfoc == 0 && i == self.sli2 && !self.rail;
                 if foc {

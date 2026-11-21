@@ -87,6 +87,11 @@ faits ; une fois faits, on les retire au bout d'un moment.
   chargés en descendant (11 → 7 nov., puis jusqu'au 27 oct.) ; recherche « gta » : 20 vidéos de l'historique,
   par jour jusqu'au « 18 mai 2025 ».
 - [ ] Recherche dans l'historique : seulement la première page de résultats (20) ; charger la suite en descendant.
+- [x] Recherche comme l'appli officielle (21 nov.) : dès la 1re lettre, les recommandations disparaissent et la liste
+  passe à 10 (recherches passées qui commencent par la saisie, puis suggestions de YouTube) ; dès 4 caractères,
+  recherche automatique relancée à chaque lettre (300 ms sans frappe), résultats sous le clavier, liste réduite à 5.
+  Historique : 10 dernières recherches dans l'historique (liste à part, hsearch.txt), mêmes règles, sans suggestions.
+  Une recherche automatique est gardée dans la liste quand on ouvre une de ses vidéos.
 - [ ] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
 - [ ] Retour depuis une page de chaîne ouverte du lecteur : revient à l'accueil (YouTube revient à la vidéo).
 

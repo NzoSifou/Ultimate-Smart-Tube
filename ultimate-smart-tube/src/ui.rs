@@ -664,6 +664,12 @@ struct St {
     skm: u8,
     sli2: usize,
     sask: bool,
+    /// recherche automatique à lancer (dès 4 caractères, après une courte pause de saisie)
+    sauto: bool,
+    /// requête de la recherche automatique en cours (ses résultats ne prennent pas la sélection)
+    squiet: String,
+    /// recherches faites dans l'historique (les plus récentes d'abord)
+    hshist: Vec<String>,
     /// Bibliothèque : pile des pages ouvertes (Bibliothèque > Historique, playlist…)
     lstack: Vec<yt::LPage>,
     /// lecteur de Shorts : actif, liste, position, suite, bouton (0 vidéo, 1 j'aime, 2 commentaires, 3 plus),
@@ -745,7 +751,7 @@ impl St {
         } else if self.tab == 3 {
             if !self.sres.is_empty() {
                 &self.sres
-            } else if !self.home.is_empty() && !self.hsearch {
+            } else if !self.home.is_empty() && !self.hsearch && self.sq.is_empty() {
                 &self.home[..1]
             } else {
                 &[]
@@ -1910,6 +1916,9 @@ fn new_st(c: Cfg) -> St {
         skm: 0,
         sli2: 0,
         sask: false,
+        sauto: false,
+        squiet: String::new(),
+        hshist: vec![],
         lstack: vec![],
         reel: false,
         rlist: vec![],
@@ -2268,16 +2277,25 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Suggest(q, v) => {
                     if q == st.sq {
                         st.ssug = v;
-                        st.sli2 = st.sli2.min(st.ssug.len().saturating_sub(1));
+                        let n = st.slist().len();
+                        st.sli2 = st.sli2.min(n.saturating_sub(1));
                         dirty = true;
                     }
                 }
                 Ev::Search(q, rows) => {
                     if q == st.sq && st.tab == 3 {
+                        // recherche automatique pendant la saisie : les vidéos s'affichent sous le clavier,
+                        // la sélection reste sur le clavier
+                        let quiet = st.squiet == q;
+                        st.squiet.clear();
                         st.sres = rows;
-                        st.sfoc = if st.sres.is_empty() { 1 } else { 2 };
+                        if !quiet {
+                            st.sfoc = if st.sres.is_empty() { 1 } else { 2 };
+                        }
                         st.reset_focus();
-                        if st.sres.is_empty() {
+                        let n = st.slist().len();
+                        st.sli2 = st.sli2.min(n.saturating_sub(1));
+                        if st.sres.is_empty() && !quiet {
                             st.toast("Aucun résultat");
                         }
                         dirty = true;
@@ -2489,6 +2507,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         if st.sask && st.focus_at.elapsed() >= Duration::from_millis(250) {
             st.sask = false;
             st.ask_suggest();
+        }
+        // dès 4 caractères : recherche relancée à chaque nouvelle lettre (après 300 ms sans frappe)
+        if st.sauto && st.focus_at.elapsed() >= Duration::from_millis(300) {
+            st.sauto = false;
+            st.auto_search();
         }
         if st.spend && st.focus_at.elapsed() >= Duration::from_millis(300) {
             st.spend = false;
