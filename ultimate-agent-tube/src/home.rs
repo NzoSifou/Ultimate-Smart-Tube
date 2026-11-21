@@ -789,7 +789,7 @@ pub fn suggest(q: &str) -> Result<String, String> {
     let s = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
     let mut o = String::new();
-    for x in v[1].as_array().into_iter().flatten().filter_map(|x| x.as_str()).take(8) {
+    for x in v[1].as_array().into_iter().flatten().filter_map(|x| x.as_str()).take(10) {
         o.push_str(&format!("q {}\n", clean(x)));
     }
     Ok(o)
