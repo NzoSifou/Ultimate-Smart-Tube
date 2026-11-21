@@ -24,6 +24,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
   Renouvellement désactivé le 21 nov. ; session reliée le 21 nov. 2026 à 13 h 44 (heure de Paris), sans
   renouvellement : vérifier dans `docker logs` la première « erreur /v1/history/check » pour connaître sa durée.
   Si elle reste courte : plan B (navigateur sur le serveur) ou renouvellement des deux cookies 1P/3P.
+  Mesuré : dernière vérification réussie le 21 nov. à 14 h 42, expirée à 19 h 06 (moins de 4 h 30, sans
+  renouvellement). Piste : les cookies copiés depuis un navigateur resté ouvert sont renouvelés par ce
+  navigateur, ce qui invalide la copie. Méthode yt-dlp à essayer : fenêtre de navigation privée, connexion,
+  export des cookies, puis fermer la fenêtre sans se déconnecter.
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
@@ -67,6 +71,12 @@ faits ; une fois faits, on les retire au bout d'un moment.
   animation pile de pièces (la pile arrive de derrière le menu, chaque compte sort de derrière le précédent).
 - [x] Section « Historique » dans le menu (21 nov.) : page FEhistory avec son titre, réorganisable comme les autres
   (ajoutée en fin de liste pour les réglages déjà enregistrés).
+- [x] Historique par jour (21 nov.) : avec la session web, une rangée par jour (Aujourd'hui, Hier, nom du jour sur
+  la semaine, puis « 14 novembre », « 1er janvier », année si ce n'est pas l'année en cours), la plus récente à
+  gauche, jours suivants chargés en descendant ; barre micro + « Rechercher dans l'historique » (recherche
+  limitée à l'historique, résultats par jour). Sans session web : ancienne grille de l'appli TV.
+- [ ] Historique par jour : pas encore vu avec une session web valide (expirée pendant les tests) ; vérifier les
+  en-têtes de jour (`docker logs` : « historique … jours … ») et que la recherche est bien limitée à l'historique.
 - [ ] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
 - [ ] Retour depuis une page de chaîne ouverte du lecteur : revient à l'accueil (YouTube revient à la vidéo).
 

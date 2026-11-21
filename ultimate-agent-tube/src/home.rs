@@ -665,7 +665,23 @@ pub fn web_history(v: &Value) -> (Vec<(String, Vec<Tile>)>, Option<String>) {
             continue;
         }
         let Some(sec) = it.get("itemSectionRenderer") else { continue };
-        let h = find(&sec["header"], "title").map(|t| if t.is_string() { t.as_str().unwrap_or("").to_owned() } else { text(t) }).unwrap_or_default();
+        // premier texte de l'en-tête, quel que soit son modèle (itemSectionHeaderRenderer, sectionHeaderViewModel…)
+        fn first_text(v: &Value) -> Option<String> {
+            match v {
+                Value::Object(m) => {
+                    if let Some(s) = m.get("simpleText").and_then(|s| s.as_str()).or_else(|| m.get("content").and_then(|s| s.as_str())) {
+                        return Some(s.to_owned());
+                    }
+                    if m.contains_key("runs") {
+                        return Some(text(v)).filter(|s| !s.is_empty());
+                    }
+                    m.get("title").and_then(first_text).or_else(|| m.values().find_map(first_text))
+                }
+                Value::Array(a) => a.iter().find_map(first_text),
+                _ => None,
+            }
+        }
+        let h = first_text(&sec["header"]).unwrap_or_default();
         let mut tl = Vec::new();
         web_tiles(&sec["contents"], &mut tl);
         if tl.is_empty() {

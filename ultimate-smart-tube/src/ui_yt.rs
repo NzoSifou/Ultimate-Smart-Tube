@@ -262,6 +262,9 @@ pub struct LPage {
     pub loading: bool,
     pub r: usize,
     pub cols: Vec<usize>,
+    /// jeton des jours suivants (historique) ; demande en cours
+    pub more: String,
+    pub busy: bool,
 }
 
 pub fn fetch_shorts(c: &super::Cfg, cont: Option<String>) {
@@ -280,15 +283,52 @@ pub fn fetch_shorts(c: &super::Cfg, cont: Option<String>) {
     });
 }
 
-pub fn fetch_page(c: &super::Cfg, b: &str) {
+/// Page de l'appli TV ; l'historique vient du site web quand la session web est reliée (`ck`) : une rangée par jour.
+pub fn fetch_page(c: &super::Cfg, b: &str, ck: Option<String>) {
     let (c, b) = (c.clone(), b.to_owned());
-    thread::spawn(move || match q(&c, &format!("/v1/browse?b={b}")) {
-        Ok(s) => {
-            let title = s.lines().find_map(|l| l.strip_prefix("T ")).unwrap_or("").to_owned();
-            let by = s.lines().find_map(|l| l.strip_prefix("B ")).unwrap_or("").to_owned();
-            send(Ev::Page(b, format!("{title}\u{1}{by}"), parse_rows(&s)));
+    thread::spawn(move || {
+        if let Some(ck) = ck.filter(|_| b == "FEhistory") {
+            match net::http_post(&c.srv, &format!("/v1/history/page?dev={}", c.dev), &ck) {
+                Ok(s) => {
+                    let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
+                    send(Ev::Page(b, "Historique".into(), parse_rows(&s), more));
+                    return;
+                }
+                Err(e) => crate::l!("historique par jour : {e}"),
+            }
         }
-        Err(e) => send(Ev::Err(format!("Bibliothèque : {e}"))),
+        match q(&c, &format!("/v1/browse?b={b}")) {
+            Ok(s) => {
+                let title = s.lines().find_map(|l| l.strip_prefix("T ")).unwrap_or("").to_owned();
+                let by = s.lines().find_map(|l| l.strip_prefix("B ")).unwrap_or("").to_owned();
+                send(Ev::Page(b, format!("{title}\u{1}{by}"), parse_rows(&s), String::new()));
+            }
+            Err(e) => send(Ev::Err(format!("Bibliothèque : {e}"))),
+        }
+    });
+}
+
+/// Jours suivants de l'historique (défilement vers le bas).
+pub fn fetch_hist_more(c: &super::Cfg, ck: String, tok: String) {
+    let c = c.clone();
+    thread::spawn(move || match net::http_post(&c.srv, &format!("/v1/history/page?dev={}&c={}", c.dev, enc(&tok)), &ck) {
+        Ok(s) => {
+            let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
+            send(Ev::PageMore("FEhistory".into(), parse_rows(&s), more));
+        }
+        Err(e) => {
+            crate::l!("historique, suite : {e}");
+            send(Ev::PageMore("FEhistory".into(), vec![], String::new()));
+        }
+    });
+}
+
+/// Recherche dans l'historique (résultats rangés par jour).
+pub fn fetch_hsearch(c: &super::Cfg, ck: String, q: &str) {
+    let (c, q) = (c.clone(), q.to_owned());
+    thread::spawn(move || match net::http_post(&c.srv, &format!("/v1/history/page?dev={}&q={}", c.dev, enc(&q)), &ck) {
+        Ok(s) => send(Ev::Search(q, parse_rows(&s))),
+        Err(e) => send(Ev::Err(format!("Recherche dans l'historique : {e}"))),
     });
 }
 
@@ -1909,6 +1949,7 @@ impl St {
     }
 
     pub(super) fn open_search(&mut self) {
+        self.hsearch = false;
         self.tab = 3;
         self.rail = false;
         self.sfoc = 1;
@@ -1924,7 +1965,7 @@ impl St {
     }
 
     pub(super) fn ask_suggest(&mut self) {
-        if self.sq.trim().is_empty() {
+        if self.sq.trim().is_empty() || self.hsearch {
             self.ssug.clear();
         } else {
             fetch_suggest(&self.c, &self.sq);
@@ -1933,7 +1974,9 @@ impl St {
 
     /// Liste de gauche : suggestions pendant la saisie, sinon les 5 dernières recherches.
     fn slist(&self) -> (Vec<String>, bool) {
-        if !self.sq.trim().is_empty() && !self.ssug.is_empty() {
+        if self.hsearch {
+            (vec![], true)
+        } else if !self.sq.trim().is_empty() && !self.ssug.is_empty() {
             (self.ssug.iter().take(5).cloned().collect(), false)
         } else {
             (self.shist.iter().take(5).cloned().collect(), true)
@@ -1946,6 +1989,17 @@ impl St {
             return;
         }
         self.sq = q.clone();
+        if self.hsearch {
+            self.sres.clear();
+            match self.web_cookie.clone() {
+                Some(ck) => {
+                    self.toast("Recherche dans l'historique…");
+                    fetch_hsearch(&self.c, ck, &q);
+                }
+                None => self.toast("Session web non reliée (Paramètres > Historique YouTube)"),
+            }
+            return;
+        }
         self.shist.retain(|h| h != &q);
         self.shist.insert(0, q.clone());
         self.shist.truncate(30);
@@ -1964,6 +2018,12 @@ impl St {
     /// Touches de la recherche (appli TV) : liste à gauche, clavier, puis les rangées (recommandations ou résultats).
     /// Quitte la recherche : retour à la page d'où on l'a ouverte (barre de l'accueil), sinon à l'accueil.
     fn leave_search(&mut self) {
+        if self.hsearch {
+            self.hsearch = false;
+            self.sq.clear();
+            self.sres.clear();
+            self.ssug.clear();
+        }
         match self.search_back.take() {
             Some((tab, r, cols)) => {
                 self.tab = tab;
@@ -2306,7 +2366,7 @@ impl St {
             let t = if self.vtext.is_empty() { "Parlez maintenant" } else { self.vtext.as_str() };
             gl.text(t, 278.0, 114.0, 36, 2, FOC, 900.0);
         } else if self.sq.is_empty() {
-            gl.text("Rechercher", 278.0, 114.0, 36, 2, [0.35, 0.35, 0.35, 1.0], 900.0);
+            gl.text(if self.hsearch { "Rechercher dans l'historique" } else { "Rechercher" }, 278.0, 114.0, 36, 2, [0.35, 0.35, 0.35, 1.0], 900.0);
         } else {
             let w = gl.text(&self.sq, 278.0, 114.0, 36, 2, FOC, 900.0);
             if self.sfoc == 1 {
@@ -2486,11 +2546,14 @@ impl St {
     pub(super) fn open_topic(&mut self, b: &str) {
         self.tab = 4;
         self.rail = false;
-        match self.pcache.get(b).filter(|x| x.0.elapsed() < Duration::from_secs(300)) {
+        self.hbar = 0;
+        // l'historique change à chaque vidéo regardée : gardé 30 s seulement
+        let keep = Duration::from_secs(if b == "FEhistory" { 30 } else { 300 });
+        match self.pcache.get(b).filter(|x| x.0.elapsed() < keep) {
             Some((_, p)) => self.lstack = vec![p.clone()],
             None => {
                 self.lstack = vec![LPage { b: b.into(), loading: true, ..Default::default() }];
-                fetch_page(&self.c, b);
+                fetch_page(&self.c, b, self.web_cookie.clone());
             }
         }
         self.reset_focus();
@@ -2505,7 +2568,7 @@ impl St {
         self.lstack.truncate(1);
         match self.pcache.get("FElibrary").filter(|x| x.0.elapsed() < Duration::from_secs(300)) {
             Some((_, p)) => self.lstack = vec![p.clone()],
-            None => fetch_page(&self.c, "FElibrary"),
+            None => fetch_page(&self.c, "FElibrary", None),
         }
         self.reset_focus();
     }
@@ -2518,13 +2581,66 @@ impl St {
             p.cols = cols;
         }
         self.lstack.push(LPage { b: b.into(), loading: true, ..Default::default() });
-        fetch_page(&self.c, b);
+        fetch_page(&self.c, b, self.web_cookie.clone());
+        self.reset_focus();
+    }
+
+    /// Page Historique affichée (section du menu ou depuis la Bibliothèque).
+    fn on_history(&self) -> bool {
+        self.tab == 4 && self.lstack.last().is_some_and(|p| p.b == "FEhistory")
+    }
+
+    /// Jours suivants de l'historique quand on approche du bas.
+    fn hist_more(&mut self) {
+        let r = self.r;
+        let ck = self.web_cookie.clone();
+        let Some(p) = self.lstack.last_mut().filter(|p| p.b == "FEhistory") else { return };
+        if p.more.is_empty() || p.busy || r + 4 < p.rows.len() {
+            return;
+        }
+        let Some(ck) = ck else { return };
+        p.busy = true;
+        fetch_hist_more(&self.c, ck, p.more.clone());
+    }
+
+    /// Barre de l'historique : recherche limitée à l'historique (page de recherche, bouton ←).
+    fn open_hist_search(&mut self) {
+        self.search_back = Some((self.tab, self.r, self.cols.clone()));
+        self.open_search();
+        self.hsearch = true;
+        self.sq.clear();
+        self.sres.clear();
+        self.ssug.clear();
         self.reset_focus();
     }
 
     /// Touches de la Bibliothèque : rangées, Retour remonte d'une page puis ouvre le menu.
     pub(super) fn key_lib(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
+        let hist = self.on_history();
+        // haut de l'historique : micro et « Rechercher dans l'historique » (comme la barre de l'accueil)
+        if hist && self.hbar > 0 {
+            match k {
+                20 | 4 | 111 => self.hbar = 0,
+                21 if self.hbar == 2 => self.hbar = 1,
+                21 => {
+                    self.hbar = 0;
+                    self.rail = true;
+                    self.ri = self.rail_here();
+                }
+                22 => self.hbar = 2,
+                _ if ok => {
+                    let mic = self.hbar == 1;
+                    self.hbar = 0;
+                    self.open_hist_search();
+                    if mic {
+                        self.start_voice();
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
         if matches!(k, 4 | 111) {
             if self.lstack.len() > 1 {
                 self.lstack.pop();
@@ -2544,13 +2660,20 @@ impl St {
         }
         let n = self.rows().len();
         if n == 0 {
+            if hist && k == 19 {
+                self.hbar = 1;
+            }
             return true;
         }
         let c = self.cols.get(self.r).copied().unwrap_or(0);
         let len = self.rows().get(self.r).map_or(0, |r| r.items.len());
         match k {
             19 if self.r > 0 => self.r -= 1,
-            20 if self.r + 1 < n => self.r += 1,
+            19 if hist => self.hbar = 1,
+            20 if self.r + 1 < n => {
+                self.r += 1;
+                self.hist_more();
+            }
             21 if c > 0 => self.cols[self.r] = c - 1,
             21 => {
                 self.rail = true;
@@ -2646,7 +2769,7 @@ impl St {
             if ty < -800.0 {
                 continue;
             }
-            let foc_row = r == self.r && !self.rail;
+            let foc_row = r == self.r && !self.rail && self.hbar == 0;
             if !row.title.is_empty() {
                 gl.text(&row.title, x0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1500.0);
             }
@@ -2673,7 +2796,20 @@ impl St {
                 }
             }
         }
-        if head > 0.0 {
+        if head > 0.0 && page.b == "FEhistory" {
+            // micro + « Rechercher dans l'historique » (même barre que l'accueil)
+            const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
+            gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
+            let hb = if self.rail { 0 } else { self.hbar };
+            gl.circle(192.0 + sx, 102.0, 36.0, if hb == 1 { FOC } else { SB });
+            gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
+            gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, if hb == 2 { FOC } else { SB });
+            gl.text("Rechercher dans l'historique", 278.0 + sx, 114.0, 36, 2, match hb {
+                2 => BLACK,
+                1 => FOC,
+                _ => TXT,
+            }, 580.0);
+        } else if head > 0.0 {
             gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
             let t = if page.title.is_empty() && page.b == "FEhistory" { "Historique".to_owned() } else if page.title.is_empty() { self.lstack.iter().rev().nth(1).and_then(|p| p.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == page.b).map(|i| i.title.clone())).unwrap_or_default() } else { page.title.clone() };
             gl.text(&t, x0 + 18.0, 119.0, 45, 2, FOC, 1400.0);

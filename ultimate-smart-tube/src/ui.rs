@@ -51,7 +51,10 @@ pub enum Ev {
     Suggest(String, Vec<String>),
     Search(String, Vec<Row>),
     /// page de la Bibliothèque (id, titre, rangées)
-    Page(String, String, Vec<Row>),
+    /// page, titre, rangées, jeton de la suite (historique par jour)
+    Page(String, String, Vec<Row>, String),
+    /// suite de l'historique par jour : rangées à ajouter, jeton suivant
+    PageMore(String, Vec<Row>, String),
     /// menu d'options d'une vidéo, playlists où l'enregistrer, message à afficher
     Menu(String, Vec<(usize, String, String, String)>),
     Pls(String, Vec<(String, String, bool)>),
@@ -590,6 +593,8 @@ struct St {
     pcache: HashMap<String, (Instant, yt::LPage)>,
     /// haut de l'accueil sélectionné : 1 micro, 2 barre de recherche (0 : les rangées)
     hbar: u8,
+    /// recherche dans l'historique (ouverte depuis la barre de l'historique)
+    hsearch: bool,
     /// recherche ouverte depuis la barre de l'accueil : bouton ← au lieu du menu ; page à retrouver
     search_back: Option<(usize, usize, Vec<usize>)>,
     /// minuteur de mise en veille : arrêt à cet instant, ou à la fin de la vidéo en cours
@@ -740,7 +745,7 @@ impl St {
         } else if self.tab == 3 {
             if !self.sres.is_empty() {
                 &self.sres
-            } else if !self.home.is_empty() {
+            } else if !self.home.is_empty() && !self.hsearch {
                 &self.home[..1]
             } else {
                 &[]
@@ -1072,6 +1077,7 @@ impl St {
     /// Ouvre une section du menu (indice de RAIL).
     fn open_section(&mut self, id: usize) {
         self.search_back = None;
+        self.hbar = 0;
         self.rail_acct = false;
         match id {
             0 => self.open_search(),
@@ -1855,6 +1861,7 @@ fn new_st(c: Cfg) -> St {
         acct_anim: None,
         pcache: HashMap::new(),
         hbar: 0,
+        hsearch: false,
         search_back: None,
         sleep_end: false,
         hist_id: None,
@@ -2276,9 +2283,30 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         dirty = true;
                     }
                 }
-                Ev::Page(b, title, rows) => {
+                Ev::PageMore(b, rows, more) => {
+                    if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
+                        p.busy = false;
+                        p.more = more;
+                        for r in rows {
+                            match p.rows.last_mut() {
+                                Some(l) if l.title == r.title => l.items.extend(r.items),
+                                _ => p.rows.push(r),
+                            }
+                        }
+                        let pc = p.clone();
+                        st.pcache.insert(b.clone(), (Instant::now(), pc));
+                        if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
+                            let n = st.rows().len();
+                            st.cols.resize(n, 0);
+                        }
+                        dirty = true;
+                    }
+                }
+                Ev::Page(b, title, rows, more) => {
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.rows = rows;
+                        p.more = more;
+                        p.busy = false;
                         p.title = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
                         p.loading = false;
                         if b.starts_with("FE") {

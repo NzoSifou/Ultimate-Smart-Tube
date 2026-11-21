@@ -335,6 +335,14 @@ impl Conn {
 /// GET HTTP clair vers le serveur ut-agent (réseau local). Corps si 200, sinon le message d'erreur du serveur.
 /// POST au serveur avec un corps texte (session web de l'historique : jamais dans l'adresse).
 pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
+    let da = DA.load(std::sync::atomic::Ordering::Relaxed);
+    let pq;
+    let path = if da > 0 {
+        pq = format!("{path}{}da={da}", if path.contains('?') { '&' } else { '?' });
+        pq.as_str()
+    } else {
+        path
+    };
     let r = (|| -> io::Result<Vec<u8>> {
         let mut s = TcpStream::connect(srv)?;
         s.set_nodelay(true)?;
