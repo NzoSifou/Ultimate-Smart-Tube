@@ -370,6 +370,7 @@ fn main() {
     println!("ut-agent {} ({})", env!("CARGO_PKG_VERSION"), env!("UT_RUSTC"));
     thread::spawn(yt::warm);
     thread::spawn(feed::background);
+    thread::spawn(history::keeper);
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {
         thread::spawn(move || handle(s));

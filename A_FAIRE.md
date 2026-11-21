@@ -28,6 +28,12 @@ faits ; une fois faits, on les retire au bout d'un moment.
   renouvellement). Piste : les cookies copiés depuis un navigateur resté ouvert sont renouvelés par ce
   navigateur, ce qui invalide la copie. Méthode yt-dlp à essayer : fenêtre de navigation privée, connexion,
   export des cookies, puis fermer la fenêtre sans se déconnecter.
+- [x] Historique : renouvellement remis en place le 21 nov. au soir, côté serveur et 24 h/24 : le serveur garde
+  une copie de la session (data/web_<dev>.txt, droits 600) et appelle accounts.youtube.com/RotateCookies toutes
+  les 9 min (comme le cadre RotateCookiesPage de youtube.com ; l'ancien appelait accounts.google.com, une fois
+  par heure et seulement TV allumée). Nouvelle liaison détectée par un autre __Secure-3PSID.
+- [ ] Historique : à la prochaine liaison, vérifier dans `docker logs` « session web renouvelée (…PSIDTS…) »,
+  puis que la session tient plus d'une journée. Si RotateCookies refuse : essayer accounts.google.com + domaine.
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :

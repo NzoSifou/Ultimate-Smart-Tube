@@ -2,8 +2,8 @@
 //! (cookies youtube.com), comme le fait le lecteur web (et `yt-dlp --mark-watched`) :
 //! le lecteur WEB authentifié donne les adresses de suivi de la vidéo, qu'on appelle au début puis
 //! avec la position (« watchtime »), ce qui ajoute la vidéo à l'historique et y enregistre la progression.
-//! Les cookies viennent de la TV à chaque appel (corps de la requête) et ne sont jamais écrits ici :
-//! seules les adresses de suivi de la vidéo en cours restent en mémoire.
+//! Les cookies viennent de la TV (corps de la requête) ; le serveur en garde une copie (data/web_<dev>.txt,
+//! lisible par lui seul) qu'il renouvelle toutes les 9 min, TV allumée ou non, pour que la session ne meure pas.
 use crate::yt::agent;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -24,62 +24,156 @@ struct Track {
 /// TV -> suivi de la vidéo en cours (sans cookies)
 static TRACKS: Mutex<Option<HashMap<String, Track>>> = Mutex::new(None);
 static WEB_VER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-/// dernier renouvellement de la session web par TV
-static ROTATED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
-const ROTATE: bool = false;
+/// Sessions web tenues par le serveur (une par TV) : copie renouvelée en continu, gardée dans data/web_<dev>.txt.
+struct Jar {
+    c: String,
+    /// dernier renouvellement tenté
+    at: Option<Instant>,
+    /// échecs de suite (le renouvellement espace ses essais)
+    fails: u32,
+}
+static JARS: Mutex<Option<HashMap<String, Jar>>> = Mutex::new(None);
+/// Intervalle de renouvellement (le navigateur le fait toutes les quelques minutes ; __Secure-*PSIDTS vit peu).
+const EVERY: Duration = Duration::from_secs(9 * 60);
 
-/// Renouvelle les cookies de session comme le fait le navigateur (accounts.google.com/RotateCookies) :
-/// sans cela, __Secure-1PSIDTS finit par expirer. Au plus une fois par heure et par TV ; renvoie
-/// « k nom=valeur » par cookie renouvelé (la TV les remplace dans sa copie).
-fn rotate(dev: &str, c: &str) -> String {
-    // désactivé le 21 nov. 2026 : la session liée le 19 a cessé de fonctionner moins de 20 h après le premier
-    // renouvellement (seul __Secure-1PSIDTS était renouvelé). Comme yt-dlp, on laisse la session telle quelle
-    // pour mesurer sa durée de vie naturelle.
-    if !ROTATE {
-        let _ = (dev, c);
-        return String::new();
-    }
-    {
-        let mut g = ROTATED.lock().unwrap();
-        let m = g.get_or_insert_default();
-        if m.get(dev).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) {
-            return String::new();
+fn jar_path(dev: &str) -> String {
+    format!("data/web_{dev}.txt")
+}
+
+fn save_jar(dev: &str, c: &str) {
+    let _ = std::fs::create_dir_all("data");
+    let p = jar_path(dev);
+    if std::fs::write(format!("{p}.tmp"), c).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(format!("{p}.tmp"), std::fs::Permissions::from_mode(0o600));
         }
-        m.insert(dev.to_owned(), Instant::now());
+        let _ = std::fs::rename(format!("{p}.tmp"), p);
     }
-    // seulement les cookies de session « 1P » (comme le fait le navigateur pour accounts.google.com)
-    let sub: String = ["__Secure-1PSID", "__Secure-1PSIDTS", "__Secure-1PSIDCC", "__Secure-1PAPISID"]
-        .iter()
-        .filter_map(|k| cookie_val(c, k).map(|v| format!("{k}={v}")))
-        .collect::<Vec<_>>()
-        .join("; ");
+}
+
+fn jar_get(dev: &str) -> Option<String> {
+    let mut g = JARS.lock().unwrap();
+    let m = g.get_or_insert_default();
+    if !m.contains_key(dev) {
+        let c = std::fs::read_to_string(jar_path(dev)).ok().filter(|c| c.contains("SAPISID"))?;
+        m.insert(dev.to_owned(), Jar { c: c.trim().to_owned(), at: None, fails: 0 });
+    }
+    m.get(dev).map(|j| j.c.clone())
+}
+
+/// Session à utiliser pour une TV : celle du serveur (renouvelée), sauf nouvelle liaison
+/// (autre __Secure-3PSID que celle gardée, ou aucune gardée) : la copie de la TV la remplace.
+fn session(dev: &str, body: &str) -> Result<String, String> {
+    let b = clean(body)?;
+    if dev.is_empty() {
+        return Ok(b);
+    }
+    let sid = |c: &str| cookie_val(c, "__Secure-3PSID").or_else(|| cookie_val(c, "SID")).map(str::to_owned);
+    if let Some(s) = jar_get(dev).filter(|s| sid(s) == sid(&b)) {
+        return Ok(s);
+    }
+    println!("historique {dev} : nouvelle session web liée, gardée et renouvelée par le serveur");
+    save_jar(dev, &b);
+    JARS.lock().unwrap().get_or_insert_default().insert(dev.to_owned(), Jar { c: b.clone(), at: None, fails: 0 });
+    // renouvelée dans les 30 s par le gardien (jamais renouvelée encore)
+    Ok(b)
+}
+
+/// Cookies du serveur plus récents que la copie de la TV : « k nom=valeur » (la TV met sa copie à jour).
+fn newer(c: &str, tv: &str) -> String {
+    c.split(';')
+        .map(str::trim)
+        .filter(|kv| kv.contains('=') && !tv.split(';').any(|x| x.trim() == *kv))
+        .map(|kv| format!("k {kv}\n"))
+        .collect()
+}
+
+/// Remplace / ajoute des cookies « nom=valeur » dans un en-tête Cookie.
+fn merge(c: &str, kvs: &[String]) -> String {
+    let mut v: Vec<(String, String)> =
+        c.split(';').map(str::trim).filter_map(|kv| kv.split_once('=')).map(|(k, x)| (k.to_owned(), x.to_owned())).collect();
+    for kv in kvs {
+        let Some((k, x)) = kv.split_once('=') else { continue };
+        match v.iter_mut().find(|e| e.0 == k) {
+            Some(e) => e.1 = x.to_owned(),
+            None => v.push((k.to_owned(), x.to_owned())),
+        }
+    }
+    v.into_iter().map(|(k, x)| format!("{k}={x}")).collect::<Vec<_>>().join("; ")
+}
+
+/// Renouvelle la session comme le fait youtube.com (cadre accounts.youtube.com/RotateCookiesPage, qui appelle
+/// RotateCookies) : YouTube renvoie de nouveaux __Secure-1PSIDTS / __Secure-3PSIDTS pour .youtube.com.
+fn rotate(dev: &str) {
+    let Some(c) = jar_get(dev) else { return };
+    if let Some(j) = JARS.lock().unwrap().get_or_insert_default().get_mut(dev) {
+        j.at = Some(Instant::now());
+    }
     let r = agent()
-        .post("https://accounts.google.com/RotateCookies")
-        .header("Cookie", &sub)
+        .post("https://accounts.youtube.com/RotateCookies")
+        .header("Cookie", &c)
         .header("User-Agent", UA)
         .header("Content-Type", "application/json")
-        .header("Origin", "https://accounts.google.com")
+        .header("Origin", "https://accounts.youtube.com")
+        .header("Referer", "https://accounts.youtube.com/RotateCookiesPage?origin=https://www.youtube.com&yt_pid=1")
         .send("[000,\"-0000000000000000000\"]");
-    let r = match r {
-        Ok(r) => r,
-        Err(e) => {
-            println!("historique {dev} : renouvellement : {e}");
-            return String::new();
+    let (st, kvs) = match r {
+        Ok(r) => {
+            let kvs: Vec<String> = r
+                .headers()
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|h| h.to_str().ok())
+                .filter(|h| !h.to_ascii_lowercase().contains("max-age=0") && !h.contains("1970"))
+                .filter_map(|h| h.split(';').next())
+                .map(str::trim)
+                .filter(|kv| kv.contains('=') && !kv.contains(['\r', '\n']))
+                .map(str::to_owned)
+                .collect();
+            (r.status().as_u16(), kvs)
         }
+        Err(e) => (0, vec![format!("({e})")]),
     };
-    let st = r.status().as_u16();
-    let mut o = String::new();
-    for h in r.headers().get_all("set-cookie") {
-        if let Some(kv) = h.to_str().ok().and_then(|v| v.split(';').next()).map(str::trim).filter(|kv| kv.contains('=') && !kv.contains(['\r', '\n'])) {
-            o.push_str(&format!("k {kv}\n"));
+    let names: Vec<&str> = kvs.iter().map(|kv| kv.split('=').next().unwrap_or("")).collect();
+    let ok = st == 200 && kvs.iter().any(|kv| kv.contains("PSIDTS="));
+    let mut g = JARS.lock().unwrap();
+    let Some(j) = g.get_or_insert_default().get_mut(dev) else { return };
+    if ok {
+        j.c = merge(&j.c, &kvs);
+        j.fails = 0;
+        save_jar(dev, &j.c);
+        println!("historique {dev} : session web renouvelée ({})", names.join(", "));
+    } else {
+        j.fails += 1;
+        println!("historique {dev} : renouvellement refusé (HTTP {st}, {}) — échec n° {}", names.join(", "), j.fails);
+    }
+}
+
+/// Garde les sessions web en vie, TV allumée ou non : renouvellement toutes les 9 min
+/// (après des échecs, toutes les 9 min × nombre d'échecs, au plus une fois par heure).
+pub fn keeper() {
+    for e in std::fs::read_dir("data").into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if let Some(dev) = n.strip_prefix("web_").and_then(|x| x.strip_suffix(".txt")) {
+            let _ = jar_get(dev);
         }
     }
-    if st == 200 {
-        println!("historique {dev} : session renouvelée ({} cookies)", o.lines().count());
-    } else {
-        println!("historique {dev} : renouvellement refusé (HTTP {st})");
+    loop {
+        let due: Vec<String> = JARS
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .iter()
+            .filter(|(_, j)| j.at.is_none_or(|t| t.elapsed() >= (EVERY * j.fails.max(1)).min(Duration::from_secs(3600))))
+            .map(|(d, _)| d.clone())
+            .collect();
+        for d in due {
+            rotate(&d);
+        }
+        std::thread::sleep(Duration::from_secs(30));
     }
-    o
 }
 
 /// Version du client web de YouTube (relue une fois par jour).
@@ -269,7 +363,7 @@ fn day_label(day: i64, today: i64) -> String {
 /// la plus récente à gauche), « C jeton » s'il y a une suite. `q` : recherche dans l'historique ; `cont` : page suivante.
 pub fn page(dev: &str, c: &str, q: &str, cont: &str) -> Result<String, String> {
     let t0 = Instant::now();
-    let c = clean(c)?;
+    let c = session(dev, c)?;
     let mut body = if !cont.is_empty() {
         json!({"continuation": cont})
     } else {
@@ -348,7 +442,8 @@ fn find_text(v: &Value, key: &str) -> Option<String> {
 
 /// Vérifie la session web : nom du compte (« n Nom »).
 pub fn check(dev: &str, c: &str) -> Result<String, String> {
-    let c = clean(c)?;
+    let tv = c.trim().to_owned();
+    let c = session(dev, c)?;
     let v = innertube("account/account_menu", &c, json!({}))?;
     if logged_out(&v) {
         return Err("session web non connectée (cookies expirés ou incomplets)".into());
@@ -356,7 +451,7 @@ pub fn check(dev: &str, c: &str) -> Result<String, String> {
     let n = find_text(&v, "accountName").ok_or("compte introuvable dans la session web")?;
     let h = find_text(&v, "channelHandle").unwrap_or_default();
     println!("historique : session web de « {n} » vérifiée");
-    let k = if dev.is_empty() { String::new() } else { rotate(dev, &c) };
+    let k = newer(&c, &tv);
     Ok(format!("n {n}\nh {h}\n{k}"))
 }
 
@@ -382,7 +477,8 @@ fn ping(url: &str, c: &str) -> Result<(), String> {
 /// Lecture sur la TV : au premier appel pour une vidéo, déclaration du visionnage (historique) ;
 /// ensuite, temps regardé jusqu'à `t` (s) pour une vidéo de `d` s (reprise sur les autres appareils).
 pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Result<String, String> {
-    let c = clean(c)?;
+    let tv = c.trim().to_owned();
+    let c = session(dev, c)?;
     let known = TRACKS.lock().unwrap().get_or_insert_default().get(dev).is_some_and(|x| x.v == v);
     if !known {
         let p = innertube(
@@ -424,7 +520,7 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Resu
         )
     };
     ping(&url, &c)?;
-    let k = rotate(dev, &c);
+    let k = newer(&c, &tv);
     println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}", if paused { " (pause)" } else { "" });
     Ok(format!("ok\n{k}"))
 }
