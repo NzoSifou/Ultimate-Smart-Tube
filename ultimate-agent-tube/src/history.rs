@@ -137,7 +137,8 @@ fn rotate(dev: &str) {
         Err(e) => (0, vec![format!("({e})")]),
     };
     let names: Vec<&str> = kvs.iter().map(|kv| kv.split('=').next().unwrap_or("")).collect();
-    let ok = st == 200 && kvs.iter().any(|kv| kv.contains("PSIDTS="));
+    // __Secure-*PSIDTS ne revient que quand il arrive à échéance ; SIDCC à chaque fois
+    let ok = st == 200 && kvs.iter().any(|kv| kv.contains("SIDCC=") || kv.contains("PSIDTS="));
     let mut g = JARS.lock().unwrap();
     let Some(j) = g.get_or_insert_default().get_mut(dev) else { return };
     if ok {
