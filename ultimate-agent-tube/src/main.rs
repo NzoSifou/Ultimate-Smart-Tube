@@ -22,6 +22,7 @@ mod home;
 mod cast;
 mod dearrow;
 mod history;
+mod link;
 mod ryd;
 mod sponsor;
 mod yt;
@@ -194,17 +195,20 @@ fn handle(mut s: TcpStream) {
         return;
     }
     // lire tous les en-têtes : fermer avec des octets non lus provoque un RST qui écrase la réponse
-    let (mut h, mut clen) = (String::new(), 0usize);
+    let (mut h, mut clen, mut host) = (String::new(), 0usize, String::new());
     while rd.read_line(&mut h).is_ok_and(|n| n > 2) {
         if let Some((k, v)) = h.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 clen = v.trim().parse().unwrap_or(0);
+            } else if k.trim().eq_ignore_ascii_case("host") {
+                host = v.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']')).take(100).collect();
             }
         }
         h.clear();
     }
-    // corps (session web de l'historique) : 32 Ko au plus
-    let mut body_in = vec![0u8; clen.min(32 << 10)];
+    // corps : 32 Ko au plus, 1 Mo pour la page de liaison (fichier cookies.txt complet)
+    let big = line.starts_with("POST /lier ");
+    let mut body_in = vec![0u8; clen.min(if big { 1 << 20 } else { 32 << 10 })];
     if !body_in.is_empty() && std::io::Read::read_exact(&mut rd, &mut body_in).is_err() {
         return;
     }
@@ -212,6 +216,19 @@ fn handle(mut s: TcpStream) {
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
     // DeArrow demandé par la TV : 1 titres, 2 miniatures
     let da: u8 = q.get("da").and_then(|v| v.parse().ok()).unwrap_or(0);
+    // page de liaison de la session web (historique), ouverte depuis un ordinateur
+    if path == "/" || path == "/lier" {
+        let (code, ctype, b) = if line.starts_with("POST ") {
+            match link::post(&body_in) {
+                Ok(b) => ("200 OK", "text/plain", b),
+                Err(e) => ("400 Bad Request", "text/plain", format!("e {e}\n")),
+            }
+        } else {
+            ("200 OK", "text/html", link::PAGE.to_owned())
+        };
+        let _ = write!(s, "HTTP/1.1 {code}\r\nContent-Type: {ctype}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n{b}", b.len());
+        return;
+    }
     if path == "/v1/app/apk" {
         // dernière version publiée de l'appli TV (dist/ut.apk, poussée avec le dépôt)
         match std::fs::read("dist/ut.apk") {
@@ -301,6 +318,9 @@ fn handle(mut s: TcpStream) {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if s.len() > 200 || c.len() > 4000 || c.contains(['\n', '\r', '\t']) { Err("paramètre invalide".into()) } else { history::page(d, &body_in, &s, &c) }
         }),
+        "/v1/web/code" => dev(&q).and_then(|d| link::new_code(d, &host)),
+        "/v1/web/status" => Ok(link::status(q.get("c").copied().unwrap_or(""))),
+        "/v1/web/forget" => dev(&q).and_then(history::forget),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {

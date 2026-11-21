@@ -2,8 +2,8 @@
 //! (cookies youtube.com), comme le fait le lecteur web (et `yt-dlp --mark-watched`) :
 //! le lecteur WEB authentifié donne les adresses de suivi de la vidéo, qu'on appelle au début puis
 //! avec la position (« watchtime »), ce qui ajoute la vidéo à l'historique et y enregistre la progression.
-//! Les cookies viennent de la TV (corps de la requête) ; le serveur en garde une copie (data/web_<dev>.txt,
-//! lisible par lui seul) qu'il renouvelle toutes les 9 min, TV allumée ou non, pour que la session ne meure pas.
+//! La session est liée depuis la page du serveur (voir link.rs) et gardée par compte (data/web_<compte>.txt,
+//! lisible par le serveur seul), renouvelée toutes les 9 min, TV allumée ou non, pour que la session ne meure pas.
 use crate::yt::agent;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -24,7 +24,8 @@ struct Track {
 /// TV -> suivi de la vidéo en cours (sans cookies)
 static TRACKS: Mutex<Option<HashMap<String, Track>>> = Mutex::new(None);
 static WEB_VER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-/// Sessions web tenues par le serveur (une par TV) : copie renouvelée en continu, gardée dans data/web_<dev>.txt.
+/// Sessions web tenues par le serveur, une par compte (toutes les TV du compte s'en servent) :
+/// renouvelées en continu, gardées dans data/web_<compte>.txt.
 struct Jar {
     c: String,
     /// dernier renouvellement tenté
@@ -36,13 +37,18 @@ static JARS: Mutex<Option<HashMap<String, Jar>>> = Mutex::new(None);
 /// Intervalle de renouvellement (le navigateur le fait toutes les quelques minutes ; __Secure-*PSIDTS vit peu).
 const EVERY: Duration = Duration::from_secs(9 * 60);
 
-fn jar_path(dev: &str) -> String {
-    format!("data/web_{dev}.txt")
+/// Nom de fichier sûr pour un identifiant de compte.
+fn safe(k: &str) -> String {
+    k.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(80).collect()
 }
 
-fn save_jar(dev: &str, c: &str) {
+fn jar_path(k: &str) -> String {
+    format!("data/web_{}.txt", safe(k))
+}
+
+fn save_jar(k: &str, c: &str) {
     let _ = std::fs::create_dir_all("data");
-    let p = jar_path(dev);
+    let p = jar_path(k);
     if std::fs::write(format!("{p}.tmp"), c).is_ok() {
         #[cfg(unix)]
         {
@@ -53,41 +59,47 @@ fn save_jar(dev: &str, c: &str) {
     }
 }
 
-fn jar_get(dev: &str) -> Option<String> {
+fn jar_get(k: &str) -> Option<String> {
     let mut g = JARS.lock().unwrap();
     let m = g.get_or_insert_default();
-    if !m.contains_key(dev) {
-        let c = std::fs::read_to_string(jar_path(dev)).ok().filter(|c| c.contains("SAPISID"))?;
-        m.insert(dev.to_owned(), Jar { c: c.trim().to_owned(), at: None, fails: 0 });
+    if !m.contains_key(k) {
+        let c = std::fs::read_to_string(jar_path(k)).ok().filter(|c| c.contains("SAPISID"))?;
+        m.insert(k.to_owned(), Jar { c: c.trim().to_owned(), at: None, fails: 0 });
     }
-    m.get(dev).map(|j| j.c.clone())
+    m.get(k).map(|j| j.c.clone())
 }
 
-/// Session à utiliser pour une TV : celle du serveur (renouvelée), sauf nouvelle liaison
-/// (autre __Secure-3PSID que celle gardée, ou aucune gardée) : la copie de la TV la remplace.
-fn session(dev: &str, body: &str) -> Result<String, String> {
-    let b = clean(body)?;
-    if dev.is_empty() {
-        return Ok(b);
-    }
-    let sid = |c: &str| cookie_val(c, "__Secure-3PSID").or_else(|| cookie_val(c, "SID")).map(str::to_owned);
-    if let Some(s) = jar_get(dev).filter(|s| sid(s) == sid(&b)) {
-        return Ok(s);
-    }
-    println!("historique {dev} : nouvelle session web liée, gardée et renouvelée par le serveur");
-    save_jar(dev, &b);
-    JARS.lock().unwrap().get_or_insert_default().insert(dev.to_owned(), Jar { c: b.clone(), at: None, fails: 0 });
-    // renouvelée dans les 30 s par le gardien (jamais renouvelée encore)
-    Ok(b)
+/// Compte de la TV (clé de sa session web).
+fn key(dev: &str) -> Result<String, String> {
+    crate::acct::account_of(dev).map(|a| safe(&a.id)).ok_or_else(|| "TV non connectée à un compte".to_owned())
 }
 
-/// Cookies du serveur plus récents que la copie de la TV : « k nom=valeur » (la TV met sa copie à jour).
-fn newer(c: &str, tv: &str) -> String {
-    c.split(';')
-        .map(str::trim)
-        .filter(|kv| kv.contains('=') && !tv.split(';').any(|x| x.trim() == *kv))
-        .map(|kv| format!("k {kv}\n"))
-        .collect()
+/// Session web du compte de la TV (la TV n'envoie plus de cookies : le serveur est la seule source).
+fn session(dev: &str, _body: &str) -> Result<String, String> {
+    jar_get(&key(dev)?).ok_or_else(|| "aucune session web liée".to_owned())
+}
+
+/// Nouvelle session pour un compte (page de liaison) : vérifiée auprès de YouTube, puis gardée et renouvelée.
+pub fn link(acct: &str, c: &str) -> Result<String, String> {
+    let c = clean(c)?;
+    let v = innertube("account/account_menu", &c, json!({}))?;
+    if logged_out(&v) {
+        return Err("Ces cookies ne sont pas ceux d'une session connectée (expirés, ou fenêtre fermée après déconnexion).".into());
+    }
+    let n = find_text(&v, "accountName").ok_or("Compte introuvable dans cette session.")?;
+    let k = safe(acct);
+    save_jar(&k, &c);
+    JARS.lock().unwrap().get_or_insert_default().insert(k, Jar { c, at: None, fails: 0 });
+    Ok(n)
+}
+
+/// Oublie la session web du compte de la TV.
+pub fn forget(dev: &str) -> Result<String, String> {
+    let k = key(dev)?;
+    JARS.lock().unwrap().get_or_insert_default().remove(&k);
+    let _ = std::fs::remove_file(jar_path(&k));
+    println!("historique : session web du compte {k} oubliée");
+    Ok("ok\n".into())
 }
 
 /// Remplace / ajoute des cookies « nom=valeur » dans un en-tête Cookie.
@@ -157,8 +169,17 @@ fn rotate(dev: &str) {
 pub fn keeper() {
     for e in std::fs::read_dir("data").into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if let Some(dev) = n.strip_prefix("web_").and_then(|x| x.strip_suffix(".txt")) {
-            let _ = jar_get(dev);
+        if let Some(k) = n.strip_prefix("web_").and_then(|x| x.strip_suffix(".txt")) {
+            // ancien rangement par TV (21 nov.) : déplacé vers le compte de la TV
+            let k = match crate::acct::account_of(k) {
+                Some(a) if !std::path::Path::new(&jar_path(&a.id)).exists() => {
+                    let _ = std::fs::rename(e.path(), jar_path(&a.id));
+                    println!("historique : session web de la TV {k} rangée sous le compte « {} »", a.name);
+                    safe(&a.id)
+                }
+                _ => k.to_owned(),
+            };
+            let _ = jar_get(&k);
         }
     }
     loop {
@@ -443,7 +464,6 @@ fn find_text(v: &Value, key: &str) -> Option<String> {
 
 /// Vérifie la session web : nom du compte (« n Nom »).
 pub fn check(dev: &str, c: &str) -> Result<String, String> {
-    let tv = c.trim().to_owned();
     let c = session(dev, c)?;
     let v = innertube("account/account_menu", &c, json!({}))?;
     if logged_out(&v) {
@@ -452,8 +472,7 @@ pub fn check(dev: &str, c: &str) -> Result<String, String> {
     let n = find_text(&v, "accountName").ok_or("compte introuvable dans la session web")?;
     let h = find_text(&v, "channelHandle").unwrap_or_default();
     println!("historique : session web de « {n} » vérifiée");
-    let k = newer(&c, &tv);
-    Ok(format!("n {n}\nh {h}\n{k}"))
+    Ok(format!("n {n}\nh {h}\n"))
 }
 
 fn cpn() -> String {
@@ -478,7 +497,6 @@ fn ping(url: &str, c: &str) -> Result<(), String> {
 /// Lecture sur la TV : au premier appel pour une vidéo, déclaration du visionnage (historique) ;
 /// ensuite, temps regardé jusqu'à `t` (s) pour une vidéo de `d` s (reprise sur les autres appareils).
 pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Result<String, String> {
-    let tv = c.trim().to_owned();
     let c = session(dev, c)?;
     let known = TRACKS.lock().unwrap().get_or_insert_default().get(dev).is_some_and(|x| x.v == v);
     if !known {
@@ -521,9 +539,8 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Resu
         )
     };
     ping(&url, &c)?;
-    let k = newer(&c, &tv);
     println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}", if paused { " (pause)" } else { "" });
-    Ok(format!("ok\n{k}"))
+    Ok("ok\n".into())
 }
 
 #[cfg(test)]
