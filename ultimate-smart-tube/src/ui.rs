@@ -196,7 +196,11 @@ fn age(ts: i64) -> String {
         0..3600 => format!("il y a {} min", (d / 60).max(1)),
         3600..86400 => format!("il y a {} h", d / 3600),
         86400..2_592_000 => format!("il y a {} j", d / 86400),
-        _ => format!("il y a {} mois", d / 2_592_000),
+        2_592_000..31_536_000 => format!("il y a {} mois", d / 2_592_000),
+        _ => {
+            let y = d / 31_536_000;
+            format!("il y a {y} an{}", if y > 1 { "s" } else { "" })
+        }
     }
 }
 
@@ -622,6 +626,8 @@ struct St {
     shist: Vec<String>,
     sres: Vec<Row>,
     sfoc: u8,
+    /// recherche : zone quittée pour le bouton ← (2 = résultats, qui restent affichés)
+    sfrom: u8,
     skey: usize,
     skm: u8,
     sli2: usize,
@@ -1811,6 +1817,7 @@ fn new_st(c: Cfg) -> St {
         shist: vec![],
         sres: vec![],
         sfoc: 1,
+        sfrom: 1,
         skey: 0,
         skm: 0,
         sli2: 0,
@@ -2209,6 +2216,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.open_channel(&ch);
                     }
                     if st.playing_id.as_deref() == Some(v.id.as_str()) {
+                        // vidéo absente des rangées (cast, lien) : titre pris dans la fiche
+                        if let Some(p) = st.playing.as_mut().filter(|p| p.title.is_empty()) {
+                            p.title = v.title.clone();
+                        }
                         let ch = v.ch.clone();
                         st.want_avatar(&ch);
                         st.info = Some(v);

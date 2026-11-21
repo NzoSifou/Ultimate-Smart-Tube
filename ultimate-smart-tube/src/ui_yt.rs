@@ -1478,8 +1478,8 @@ impl St {
                 for (cx, v, l) in [(1372.0, lv, ll), (1560.0, grouped(i.views), "Vues".to_string()), (1748.0, dm, yr)] {
                     let vw = gl.measure(&v, 30, 2);
                     gl.text(&v, cx - vw / 2.0, 198.0 + dy, 30, 2, FOC, 200.0);
-                    let lw = gl.measure(&l, 21, 1);
-                    gl.text(&l, cx - lw / 2.0, 232.0 + dy, 21, 1, TXT, 200.0);
+                    let lw = gl.measure(&l, 21, 1).min(260.0);
+                    gl.text(&l, cx - lw / 2.0, 232.0 + dy, 21, 1, TXT, 260.0);
                 }
                 let mut cy = 276.0 + dy;
                 // chaîne
@@ -1985,6 +1985,7 @@ impl St {
     /// Gauche depuis le bord de la recherche : bouton ← (ouverte depuis l'accueil) ou menu de gauche.
     fn search_left(&mut self) {
         if self.search_back.is_some() {
+            self.sfrom = self.sfoc;
             self.sfoc = 4;
         } else {
             self.rail = true;
@@ -2007,7 +2008,15 @@ impl St {
         if self.sfoc == 4 {
             match k {
                 _ if ok => self.leave_search(),
-                22 => self.sfoc = if self.slist().0.is_empty() { 1 } else { 0 },
+                22 => {
+                    self.sfoc = if self.sfrom == 2 && !self.sres.is_empty() {
+                        2
+                    } else if self.slist().0.is_empty() {
+                        1
+                    } else {
+                        0
+                    }
+                }
                 19 => self.sfoc = 3,
                 20 if !self.rows().is_empty() => {
                     self.sfoc = 2;
@@ -2191,7 +2200,7 @@ impl St {
     pub(super) fn draw_search(&mut self, gl: &mut Gl) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
-        let results = self.sfoc == 2 && !self.sres.is_empty();
+        let results = (self.sfoc == 2 || (self.sfoc == 4 && self.sfrom == 2)) && !self.sres.is_empty();
         if results {
             // rangées de résultats : la rangée sélectionnée en haut (titre à 242, cartes à 278)
             let rows = self.rows().to_vec();
@@ -2208,7 +2217,7 @@ impl St {
                 if ty < -800.0 {
                     continue;
                 }
-                let foc_row = r == self.r;
+                let foc_row = r == self.r && self.sfoc == 2;
                 gl.text(&rows[r].title, 156.0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1600.0);
                 self.draw_row_items(gl, r, 156.0, ty, foc_row);
             }

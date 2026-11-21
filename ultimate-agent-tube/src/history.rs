@@ -26,11 +26,19 @@ static TRACKS: Mutex<Option<HashMap<String, Track>>> = Mutex::new(None);
 static WEB_VER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 /// dernier renouvellement de la session web par TV
 static ROTATED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+const ROTATE: bool = false;
 
 /// Renouvelle les cookies de session comme le fait le navigateur (accounts.google.com/RotateCookies) :
 /// sans cela, __Secure-1PSIDTS finit par expirer. Au plus une fois par heure et par TV ; renvoie
 /// « k nom=valeur » par cookie renouvelé (la TV les remplace dans sa copie).
 fn rotate(dev: &str, c: &str) -> String {
+    // désactivé le 21 nov. 2026 : la session liée le 19 a cessé de fonctionner moins de 20 h après le premier
+    // renouvellement (seul __Secure-1PSIDTS était renouvelé). Comme yt-dlp, on laisse la session telle quelle
+    // pour mesurer sa durée de vie naturelle.
+    if !ROTATE {
+        let _ = (dev, c);
+        return String::new();
+    }
     {
         let mut g = ROTATED.lock().unwrap();
         let m = g.get_or_insert_default();

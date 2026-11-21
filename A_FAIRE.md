@@ -19,7 +19,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Historique : session renouvelée automatiquement (accounts.google.com/RotateCookies, cookies « 1P »,
   au plus une fois par heure, au démarrage et toutes les heures), la TV garde le cookie neuf ; session expirée
   signalée à l'écran et dans les Paramètres. Page de liaison : fichier cookies.txt accepté.
-- [ ] Historique : mesurer la durée de vie réelle de la session (date de liaison : 19 nov. 2026, 21 h 01).
+- [ ] Historique : la session liée le 19 nov. à 21 h 01 a cessé de fonctionner le 20 nov. avant 17 h 23
+  (moins de 20 h), peu après le premier renouvellement automatique (seul __Secure-1PSIDTS renouvelé).
+  Renouvellement désactivé le 21 nov. ; à relier une fois pour mesurer la durée naturelle d'une session.
+  Si elle reste courte : plan B (navigateur sur le serveur) ou renouvellement des deux cookies 1P/3P.
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
@@ -53,8 +56,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Écarts restants avec l'appli TV : « Qui regarde ? » plein écran (YouTube : comptes alignés à gauche,
   @identifiant, roue des réglages du compte, « Regarder en tant qu'invité ») ; recherche ouverte depuis le menu :
   le contenu ne glisse pas quand le menu s'ouvre ; pages des rubriques sans barre de recherche en haut.
-- [ ] Audit à finir avec l'accord de l'utilisateur (écrit dans l'historique / les recherches du compte) : lecteur,
-  recherche de chaînes, page de chaîne.
+- [x] Audit du lecteur, de la page de chaîne et de la recherche de chaîne (21 nov.) : corrigés le titre absent
+  (vidéo hors des rangées, cast), « il y a 207 mois » → « il y a 17 ans », libellé « J'aime / Je n'aime pas »
+  coupé, résultats de recherche masqués et cadre de sélection resté sur une carte avec le bouton ←.
+- [ ] Retour depuis une page de chaîne ouverte du lecteur : revient à l'accueil (YouTube revient à la vidéo).
 
 ## Paramètres (demandés le 18 nov. 2026, façon SmartTube)
 
