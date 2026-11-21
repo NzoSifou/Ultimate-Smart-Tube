@@ -585,6 +585,106 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     Ok(o)
 }
 
+/// Carte d'une page du site web (historique) : videoRenderer, lockupViewModel ou Short (shortsLockupViewModel),
+/// tous en cartes 16:9 (lues dans le lecteur).
+fn web_tiles(v: &Value, out: &mut Vec<Tile>) {
+    match v {
+        Value::Object(m) => {
+            if let Some(r) = m.get("videoRenderer") {
+                if let Some(id) = r["videoId"].as_str() {
+                    let ov = r["thumbnailOverlays"].as_array().cloned().unwrap_or_default();
+                    let live = ov.iter().any(|o| o["thumbnailOverlayTimeStatusRenderer"]["style"].as_str() == Some("LIVE"))
+                        || r["badges"].to_string().contains("LIVE_NOW");
+                    let ch = [&r["ownerText"], &r["shortBylineText"], &r["longBylineText"]].iter().map(|x| text(x)).find(|s| !s.is_empty()).unwrap_or_default();
+                    out.push(Tile {
+                        id: id.to_owned(),
+                        title: text(&r["title"]),
+                        ch,
+                        meta: [text(&r["viewCountText"]), text(&r["publishedTimeText"])].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • "),
+                        dur: text(&r["lengthText"]),
+                        live,
+                        short: false,
+                        pct: find(&Value::Array(ov), "percentDurationWatched").and_then(|p| p.as_u64()).unwrap_or(0).min(100) as u8,
+                        th: String::new(),
+                        start: r["navigationEndpoint"]["watchEndpoint"]["startTimeSeconds"].as_u64().unwrap_or(0) as u32,
+                        badges: String::new(),
+                    });
+                }
+                return;
+            }
+            if let Some(l) = m.get("lockupViewModel") {
+                if let Some(mut t) = lockup(l) {
+                    t.short = false;
+                    if t.id.len() == 11 {
+                        out.push(t);
+                    }
+                }
+                return;
+            }
+            if let Some(s) = m.get("shortsLockupViewModel") {
+                let id = s["onTap"]["innertubeCommand"]["reelWatchEndpoint"]["videoId"].as_str().map(str::to_owned).or_else(|| s["entityId"].as_str().and_then(|e| e.rsplit('-').next()).filter(|x| x.len() == 11).map(str::to_owned));
+                if let Some(id) = id {
+                    out.push(Tile {
+                        id,
+                        title: s["overlayMetadata"]["primaryText"]["content"].as_str().unwrap_or("").to_owned(),
+                        ch: String::new(),
+                        meta: s["overlayMetadata"]["secondaryText"]["content"].as_str().unwrap_or("").to_owned(),
+                        dur: String::new(),
+                        live: false,
+                        short: false,
+                        pct: 0,
+                        th: String::new(),
+                        start: 0,
+                        badges: "Short".into(),
+                    });
+                }
+                return;
+            }
+            for x in m.values() {
+                web_tiles(x, out);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| web_tiles(x, out)),
+        _ => {}
+    }
+}
+
+/// Historique du site web : (en-tête du jour tel que YouTube l'écrit, vidéos de ce jour dans l'ordre), jeton de suite.
+pub fn web_history(v: &Value) -> (Vec<(String, Vec<Tile>)>, Option<String>) {
+    let items = find(v, "sectionListRenderer")
+        .map(|s| &s["contents"])
+        .or_else(|| find(v, "appendContinuationItemsAction").map(|a| &a["continuationItems"]))
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut days: Vec<(String, Vec<Tile>)> = Vec::new();
+    let mut cont = None;
+    for it in &items {
+        if let Some(c) = it.get("continuationItemRenderer") {
+            cont = find(c, "token").and_then(|t| t.as_str()).map(str::to_owned);
+            continue;
+        }
+        let Some(sec) = it.get("itemSectionRenderer") else { continue };
+        let h = find(&sec["header"], "title").map(|t| if t.is_string() { t.as_str().unwrap_or("").to_owned() } else { text(t) }).unwrap_or_default();
+        let mut tl = Vec::new();
+        web_tiles(&sec["contents"], &mut tl);
+        if tl.is_empty() {
+            continue;
+        }
+        match days.last_mut() {
+            Some(d) if h.is_empty() || d.0 == h => d.1.extend(tl),
+            _ => days.push((h, tl)),
+        }
+    }
+    (days, cont)
+}
+
+/// Rangées au format texte (pour d'autres modules).
+pub fn rows_text(rows: Vec<(String, Vec<Tile>)>, o: &mut String) -> usize {
+    let rows: Vec<(Shelf, Option<String>)> = rows.into_iter().map(|(title, items)| (Shelf { title, items }, None)).collect();
+    rows_txt(&rows, o)
+}
+
 /// Rangées au format texte (« r TAB titre », puis « h TAB id TAB durée TAB direct TAB chaîne TAB méta TAB titre TAB short »).
 fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
     let mut n = 0;

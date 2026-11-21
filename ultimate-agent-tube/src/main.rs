@@ -296,6 +296,11 @@ fn handle(mut s: TcpStream) {
             let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"))
         }),
+        "/v1/history/page" => dev(&q).and_then(|d| {
+            let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
+            let c = pct(q.get("c").copied().unwrap_or(""));
+            if s.len() > 200 || c.len() > 4000 || c.contains(['\n', '\r', '\t']) { Err("paramètre invalide".into()) } else { history::page(d, &body_in, &s, &c) }
+        }),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
@@ -344,7 +349,7 @@ fn handle(mut s: TcpStream) {
         }),
         _ => Err("route inconnue".to_owned()),
     };
-    let r = if da & 1 != 0 && matches!(path, "/v1/home" | "/v1/next" | "/v1/subs" | "/v1/browse" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
+    let r = if da & 1 != 0 && matches!(path, "/v1/home" | "/v1/next" | "/v1/subs" | "/v1/browse" | "/v1/history/page" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
         r.map(dearrow::apply)
     } else {
         r

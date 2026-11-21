@@ -138,7 +138,7 @@ fn clean(c: &str) -> Result<String, String> {
 fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
     let ver = web_ver();
     let mut body = body;
-    body["context"] = json!({"client": {"clientName": "WEB", "clientVersion": ver, "hl": "fr", "gl": "FR"}});
+    body["context"] = json!({"client": {"clientName": "WEB", "clientVersion": ver, "hl": "fr", "gl": "FR", "timeZone": "Europe/Paris", "utcOffsetMinutes": paris_offset(unix_now()) / 60}});
     let mut r = agent()
         .post(&format!("https://www.youtube.com/youtubei/v1/{ep}?prettyPrint=false"))
         .header("Cookie", c)
@@ -158,6 +158,172 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
         return Err(format!("{ep} : HTTP {st}"));
     }
     serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+}
+
+/// Jours depuis le 1er janvier 1970 pour une date du calendrier (algorithme de H. Hinnant).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + (m <= 2) as i64, m, d)
+}
+
+/// Décalage de l'heure de Paris (s) : heure d'été du dernier dimanche de mars au dernier dimanche d'octobre (1 h UTC).
+fn paris_offset(t: i64) -> i64 {
+    let (y, _, _) = civil_from_days(t.div_euclid(86400));
+    let last_sun = |m: i64| {
+        let d = days_from_civil(y, m, 31);
+        d - (d + 4).rem_euclid(7)
+    };
+    let (a, b) = (last_sun(3) * 86400 + 3600, last_sun(10) * 86400 + 3600);
+    if (a..b).contains(&t) { 7200 } else { 3600 }
+}
+
+const MOIS: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const JOURS: [&str; 7] = ["Jeudi", "Vendredi", "Samedi", "Dimanche", "Lundi", "Mardi", "Mercredi"];
+
+/// Jour (jours depuis 1970) d'un en-tête de l'historique (« Aujourd'hui », « Hier », « jeudi », « 14 nov. », « 31 déc. 2025 »,
+/// ou l'équivalent anglais), relativement à aujourd'hui.
+fn header_day(h: &str, today: i64) -> Option<i64> {
+    let s: String = h.to_lowercase().chars().map(|c| match c {
+        'é' | 'è' | 'ê' => 'e',
+        'û' | 'ù' => 'u',
+        'ô' => 'o',
+        'î' => 'i',
+        '\u{a0}' | '\u{202f}' | ',' | '.' => ' ',
+        c => c,
+    }).collect();
+    let s = s.trim();
+    if s.starts_with("aujourd") || s == "today" {
+        return Some(today);
+    }
+    if s == "hier" || s == "yesterday" {
+        return Some(today - 1);
+    }
+    let wd = ["jeudi", "vendredi", "samedi", "dimanche", "lundi", "mardi", "mercredi"];
+    let wd_en = ["thursday", "friday", "saturday", "sunday", "monday", "tuesday", "wednesday"];
+    if let Some(i) = wd.iter().position(|w| *w == s).or_else(|| wd_en.iter().position(|w| *w == s)) {
+        let mut k = (today.rem_euclid(7) - i as i64).rem_euclid(7);
+        if k < 2 {
+            k += 7;
+        }
+        return Some(today - k);
+    }
+    const MP: [(&str, i64); 22] = [
+        ("janv", 1), ("jan", 1), ("fevr", 2), ("fev", 2), ("feb", 2), ("mars", 3), ("mar", 3), ("avr", 4), ("apr", 4), ("mai", 5), ("may", 5),
+        ("juin", 6), ("jun", 6), ("juil", 7), ("jul", 7), ("aout", 8), ("aug", 8), ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12), ("déc", 12),
+    ];
+    let (mut d, mut m, mut y) = (None, None, None);
+    for w in s.split_whitespace() {
+        let n = w.trim_end_matches("er");
+        if let Ok(x) = n.parse::<i64>() {
+            if x >= 1000 { y = Some(x) } else if (1..=31).contains(&x) { d = Some(x) }
+        } else if m.is_none() {
+            m = MP.iter().find(|(p, _)| w.starts_with(p)).map(|x| x.1);
+        }
+    }
+    let (d, m) = (d?, m?);
+    let (ty, _, _) = civil_from_days(today);
+    let mut day = days_from_civil(y.unwrap_or(ty), m, d);
+    if y.is_none() && day > today {
+        day = days_from_civil(ty - 1, m, d);
+    }
+    Some(day)
+}
+
+/// Libellé d'un jour de l'historique : Aujourd'hui, Hier, le nom du jour sur la semaine, puis « 14 novembre »
+/// (« 1er janvier »), avec l'année quand ce n'est pas l'année en cours (« 31 décembre 2025 »).
+fn day_label(day: i64, today: i64) -> String {
+    match today - day {
+        0 => "Aujourd'hui".into(),
+        1 => "Hier".into(),
+        2..=6 => JOURS[day.rem_euclid(7) as usize].into(),
+        _ => {
+            let (y, m, d) = civil_from_days(day);
+            let (ty, _, _) = civil_from_days(today);
+            let dd = if d == 1 { "1er".to_owned() } else { d.to_string() };
+            if y == ty { format!("{dd} {}", MOIS[m as usize - 1]) } else { format!("{dd} {} {y}", MOIS[m as usize - 1]) }
+        }
+    }
+}
+
+/// Historique du compte par jour (session web) : « T Historique », une rangée par jour (« r TAB libellé » + cartes,
+/// la plus récente à gauche), « C jeton » s'il y a une suite. `q` : recherche dans l'historique ; `cont` : page suivante.
+pub fn page(dev: &str, c: &str, q: &str, cont: &str) -> Result<String, String> {
+    let t0 = Instant::now();
+    let c = clean(c)?;
+    let mut body = if !cont.is_empty() {
+        json!({"continuation": cont})
+    } else {
+        json!({"browseId": "FEhistory"})
+    };
+    if !q.is_empty() && cont.is_empty() {
+        body["query"] = json!(q);
+    }
+    let v = innertube("browse", &c, body)?;
+    if logged_out(&v) {
+        return Err("session web non connectée (cookies expirés)".into());
+    }
+    let (mut days, mut next) = crate::home::web_history(&v);
+    // au premier affichage, assez de jours pour remplir l'écran et anticiper le défilement
+    let mut pages = 1;
+    while cont.is_empty() && pages < 3 && days.len() < 8 {
+        let Some(t) = next.take() else { break };
+        let Ok(v2) = innertube("browse", &c, json!({"continuation": t})) else { break };
+        let (d2, n2) = crate::home::web_history(&v2);
+        for (h, tl) in d2 {
+            match days.last_mut() {
+                Some(d) if d.0 == h => d.1.extend(tl),
+                _ => days.push((h, tl)),
+            }
+        }
+        next = n2;
+        pages += 1;
+    }
+    let now = unix_now();
+    let today = (now + paris_offset(now)).div_euclid(86400);
+    let heads: Vec<String> = days.iter().map(|d| d.0.clone()).collect();
+    let mut rows: Vec<(String, Vec<crate::home::Tile>)> = Vec::new();
+    for (h, tl) in days {
+        let l = header_day(&h, today).map(|d| day_label(d, today)).unwrap_or(h);
+        match rows.last_mut() {
+            Some(r) if r.0 == l => r.1.extend(tl),
+            _ => rows.push((l, tl)),
+        }
+    }
+    let mut o = String::with_capacity(64 << 10);
+    if cont.is_empty() {
+        o.push_str("T Historique\n");
+    }
+    let n = crate::home::rows_text(rows, &mut o);
+    if let Some(t) = next.filter(|t| t.len() < 4000 && !t.contains(['\n', '\r', '\t'])) {
+        o.push_str(&format!("C {t}\n"));
+    }
+    println!(
+        "historique {dev}{} : {pages} page(s), {n} vidéos, jours {} en {} ms",
+        if q.is_empty() { String::new() } else { format!(" (recherche « {q} »)") },
+        heads.join(" | "),
+        t0.elapsed().as_millis()
+    );
+    Ok(o)
 }
 
 fn logged_out(v: &Value) -> bool {
@@ -261,4 +427,28 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Resu
     let k = rotate(dev, &c);
     println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}", if paused { " (pause)" } else { "" });
     Ok(format!("ok\n{k}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn libelles() {
+        let t = days_from_civil(2026, 11, 21);
+        let l = |h: &str| day_label(header_day(h, t).unwrap(), t);
+        assert_eq!(JOURS[t.rem_euclid(7) as usize], "Samedi");
+        assert_eq!(l("Aujourd'hui"), "Aujourd'hui");
+        assert_eq!(l("Hier"), "Hier");
+        assert_eq!(l("jeudi"), "Jeudi");
+        assert_eq!(l("dimanche"), "Dimanche");
+        assert_eq!(day_label(t - 7, t), "14 novembre");
+        assert_eq!(l("14 nov."), "14 novembre");
+        assert_eq!(l("1 janv."), "1er janvier");
+        assert_eq!(l("31 déc. 2025"), "31 décembre 2025");
+        assert_eq!(l("24 nov. 2025"), "24 novembre 2025");
+        assert_eq!(l("Nov 24, 2025"), "24 novembre 2025");
+        assert_eq!(l("15 déc."), "15 décembre 2025");
+        assert_eq!(paris_offset(days_from_civil(2026, 7, 1) * 86400), 7200);
+        assert_eq!(paris_offset(t * 86400), 3600);
+    }
 }
