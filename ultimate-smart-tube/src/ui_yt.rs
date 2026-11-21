@@ -646,7 +646,9 @@ pub fn web_code(c: &super::Cfg) {
     thread::spawn(move || match q(&c, "/v1/web/code?x=1") {
         Ok(s) => {
             let f = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
-            send(Ev::WebCode(Ok((f("u "), f("c ")))));
+            let i = f("i ");
+            let u = if i.is_empty() { f("u ") } else { format!("{}\n{i}", f("u ")) };
+            send(Ev::WebCode(Ok((u, f("c ")))));
         }
         Err(e) => send(Ev::WebCode(Err(e))),
     });
@@ -3746,17 +3748,24 @@ impl St {
                         let h = "Sur un ordinateur du même réseau, ouvrez :";
                         let hw = gl.measure(h, 24, 0);
                         gl.text(h, cx - hw / 2.0, oy + 200.0, 24, 0, TXT, 900.0);
-                        let w = gl.measure(u, 40, 2).min(1200.0);
-                        gl.text(u, cx - w / 2.0, oy + 250.0, 40, 2, FOC, 1200.0);
+                        // nom local, puis l'adresse IP en secours (appareils sans mDNS)
+                        let (u1, u2) = u.split_once('\n').unwrap_or((u.as_str(), ""));
+                        let w = gl.measure(u1, 40, 2).min(1200.0);
+                        gl.text(u1, cx - w / 2.0, oy + 250.0, 40, 2, FOC, 1200.0);
+                        if !u2.is_empty() {
+                            let s2 = format!("ou {u2}");
+                            let w2 = gl.measure(&s2, 22, 0);
+                            gl.text(&s2, cx - w2 / 2.0, oy + 282.0, 22, 0, TXT, 1200.0);
+                        }
                         let h2 = "et saisissez le code :";
                         let hw2 = gl.measure(h2, 24, 0);
-                        gl.text(h2, cx - hw2 / 2.0, oy + 298.0, 24, 0, TXT, 900.0);
+                        gl.text(h2, cx - hw2 / 2.0, oy + 322.0, 24, 0, TXT, 900.0);
                         let cd = if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.clone() };
                         let cw = gl.measure(&cd, 72, 2);
-                        gl.text(&cd, cx - cw / 2.0, oy + 370.0, 72, 2, FOC, 900.0);
+                        gl.text(&cd, cx - cw / 2.0, oy + 392.0, 72, 2, FOC, 900.0);
                         let h3 = "Code valable 10 minutes";
                         let hw3 = gl.measure(h3, 22, 0);
-                        gl.text(h3, cx - hw3 / 2.0, oy + 408.0, 22, 0, TXT, 900.0);
+                        gl.text(h3, cx - hw3 / 2.0, oy + 428.0, 22, 0, TXT, 900.0);
                     }
                 }
                 if *id == 4 {

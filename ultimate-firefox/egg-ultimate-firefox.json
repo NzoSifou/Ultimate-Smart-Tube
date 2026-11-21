@@ -1,0 +1,82 @@
+{
+    "_comment": "Egg Pelican : Ultimate Firefox (connexion YouTube pour Ultimate Smart Tube)",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-11-22T00:00:00+00:00",
+    "name": "Ultimate Firefox",
+    "author": "admin@ultimate-smart-tube.local",
+    "description": "Firefox ESR affiché dans une page web (noVNC). On s'y connecte une fois à son compte Google : la session YouTube est envoyée au serveur Ultimate Smart Tube et reste en vie (onglet YouTube ouvert en permanence). Une instance par compte Google.",
+    "features": null,
+    "docker_images": {
+        "Ultimate Firefox": "ghcr.io/nzosifou/ultimate-firefox:latest"
+    },
+    "file_denylist": [],
+    "startup": "/opt/ut/start.sh",
+    "config": {
+        "files": "{}",
+        "startup": "{\r\n    \"done\": \"Ultimate Firefox prêt\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Rien à télécharger : tout est dans l'image. Le profil Firefox est créé au premier démarrage.\nmkdir -p /mnt/server/profile\necho \"Installation terminée\"",
+            "container": "debian:bookworm-slim",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Mot de passe de la vue",
+            "description": "Demandé à l'ouverture de la page Firefox (6 à 8 caractères : limite du protocole VNC). Sans lui, n'importe qui sur le réseau pourrait utiliser la session Google ouverte.",
+            "env_variable": "VNC_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|min:6|max:8",
+            "field_type": "text"
+        },
+        {
+            "name": "Serveur Ultimate Smart Tube",
+            "description": "Adresse du serveur ut-agent qui reçoit la session.",
+            "env_variable": "UT_SERVER",
+            "default_value": "http://192.168.1.124:47820",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:200",
+            "field_type": "text"
+        },
+        {
+            "name": "Jeton du pont",
+            "description": "Jeton affiché dans la console du serveur Ultimate Smart Tube au démarrage (« pont Firefox : jeton … »).",
+            "env_variable": "UT_TOKEN",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Adresse de la page Firefox",
+            "description": "Adresse de cette instance vue depuis un ordinateur, ex. http://192.168.1.124:47822/vnc.html (proposée sur la page de liaison).",
+            "env_variable": "UT_VIEW",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:200",
+            "field_type": "text"
+        },
+        {
+            "name": "Taille de l'écran",
+            "description": "Résolution de l'écran virtuel de Firefox.",
+            "env_variable": "SCREEN",
+            "default_value": "1280x800",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|regex:/^[0-9]{3,4}x[0-9]{3,4}$/",
+            "field_type": "text"
+        }
+    ]
+}

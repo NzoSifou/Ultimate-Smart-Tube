@@ -93,11 +93,46 @@ pub fn link(acct: &str, c: &str) -> Result<String, String> {
     Ok(n)
 }
 
+/// Session venue de l'instance Ultimate Firefox : le navigateur la renouvelle lui-même (onglet YouTube ouvert)
+/// et le pont en envoie la copie à jour ; le serveur ne la renouvelle pas (deux renouvellements se gêneraient).
+pub fn mark_ff(acct: &str, on: bool) {
+    let p = format!("data/web_{}.ff", safe(acct));
+    if on {
+        let _ = std::fs::write(p, "");
+    } else {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+fn is_ff(k: &str) -> bool {
+    std::path::Path::new(&format!("data/web_{}.ff", safe(k))).exists()
+}
+
+/// Copie à jour envoyée par le pont : remplace les sessions venues de Firefox qui ont le même __Secure-3PSID.
+pub fn ff_update(c: &str) -> usize {
+    let sid = |x: &str| cookie_val(x, "__Secure-3PSID").map(str::to_owned);
+    let Some(s) = sid(c) else { return 0 };
+    let mut g = JARS.lock().unwrap();
+    let mut n = 0;
+    for (k, j) in g.get_or_insert_default().iter_mut() {
+        if sid(&j.c).as_ref() == Some(&s) && is_ff(k) {
+            if j.c != c {
+                j.c = c.to_owned();
+                save_jar(k, c);
+            }
+            j.fails = 0;
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Oublie la session web du compte de la TV.
 pub fn forget(dev: &str) -> Result<String, String> {
     let k = key(dev)?;
     JARS.lock().unwrap().get_or_insert_default().remove(&k);
     let _ = std::fs::remove_file(jar_path(&k));
+    mark_ff(&k, false);
     println!("historique : session web du compte {k} oubliée");
     Ok("ok\n".into())
 }
@@ -188,7 +223,7 @@ pub fn keeper() {
             .unwrap()
             .get_or_insert_default()
             .iter()
-            .filter(|(_, j)| j.at.is_none_or(|t| t.elapsed() >= (EVERY * j.fails.max(1)).min(Duration::from_secs(3600))))
+            .filter(|(k, j)| !is_ff(k) && j.at.is_none_or(|t| t.elapsed() >= (EVERY * j.fails.max(1)).min(Duration::from_secs(3600))))
             .map(|(d, _)| d.clone())
             .collect();
         for d in due {

@@ -25,6 +25,108 @@ fn norm_code(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
 
+/// Instance Ultimate Firefox : adresse de sa page (signal de vie du pont), dernière session envoyée,
+/// et code en attente d'une connexion faite dans ce navigateur.
+static FF_VIEW: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+static FF_LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+static FF_WAIT: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+fn rnd(n: usize) -> String {
+    let mut x = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 ^ (std::process::id() as u64) << 32 | 1;
+    let mut s = String::new();
+    // mélange avec l'adresse d'une variable (ASLR) : imprévisible d'un démarrage à l'autre
+    x ^= &s as *const String as u64;
+    for _ in 0..n {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        s.push(ALPHA[(x % ALPHA.len() as u64) as usize] as char);
+    }
+    s
+}
+
+/// Jeton du pont Firefox (data/push_token.txt, créé au premier démarrage, affiché dans la console).
+pub fn token() -> String {
+    if let Ok(t) = std::fs::read_to_string("data/push_token.txt") {
+        if t.trim().len() >= 16 {
+            return t.trim().to_owned();
+        }
+    }
+    let t = rnd(24);
+    let _ = std::fs::create_dir_all("data");
+    let _ = std::fs::write("data/push_token.txt", &t);
+    t
+}
+
+/// Envoi du pont : signal de vie (adresse de la page Firefox) et, si connecté, les cookies youtube.com.
+pub fn push(tok: &str, view: &str, body: &str) -> Result<String, String> {
+    if tok.is_empty() || tok != token() {
+        return Err("jeton du pont refusé".into());
+    }
+    let view = view.trim();
+    if view.starts_with("http") && view.len() < 200 {
+        *FF_VIEW.lock().unwrap() = Some((view.to_owned(), Instant::now()));
+    }
+    let c = norm_cookies(body);
+    let Some(c) = c else {
+        *FF_LAST.lock().unwrap() = None;
+        return Ok("ok\ns pas de session YouTube dans Firefox : connectez-vous\n".into());
+    };
+    *FF_LAST.lock().unwrap() = Some((c.clone(), Instant::now()));
+    let wait = FF_WAIT.lock().unwrap().take().filter(|w| w.1.elapsed() < TTL);
+    if let Some((code, _)) = wait {
+        return match complete_ff(&code, &c) {
+            Ok(n) => Ok(format!("ok\ns session de « {n} » liée (code {code})\n")),
+            Err(e) => Ok(format!("ok\ns liaison refusée : {e}\n")),
+        };
+    }
+    let n = crate::history::ff_update(&c);
+    Ok(if n > 0 { format!("ok\ns session à jour ({n} compte(s))\n") } else { "ok\ns session non associée : saisissez le code de la TV sur la page\n".into() })
+}
+
+/// Lie la session de Firefox au compte du code.
+fn complete_ff(code: &str, c: &str) -> Result<String, String> {
+    let acct = {
+        let g = CODES.lock().unwrap();
+        g.as_ref().and_then(|m| m.get(code)).filter(|x| x.at.elapsed() < TTL && x.done.is_none()).map(|x| x.acct.clone())
+    }
+    .ok_or("code expiré")?;
+    let name = crate::history::link(&acct, c)?;
+    crate::history::mark_ff(&acct, true);
+    if let Some(x) = CODES.lock().unwrap().get_or_insert_default().get_mut(code) {
+        x.done = Some(name.clone());
+    }
+    println!("liaison web : session Firefox de « {name} » liée (code {code})");
+    Ok(name)
+}
+
+/// Pour la page : « v adresse » si l'instance Firefox s'est signalée il y a moins de 3 min, sinon « v ».
+pub fn ff_info() -> String {
+    match FF_VIEW.lock().unwrap().as_ref().filter(|v| v.1.elapsed() < Duration::from_secs(180)) {
+        Some((u, _)) => format!("v {u}\n"),
+        None => "v\n".into(),
+    }
+}
+
+/// Connexion par Firefox demandée sur la page pour un code : liée tout de suite si Firefox a déjà une session,
+/// sinon au prochain envoi du pont (après la connexion à Google dans la page Firefox).
+pub fn ff_start(body: &str) -> Result<String, String> {
+    let field = |k: &str| body.split('&').find_map(|kv| kv.strip_prefix(k).and_then(|x| x.strip_prefix('='))).map(form_dec).unwrap_or_default();
+    let code = norm_code(&field("code"));
+    let ok = CODES.lock().unwrap().as_ref().and_then(|m| m.get(&code)).is_some_and(|c| c.at.elapsed() < TTL && c.done.is_none());
+    if !ok {
+        FAILS.lock().unwrap().0 += 1;
+        return Err("Code inconnu ou expiré : vérifiez le code affiché sur la TV.".into());
+    }
+    let last = FF_LAST.lock().unwrap().clone().filter(|l| l.1.elapsed() < Duration::from_secs(150));
+    if let Some((c, _)) = last {
+        let n = complete_ff(&code, &c)?;
+        return Ok(format!("ok\nn {n}\n"));
+    }
+    *FF_WAIT.lock().unwrap() = Some((code, Instant::now()));
+    Ok("wait\n".into())
+}
+
 /// Nouveau code pour la TV : « c CODE », « u adresse de la page ».
 pub fn new_code(dev: &str, host: &str) -> Result<String, String> {
     let a = crate::acct::account_of(dev).ok_or("TV non connectée à un compte")?;
@@ -51,9 +153,10 @@ pub fn new_code(dev: &str, host: &str) -> Result<String, String> {
         }
     };
     m.insert(code.clone(), Code { acct: a.id.clone(), tv_name: dev.to_owned(), at: Instant::now(), done: None });
-    let url = std::env::var("UT_PUBLIC_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| format!("http://{host}"));
+    // nom local (mDNS + nginx sur l'hôte), et l'adresse IP en secours
+    let url = std::env::var("UT_PUBLIC_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "http://ultimate-smart-tube.local".into());
     println!("liaison web : code {code} pour « {} » ({dev})", a.name);
-    Ok(format!("c {code}\nu {url}\n"))
+    Ok(format!("c {code}\nu {url}\ni http://{host}\n"))
 }
 
 /// État d'un code (la TV interroge pendant qu'elle l'affiche) : « s wait », « s ok » + « n nom », « s gone ».
@@ -132,6 +235,7 @@ pub fn post(body: &str) -> Result<String, String> {
     };
     let c = norm_cookies(&field("k")).ok_or("Cookies introuvables : il faut ceux de youtube.com, d'un compte connecté (avec SAPISID).")?;
     let name = crate::history::link(&acct, &c)?;
+    crate::history::mark_ff(&acct, false);
     let tv = crate::acct::accounts().into_iter().find(|a| a.id == acct).map(|a| a.name).unwrap_or_default();
     if let Some(x) = CODES.lock().unwrap().get_or_insert_default().get_mut(&code) {
         x.done = Some(name.clone());
@@ -168,6 +272,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--dim);font-size:14px}
 textarea{width:100%;height:110px;margin-top:10px;background:#111;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font:13px ui-monospace,Consolas,monospace}
 button{width:100%;border:0;border-radius:24px;background:var(--txt);color:#0f0f0f;font-weight:700;font-size:16px;padding:14px;cursor:pointer}
 button:disabled{opacity:.4;cursor:default}
+button.sec{margin-top:14px;background:#3ea6ff;color:#0f0f0f}
 .msg{display:none;border-radius:14px;padding:18px 20px;margin-top:18px}
 .msg.ok{display:block;background:#14261a;border:1px solid var(--ok)}.msg.err{display:block;background:#2a1414;border:1px solid #c62828}
 .note{color:var(--dim);font-size:13px;text-align:center;margin-top:22px}
@@ -178,7 +283,16 @@ button:disabled{opacity:.4;cursor:default}
 <p class="dim">Sur la TV : Paramètres → Historique YouTube → <b>Lier la session web</b>.</p>
 <input id="code" class="code" maxlength="7" autocomplete="off" spellcheck="false" placeholder="······"></div>
 
-<div class="card"><h2>2. Session YouTube de ce compte</h2>
+<div class="card" id="ff" hidden><h2>2. Se connecter à Google</h2>
+<p class="dim">Le plus simple : un navigateur du home lab s'ouvre dans un nouvel onglet ; connectez-vous à votre compte Google
+dedans, une seule fois. Il garde ensuite la session en vie tout seul.</p>
+<button id="ffgo" class="sec" disabled>Ouvrir la connexion Google</button>
+<p class="dim" id="ffst" style="margin-top:10px"></p>
+<details style="margin-top:14px"><summary>Une autre personne est déjà connectée dans ce navigateur ?</summary>
+<p class="dim">Une instance Firefox sert un seul compte Google. Pour un autre compte, utilisez la méthode manuelle ci-dessous
+(ou demandez une deuxième instance à l'administrateur du home lab).</p></details></div>
+
+<div class="card"><h2 id="mt">2. Session YouTube de ce compte</h2>
 <ol>
 <li>Ouvrez une <b>fenêtre de navigation privée</b> (Firefox de préférence : <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>P</kbd>) et connectez-vous à <b>youtube.com</b> avec le compte de la TV.</li>
 <li>Exportez les cookies de youtube.com avec l'extension <b>« cookies.txt »</b> (autorisée en navigation privée), ou copiez l'en-tête <code>cookie</code> depuis <kbd>F12</kbd> → Réseau.</li>
@@ -197,7 +311,22 @@ button:disabled{opacity:.4;cursor:default}
 const $=id=>document.getElementById(id),code=$('code'),k=$('k'),go=$('go'),drop=$('drop'),msg=$('msg');
 const fix=()=>{let v=code.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);code.value=v.length>3?v.slice(0,3)+' '+v.slice(3):v;check()};
 const check=()=>go.disabled=code.value.replace(/\s/g,'').length<6||!k.value.trim();
-code.oninput=fix;k.oninput=check;
+const ffgo=$('ffgo'),ffst=$('ffst');let view='',timer=0;
+const check2=()=>{ffgo.disabled=code.value.replace(/\s/g,'').length<6};
+code.oninput=()=>{fix();check2()};k.oninput=check;
+fetch('/v1/web/ff').then(r=>r.text()).then(t=>{view=(t.match(/^v (.*)$/m)||[])[1]||'';if(view){$('ff').hidden=false;$('mt').textContent='Ou manuellement'}});
+const done=n=>{clearInterval(timer);ffst.textContent='';show(true,'<h2>✓ Session de « '+esc(n)+' » liée</h2><p class="dim">La TV l\'affiche dans quelques secondes. Le navigateur du home lab garde la session en vie : laissez-le connecté.</p>');ffgo.textContent='Session liée'};
+ffgo.onclick=async()=>{ffgo.disabled=true;
+ const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code.value)});
+ const t=await r.text();
+ if(!r.ok){show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');check2();return}
+ if(t.startsWith('ok')){done((t.match(/^n (.*)$/m)||[])[1]||'');return}
+ window.open(view,'_blank');
+ ffst.innerHTML='Connectez-vous à Google dans l\'onglet qui vient de s\'ouvrir (mot de passe de la vue : demandez-le à l\'administrateur). <b>En attente…</b>';
+ const c=code.value.replace(/\s/g,'');
+ timer=setInterval(async()=>{const s=await (await fetch('/v1/web/status?c='+c)).text();
+  if(s.includes('s ok'))done((s.match(/^n (.*)$/m)||[])[1]||'');
+  else if(s.includes('s gone')){clearInterval(timer);ffst.textContent='Code expiré : affichez-en un nouveau sur la TV.';check2()}},3000)};
 const load=f=>{if(!f)return;const r=new FileReader();r.onload=()=>{k.value=r.result;drop.classList.add('got');drop.innerHTML='<b>✓ '+f.name+'</b><br><span class="dim">fichier chargé</span>';check()};r.readAsText(f)};
 drop.onclick=()=>$('file').click();$('file').onchange=e=>load(e.target.files[0]);
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('on')};drop.ondragleave=()=>drop.classList.remove('on');

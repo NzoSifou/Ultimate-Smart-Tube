@@ -195,11 +195,15 @@ fn handle(mut s: TcpStream) {
         return;
     }
     // lire tous les en-têtes : fermer avec des octets non lus provoque un RST qui écrase la réponse
-    let (mut h, mut clen, mut host) = (String::new(), 0usize, String::new());
+    let (mut h, mut clen, mut host, mut tok, mut view) = (String::new(), 0usize, String::new(), String::new(), String::new());
     while rd.read_line(&mut h).is_ok_and(|n| n > 2) {
         if let Some((k, v)) = h.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 clen = v.trim().parse().unwrap_or(0);
+            } else if k.trim().eq_ignore_ascii_case("x-ut-token") {
+                tok = v.trim().chars().take(64).collect();
+            } else if k.trim().eq_ignore_ascii_case("x-ut-view") {
+                view = v.trim().chars().filter(|c| !c.is_control()).take(200).collect();
             } else if k.trim().eq_ignore_ascii_case("host") {
                 host = v.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']')).take(100).collect();
             }
@@ -207,7 +211,7 @@ fn handle(mut s: TcpStream) {
         h.clear();
     }
     // corps : 32 Ko au plus, 1 Mo pour la page de liaison (fichier cookies.txt complet)
-    let big = line.starts_with("POST /lier ");
+    let big = line.starts_with("POST /lier ") || line.starts_with("POST /v1/web/push ");
     let mut body_in = vec![0u8; clen.min(if big { 1 << 20 } else { 32 << 10 })];
     if !body_in.is_empty() && std::io::Read::read_exact(&mut rd, &mut body_in).is_err() {
         return;
@@ -217,9 +221,9 @@ fn handle(mut s: TcpStream) {
     // DeArrow demandé par la TV : 1 titres, 2 miniatures
     let da: u8 = q.get("da").and_then(|v| v.parse().ok()).unwrap_or(0);
     // page de liaison de la session web (historique), ouverte depuis un ordinateur
-    if path == "/" || path == "/lier" {
+    if path == "/" || path == "/lier" || path == "/lier/ff" {
         let (code, ctype, b) = if line.starts_with("POST ") {
-            match link::post(&body_in) {
+            match if path == "/lier/ff" { link::ff_start(&body_in) } else { link::post(&body_in) } {
                 Ok(b) => ("200 OK", "text/plain", b),
                 Err(e) => ("400 Bad Request", "text/plain", format!("e {e}\n")),
             }
@@ -321,6 +325,8 @@ fn handle(mut s: TcpStream) {
         "/v1/web/code" => dev(&q).and_then(|d| link::new_code(d, &host)),
         "/v1/web/status" => Ok(link::status(q.get("c").copied().unwrap_or(""))),
         "/v1/web/forget" => dev(&q).and_then(history::forget),
+        "/v1/web/ff" => Ok(link::ff_info()),
+        "/v1/web/push" => link::push(&tok, &view, &body_in),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
@@ -391,6 +397,7 @@ fn main() {
     thread::spawn(yt::warm);
     thread::spawn(feed::background);
     thread::spawn(history::keeper);
+    println!("pont Firefox : jeton {} (variable « Jeton du pont » de l'egg Ultimate Firefox)", link::token());
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {
         thread::spawn(move || handle(s));
