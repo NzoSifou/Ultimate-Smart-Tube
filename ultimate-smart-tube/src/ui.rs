@@ -31,11 +31,11 @@ pub enum Ev {
     /// commande du téléphone (cast) ; code d'association reçu (None : échec)
     Cast(String),
     CastCode(Option<String>),
-    /// historique : session web collée sur la page de la TV ; résultat de sa vérification (nom du compte ou erreur)
-    WebSession(String),
+    /// historique : session liée depuis la page du serveur (nom du compte web) ; code de liaison (adresse, code) ;
+    /// état de la session du compte (nom, ou aucune) ; session refusée par YouTube
     WebName(Result<String, String>),
-    /// cookies renouvelés par le serveur (« nom=valeur ») ; session refusée par YouTube
-    WebCookies(Vec<String>),
+    WebCode(Result<(String, String), String>),
+    WebState(Option<String>),
     WebExpired(String),
     /// adresses basse définition de l'aperçu d'une carte
     PrevRes(String, net::Res),
@@ -601,7 +601,9 @@ struct St {
     sleep_at: Option<Instant>,
     sleep_end: bool,
     web_name: Option<String>,
-    web_link: Option<String>,
+    /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
+    web_link: Option<(String, String)>,
+    web_poll: Instant,
     hist_id: Option<String>,
     hist_at: Instant,
     hist_paused: bool,
@@ -1815,7 +1817,7 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 fn new_st(c: Cfg) -> St {
     let now = Instant::now();
-    crate::cast::set_cfg(&c.srv, &c.dev, &c.dev0, &c.files);
+    crate::cast::set_cfg(&c.srv, &c.dev, &c.dev0);
     St {
         c: c.clone(),
         login: None,
@@ -1855,9 +1857,14 @@ fn new_st(c: Cfg) -> St {
         cast_sig: (String::new(), -9),
         cast_sent: now,
         cast_code: None,
-        web_cookie: std::fs::read_to_string(format!("{}/cookies.txt", c.files)).ok().filter(|s| s.contains("SAPISID")),
+        // ancienne copie des cookies (avant le 21 nov.) : la session est maintenant gardée par le serveur
+        web_cookie: {
+            let _ = std::fs::remove_file(format!("{}/cookies.txt", c.files));
+            std::fs::read_to_string(format!("{}/webname.txt", c.files)).ok().filter(|s| !s.is_empty()).map(|_| String::new())
+        },
         web_name: std::fs::read_to_string(format!("{}/webname.txt", c.files)).ok().filter(|s| !s.is_empty()),
         web_link: None,
+        web_poll: Instant::now(),
         web_bad: false,
         web_checked: None,
         sleep_at: None,
@@ -2185,16 +2192,31 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.on_cast(&l);
                     dirty = true;
                 }
-                Ev::WebSession(h) => {
-                    st.web_cookie = Some(h.clone());
-                    st.web_link = None;
-                    st.toast("Session web reçue : vérification…");
-                    st.web_checked = Some(Instant::now());
-                    yt::web_check(&st.c, h, true);
+                Ev::WebCode(r) => {
+                    match r {
+                        Ok(x) => st.web_link = Some(x),
+                        Err(e) => st.toast(format!("Liaison impossible : {e}")),
+                    }
                     dirty = true;
                 }
-                Ev::WebCookies(kv) => {
-                    st.merge_cookies(&kv);
+                Ev::WebState(n) => {
+                    // la TV ne garde plus de cookies : la session est celle du compte, sur le serveur
+                    st.web_cookie = n.as_ref().map(|_| String::new());
+                    if n.is_some() {
+                        st.web_bad = false;
+                    }
+                    if n != st.web_name {
+                        match &n {
+                            Some(x) => {
+                                let _ = std::fs::write(format!("{}/webname.txt", st.c.files), x);
+                            }
+                            None => {
+                                let _ = std::fs::remove_file(format!("{}/webname.txt", st.c.files));
+                            }
+                        }
+                        st.web_name = n;
+                    }
+                    dirty = true;
                 }
                 Ev::WebExpired(e) => {
                     if !st.web_bad {
@@ -2207,13 +2229,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     match r {
                         Ok(n) => {
                             st.web_bad = false;
+                            st.web_link = None;
+                            st.web_cookie = Some(String::new());
                             let _ = std::fs::write(format!("{}/webname.txt", st.c.files), &n);
                             st.toast(format!("Historique YouTube : session de « {n} » liée"));
                             st.web_name = Some(n);
+                            st.pcache.remove("FEhistory");
                         }
                         Err(e) => {
-                            let _ = std::fs::remove_file(format!("{}/cookies.txt", st.c.files));
-                            st.web_cookie = None;
                             st.toast(format!("Session web refusée : {e}"));
                         }
                     }
@@ -2610,9 +2633,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         }
         st.cast_tick();
         // session web : vérifiée (et renouvelée) au démarrage puis toutes les heures, même sans regarder de vidéo
-        if let Some(c) = st.web_cookie.clone().filter(|_| st.web_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600))) {
+        if st.web_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
             st.web_checked = Some(Instant::now());
-            yt::web_check(&st.c, c, false);
+            yt::web_check(&st.c);
+        }
+        // code de liaison affiché (Paramètres) : la page du serveur l'a-t-elle utilisé ?
+        if st.tab != 5 && st.web_link.is_some() {
+            st.web_link = None;
+        }
+        if let Some((_, code)) = st.web_link.clone().filter(|_| st.web_poll.elapsed() >= Duration::from_secs(3)) {
+            st.web_poll = Instant::now();
+            yt::web_status(&st.c, &code);
         }
         if st.sleep_at.is_some_and(|t| Instant::now() >= t) {
             st.sleep_at = None;

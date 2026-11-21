@@ -625,33 +625,42 @@ pub struct Prev {
     pub shown: bool,
 }
 
-/// Cookies renouvelés dans une réponse du serveur (« k nom=valeur ») : transmis à l'interface.
-fn cookies_from(s: &str) {
-    let kv: Vec<String> = s.lines().filter_map(|l| l.strip_prefix("k ")).map(str::to_owned).collect();
-    if !kv.is_empty() {
-        send(Ev::WebCookies(kv));
-    }
-}
-
-/// Vérifie la session web (nom du compte) et la fait renouveler ; `linking` : liaison en cours (message).
-pub fn web_check(c: &super::Cfg, cookie: String, linking: bool) {
-    let (srv, dev) = (c.srv.clone(), c.dev.clone());
-    thread::spawn(move || match net::http_post(&srv, &format!("/v1/history/check?dev={dev}"), &cookie) {
-        Ok(s) => {
-            cookies_from(&s);
-            match s.lines().find_map(|l| l.strip_prefix("n ").map(str::to_owned)) {
-                Some(n) if linking => send(Ev::WebName(Ok(n))),
-                Some(_) => {}
-                None if linking => send(Ev::WebName(Err("réponse invalide".into()))),
-                None => {}
-            }
-        }
-        Err(e) if linking => send(Ev::WebName(Err(e))),
+/// État de la session web du compte (gardée et renouvelée par le serveur) : nom, aucune, ou expirée.
+pub fn web_check(c: &super::Cfg) {
+    let c = c.clone();
+    thread::spawn(move || match q(&c, "/v1/history/check?x=1") {
+        Ok(s) => send(Ev::WebState(s.lines().find_map(|l| l.strip_prefix("n ").map(str::to_owned)))),
+        Err(e) if e.contains("aucune session") => send(Ev::WebState(None)),
         Err(e) => {
             crate::l!("historique : vérification : {e}");
             if e.contains("non connectée") || e.contains("expir") {
                 send(Ev::WebExpired(e));
             }
+        }
+    });
+}
+
+/// Code de liaison : la page du serveur (adresse) l'attend avec les cookies.
+pub fn web_code(c: &super::Cfg) {
+    let c = c.clone();
+    thread::spawn(move || match q(&c, "/v1/web/code?x=1") {
+        Ok(s) => {
+            let f = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
+            send(Ev::WebCode(Ok((f("u "), f("c ")))));
+        }
+        Err(e) => send(Ev::WebCode(Err(e))),
+    });
+}
+
+/// Code utilisé sur la page ? (lié : nom du compte ; expiré : nouveau code)
+pub fn web_status(c: &super::Cfg, code: &str) {
+    let (c, code) = (c.clone(), code.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = q(&c, &format!("/v1/web/status?c={code}")) else { return };
+        if s.contains("s ok") {
+            send(Ev::WebName(Ok(s.lines().find_map(|l| l.strip_prefix("n ")).unwrap_or("").to_owned())));
+        } else if s.contains("s gone") {
+            web_code(&c);
         }
     });
 }
@@ -736,8 +745,8 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
     SetE::Hdr("HISTORIQUE YOUTUBE"),
     SetE::Choice { key: "hist", title: "Envoyer à l'historique YouTube", desc: "Les vidéos regardées ici apparaissent dans l'historique du compte et reprennent au même endroit ailleurs", icon: ic::HISTORY, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Action { id: 6, title: "Lier la session web", desc: "Nécessaire à l'historique : la session youtube.com de ce compte, collée depuis un ordinateur", icon: ic::ACCOUNT_CIRCLE, button: "Lier depuis un ordinateur" },
-    SetE::Action { id: 7, title: "Oublier la session web", desc: "La TV efface la session web de ce compte ; l'historique n'est plus envoyé", icon: ic::LOGOUT, button: "Oublier la session" },
+    SetE::Action { id: 6, title: "Lier la session web", desc: "Nécessaire à l'historique : la session youtube.com de ce compte, donnée depuis un ordinateur sur la page du serveur", icon: ic::ACCOUNT_CIRCLE, button: "Afficher le code" },
+    SetE::Action { id: 7, title: "Oublier la session web", desc: "Le serveur efface la session web de ce compte (pour toutes ses TV) ; l'historique n'est plus envoyé", icon: ic::LOGOUT, button: "Oublier la session" },
     SetE::Hdr("CAST"),
     SetE::Choice { key: "cast", title: "Cast depuis un téléphone", desc: "L'appli YouTube du téléphone envoie ses vidéos et sa liste de lecture à cette TV, et la pilote", icon: ic::LIVE_TV, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dial", title: "Visible dans la liste de diffusion", desc: "La TV apparaît d'elle-même dans l'appli YouTube des téléphones du même réseau (DIAL)", icon: ic::SENSORS, opts: &[("Activée", "1"), ("Désactivée", "0")] },
@@ -3015,23 +3024,6 @@ impl St {
         }
     }
 
-    /// Remplace dans la session web les cookies renouvelés par le serveur, et l'enregistre.
-    pub(super) fn merge_cookies(&mut self, kv: &[String]) {
-        let Some(c) = self.web_cookie.clone() else { return };
-        let mut v: Vec<String> = c.split(';').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect();
-        for n in kv {
-            let Some((k, _)) = n.split_once('=') else { continue };
-            match v.iter_mut().find(|x| x.split_once('=').is_some_and(|(a, _)| a == k)) {
-                Some(x) => *x = n.clone(),
-                None => v.push(n.clone()),
-            }
-        }
-        let h = v.join("; ");
-        let _ = std::fs::write(format!("{}/cookies.txt", self.c.files), &h);
-        crate::l!("historique : session renouvelée ({} cookies)", kv.len());
-        self.web_cookie = Some(h);
-    }
-
     /// Historique YouTube : déclaration au début de la vidéo, à chaque pause/reprise et toutes les 60 s.
     pub(super) fn hist_tick(&mut self) {
         if self.web_cookie.is_none() || self.pref("hist") != "1" || self.reel {
@@ -3058,7 +3050,7 @@ impl St {
         thread::spawn(move || {
             let p = format!("/v1/history/ping?dev={dev}&id={id}&t={t:.1}&d={d:.1}&p={}", paused as u8);
             match net::http_post(&srv, &p, &c) {
-                Ok(s) => cookies_from(&s),
+                Ok(_) => {}
                 Err(e) => {
                     crate::l!("historique : {e}");
                     if e.contains("non connectée") || e.contains("expir") {
@@ -3321,13 +3313,14 @@ impl St {
                     }
                     SetE::Action { id: 1, .. } => self.set_confirm = true,
                     SetE::Action { id: 6, .. } => {
-                        self.web_link = crate::cast::open_link();
-                        if self.web_link.is_none() {
-                            self.toast("Page indisponible (réseau de la TV introuvable)");
-                        }
+                        self.web_link = None;
+                        web_code(&self.c);
                     }
                     SetE::Action { id: 7, .. } => {
-                        let _ = std::fs::remove_file(format!("{}/cookies.txt", self.c.files));
+                        let c = self.c.clone();
+                        thread::spawn(move || {
+                            let _ = q(&c, "/v1/web/forget?x=1");
+                        });
                         let _ = std::fs::remove_file(format!("{}/webname.txt", self.c.files));
                         self.web_cookie = None;
                         self.web_name = None;
@@ -3748,15 +3741,22 @@ impl St {
                     };
                     let sw = gl.measure(&st, 26, 1);
                     gl.text(&st, cx - sw / 2.0, oy + 150.0, 26, 1, TXT, 900.0);
-                    if let Some(u) = &self.web_link {
+                    if let Some((u, code)) = &self.web_link {
+                        // adresse fixe du serveur du home lab, puis le code (comme l'activation de YouTube)
                         let h = "Sur un ordinateur du même réseau, ouvrez :";
                         let hw = gl.measure(h, 24, 0);
-                        gl.text(h, cx - hw / 2.0, oy + 215.0, 24, 0, TXT, 900.0);
-                        let w = gl.measure(u, 44, 2).min(1200.0);
-                        gl.text(u, cx - w / 2.0, oy + 275.0, 44, 2, FOC, 1200.0);
-                        let h2 = "Page ouverte 15 minutes";
-                        let hw2 = gl.measure(h2, 22, 0);
-                        gl.text(h2, cx - hw2 / 2.0, oy + 318.0, 22, 0, TXT, 900.0);
+                        gl.text(h, cx - hw / 2.0, oy + 200.0, 24, 0, TXT, 900.0);
+                        let w = gl.measure(u, 40, 2).min(1200.0);
+                        gl.text(u, cx - w / 2.0, oy + 250.0, 40, 2, FOC, 1200.0);
+                        let h2 = "et saisissez le code :";
+                        let hw2 = gl.measure(h2, 24, 0);
+                        gl.text(h2, cx - hw2 / 2.0, oy + 298.0, 24, 0, TXT, 900.0);
+                        let cd = if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.clone() };
+                        let cw = gl.measure(&cd, 72, 2);
+                        gl.text(&cd, cx - cw / 2.0, oy + 370.0, 72, 2, FOC, 900.0);
+                        let h3 = "Code valable 10 minutes";
+                        let hw3 = gl.measure(h3, 22, 0);
+                        gl.text(h3, cx - hw3 / 2.0, oy + 408.0, 22, 0, TXT, 900.0);
                     }
                 }
                 if *id == 4 {

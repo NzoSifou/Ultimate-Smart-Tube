@@ -36,6 +36,15 @@ faits ; une fois faits, on les retire au bout d'un moment.
   SIDCC ; PSIDTS ne revient qu'à échéance). Vérifier dans `docker logs` qu'un renouvellement avec
   __Secure-1PSIDTS/3PSIDTS a lieu, puis que la session tient plus de 24 h (« erreur /v1/history » absente).
   Si elle meurt quand même : essayer accounts.google.com en plus, ou plan B (navigateur sur le serveur).
+- [x] Liaison de la session web sur la page du serveur (22 nov.) : http://192.168.1.124:47820 ; la TV affiche un code
+  (6 caractères, 10 min, usage unique), la page le demande avec cookies.txt ; session gardée par compte
+  (data/web_<compte>.txt), partagée par toutes les TV du compte. Plus de page web ni de cookies sur la TV.
+- [ ] Nom local sans IP : ultimate-smart-tube.local (mDNS). Le conteneur Pelican ne peut pas l'annoncer (multicast
+  bloqué par le pont Docker) : avahi sur l'hôte NzoServer (`avahi-publish -a -R ultimate-smart-tube.local
+  192.168.1.124` en service), à faire avec l'accord de l'utilisateur. Sans port : allocation 80 dans Pelican.
+- [ ] Liaison automatique : Firefox hébergé sur le home lab (egg Pelican personnalisé : image Debian + Firefox ESR +
+  Xvfb + noVNC, utilisateur container, profil dans /home/container ; petit pont qui envoie les cookies youtube.com
+  au serveur). La personne se connecte à Google une fois dans la page ; le navigateur garde la session en vie.
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
