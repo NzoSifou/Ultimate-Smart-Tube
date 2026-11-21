@@ -39,12 +39,14 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Liaison de la session web sur la page du serveur (22 nov.) : http://192.168.1.124:47820 ; la TV affiche un code
   (6 caractères, 10 min, usage unique), la page le demande avec cookies.txt ; session gardée par compte
   (data/web_<compte>.txt), partagée par toutes les TV du compte. Plus de page web ni de cookies sur la TV.
-- [ ] Nom local sans IP : ultimate-smart-tube.local (mDNS). Le conteneur Pelican ne peut pas l'annoncer (multicast
-  bloqué par le pont Docker) : avahi sur l'hôte NzoServer (`avahi-publish -a -R ultimate-smart-tube.local
-  192.168.1.124` en service), à faire avec l'accord de l'utilisateur. Sans port : allocation 80 dans Pelican.
-- [ ] Liaison automatique : Firefox hébergé sur le home lab (egg Pelican personnalisé : image Debian + Firefox ESR +
-  Xvfb + noVNC, utilisateur container, profil dans /home/container ; petit pont qui envoie les cookies youtube.com
-  au serveur). La personne se connecte à Google une fois dans la page ; le navigateur garde la session en vie.
+- [ ] Nom local http://ultimate-smart-tube.local (22 nov.) : fichiers prêts dans deploy/ (avahi-publish en service
+  ut-mdns + site nginx limité à 192.168.0.0/16, proxy vers :47820). À installer sur NzoServer par l'utilisateur
+  (installation refusée par l'outil de Claude). La TV affiche le nom et l'IP en secours.
+- [ ] Ultimate Firefox (22 nov.) : image ghcr.io/nzosifou/ultimate-firefox:latest construite par GitHub Actions,
+  egg ultimate-firefox/egg-ultimate-firefox.json, pont bridge.py -> /v1/web/push (jeton data/push_token.txt,
+  affiché dans la console du serveur). À faire par l'utilisateur : rendre le paquet GHCR public, importer l'egg,
+  créer le serveur (allocation pour la vue noVNC). Puis vérifier une liaison complète (code TV -> page -> Google).
+  Sessions venues de Firefox : marquées data/web_<compte>.ff, pas renouvelées par le serveur (le navigateur le fait).
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
