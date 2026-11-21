@@ -32,8 +32,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
   une copie de la session (data/web_<dev>.txt, droits 600) et appelle accounts.youtube.com/RotateCookies toutes
   les 9 min (comme le cadre RotateCookiesPage de youtube.com ; l'ancien appelait accounts.google.com, une fois
   par heure et seulement TV allumée). Nouvelle liaison détectée par un autre __Secure-3PSID.
-- [ ] Historique : à la prochaine liaison, vérifier dans `docker logs` « session web renouvelée (…PSIDTS…) »,
-  puis que la session tient plus d'une journée. Si RotateCookies refuse : essayer accounts.google.com + domaine.
+- [ ] Historique : session reliée le 21 nov. 2026 à 19 h 40 (Paris), renouvelée par le serveur (réponse HTTP 200 avec
+  SIDCC ; PSIDTS ne revient qu'à échéance). Vérifier dans `docker logs` qu'un renouvellement avec
+  __Secure-1PSIDTS/3PSIDTS a lieu, puis que la session tient plus de 24 h (« erreur /v1/history » absente).
+  Si elle meurt quand même : essayer accounts.google.com en plus, ou plan B (navigateur sur le serveur).
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
@@ -81,8 +83,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
   la semaine, puis « 14 novembre », « 1er janvier », année si ce n'est pas l'année en cours), la plus récente à
   gauche, jours suivants chargés en descendant ; barre micro + « Rechercher dans l'historique » (recherche
   limitée à l'historique, résultats par jour). Sans session web : ancienne grille de l'appli TV.
-- [ ] Historique par jour : pas encore vu avec une session web valide (expirée pendant les tests) ; vérifier les
-  en-têtes de jour (`docker logs` : « historique … jours … ») et que la recherche est bien limitée à l'historique.
+- [x] Historique par jour vérifié le 21 nov. au soir : Aujourd'hui … Dimanche, puis « 14 novembre » ; jours suivants
+  chargés en descendant (11 → 7 nov., puis jusqu'au 27 oct.) ; recherche « gta » : 20 vidéos de l'historique,
+  par jour jusqu'au « 18 mai 2025 ».
+- [ ] Recherche dans l'historique : seulement la première page de résultats (20) ; charger la suite en descendant.
 - [ ] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
 - [ ] Retour depuis une page de chaîne ouverte du lecteur : revient à l'accueil (YouTube revient à la vidéo).
 
