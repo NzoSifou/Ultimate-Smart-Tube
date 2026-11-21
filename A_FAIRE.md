@@ -21,7 +21,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
   signalée à l'écran et dans les Paramètres. Page de liaison : fichier cookies.txt accepté.
 - [ ] Historique : la session liée le 19 nov. à 21 h 01 a cessé de fonctionner le 20 nov. avant 17 h 23
   (moins de 20 h), peu après le premier renouvellement automatique (seul __Secure-1PSIDTS renouvelé).
-  Renouvellement désactivé le 21 nov. ; à relier une fois pour mesurer la durée naturelle d'une session.
+  Renouvellement désactivé le 21 nov. ; session reliée le 21 nov. 2026 à 13 h 44 (heure de Paris), sans
+  renouvellement : vérifier dans `docker logs` la première « erreur /v1/history/check » pour connaître sa durée.
   Si elle reste courte : plan B (navigateur sur le serveur) ou renouvellement des deux cookies 1P/3P.
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
