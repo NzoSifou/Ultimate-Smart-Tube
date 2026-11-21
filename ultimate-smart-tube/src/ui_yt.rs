@@ -1737,7 +1737,7 @@ impl St {
         let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
         let x0 = 620.0 + sx;
         if rows.is_empty() {
-            gl.text("Chargement…", x0, 300.0, 28, 0, TXT, 900.0);
+            self.draw_skeleton(gl, x0, 216.0, 528.0 / 720.0, 2);
         }
         for (r, row) in rows.iter().enumerate() {
             let ty = 216.0 + cum(r) - scroll;
@@ -2198,6 +2198,8 @@ impl St {
     /// Page de recherche (mesurée sur l'appli TV) : micro + barre de saisie, bouton retour, historique ou
     /// suggestions à gauche, clavier à droite, recommandations dessous ; après la recherche, les rangées de résultats.
     pub(super) fn draw_search(&mut self, gl: &mut Gl) {
+        // ouverte depuis le menu : la page glisse avec le menu qui s'ouvre (comme les autres pages)
+        gl.ox = if self.search_back.is_none() { (self.arail.v * super::RAIL_SHIFT).round() } else { 0.0 };
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
         let results = (self.sfoc == 2 || (self.sfoc == 4 && self.sfrom == 2)) && !self.sres.is_empty();
@@ -2227,7 +2229,7 @@ impl St {
             let (list, hist) = self.slist();
             for (i, s) in list.iter().enumerate() {
                 let y = 202.0 + 66.0 * i as f32;
-                let foc = self.sfoc == 0 && i == self.sli2;
+                let foc = self.sfoc == 0 && i == self.sli2 && !self.rail;
                 if foc {
                     gl.rrect(166.0, y - 25.0, 526.0, 50.0, 12.0, FOC);
                 }
@@ -2243,7 +2245,7 @@ impl St {
                 }
                 let (r, c) = (i / 8, i % 8);
                 let (x, y) = (if c == 7 { 1230.0 } else { 746.0 + 66.0 * c as f32 }, 200.0 + 66.0 * r as f32);
-                let foc = self.sfoc == 1 && self.skey == i;
+                let foc = self.sfoc == 1 && self.skey == i && !self.rail;
                 if foc {
                     let w = if key.chars().count() > 1 && !matches!(*key, "⌫" | "🌐") { 76.0 } else { 54.0 };
                     gl.rrect(x - w / 2.0, y - 25.0, w, 50.0, 6.0, FOC);
@@ -2292,7 +2294,7 @@ impl St {
             gl.circle(192.0, 102.0, 36.0 + pulse, [1.0, 0.0, 0.2, 0.35]);
             gl.circle(192.0, 102.0, 36.0, [1.0, 0.0, 0.2, 1.0]);
             gl.icon(ic::MIC, 192.0, 101.0, 42, true, WHITE);
-        } else if self.sfoc == 3 {
+        } else if self.sfoc == 3 && !self.rail {
             gl.circle(192.0, 102.0, 36.0, FOC);
             gl.icon(ic::MIC, 192.0, 101.0, 42, false, BLACK);
         } else {
@@ -2311,6 +2313,7 @@ impl St {
                 gl.rect(280.0 + w, 82.0, 3.0, 42.0, FOC);
             }
         }
+        gl.ox = 0.0;
         // ouverte depuis le menu : le menu de gauche reste là (replié, ou déplié par la gauche)
         if self.search_back.is_none() {
             self.draw_rail(gl);
@@ -2483,8 +2486,13 @@ impl St {
     pub(super) fn open_topic(&mut self, b: &str) {
         self.tab = 4;
         self.rail = false;
-        self.lstack = vec![LPage { b: b.into(), loading: true, ..Default::default() }];
-        fetch_page(&self.c, b);
+        match self.pcache.get(b).filter(|x| x.0.elapsed() < Duration::from_secs(300)) {
+            Some((_, p)) => self.lstack = vec![p.clone()],
+            None => {
+                self.lstack = vec![LPage { b: b.into(), loading: true, ..Default::default() }];
+                fetch_page(&self.c, b);
+            }
+        }
         self.reset_focus();
     }
 
@@ -2495,7 +2503,10 @@ impl St {
             self.lstack.push(LPage { b: "FElibrary".into(), loading: true, ..Default::default() });
         }
         self.lstack.truncate(1);
-        fetch_page(&self.c, "FElibrary");
+        match self.pcache.get("FElibrary").filter(|x| x.0.elapsed() < Duration::from_secs(300)) {
+            Some((_, p)) => self.lstack = vec![p.clone()],
+            None => fetch_page(&self.c, "FElibrary"),
+        }
         self.reset_focus();
     }
 
@@ -2620,7 +2631,11 @@ impl St {
         let cum = |i: usize| rows[..i].iter().map(pitch).sum::<f32>();
         let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
         if rows.is_empty() {
-            gl.text(if page.loading { "Chargement…" } else { "Rien à afficher" }, x0, 300.0, 28, 0, TXT, 900.0);
+            if page.loading {
+                self.draw_skeleton(gl, x0, 114.0 + head, 528.0 / 720.0, 2);
+            } else {
+                gl.text("Rien à afficher", x0, 300.0, 28, 0, TXT, 900.0);
+            }
         }
         for (r, row) in rows.iter().enumerate() {
             let ty = 114.0 + head + cum(r) - scroll;
@@ -3141,6 +3156,7 @@ impl St {
                     }
                     SetE::Action { id: 3, .. } => {
                         self.set_in = false;
+                        self.acct_anim = Some(Instant::now());
                         self.open_picker(false);
                     }
                     SetE::Action { id: 2, .. } => {
@@ -3329,16 +3345,31 @@ impl St {
             }
         };
         let sx = self.arail.v * super::RAIL_SHIFT;
+        let n = acc.len() + 1;
+        // animation « pile de pièces » : la pile arrive de la gauche (P0), puis à chaque étape (P) la pile
+        // moins sa pièce du dessous glisse d'une place : chaque compte sort de derrière le précédent
+        const P0: f32 = 0.17;
+        const P: f32 = 0.11;
+        let e = self.acct_anim.map_or(10.0, |t| t.elapsed().as_secs_f32());
+        let ease = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3);
+        let s0 = ease(e / P0);
+        let step_k = |k: usize| ease((e - P0 - (k as f32 - 1.0) * P) / P);
         let t = "Qui regarde ?";
         let tw = gl.measure(t, 56, 0);
+        gl.alpha = s0;
         gl.text(t, 960.0 + sx * 0.5 - tw / 2.0, 226.0, 56, 0, FOC, 1200.0);
-        let n = acc.len() + 1;
+        gl.alpha = 1.0;
         let d = 296.0;
-        for i in 0..n {
-            let cx = 336.0 + sx + 360.0 * i as f32 - 360.0 * sel.saturating_sub(3) as f32;
+        // dessin de la dernière pièce à la première : la pièce du dessus (premier compte) reste devant
+        for i in (0..n).rev() {
+            let slot: f32 = (1..=i).map(step_k).sum();
+            let cx = 336.0 + sx - (1.0 - s0) * 300.0 + 360.0 * slot - 360.0 * sel.saturating_sub(3) as f32;
             if cx > gl.w + d {
                 continue;
             }
+            // libellés : visibles une fois la pièce arrivée à sa place
+            let lab = if i == 0 { s0 } else { step_k(i) };
+            gl.alpha = 1.0;
             let foc = active && i == sel;
             let cy = 460.0;
             let dim = if foc || (!active && i == sel) { 1.0 } else { 0.55 };
@@ -3347,18 +3378,27 @@ impl St {
                 if !ch.is_empty() {
                     self.want_avatar(ch);
                 }
-                gl.alpha = dim;
+                // pièces opaques pendant l'empilement (sinon on verrait celles de dessous)
+                if i > 0 && lab < 1.0 {
+                    gl.circle(cx, cy, d / 2.0, super::BG);
+                }
+                // pièces opaques (elles sortent de derrière le menu, puis de derrière la précédente)
+                gl.alpha = if lab < 1.0 { 1.0 } else { dim };
                 self.avatar(gl, ch, name, cx - d / 2.0, cy - d / 2.0, d);
-                gl.alpha = 1.0;
+                gl.alpha = lab;
                 let col = if foc { FOC } else { [0.67, 0.67, 0.67, dim] };
                 let nw = gl.measure(name, 36, 0).min(330.0);
                 gl.text(name, cx - nw / 2.0, 668.0, 36, 0, col, 330.0);
+                gl.alpha = 1.0;
             } else {
+                gl.alpha = 1.0;
                 gl.circle(cx, cy, d / 2.0, [0.17, 0.17, 0.17, 1.0]);
                 gl.icon(ic::ADD, cx, cy, 120, false, if foc { FOC } else { [0.8, 0.8, 0.8, 1.0] });
+                gl.alpha = lab;
                 let l = "Ajouter un compte";
                 let nw = gl.measure(l, 36, 0).min(330.0);
                 gl.text(l, cx - nw / 2.0, 668.0, 36, 0, if foc { FOC } else { [0.8, 0.8, 0.8, 1.0] }, 330.0);
+                gl.alpha = 1.0;
             }
             if foc {
                 gl.ring(cx - d / 2.0 - 10.0, cy - d / 2.0 - 10.0, d + 20.0, d + 20.0, d / 2.0 + 10.0, 9.0, FOC);

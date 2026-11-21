@@ -561,6 +561,14 @@ struct St {
     web_checked: Option<Instant>,
     /// menu de gauche : compte sélectionné (au-dessus de Rechercher, « Qui regarde ? » à droite)
     rail_acct: bool,
+    /// menu : entrée survolée depuis cet instant (la section s'affiche à droite après un court arrêt)
+    rail_hover: Option<Instant>,
+    /// page sans rangées depuis cet instant (squelette de chargement au-delà d'un seuil)
+    empty_since: Option<Instant>,
+    /// « Qui regarde ? » : début de l'animation des comptes (pile de pièces qui se dépile)
+    acct_anim: Option<Instant>,
+    /// pages des rubriques déjà chargées (affichage immédiat au survol), 5 min
+    pcache: HashMap<String, (Instant, yt::LPage)>,
     /// haut de l'accueil sélectionné : 1 micro, 2 barre de recherche (0 : les rangées)
     hbar: u8,
     /// recherche ouverte depuis la barre de l'accueil : bouton ← au lieu du menu ; page à retrouver
@@ -775,6 +783,7 @@ impl St {
         for a in self.ax.iter_mut() {
             any |= a.step(dt, 0.002);
         }
+        any |= self.acct_anim.is_some_and(|t| t.elapsed() < Duration::from_millis(900));
         any
     }
 
@@ -1067,6 +1076,47 @@ impl St {
         }
     }
 
+    /// Survol d'une entrée du menu : sa page s'affiche à droite, le menu reste ouvert (Shorts : rien, c'est un lecteur).
+    fn preview_section(&mut self) {
+        let id = self.ri;
+        if id == 2 || self.rail_here() == id && self.tab != 3 || (id == 0 && self.tab == 3) {
+            return;
+        }
+        self.open_section(id);
+        self.rail = true;
+    }
+
+    /// Squelette de chargement (mise en page attendue, gris qui pulse doucement), après un seuil :
+    /// une page qui arrive vite n'en montre jamais.
+    fn skel_alpha(&self) -> f32 {
+        self.empty_since.map_or(0.0, |s| ((s.elapsed().as_secs_f32() - 0.35) / 0.25).clamp(0.0, 1.0))
+    }
+
+    fn draw_skeleton(&self, gl: &mut Gl, x0: f32, ty: f32, sc0: f32, rows: usize) {
+        let a = self.skel_alpha();
+        if a <= 0.0 {
+            return;
+        }
+        let t = self.empty_since.map_or(0.0, |s| s.elapsed().as_secs_f32());
+        let k = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
+        let g = 0.13 + 0.045 * k;
+        let c = [g, g, g, a];
+        let mut y = ty;
+        for r in 0..rows {
+            let sc = if r == 0 { sc0 } else { sc0.min(SMALL) };
+            let (w, h) = (CW * sc, CH * sc);
+            gl.rrect(x0, y - 26.0, 320.0, 30.0, 10.0, c);
+            let mut x = x0;
+            while x < gl.w {
+                gl.rrect(x, y + 37.0, w, h, RAD, c);
+                gl.rrect(x, y + 37.0 + h + 26.0, w * 0.86, 30.0, 10.0, c);
+                gl.rrect(x, y + 37.0 + h + 72.0, w * 0.5, 24.0, 10.0, c);
+                x += w + GAP;
+            }
+            y += PITCH - CH * (1.0 - sc);
+        }
+    }
+
     /// Entrée du menu de la page affichée (rubrique comprise : Retour depuis Podcasts revient sur Podcasts).
     fn rail_here(&self) -> usize {
         match self.tab {
@@ -1191,14 +1241,24 @@ impl St {
                     let p = o.iter().position(|x| *x == self.ri).unwrap_or(0);
                     if k == 19 && p == 0 {
                         self.rail_acct = true;
+                        self.acct_anim = Some(Instant::now());
                     } else {
                         self.ri = o[if k == 19 { p - 1 } else { (p + 1).min(o.len() - 1) }];
+                        self.rail_hover = Some(Instant::now());
                     }
                 }
                 22 => self.rail = false,
                 // Retour sur le menu : « Qui regarde ? » en plein écran (comme l'appli TV) ; Retour y ferme l'appli
                 4 | 111 => self.open_picker(true),
-                23 | 66 | 96 => self.open_section(self.ri),
+                // section déjà affichée par le survol : OK replie le menu et passe au contenu
+                23 | 66 | 96 if self.rail_here() == self.ri && self.tab != 3 && self.ri != 2 => {
+                    self.rail_hover = None;
+                    self.rail = false;
+                }
+                23 | 66 | 96 => {
+                    self.rail_hover = None;
+                    self.open_section(self.ri);
+                }
                 _ => return false,
             }
             return true;
@@ -1469,6 +1529,9 @@ impl St {
                 self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c, sc);
             }
         }
+        if rows.is_empty() && matches!(self.tab, 0 | 1) && !subs_page {
+            self.draw_skeleton(gl, X0 + sx, TY, 1.0, 2);
+        }
         // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
         if self.tab != 2 && !subs_page {
         gl.rect(0.0, 0.0, gl.w, 160.0, BG);
@@ -1683,6 +1746,7 @@ impl St {
     }
 
     fn draw(&mut self, gl: &mut Gl) {
+        gl.ox = 0.0;
         *self.foc_card.borrow_mut() = None;
         if self.picker.as_ref().is_some_and(|p| p.2) {
             return self.draw_picker(gl);
@@ -1706,15 +1770,8 @@ impl St {
         if self.tab == 3 {
             return self.draw_search(gl);
         }
-        if self.rows().is_empty() && self.tab != 2 {
-            if self.login.is_some() {
-                return self.draw_login(gl);
-            }
-            let s = self.toast.as_ref().map(|t| t.0.clone()).unwrap_or_else(|| "Chargement…".into());
-            let w = gl.measure(&s, 32, 0);
-            gl.text(&s, gl.w / 2.0 - w / 2.0, gl.h / 2.0, 32, 0, TXT, gl.w);
-            gl.present(BG);
-            return;
+        if self.rows().is_empty() && self.tab != 2 && self.login.is_some() {
+            return self.draw_login(gl);
         }
         self.draw_browse(gl);
     }
@@ -1773,6 +1830,10 @@ fn new_st(c: Cfg) -> St {
         web_checked: None,
         sleep_at: None,
         rail_acct: false,
+        rail_hover: None,
+        empty_since: None,
+        acct_anim: None,
+        pcache: HashMap::new(),
         hbar: 0,
         search_back: None,
         sleep_end: false,
@@ -1907,6 +1968,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             } else {
                 Duration::from_secs(1)
             }
+        } else if st.empty_since.is_some() || st.rail_hover.is_some() {
+            // squelette (pulsation) ou survol du menu en attente
+            Duration::from_millis(33)
         } else if st.rows().is_empty() {
             Duration::from_secs(1)
         } else {
@@ -1917,6 +1981,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        if first.is_none() && st.empty_since.is_some_and(|t| t.elapsed() > Duration::from_millis(300)) {
+            dirty = true;
+        }
         if first.is_none() && st.playing.is_some() && (st.ov_visible() || st.aov.v > 0.0) {
             dirty = true;
         }
@@ -2194,6 +2261,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         p.rows = rows;
                         p.title = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
                         p.loading = false;
+                        if b.starts_with("FE") {
+                            let pc = p.clone();
+                            st.pcache.insert(b.clone(), (Instant::now(), pc));
+                        }
                         if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
                             st.reset_focus();
                         }
@@ -2450,6 +2521,22 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         dirty |= st.tick_preview(animating);
+        if st.rail && !st.rail_acct && st.rail_hover.is_some_and(|t| t.elapsed() >= Duration::from_millis(160)) {
+            st.rail_hover = None;
+            st.preview_section();
+            dirty = true;
+        }
+        let empty = st.playing.is_none()
+            && st.picker.is_none()
+            && st.login.is_none()
+            && matches!(st.tab, 0 | 1 | 4)
+            && st.rows().is_empty()
+            && (st.tab != 4 || st.lstack.last().is_some_and(|p| p.loading));
+        if !empty {
+            st.empty_since = None;
+        } else if st.empty_since.is_none() {
+            st.empty_since = Some(Instant::now());
+        }
         st.cast_tick();
         // session web : vérifiée (et renouvelée) au démarrage puis toutes les heures, même sans regarder de vidéo
         if let Some(c) = st.web_cookie.clone().filter(|_| st.web_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600))) {

@@ -60,6 +60,12 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Audit du lecteur, de la page de chaîne et de la recherche de chaîne (21 nov.) : corrigés le titre absent
   (vidéo hors des rangées, cast), « il y a 207 mois » → « il y a 17 ans », libellé « J'aime / Je n'aime pas »
   coupé, résultats de recherche masqués et cadre de sélection resté sur une carte avec le bouton ←.
+- [x] Fluidité (21 nov.) : la section survolée dans le menu s'affiche à droite sans OK (160 ms d'arrêt ;
+  Shorts exclu, c'est un lecteur), OK replie simplement le menu ; plus d'écran « Chargement… » plein écran :
+  page normale (menu, barre) et squelette gris qui pulse seulement si le chargement dépasse 0,35 s ; pages des
+  rubriques gardées 5 min ; recherche ouverte depuis le menu : la page glisse avec le menu ; « Qui regarde ? » :
+  animation pile de pièces (la pile arrive de derrière le menu, chaque compte sort de derrière le précédent).
+- [ ] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
 - [ ] Retour depuis une page de chaîne ouverte du lecteur : revient à l'accueil (YouTube revient à la vidéo).
 
 ## Paramètres (demandés le 18 nov. 2026, façon SmartTube)

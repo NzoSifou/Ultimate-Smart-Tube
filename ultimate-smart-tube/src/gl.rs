@@ -98,6 +98,8 @@ pub struct Gl {
     pub h: f32,
     /// opacité globale des prochains dessins (fondus)
     pub alpha: f32,
+    /// décalage horizontal de tout ce qui est dessiné (page qui glisse quand le menu s'ouvre)
+    pub ox: f32,
     prog: c_uint,
     um: c_int,
     us: c_int,
@@ -200,6 +202,7 @@ impl Gl {
                 w: 0.0,
                 h: 0.0,
                 alpha: 1.0,
+            ox: 0.0,
                 prog,
                 um,
                 us,
@@ -286,6 +289,7 @@ impl Gl {
 
     /// Quad générique : couleurs haut/bas (dégradé vertical), coins arrondis `rad`, contour `stroke` (0 = plein).
     fn quad2(&mut self, mode: i32, tex: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], ct: Rgba, cb: Rgba, rad: f32, stroke: f32) {
+        let x = x + self.ox;
         let (ct, cb) = if mode == 1 { ([ct[3] * self.alpha; 4], [cb[3] * self.alpha; 4]) } else { (pm(ct, self.alpha), pm(cb, self.alpha)) };
         let st = (self.verts.len() / VF) as i32;
         let (x1, y1) = (x + w, y + h);
