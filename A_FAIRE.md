@@ -151,8 +151,10 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   notification des nouvelles vidéos des abonnements.
 - [ ] **Vidéos « À regarder plus tard » préchargées sur le serveur** (début ou totalité) : démarrage instantané
   depuis le réseau local même si la connexion est lente.
-- [ ] **Filtres de contenu** : masquer les Shorts partout, les vidéos déjà vues, les directs, des chaînes ou des
-  mots-clés (liste noire), une durée minimale.
+- [x] **Filtres de contenu** (22 nov.) : Paramètres → Filtres : masquer les Shorts, les vidéos déjà vues (≥ 90 %),
+  les directs, durée minimale (1, 3, 10 min) ; accueil, abonnements, pages, recherche (pas les playlists) ;
+  appliqués tout de suite. Vérifié : « Masquer les directs » retire le direct de l'accueil (remis sur Non).
+- [ ] Filtres : liste noire de chaînes et de mots-clés (demande une saisie de texte sur la TV).
 - [ ] **Profil enfant / code PIN** par compte, avec les filtres ci-dessus imposés.
 - [ ] **Synchronisation des réglages** entre les TV via le serveur (et sauvegarde / restauration).
 
