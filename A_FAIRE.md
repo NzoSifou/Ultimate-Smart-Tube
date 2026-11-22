@@ -81,7 +81,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Historique par jour vérifié le 21 nov. au soir : Aujourd'hui … Dimanche, puis « 14 novembre » ; jours suivants
   chargés en descendant (11 → 7 nov., puis jusqu'au 27 oct.) ; recherche « gta » : 20 vidéos de l'historique,
   par jour jusqu'au « 18 mai 2025 ».
-- [ ] Recherche dans l'historique : seulement la première page de résultats (20) ; charger la suite en descendant.
+- [x] Recherche dans l'historique : 20 résultats seulement. Vérifié le 22 nov. sur la réponse brute : YouTube n'y
+  met aucun jeton de suite (limite de YouTube). La TV chargera la suite si YouTube en donne un jour.
 - [x] Recherche comme l'appli officielle (21 nov.) : dès la 1re lettre, les recommandations disparaissent et la liste
   passe à 10 (recherches passées qui commencent par la saisie, puis suggestions de YouTube) ; dès 4 caractères,
   recherche automatique relancée à chaque lettre (300 ms sans frappe), résultats sous le clavier, liste réduite à 5.
