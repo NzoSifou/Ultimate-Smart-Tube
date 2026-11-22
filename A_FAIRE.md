@@ -59,6 +59,9 @@ faits ; une fois faits, on les retire au bout d'un moment.
   L'utilisateur importe l'egg et crée le serveur ; puis vérifier une liaison complète et deux en même temps.
 - [x] Ultimate Firefox Tube (22 nov.) : vue sans barre noVNC, Firefox en kiosque, pavé numérique et collage (texte
   tapé), touches répétées, écran qui suit la taille de l'onglet en temps réel (TigerVNC + matchbox) : validé.
+- [x] Page de liaison en 3 étapes (22 nov.) : code (un seul champ sous 6 cases) -> TV reconnue (nom Android,
+  marque + modèle, compte) -> onglets Automatique (Firefox) / Manuel (cookies.txt) -> « Session liée » + pseudo.
+  Nom commercial introuvable : Android ne donne que « MiTV-MOOQ1 » (renommer la TV dans ses réglages Android).
 - [ ] Ultimate Firefox Tube : fermeture manuelle de l'onglet Firefox toujours pas détectée (testé le 22 nov. :
   surveillance de la fenêtre par la page + sendBeacon de la vue au pagehide -> /v1/web/ff/cancel). Le chemin
   serveur marche (état « s cancel », Firefox fermé) ; c'est le signal du navigateur qui n'arrive pas. Pistes :
