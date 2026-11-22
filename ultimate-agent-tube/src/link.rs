@@ -122,6 +122,21 @@ fn complete_ff(code: &str, c: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// Fenêtre Firefox fermée sur la page avant la fin : ce Firefox est fermé (le contrôleur reçoit « k jeton »).
+pub fn ff_cancel(sess: &str) -> Result<String, String> {
+    let mut g = FF.lock().unwrap();
+    match g.get_or_insert_default().get_mut(sess) {
+        Some(x) if !x.done => {
+            x.done = true;
+            println!("liaison web : connexion Firefox annulée (code {}, fenêtre fermée)", x.code);
+            Ok("ok
+".into())
+        }
+        _ => Ok("ok
+".into()),
+    }
+}
+
 /// Pour la page : « v adresse » si le contrôleur Firefox s'est signalé il y a moins d'une minute, sinon « v ».
 pub fn ff_info() -> String {
     match FF_VIEW.lock().unwrap().as_ref().filter(|v| v.1.elapsed() < Duration::from_secs(60)) {
@@ -337,7 +352,7 @@ compte Google dedans ; elle se ferme toute seule dès que c'est fait, et le serv
 const $=id=>document.getElementById(id),code=$('code'),k=$('k'),go=$('go'),drop=$('drop'),msg=$('msg');
 const fix=()=>{let v=code.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);code.value=v.length>3?v.slice(0,3)+' '+v.slice(3):v;check()};
 const check=()=>go.disabled=code.value.replace(/\s/g,'').length<6||!k.value.trim();
-const ffgo=$('ffgo'),ffst=$('ffst');let view='',timer=0,ffw=null;
+const ffgo=$('ffgo'),ffst=$('ffst');let view='',timer=0,ffw=null,fft='';
 const check2=()=>{ffgo.disabled=code.value.replace(/\s/g,'').length<6};
 code.oninput=()=>{fix();check2()};k.oninput=check;
 fetch('/v1/web/ff').then(r=>r.text()).then(t=>{view=(t.match(/^v (.*)$/m)||[])[1]||'';if(view){$('ff').hidden=false;$('mt').textContent='Ou manuellement'}});
@@ -347,13 +362,15 @@ ffgo.onclick=async()=>{ffgo.disabled=true;
  const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code.value)});
  const t=await r.text();
  if(!r.ok){if(w)w.close();show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');check2();return}
- const u=(t.match(/^u (.*)$/m)||[])[1]||'';
+ const u=(t.match(/^u (.*)$/m)||[])[1]||'';fft=(u.match(/token%3D([A-Z0-9]+)/)||[])[1]||'';
  if(w)w.location=u;else ffw=window.open(u,'_blank');
  ffst.innerHTML='Connectez-vous à Google dans l\'onglet qui vient de s\'ouvrir (Firefox met quelques secondes à apparaître). <b>En attente…</b>';
  const c=code.value.replace(/\s/g,'');
  timer=setInterval(async()=>{const s=await (await fetch('/v1/web/status?c='+c)).text();
   if(s.includes('s ok'))done((s.match(/^n (.*)$/m)||[])[1]||'');
-  else if(s.includes('s gone')){clearInterval(timer);ffst.textContent='Code expiré : affichez-en un nouveau sur la TV.';check2()}},3000)};
+  else if(ffw&&ffw.closed){clearInterval(timer);ffst.textContent='';fetch('/v1/web/ff/cancel?t='+fft);
+   show(false,'<h2>Connexion non aboutie</h2><p class="dim">La fenêtre Firefox a été fermée avant la fin de la connexion à Google : la session n\'a pas été liée. Cliquez de nouveau sur « Ouvrir la connexion Google » pour recommencer.</p>');check2()}
+  else if(s.includes('s gone')){clearInterval(timer);ffst.textContent='Code expiré : affichez-en un nouveau sur la TV.';check2()}},1500)};
 const load=f=>{if(!f)return;const r=new FileReader();r.onload=()=>{k.value=r.result;drop.classList.add('got');drop.innerHTML='<b>✓ '+f.name+'</b><br><span class="dim">fichier chargé</span>';check()};r.readAsText(f)};
 drop.onclick=()=>$('file').click();$('file').onchange=e=>load(e.target.files[0]);
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('on')};drop.ondragleave=()=>drop.classList.remove('on');

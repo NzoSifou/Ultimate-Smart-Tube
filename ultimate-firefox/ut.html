@@ -15,7 +15,7 @@ import RFB from './core/rfb.js';
 const q = new URLSearchParams(location.search);
 const url = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/' + (q.get('path') || 'websockify');
 const m = document.getElementById('m'), cb = document.getElementById('cb');
-const CTRL = 0xffe3, V = 0x0076, RET = 0xff0d;
+const CTRL = 0xffe3, RET = 0xff0d;
 let rfb = null, seen = false, tries = 0, pasting = false;
 
 function go() {
@@ -64,28 +64,34 @@ function onKey(e) {
       return;
     }
   }
-  // Ctrl+V : le texte de l'ordinateur est d'abord envoyé à Firefox (événement « paste »), puis le collage
+  // Ctrl+V : le navigateur produit l'événement « paste » (texte de l'ordinateur), tapé ensuite dans Firefox
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'v' || e.key === 'V')) {
-    e.stopImmediatePropagation(); // pas de preventDefault : le navigateur produit l'événement « paste »
+    e.stopImmediatePropagation(); // pas de preventDefault : sinon pas d'événement « paste »
     if (down) { pasting = true; cb.value = ''; cb.focus(); }
   }
 }
 window.addEventListener('keydown', onKey, true);
 window.addEventListener('keyup', onKey, true);
+
+// Collage : chaque caractère est envoyé comme une frappe (keysym Latin-1, ou Unicode 0x01000000 + point de code),
+// sans passer par le presse-papiers de l'écran virtuel. Ctrl, encore enfoncé côté Firefox, est d'abord relâché.
+function typeText(t) {
+  rfb.sendKey(CTRL, 'ControlLeft', false);
+  rfb.sendKey(0xffe4, 'ControlRight', false);
+  for (const ch of t.replace(/\r\n?/g, '\n')) {
+    const c = ch.codePointAt(0);
+    const sym = ch === '\n' ? RET : ch === '\t' ? 0xff09 : (c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff) ? c : 0x01000000 + c;
+    rfb.sendKey(sym, null, true);
+    rfb.sendKey(sym, null, false);
+  }
+}
 document.addEventListener('paste', e => {
   if (!rfb || !pasting) return;
   pasting = false;
   const t = (e.clipboardData && e.clipboardData.getData('text')) || '';
   e.preventDefault();
   rfb.focus();
-  if (!t) return;
-  rfb.clipboardPasteFrom(t);
-  setTimeout(() => {
-    rfb.sendKey(CTRL, 'ControlLeft', true);
-    rfb.sendKey(V, 'KeyV', true);
-    rfb.sendKey(V, 'KeyV', false);
-    rfb.sendKey(CTRL, 'ControlLeft', false);
-  }, 150);
+  if (t) typeText(t.slice(0, 2000));
 }, true);
 
 go();

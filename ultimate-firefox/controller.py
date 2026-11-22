@@ -52,7 +52,7 @@ def start(tok, pw):
     subprocess.run(["numlockx", "on"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pwf = os.path.join(prof, "vncpass")
     subprocess.run(["x11vnc", "-storepasswd", pw, pwf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    procs.append(subprocess.Popen(["x11vnc", "-display", disp, "-rfbport", str(port), "-localhost", "-forever", "-shared", "-rfbauth", pwf, "-xkb", "-quiet"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    procs.append(subprocess.Popen(["x11vnc", "-display", disp, "-rfbport", str(port), "-localhost", "-forever", "-shared", "-rfbauth", pwf, "-xkb", "-repeat", "-quiet"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     procs.append(subprocess.Popen(["firefox-esr", "--kiosk", "--profile", prof, "--no-remote", "--width", w, "--height", h, START], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     with open(os.path.join(TOKENS, tok), "w") as f:
         f.write(f"{tok}: localhost:{port}\n")
