@@ -112,7 +112,7 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         v.fps,
         v.codec,
         if v.hdr { " HDR" } else { "" },
-        a.codec,
+        if a.atrack.is_empty() { a.codec.clone() } else { format!("{} [{}]", a.codec, a.atrack) },
         t.elapsed().as_millis(),
         if cached { ", cache" } else { "" }
     );

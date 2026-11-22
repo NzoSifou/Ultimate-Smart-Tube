@@ -12,6 +12,7 @@ rm -rf $O && mkdir -p $O/c $O/dex
 VC=$(( $(date +%s) / 60 ))
 VN=$(date +%Y.%m.%d-%H%M)
 
+export UT_VN="$VN"
 cargo build --release
 SO=target/armv7-linux-androideabi/release/libut.so
 

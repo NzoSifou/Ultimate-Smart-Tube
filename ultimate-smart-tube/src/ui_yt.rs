@@ -5015,7 +5015,7 @@ impl St {
             SetE::Info { id, .. } => {
                 let v = match id {
                     0 => String::new(),
-                    1 => format!("Version {}", env!("CARGO_PKG_VERSION")),
+                    1 => format!("Version {}", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))),
                     _ => self.c.srv.clone(),
                 };
                 let w = gl.measure(&v, 32, 2);
@@ -5194,7 +5194,7 @@ impl St {
                 if self.sheet == 11 {
                     let id = self.playing_id.clone().unwrap_or_default();
                     let k = FEEDBACK[self.sheet_i];
-                    menu_act(&self.c, format!("/v1/feedback?id={id}&v={}&k={}", enc(env!("CARGO_PKG_VERSION")), enc(k)), Some("Merci ! Avis envoyé".into()));
+                    menu_act(&self.c, format!("/v1/feedback?id={id}&v={}&k={}", enc(option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))), enc(k)), Some("Merci ! Avis envoyé".into()));
                     self.sheet = 0;
                     return true;
                 }
