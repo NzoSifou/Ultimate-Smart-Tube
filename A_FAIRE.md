@@ -351,4 +351,10 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   miniature visée centrée sur le début de son chapitre dans la barre ; si elle sortait à gauche de l'écran, calée
   sur le début de la barre (premier chapitre) ; la rangée ne finit jamais avant la fin de la barre (derniers
   chapitres calés à droite). Vérifié sur la TV (premier, deuxième, troisième et dernier chapitres).
+- [x] Rangée des chapitres : un seul glissement (sortie douce, 250 ms) vers la nouvelle position, calculée sur la
+  position choisie ; avant, elle suivait le curseur qui glisse et sautait d'une miniature à chaque changement.
+  À juger à l'œil.
+- [x] Retour pendant l'avance rapide : le curseur revient à sa place en glissant (150 ms), comme YouTube.
+- [x] Miniatures de chapitres : recadrées au centre en 336×188 par le serveur (certaines sont en 4:3 avec bandes
+  noires). Pas reproduit sur la vidéo de test (déjà sans bandes) : à vérifier sur la vidéo où c'était visible.
 

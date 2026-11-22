@@ -5026,13 +5026,32 @@ impl St {
         // comme YouTube : la miniature visée est centrée sur sa position dans la barre, mais la rangée entière reste
         // calée entre les bouts de la barre (la première ne commence pas après 96, la dernière ne finit pas avant
         // 1824) ; elle suit le curseur qui glisse, donc défile en douceur
-        let cx = 96.0 + 1728.0 * (at as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
+        // position d'arrivée calculée sur la position choisie ; la rangée y glisse d'un seul mouvement (sortie douce
+        // en 250 ms), sans suivre le curseur
+        let _ = at;
+        let cx = 96.0 + 1728.0 * (t as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
         let n = self.chapters.len();
         let lo = 1824.0 - (n.saturating_sub(1)) as f32 * 354.0 - 336.0;
         // (miniature qui sortirait de l'écran à gauche : calée sur le début de la barre, comme YouTube pour le
         // premier chapitre)
         let fx = if cx - 168.0 < 9.0 { 96.0 } else { cx - 168.0 };
-        let off = (fx - ci as f32 * 354.0).max(lo.min(96.0));
+        let off_t = (fx - ci as f32 * 354.0).max(lo.min(96.0));
+        let now = Instant::now();
+        let cur = |s: &Self| {
+            let u = (s.strip_t0.elapsed().as_secs_f32() / 0.25).min(1.0);
+            s.strip_from + (s.strip_to - s.strip_from) * (1.0 - (1.0 - u).powi(3))
+        };
+        if self.strip_seen.elapsed() > Duration::from_millis(150) {
+            // rangée qui apparaît : en place tout de suite
+            (self.strip_from, self.strip_to) = (off_t, off_t);
+            self.strip_t0 = now - Duration::from_secs(1);
+        } else if (off_t - self.strip_to).abs() > 0.5 {
+            self.strip_from = cur(self);
+            self.strip_to = off_t;
+            self.strip_t0 = now;
+        }
+        self.strip_seen = now;
+        let off = cur(self);
         let bx = off + ci as f32 * 354.0;
         if self.chap_nav.is_none() {
             let h = "Appuyez sur la flèche vers le haut pour afficher les chapitres";

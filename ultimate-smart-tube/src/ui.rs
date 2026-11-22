@@ -583,6 +583,13 @@ struct St {
     acur: Anim,
     /// rangée des chapitres de l'avance rapide : chapitre sélectionné (après Haut), dernier redessin demandé
     chap_nav: Option<usize>,
+    /// glissement de la rangée des chapitres (décalage de départ, d'arrivée, début, dernier dessin)
+    strip_from: f32,
+    strip_to: f32,
+    strip_t0: Instant,
+    strip_seen: Instant,
+    /// avance rapide annulée : le curseur revient en glissant (position de départ, début)
+    aret: Option<(f32, Instant)>,
     /// avance rapide commencée commandes masquées : seulement la barre (fine) et l'aperçu, comme YouTube ;
     /// commencée depuis la barre affichée : tout reste affiché
     scrub_min: bool,
@@ -918,7 +925,9 @@ impl St {
         }
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+        let mut any = (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
+            | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
+            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -1305,6 +1314,10 @@ impl St {
 
     /// Avance rapide aux flèches annulée (Retour) : la vidéo reprend là où elle était.
     fn cancel_seek(&mut self) {
+        // le curseur revient à sa place en glissant (≈ 150 ms, comme YouTube)
+        if self.aseek_on {
+            self.aret = Some((self.aseek_v(), Instant::now()));
+        }
         self.chap_nav = None;
         self.seek = None;
         self.seek_grid = None;
@@ -2086,7 +2099,18 @@ impl St {
             gl.rrect(96.0, 668.0, bw, 40.0, 8.0, RED);
             gl.text("EN DIRECT", 110.0, 697.0, 24, 1, WHITE, bw);
         } else {
-            let pos = if self.aseek_on { self.aseek_v() as i64 } else { self.seek.map(|s| s.0).or_else(|| self.shown_pos()).unwrap_or(0) };
+            let pos = if self.aseek_on {
+                self.aseek_v() as i64
+            } else {
+                let real = self.seek.map(|s| s.0).or_else(|| self.shown_pos()).unwrap_or(0);
+                match self.aret.filter(|r| r.1.elapsed() < Duration::from_millis(160)) {
+                    Some((from, t0)) => {
+                        let u = (t0.elapsed().as_secs_f32() / 0.15).min(1.0);
+                        (from + (real as f32 - from) * (1.0 - (1.0 - u).powi(3))) as i64
+                    }
+                    None => real,
+                }
+            };
             let target = self.seek.map_or(pos, |s| s.0);
             let f = (pos as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
             // temps et chapitre (« 0:11 • The goal of the video ») en gris clair, durée plus sombre, comme l'appli TV
@@ -2275,6 +2299,11 @@ fn new_st(c: Cfg) -> St {
         abar: Anim::default(),
         acur: Anim::default(),
         chap_nav: None,
+        strip_from: 0.0,
+        strip_to: 0.0,
+        strip_t0: Instant::now(),
+        strip_seen: Instant::now(),
+        aret: None,
         scrub_min: false,
         strip_at: None,
         chap_th: vec![],
