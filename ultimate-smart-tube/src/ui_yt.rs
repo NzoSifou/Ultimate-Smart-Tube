@@ -643,7 +643,7 @@ pub fn web_check(c: &super::Cfg) {
 /// Code de liaison : la page du serveur (adresse) l'attend avec les cookies.
 pub fn web_code(c: &super::Cfg) {
     let c = c.clone();
-    thread::spawn(move || match q(&c, "/v1/web/code?x=1") {
+    thread::spawn(move || match q(&c, &format!("/v1/web/code?tv={}", enc(&crate::tv_name()))) {
         Ok(s) => {
             let f = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
             let i = f("i ");

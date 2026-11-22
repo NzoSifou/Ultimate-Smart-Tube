@@ -253,6 +253,19 @@ pub fn play_stop() {
     l!("lecture arrêtée");
 }
 
+/// Nom de la TV : « nom|Marque Modèle » (page de liaison de la session web).
+static TV_NAME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+pub fn tv_name() -> String {
+    TV_NAME.lock().unwrap().clone()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_nm(env: *mut JNIEnv, _c: jclass, n: jstring) {
+    if let Some(n) = unsafe { jstr(env, n) } {
+        *TV_NAME.lock().unwrap() = n;
+    }
+}
+
 /// u.t.A.i(filesDir, serveur, idAppareil, idVidéoAuto)
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_i(env: *mut JNIEnv, c: jclass, files: jstring, srv: jstring, dev: jstring, auto: jstring, caps: jstring) {

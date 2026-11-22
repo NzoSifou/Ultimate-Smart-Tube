@@ -324,7 +324,8 @@ fn handle(mut s: TcpStream) {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if s.len() > 200 || c.len() > 4000 || c.contains(['\n', '\r', '\t']) { Err("paramètre invalide".into()) } else { history::page(d, &body_in, &s, &c) }
         }),
-        "/v1/web/code" => dev(&q).and_then(|d| link::new_code(d, &host)),
+        "/v1/web/code" => dev(&q).and_then(|d| link::new_code(d, &host, &pct(q.get("tv").copied().unwrap_or("")))),
+        "/v1/web/info" => link::info(q.get("c").copied().unwrap_or("")),
         "/v1/web/status" => Ok(link::status(q.get("c").copied().unwrap_or(""))),
         "/v1/web/forget" => dev(&q).and_then(history::forget),
         "/v1/web/ff" => Ok(link::ff_info()),

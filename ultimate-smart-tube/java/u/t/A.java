@@ -26,6 +26,8 @@ import java.nio.ByteBuffer;
 public final class A extends Activity {
     static { System.loadLibrary("ut"); }
     static native void i(String files, String srv, String dev, String auto, String caps);
+    /** nom de la TV (réglages Android) et marque + modèle, « nom|Marque Modèle » : montré sur la page de liaison */
+    static native void nm(String n);
     static native void us(Surface s, int w, int h);
     static native void ug();
     static native void vs(Surface s);
@@ -64,6 +66,9 @@ public final class A extends Activity {
         setContentView(f);
         Intent it = getIntent();
         String srv = it.getStringExtra("srv");
+        String tn = null;
+        try { tn = android.provider.Settings.Global.getString(getContentResolver(), "device_name"); } catch (Exception e) {}
+        nm((tn == null ? "" : tn) + "|" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         i(getFilesDir().getPath(), srv != null ? srv : "192.168.1.124:47820", dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
         // résultat de l'installation d'une mise à jour : Android demande la confirmation de l'utilisateur
         registerReceiver(new android.content.BroadcastReceiver() {

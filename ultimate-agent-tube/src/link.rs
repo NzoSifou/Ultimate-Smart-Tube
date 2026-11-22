@@ -9,6 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 struct Code {
     acct: String,
     tv_name: String,
+    /// nom de la TV (réglages Android) et « Marque Modèle », envoyés par l'appli
+    tv: (String, String),
     at: Instant,
     /// liée : nom du compte de la session web
     done: Option<String>,
@@ -176,7 +178,10 @@ pub fn ff_start(body: &str) -> Result<String, String> {
 }
 
 /// Nouveau code pour la TV : « c CODE », « u adresse de la page ».
-pub fn new_code(dev: &str, host: &str) -> Result<String, String> {
+pub fn new_code(dev: &str, host: &str, tv: &str) -> Result<String, String> {
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>' | '&' | '"')).take(60).collect::<String>().trim().to_owned();
+    let (tn, tm) = tv.split_once('|').unwrap_or((tv, ""));
+    let tv = (clean(tn), clean(tm));
     let a = crate::acct::account_of(dev).ok_or("TV non connectée à un compte")?;
     let mut x = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 ^ (dev.len() as u64) << 40 | 1;
     for b in dev.bytes() {
@@ -200,11 +205,26 @@ pub fn new_code(dev: &str, host: &str) -> Result<String, String> {
             break c;
         }
     };
-    m.insert(code.clone(), Code { acct: a.id.clone(), tv_name: dev.to_owned(), at: Instant::now(), done: None });
+    m.insert(code.clone(), Code { acct: a.id.clone(), tv_name: dev.to_owned(), tv, at: Instant::now(), done: None });
     // nom local (mDNS + nginx sur l'hôte), et l'adresse IP en secours
     let url = std::env::var("UT_PUBLIC_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "http://ultimate-smart-tube.local".into());
     println!("liaison web : code {code} pour « {} » ({dev})", a.name);
     Ok(format!("c {code}\nu {url}\ni http://{host}\n"))
+}
+
+/// Code saisi sur la page : la TV qui l'affiche (« t nom », « m Marque Modèle ») et son compte (« a nom »).
+pub fn info(code: &str) -> Result<String, String> {
+    let code = norm_code(code);
+    let c = {
+        let g = CODES.lock().unwrap();
+        g.as_ref().and_then(|m| m.get(&code)).filter(|c| c.at.elapsed() < TTL && c.done.is_none()).map(|c| (c.acct.clone(), c.tv.clone()))
+    };
+    let Some((acct, (tn, tm))) = c else {
+        FAILS.lock().unwrap().0 += 1;
+        return Err("Code inconnu ou expiré".into());
+    };
+    let an = crate::acct::accounts().into_iter().find(|a| a.id == acct).map(|a| a.name).unwrap_or_default();
+    Ok(format!("t {}\nm {tm}\na {an}\n", if tn.is_empty() { "TV" } else { &tn }))
 }
 
 /// État d'un code (la TV interroge pendant qu'elle l'affiche) : « s wait », « s ok » + « n nom », « s gone ».
@@ -295,104 +315,5 @@ pub fn post(body: &str) -> Result<String, String> {
     Ok(format!("ok\nn {name}\nt {tv}\n"))
 }
 
-pub const PAGE: &str = r###"<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ultimate Smart Tube</title>
-<style>
-:root{--bg:#0f0f0f;--card:#1c1c1c;--line:#2e2e2e;--txt:#f1f1f1;--dim:#aaa;--red:#ff0033;--ok:#2ba640}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:720px;margin:0 auto;padding:40px 20px 60px}
-header{display:flex;align-items:center;gap:14px;margin-bottom:28px}
-.logo{width:48px;height:34px;background:var(--red);border-radius:10px;display:grid;place-items:center}
-.logo:after{content:"";border-left:14px solid #fff;border-top:9px solid transparent;border-bottom:9px solid transparent;margin-left:3px}
-h1{font-size:22px;margin:0}header p{margin:0;color:var(--dim);font-size:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;margin-bottom:18px}
-h2{font-size:17px;margin:0 0 6px}.dim{color:var(--dim);font-size:14px;margin:0}
-.code{width:100%;margin-top:14px;background:#111;border:2px solid var(--line);border-radius:12px;color:var(--txt);
- font:700 34px/1 ui-monospace,Consolas,monospace;letter-spacing:.35em;text-align:center;padding:16px 8px;text-transform:uppercase}
-.code:focus,textarea:focus{outline:none;border-color:#3ea6ff}
-ol{list-style:none;padding:0;margin:14px 0 0;counter-reset:s}
-ol li{counter-increment:s;position:relative;padding:0 0 14px 44px}
-ol li:before{content:counter(s);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:#2a2a2a;
- display:grid;place-items:center;font-weight:700;font-size:14px}
-b{font-weight:600}kbd,code{background:#2a2a2a;border-radius:6px;padding:1px 6px;font-size:14px}
-.drop{margin-top:6px;border:2px dashed #444;border-radius:14px;padding:26px;text-align:center;cursor:pointer;transition:.15s}
-.drop.on,.drop:hover{border-color:#3ea6ff;background:#162332}.drop.got{border-color:var(--ok);border-style:solid;background:#14261a}
-details{margin-top:12px}summary{cursor:pointer;color:var(--dim);font-size:14px}
-textarea{width:100%;height:110px;margin-top:10px;background:#111;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font:13px ui-monospace,Consolas,monospace}
-button{width:100%;border:0;border-radius:24px;background:var(--txt);color:#0f0f0f;font-weight:700;font-size:16px;padding:14px;cursor:pointer}
-button:disabled{opacity:.4;cursor:default}
-button.sec{margin-top:14px;background:#3ea6ff;color:#0f0f0f}
-.msg{display:none;border-radius:14px;padding:18px 20px;margin-top:18px}
-.msg.ok{display:block;background:#14261a;border:1px solid var(--ok)}.msg.err{display:block;background:#2a1414;border:1px solid #c62828}
-.note{color:var(--dim);font-size:13px;text-align:center;margin-top:22px}
-</style></head><body><main>
-<header><div class="logo"></div><div><h1>Ultimate Smart Tube</h1><p>Lier l'historique YouTube à la TV</p></div></header>
-
-<div class="card"><h2>1. Code de la TV</h2>
-<p class="dim">Sur la TV : Paramètres → Historique YouTube → <b>Lier la session web</b>.</p>
-<input id="code" class="code" maxlength="7" autocomplete="off" spellcheck="false" placeholder="······"></div>
-
-<div class="card" id="ff" hidden><h2>2. Se connecter à Google</h2>
-<p class="dim">Le plus simple : une fenêtre Firefox privée du home lab s'ouvre dans un nouvel onglet. Connectez-vous à votre
-compte Google dedans ; elle se ferme toute seule dès que c'est fait, et le serveur garde ensuite la session en vie.</p>
-<button id="ffgo" class="sec" disabled>Ouvrir la connexion Google</button>
-<p class="dim" id="ffst" style="margin-top:10px"></p>
-</div>
-
-<div class="card"><h2 id="mt">2. Session YouTube de ce compte</h2>
-<ol>
-<li>Ouvrez une <b>fenêtre de navigation privée</b> (Firefox de préférence : <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>P</kbd>) et connectez-vous à <b>youtube.com</b> avec le compte de la TV.</li>
-<li>Exportez les cookies de youtube.com avec l'extension <b>« cookies.txt »</b> (autorisée en navigation privée), ou copiez l'en-tête <code>cookie</code> depuis <kbd>F12</kbd> → Réseau.</li>
-<li>Déposez le fichier ci-dessous, puis <b>fermez la fenêtre privée sans vous déconnecter</b>.</li>
-</ol>
-<div id="drop" class="drop"><b>Déposez cookies.txt ici</b><br><span class="dim">ou cliquez pour le choisir</span></div>
-<input id="file" type="file" accept=".txt,text/plain" hidden>
-<details><summary>Ou collez l'en-tête Cookie</summary><textarea id="k" placeholder="VISITOR_INFO1_LIVE=…; SAPISID=…; …"></textarea></details>
-</div>
-
-<button id="go" disabled>Lier la session</button>
-<div id="msg" class="msg"></div>
-<p class="note">La session reste sur le serveur de votre home lab, qui la renouvelle tout seul.<br>Elle sert à toutes les TV connectées à ce compte.</p>
-</main>
-<script>
-const $=id=>document.getElementById(id),code=$('code'),k=$('k'),go=$('go'),drop=$('drop'),msg=$('msg');
-const fix=()=>{let v=code.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);code.value=v.length>3?v.slice(0,3)+' '+v.slice(3):v;check()};
-const check=()=>go.disabled=code.value.replace(/\s/g,'').length<6||!k.value.trim();
-const ffgo=$('ffgo'),ffst=$('ffst');let view='',timer=0,ffw=null,fft='';
-const check2=()=>{ffgo.disabled=code.value.replace(/\s/g,'').length<6};
-code.oninput=()=>{fix();check2()};k.oninput=check;
-fetch('/v1/web/ff').then(r=>r.text()).then(t=>{view=(t.match(/^v (.*)$/m)||[])[1]||'';if(view){$('ff').hidden=false;$('mt').textContent='Ou manuellement'}});
-const done=n=>{clearInterval(timer);ffst.textContent='';try{if(ffw&&!ffw.closed)ffw.close()}catch(e){}window.focus();show(true,'<h2>✓ Session de « '+esc(n)+' » liée</h2><p class="dim">La TV l\'affiche dans quelques secondes. Le navigateur du home lab garde la session en vie : laissez-le connecté.</p>');ffgo.textContent='Session liée'};
-ffgo.onclick=async()=>{ffgo.disabled=true;
- const w=window.open('about:blank','_blank');ffw=w;
- const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code.value)});
- const t=await r.text();
- if(!r.ok){if(w)w.close();show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');check2();return}
- const u=(t.match(/^u (.*)$/m)||[])[1]||'';fft=(u.match(/token%3D([A-Z0-9]+)/)||[])[1]||'';
- const uu=u+'&srv='+encodeURIComponent(location.origin);
- if(w)w.location=uu;else ffw=window.open(uu,'_blank');
- ffst.innerHTML='Connectez-vous à Google dans l\'onglet qui vient de s\'ouvrir (Firefox met quelques secondes à apparaître). <b>En attente…</b>';
- const c=code.value.replace(/\s/g,'');
- timer=setInterval(async()=>{const s=await (await fetch('/v1/web/status?c='+c)).text();
-  if(s.includes('s ok'))done((s.match(/^n (.*)$/m)||[])[1]||'');
-  else if(s.includes('s cancel')||(ffw&&ffw.closed)){clearInterval(timer);ffst.textContent='';fetch('/v1/web/ff/cancel?t='+fft);
-   show(false,'<h2>Connexion non aboutie</h2><p class="dim">La fenêtre Firefox a été fermée avant la fin de la connexion à Google : la session n\'a pas été liée. Cliquez de nouveau sur « Ouvrir la connexion Google » pour recommencer.</p>');check2()}
-  else if(s.includes('s gone')){clearInterval(timer);ffst.textContent='Code expiré : affichez-en un nouveau sur la TV.';check2()}},1500)};
-const load=f=>{if(!f)return;const r=new FileReader();r.onload=()=>{k.value=r.result;drop.classList.add('got');drop.innerHTML='<b>✓ '+f.name+'</b><br><span class="dim">fichier chargé</span>';check()};r.readAsText(f)};
-drop.onclick=()=>$('file').click();$('file').onchange=e=>load(e.target.files[0]);
-drop.ondragover=e=>{e.preventDefault();drop.classList.add('on')};drop.ondragleave=()=>drop.classList.remove('on');
-drop.ondrop=e=>{e.preventDefault();drop.classList.remove('on');load(e.dataTransfer.files[0])};
-const show=(ok,h)=>{msg.className='msg '+(ok?'ok':'err');msg.innerHTML=h};
-const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-go.onclick=async()=>{go.disabled=true;go.textContent='Vérification auprès de YouTube…';
- try{const r=await fetch('/lier',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-  body:'code='+encodeURIComponent(code.value)+'&k='+encodeURIComponent(k.value)});const t=await r.text();
-  if(r.ok){const n=(t.match(/^n (.*)$/m)||[])[1]||'',tv=(t.match(/^t (.*)$/m)||[])[1]||'';
-   show(true,'<h2>✓ Session de « '+esc(n)+' » liée</h2><p class="dim">'+(tv&&tv!==n?'Compte de la TV : « '+esc(tv)+' ». ':'')+'La TV l\'affiche dans quelques secondes. Vous pouvez fermer la fenêtre privée <b>sans vous déconnecter</b>.</p>');
-   go.textContent='Session liée'}
-  else{show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');go.textContent='Lier la session';check()}}
- catch(e){show(false,'<h2>Serveur injoignable</h2><p class="dim">'+esc(String(e))+'</p>');go.textContent='Lier la session';check()}};
-code.focus();
-</script></body></html>"###;
+/// Page de liaison en trois étapes (code de la TV, connexion YouTube, terminé).
+pub const PAGE: &str = include_str!("link_page.html");

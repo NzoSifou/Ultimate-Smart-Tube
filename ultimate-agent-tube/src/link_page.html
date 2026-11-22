@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ultimate Smart Tube · Historique</title>
+<style>
+:root{--bg:#0b0b0c;--card:#161618;--card2:#1e1e21;--line:#2a2a2e;--txt:#f3f3f4;--dim:#a2a2a8;--red:#ff0033;--red2:#ff4d6d;--ok:#22c55e;--blue:#3ea6ff;--r:20px}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:radial-gradient(1200px 600px at 50% -200px,#2a0a12 0%,var(--bg) 60%) fixed;color:var(--txt);
+ font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;justify-content:center;padding:48px 16px}
+.wrap{width:100%;max-width:560px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:28px}
+.logo{width:44px;height:31px;background:var(--red);border-radius:9px;display:grid;place-items:center;box-shadow:0 6px 24px #ff003355}
+.logo:after{content:"";border-left:13px solid #fff;border-top:8px solid transparent;border-bottom:8px solid transparent;margin-left:3px}
+header b{font-size:18px;letter-spacing:.2px}header span{display:block;color:var(--dim);font-size:13px}
+.steps{display:flex;gap:8px;margin:0 0 18px}
+.steps i{flex:1;height:4px;border-radius:4px;background:var(--line);transition:background .4s}
+.steps i.on{background:linear-gradient(90deg,var(--red),var(--red2))}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--r);padding:32px 28px;
+ box-shadow:0 20px 60px #0008}
+.step{display:none;animation:in .35s ease}
+.step.on{display:block}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+h1{font-size:24px;margin:0 0 6px;letter-spacing:-.2px}
+p.lead{color:var(--dim);margin:0 0 24px}
+.code{display:flex;gap:8px;justify-content:center;margin:8px 0 6px}
+.code input{width:56px;height:68px;border-radius:14px;border:2px solid var(--line);background:#0f0f11;color:var(--txt);
+ font:700 30px ui-monospace,Consolas,monospace;text-align:center;text-transform:uppercase;caret-color:var(--red);transition:border-color .2s,transform .2s}
+.code input:focus{outline:none;border-color:var(--blue)}
+.code .sep{width:10px}
+.code.good input{border-color:var(--ok)}
+.code.bad input{border-color:#e5484d;animation:shake .35s}
+@keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+.hint{text-align:center;color:var(--dim);font-size:13px;min-height:20px;margin-bottom:18px}
+.hint.bad{color:#ff6b6b}
+.tv{display:flex;align-items:center;gap:16px;background:#0f0f11;border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:22px;animation:in .3s ease}
+.tv svg{flex:none}
+.tv b{display:block;font-size:17px}.tv span{color:var(--dim);font-size:13px}
+.tv .chk{margin-left:auto;width:28px;height:28px;border-radius:50%;background:var(--ok);display:grid;place-items:center;flex:none}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;border:0;border-radius:999px;padding:15px 20px;
+ font:700 16px system-ui,sans-serif;cursor:pointer;transition:transform .1s,opacity .2s,background .2s}
+.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.35;cursor:default;transform:none}
+.primary{background:var(--txt);color:#0b0b0c}
+.google{background:#fff;color:#1f1f1f}
+.ghost{background:transparent;color:var(--dim);font-weight:500;padding:10px;margin-top:6px}
+.ghost:hover{color:var(--txt)}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#0f0f11;border:1px solid var(--line);border-radius:999px;padding:6px 12px 6px 8px;font-size:13px;color:var(--dim);margin-bottom:18px}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.tabs{display:flex;background:#0f0f11;border:1px solid var(--line);border-radius:14px;padding:4px;margin-bottom:22px}
+.tabs button{flex:1;border:0;background:transparent;color:var(--dim);font:600 14px system-ui,sans-serif;padding:10px;border-radius:10px;cursor:pointer}
+.tabs button.on{background:var(--card2);color:var(--txt);box-shadow:0 2px 8px #0006}
+.tabs small{display:block;font-weight:500;font-size:11px;color:var(--ok)}
+.pane{display:none}.pane.on{display:block;animation:in .3s ease}
+.wait{display:none;align-items:center;gap:12px;margin-top:16px;color:var(--dim);font-size:14px}
+.wait.on{display:flex}
+.spin{width:18px;height:18px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--txt);animation:sp 0.8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.msg{display:none;margin-top:16px;padding:14px 16px;border-radius:14px;font-size:14px}
+.msg.on{display:block}.msg.err{background:#2a1214;border:1px solid #5c1f24;color:#ffb4b4}
+ol{list-style:none;padding:0;margin:0 0 18px;counter-reset:s}
+ol li{counter-increment:s;position:relative;padding:0 0 12px 40px;color:#d8d8dc;font-size:15px}
+ol li:before{content:counter(s);position:absolute;left:0;top:1px;width:26px;height:26px;border-radius:50%;background:var(--card2);border:1px solid var(--line);
+ display:grid;place-items:center;font-weight:700;font-size:13px}
+kbd,code.k{background:#2a2a2e;border-radius:6px;padding:1px 6px;font-size:13px;font-family:ui-monospace,Consolas,monospace}
+.drop{border:2px dashed #3a3a40;border-radius:16px;padding:22px;text-align:center;cursor:pointer;transition:.15s;margin-bottom:10px}
+.drop:hover,.drop.over{border-color:var(--blue);background:#10202e}
+.drop.got{border-color:var(--ok);border-style:solid;background:#0f2417}
+details{margin:6px 0 18px}summary{cursor:pointer;color:var(--dim);font-size:14px}
+textarea{width:100%;height:96px;margin-top:10px;background:#0f0f11;color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:10px;font:12px ui-monospace,Consolas,monospace;resize:vertical}
+textarea:focus{outline:none;border-color:var(--blue)}
+.done{text-align:center}
+.badge{width:84px;height:84px;margin:6px auto 18px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#34d670,#16a34a);display:grid;place-items:center;box-shadow:0 10px 40px #22c55e55;animation:pop .5s cubic-bezier(.2,1.4,.4,1)}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.who{display:inline-flex;align-items:center;gap:12px;background:#0f0f11;border:1px solid var(--line);border-radius:999px;padding:8px 18px 8px 8px;margin:6px 0 18px}
+.av{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--red),#7c3aed);display:grid;place-items:center;font-weight:800}
+.who div{text-align:left;line-height:1.25}.who span{color:var(--dim);font-size:12px}
+.foot{color:#6f6f76;font-size:12px;text-align:center;margin-top:18px}
+</style></head>
+<body><div class="wrap">
+<header><div class="logo"></div><div><b>Ultimate Smart Tube</b><span>Historique YouTube sur la TV</span></div></header>
+<div class="steps"><i id="s1" class="on"></i><i id="s2"></i><i id="s3"></i></div>
+
+<div class="card">
+ <!-- étape 1 : le code de la TV -->
+ <section class="step on" id="st1">
+  <h1>Code de la TV</h1>
+  <p class="lead">Sur la TV : Paramètres → Historique YouTube → <b>Lier la session web</b>, puis saisissez le code affiché.</p>
+  <div class="code" id="code">
+   <input maxlength="1" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Caractère 1"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 2"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 3"><span class="sep"></span><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 4"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 5"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 6">
+  </div>
+  <div class="hint" id="hint">6 caractères · valable 10 minutes</div>
+  <div id="tvbox"></div>
+  <button class="btn primary" id="next" disabled>Continuer</button>
+ </section>
+
+ <!-- étape 2 : la session YouTube -->
+ <section class="step" id="st2">
+  <div class="pill" id="tvpill"><i></i><span></span></div>
+  <h1>Connecter YouTube</h1>
+  <p class="lead">La TV a besoin de la session YouTube de ce compte pour envoyer ce que vous regardez dans votre historique.</p>
+  <div class="tabs"><button id="tA" class="on">Automatique<small>recommandé</small></button><button id="tM">Manuel<small style="color:var(--dim)">cookies.txt</small></button></div>
+
+  <div class="pane on" id="pA">
+   <p style="color:#d8d8dc;font-size:15px;margin:0 0 20px">Une fenêtre privée s'ouvre dans un nouvel onglet : connectez-vous à votre compte Google.
+   Elle se ferme toute seule une fois connecté, et cette page passe à la suite.</p>
+   <button class="btn google" id="ffgo"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Se connecter avec Google</button>
+   <div class="wait" id="ffwait"><div class="spin"></div><span>Connectez-vous dans l'onglet qui vient de s'ouvrir… (Firefox met quelques secondes à apparaître)</span></div>
+   <div class="msg err" id="ffmsg"></div>
+  </div>
+
+  <div class="pane" id="pM">
+   <ol>
+    <li>Ouvrez une <b>fenêtre privée</b> (Firefox : <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>P</kbd>) et connectez-vous à <b>youtube.com</b>.</li>
+    <li>Exportez les cookies de youtube.com avec l'extension <b>« cookies.txt »</b>, ou copiez l'en-tête <code class="k">cookie</code> depuis <kbd>F12</kbd> → Réseau.</li>
+    <li>Déposez le fichier ci-dessous, puis <b>fermez la fenêtre privée sans vous déconnecter</b>.</li>
+   </ol>
+   <div class="drop" id="drop"><b>Déposez cookies.txt ici</b><br><span style="color:var(--dim);font-size:13px">ou cliquez pour le choisir</span></div>
+   <input id="file" type="file" accept=".txt,text/plain" hidden>
+   <details><summary>Ou collez l'en-tête Cookie</summary><textarea id="k" placeholder="VISITOR_INFO1_LIVE=…; SAPISID=…; …"></textarea></details>
+   <button class="btn primary" id="go" disabled>Lier la session</button>
+   <div class="msg err" id="mmsg"></div>
+  </div>
+  <button class="btn ghost" id="back">← Changer de code</button>
+ </section>
+
+ <!-- étape 3 : terminé -->
+ <section class="step done" id="st3">
+  <div class="badge"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+  <h1>Session liée</h1>
+  <div class="who"><div class="av" id="av"></div><div><b id="wname"></b><br><span>compte YouTube</span></div></div>
+  <p class="lead" id="wtxt"></p>
+  <p style="color:var(--dim);font-size:14px;margin:0">Vous pouvez fermer cette page.</p>
+ </section>
+</div>
+<p class="foot">La session reste sur le serveur de votre home lab, qui la renouvelle tout seul.</p>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const boxes=[...document.querySelectorAll('#code input')],codeEl=$('code'),hint=$('hint');
+let code='',tv=null,ffAvail=false,timer=0,ffw=null,fft='';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const field=(t,k)=>(t.match(new RegExp('^'+k+' (.*)$','m'))||[])[1]||'';
+
+// ---------- étape 1 ----------
+const read=()=>boxes.map(b=>b.value).join('');
+function setChars(s,from){s=s.toUpperCase().replace(/[^A-Z0-9]/g,'');let i=from;for(const ch of s){if(i>=6)break;boxes[i++].value=ch}
+ (boxes[Math.min(i,5)]).focus();changed()}
+boxes.forEach((b,i)=>{
+ b.addEventListener('input',e=>{const v=b.value;b.value='';setChars(v,i)});
+ b.addEventListener('keydown',e=>{
+  if(e.key==='Backspace'&&!b.value&&i>0){boxes[i-1].value='';boxes[i-1].focus();changed();e.preventDefault()}
+  else if(e.key==='ArrowLeft'&&i>0)boxes[i-1].focus();
+  else if(e.key==='ArrowRight'&&i<5)boxes[i+1].focus();
+  else if(e.key==='Enter'&&!$('next').disabled)$('next').click()});
+ b.addEventListener('paste',e=>{e.preventDefault();boxes.forEach(x=>x.value='');setChars((e.clipboardData||window.clipboardData).getData('text'),0)});
+ b.addEventListener('focus',()=>b.select());
+});
+let ask=0;
+async function changed(){
+ const c=read();codeEl.classList.remove('good','bad');$('tvbox').innerHTML='';$('next').disabled=true;tv=null;
+ hint.className='hint';hint.textContent='6 caractères · valable 10 minutes';
+ if(c.length<6)return;
+ const n=++ask;hint.textContent='Vérification…';
+ try{const r=await fetch('/v1/web/info?c='+c);const t=await r.text();if(n!==ask)return;
+  if(!r.ok){codeEl.classList.add('bad');hint.className='hint bad';hint.textContent='Code inconnu ou expiré : vérifiez le code affiché sur la TV.';return}
+  code=c;tv={name:field(t,'t'),model:field(t,'m'),acct:field(t,'a')};codeEl.classList.add('good');hint.textContent='';
+  $('tvbox').innerHTML='<div class="tv"><svg width="44" height="34" viewBox="0 0 44 34" fill="none"><rect x="1.5" y="1.5" width="41" height="25" rx="4" stroke="#a2a2a8" stroke-width="2.5"/><path d="M14 32h16" stroke="#a2a2a8" stroke-width="2.5" stroke-linecap="round"/></svg><div><b>'+esc(tv.name)+'</b><span>'+esc([tv.model,tv.acct&&('compte '+tv.acct)].filter(Boolean).join(' · '))+'</span></div><div class="chk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div></div>';
+  $('next').disabled=false;$('next').focus()}
+ catch(e){hint.className='hint bad';hint.textContent='Serveur injoignable.'}}
+
+function show(n){['st1','st2','st3'].forEach((s,i)=>$(s).classList.toggle('on',i===n-1));['s1','s2','s3'].forEach((s,i)=>$(s).classList.toggle('on',i<n))}
+$('next').onclick=()=>{$('tvpill').lastChild.textContent=tv.name+(tv.acct?' · '+tv.acct:'');show(2);
+ if(!ffAvail)tab('M');startPoll()};
+$('back').onclick=()=>{clearInterval(timer);boxes.forEach(b=>b.value='');changed();show(1);boxes[0].focus()};
+
+// ---------- étape 2 ----------
+fetch('/v1/web/ff').then(r=>r.text()).then(t=>{ffAvail=!!field(t,'v');if(!ffAvail){$('tA').disabled=true;$('tA').querySelector('small').textContent='indisponible';$('tA').querySelector('small').style.color='var(--dim)'}});
+function tab(w){$('tA').classList.toggle('on',w==='A');$('tM').classList.toggle('on',w==='M');$('pA').classList.toggle('on',w==='A');$('pM').classList.toggle('on',w==='M')}
+$('tA').onclick=()=>tab('A');$('tM').onclick=()=>tab('M');
+
+function startPoll(){clearInterval(timer);timer=setInterval(async()=>{
+ try{const s=await (await fetch('/v1/web/status?c='+code)).text();
+  if(s.includes('s ok'))finish(field(s,'n'));
+  else if(s.includes('s gone')){clearInterval(timer);$('back').click();codeEl.classList.add('bad');hint.className='hint bad';hint.textContent='Code expiré : affichez-en un nouveau sur la TV.'}
+  else if(s.includes('s cancel')||(ffw&&ffw.closed&&$('ffwait').classList.contains('on')))ffFail('La fenêtre a été fermée avant la fin de la connexion : la session n\'a pas été liée. Vous pouvez recommencer.')}catch(e){}},1500)}
+function ffFail(t){$('ffwait').classList.remove('on');$('ffgo').disabled=false;if(fft)fetch('/v1/web/ff/cancel?t='+fft);fft='';ffw=null;$('ffmsg').textContent=t;$('ffmsg').classList.add('on')}
+
+$('ffgo').onclick=async()=>{$('ffmsg').classList.remove('on');$('ffgo').disabled=true;
+ const w=window.open('about:blank','_blank');ffw=w;
+ const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)});
+ const t=await r.text();
+ if(!r.ok){if(w)w.close();ffw=null;$('ffgo').disabled=false;$('ffmsg').textContent=t.replace(/^e /,'');$('ffmsg').classList.add('on');return}
+ const u=field(t,'u');fft=(u.match(/token%3D([A-Z0-9]+)/)||[])[1]||'';
+ const uu=u+'&srv='+encodeURIComponent(location.origin);
+ if(w)w.location=uu;else ffw=window.open(uu,'_blank');
+ $('ffwait').classList.add('on')};
+
+// manuel
+const k=$('k'),go=$('go'),drop=$('drop');
+const check=()=>go.disabled=!k.value.trim();k.oninput=check;
+const load=f=>{if(!f)return;const rd=new FileReader();rd.onload=()=>{k.value=rd.result;drop.classList.add('got');drop.innerHTML='<b>✓ '+esc(f.name)+'</b><br><span style="color:var(--dim);font-size:13px">fichier chargé</span>';check()};rd.readAsText(f)};
+drop.onclick=()=>$('file').click();$('file').onchange=e=>load(e.target.files[0]);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');load(e.dataTransfer.files[0])};
+go.onclick=async()=>{go.disabled=true;go.textContent='Vérification auprès de YouTube…';$('mmsg').classList.remove('on');
+ try{const r=await fetch('/lier',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+'&k='+encodeURIComponent(k.value)});const t=await r.text();
+  if(r.ok)finish(field(t,'n'));else{$('mmsg').textContent=t.replace(/^e /,'');$('mmsg').classList.add('on');go.textContent='Lier la session';check()}}
+ catch(e){$('mmsg').textContent='Serveur injoignable.';$('mmsg').classList.add('on');go.textContent='Lier la session';check()}};
+
+// ---------- étape 3 ----------
+function finish(n){clearInterval(timer);try{if(ffw&&!ffw.closed)ffw.close()}catch(e){}window.focus();
+ $('wname').textContent=n||'Compte YouTube';$('av').textContent=(n||'?').trim().charAt(0).toUpperCase();
+ $('wtxt').textContent='La TV « '+(tv?tv.name:'TV')+' » envoie maintenant ce que vous regardez dans votre historique YouTube. Elle affiche aussi « Session liée » dans ses paramètres.';
+ show(3)}
+
+boxes[0].focus();
+</script></body></html>
