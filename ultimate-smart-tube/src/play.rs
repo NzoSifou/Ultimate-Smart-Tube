@@ -62,6 +62,8 @@ static APTS0: AtomicI64 = AtomicI64::new(-1);
 static ARATE: AtomicI32 = AtomicI32::new(48000);
 /// Position annoncée pendant un redémarrage (recherche) tant que l'audio n'a pas repris.
 pub static PENDING_MS: AtomicI64 = AtomicI64::new(-1);
+/// position figée à la fin de la vidéo (l'horloge continuerait d'avancer sur la dernière image), -1 sinon
+static END_MS: AtomicI64 = AtomicI64::new(-1);
 /// Recherche précise : l'audio saute ce qui précède ce point (µs) ; l'image, calée sur le son, suit.
 pub static SKIP_US: AtomicI64 = AtomicI64::new(-1);
 /// Index de recherche de la lecture en cours : [vidéo, audio] = (fin d'en-tête, (temps µs, octet)…)
@@ -76,7 +78,8 @@ pub fn pos_ms() -> Option<i64> {
             return Some(p0 / 1000 + f * 1000 / ARATE.load(Relaxed).max(1) as i64);
         }
     } else if let Some(m) = media_now().filter(|_| HASCLK.load(Relaxed) && clock_set()) {
-        return Some(m / 1000);
+        let e = END_MS.load(Relaxed);
+        return Some(if e >= 0 { (m / 1000).min(e) } else { m / 1000 });
     }
     let p = PENDING_MS.load(Relaxed);
     if p >= 0 { Some(p) } else { None }
@@ -106,6 +109,7 @@ pub fn jumps(t_us: i64) -> Option<[Option<(u64, u64)>; 2]> {
 
 pub fn start(win: usize, v: String, a: Option<String>, tun: bool, jump: [Option<(u64, u64)>; 2]) -> Vec<JoinHandle<()>> {
     APTS0.store(-1, Relaxed);
+    END_MS.store(-1, Relaxed);
     UPAUSE.store(false, Relaxed);
     let tun = tun && a.is_some();
     TUN.store(tun, Relaxed);
@@ -1050,9 +1054,16 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                     unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
                     // vraie fin de la vidéo (pas un arrêt) : l'interface enchaîne la suivante
                     if !STOP.load(Relaxed) && !p.dead() {
+                        END_MS.store(media_now().map_or(i64::MAX, |m| m / 1000), Relaxed);
                         crate::ui::send(crate::ui::Ev::Ended);
                     }
-                    break;
+                    // décodeur gardé ouvert : la dernière image reste à l'écran (l'arrêter vide la surface) ;
+                    // un saut en arrière le relance
+                    while !STOP.load(Relaxed) && !p.dead() {
+                        sleep(Duration::from_millis(20));
+                    }
+                    END_MS.store(-1, Relaxed);
+                    continue;
                 }
                 // recherche précise : les images avant la cible sont décodées (dépendances) mais pas affichées
                 if info.pts < SKIP_US.load(Relaxed) {
@@ -1204,7 +1215,12 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
             continue;
         }
         if info.flags & 4 != 0 {
-            break;
+            // fin : on attend l'arrêt ou un saut en arrière (la vidéo garde sa dernière image)
+            unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+            while !STOP.load(Relaxed) && !s.p.dead() {
+                sleep(Duration::from_millis(20));
+            }
+            continue;
         }
         // recherche précise : on saute le son avant la cible
         if info.pts < SKIP_US.load(Relaxed) {

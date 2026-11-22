@@ -192,6 +192,12 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   vidéo » ˅ en bas au centre) ; Bas ou Retour relance la lecture et rend la main aux commandes du lecteur (Retour
   ne quitte plus la vidéo) ; pendant la carte « À suivre », seuls la carte (OK = tout de suite) et le ✕ sont
   sélectionnables, Retour = ✕, puis « Liens dans la vidéo » revient. Vérifié sur la TV (captures).
+- [x] Fin de vidéo (22 nov.) : la dernière image reste affichée (décodeur gardé ouvert, position figée à la fin)
+  au lieu d'un écran noir ; Haut avec les commandes du lecteur affichées navigue dans le lecteur (barre de
+  lecture), sans elles ouvre « Liens dans la vidéo » ; éléments masqués sous les commandes ; se déplacer sur la
+  carte « À suivre » n'arrête plus le décompte (seuls ✕ et Retour) ; réglage « Fin de la vidéo sans vidéo
+  suivante » : revenir à l'écran précédent (défaut) ou rester sur la dernière image. Vérifié sur la TV, sauf le
+  décompte qui continue après un déplacement (non testé pour ne pas ajouter de vidéo à l'historique).
 - [ ] Langue préférée des sous-titres (déjà retenue) et activation automatique selon la langue de la vidéo.
 
 ### Personnalisation simple

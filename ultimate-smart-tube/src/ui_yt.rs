@@ -629,6 +629,7 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 /// Valeurs par défaut des réglages.
 const PREF_DEF: &[(&str, &str)] = &[
     ("next_cd", "8"),
+    ("end_exit", "1"),
     ("clock", "0"),
     ("f_shorts", "0"),
     ("f_seen", "0"),
@@ -784,6 +785,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
     SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
+    SetE::Choice { key: "end_exit", title: "Fin de la vidéo sans vidéo suivante", desc: "Lecture automatique désactivée ou vidéo suivante refusée (✕, Retour) : revenir à l'écran précédent, ou rester sur la dernière image", icon: ic::EXIT_TO_APP, opts: &[("Revenir à l'écran précédent", "1"), ("Rester sur la dernière image", "0")] },
     SetE::Choice { key: "next_cd", title: "Compte à rebours de la vidéo suivante", desc: "La carte « À suivre » apparaît autant de secondes avant la fin ; à zéro, la vidéo suivante démarre", icon: ic::SKIP_NEXT, opts: &[("3 secondes", "3"), ("5 secondes", "5"), ("8 secondes", "8"), ("10 secondes", "10"), ("15 secondes", "15"), ("20 secondes", "20")] },
     SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et lecteur", "2")] },
     SetE::Hdr("FILTRES"),
@@ -1219,7 +1221,7 @@ impl St {
             if let Some(r) = self.key_end(k) {
                 return r;
             }
-        } else if k == 19 && (self.ended || !self.ov_visible()) && self.es_visible() {
+        } else if k == 19 && !self.ov_visible() && self.aov.v < 0.05 && self.es_visible() {
             // « Liens dans la vidéo » : la vidéo se met en pause le temps de choisir, commandes du lecteur masquées
             self.es_nav = true;
             self.ov_until = Instant::now();
@@ -3460,11 +3462,6 @@ impl St {
             self.es_foc = t[0].0;
         }
         let (_, cx, cy) = *t.iter().find(|x| x.0 == self.es_foc)?;
-        let stop = |s: &mut Self| {
-            if let Some(u) = s.upnext.as_mut() {
-                u.2 = true;
-            }
-        };
         match k {
             19..=22 => {
                 // élément le plus proche dans la direction (axe principal + 2 × axe secondaire)
@@ -3484,10 +3481,7 @@ impl St {
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 match best {
-                    Some((i, _)) => {
-                        self.es_foc = i;
-                        stop(self);
-                    }
+                    Some((i, _)) => self.es_foc = i,
                     // rien plus bas : « Reprendre la vidéo »
                     None if k == 20 && !self.ended && self.upnext.is_none() => self.es_leave(),
                     None => {}
@@ -3582,6 +3576,12 @@ impl St {
         let (live, dur) = (p.live, p.dur);
         let pos = crate::play_pos_ms().unwrap_or(0);
         let cd = self.pref("next_cd").parse::<i64>().unwrap_or(8).clamp(1, 60) * 1000;
+        // retour en arrière après la fin (la dernière image restait affichée) : la lecture reprend
+        if self.ended && dur > 0 && crate::play_pos_ms().is_some_and(|p| p > 0 && p < dur - 3000) {
+            self.ended = false;
+            self.es_nav = false;
+            *dirty = true;
+        }
         if let Some((it, at, stop)) = self.upnext.clone() {
             if !stop && !self.ended && dur > 0 && pos < dur - cd - 2000 {
                 // retour en arrière : plus de compte à rebours
@@ -3648,7 +3648,8 @@ impl St {
             return;
         }
         let act = self.ended || self.es_nav || self.upnext.is_some();
-        if self.aov.v > 0.01 && !act {
+        // commandes du lecteur affichées : les éléments s'effacent (pas par-dessus les commandes)
+        if self.aov.v > 0.01 && !self.es_nav && self.upnext.is_none() {
             return;
         }
         let pos = crate::play_pos_ms().unwrap_or(0);

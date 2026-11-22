@@ -2446,6 +2446,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             continue;
                         }
                     }
+                    // rien à enchaîner : retour à l'écran précédent (réglage), sinon la dernière image reste
+                    if st.pref("end_exit") == "1" && !st.es_nav {
+                        st.stop_playing();
+                        dirty = true;
+                    }
                 }
                 Ev::SubsPage(p) => {
                     // « Tous » affiché tant que l'utilisateur n'a pas choisi une chaîne
