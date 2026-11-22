@@ -102,7 +102,7 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Couleur de la barre de lecture.
 - [x] Touche OK pendant la lecture : commandes, pause, ou pause + commandes.
 - [x] Retour : 1 ou 2 appuis pour quitter une vidéo ; 1 ou 2 appuis pour quitter l'appli.
-- [ ] Barre verte : les passages SponsorBlock « sponsor » sont verts aussi (les distinguer, par ex. liseré).
+- [x] Barre verte (22 nov.) : liseré sombre autour des passages SponsorBlock (visibles quelle que soit la couleur).
 - [ ] DNS : plusieurs connexions simultanées résolvent le même nom en parallèle (fusionner les requêtes).
 - [ ] DNS chiffré (DNS over HTTPS) si un opérateur intercepte le port 53 (plus lent : une poignée de main TLS).
 - [ ] Pile réseau : pas de réglage (pile Rust maison, déjà au débit maximal de l'Ethernet 100 Mbit/s de la TV) ;
@@ -133,10 +133,14 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 - [x] **Return YouTube Dislike** (fait le 19 nov. : fiche « J'aime / Je n'aime pas », bulle du bouton, réglage ; affichage à l'écran pas encore vu) (API publique returnyoutubedislikeapi.com) : remet le nombre de « Je n'aime pas »
   sous la vidéo, que YouTube a masqué. Même logique que SponsorBlock (un appel par vidéo, cache serveur).
-- [ ] **SponsorBlock, le reste de l'API** : « Aller au moment fort » (catégorie poi_highlight, un bouton ou une
-  touche), étiquette « vidéo entièrement sponsorisée / accès exclusif » sur les cartes, passages « remplissage »
-  (filler) et chapitres de la communauté quand la vidéo n'en a pas.
-- [ ] **Chapitres YouTube** : découpage de la barre de lecture, titre du chapitre en avance rapide, saut au suivant.
+- [x] SponsorBlock : moment fort (22 nov.) : losange jaune sur la barre, « Haut : moment fort » quand la barre est
+  sélectionnée, Haut y va. Serveur vérifié (poi_highlight reçus) ; affichage dans le lecteur pas encore vu.
+- [ ] **SponsorBlock, le reste de l'API** : étiquette « vidéo entièrement sponsorisée / accès exclusif » sur les
+  cartes, passages « remplissage » (filler) et chapitres de la communauté quand la vidéo n'en a pas.
+- [x] **Chapitres YouTube** (22 nov.) : tirés de la description comme YouTube (0:00 en premier, ≥ 3, croissants,
+  ≥ 10 s) ; coupures dans la barre, titre du chapitre en cours (ou visé en avance rapide) à côté du temps. Analyse
+  vérifiée sur une vraie description ; affichage dans le lecteur pas encore vu.
+- [ ] Chapitres : saut au chapitre suivant / précédent (touche à choisir).
 - [ ] **Chat en direct** pour les directs (lu via InnerTube), affiché sur le côté, réglable (taille, transparence).
 - [ ] **Pistes audio doublées** : choix de la langue audio quand YouTube en propose plusieurs (doublage auto).
 - [ ] **Volume stable** : préférer les pistes audio normalisées (« DRC ») déjà repérées par le serveur.
