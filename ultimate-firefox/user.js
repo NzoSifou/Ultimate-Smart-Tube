@@ -19,3 +19,7 @@ user_pref("network.cookie.lifetimePolicy", 0);
 user_pref("media.autoplay.default", 5);
 user_pref("media.autoplay.blocking_policy", 2);
 user_pref("signon.rememberSignons", false);
+// pas de cache disque : profil temporaire minuscule, effacé après la connexion
+user_pref("browser.cache.disk.enable", false);
+user_pref("browser.cache.memory.capacity", 65536);
+user_pref("browser.sessionhistory.max_total_viewers", 0);

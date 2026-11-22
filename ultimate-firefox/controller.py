@@ -19,6 +19,8 @@ TOKEN = os.environ.get("UT_TOKEN", "")
 VIEW = os.environ.get("UT_VIEW", "").rstrip("/")
 SCREEN = os.environ.get("SCREEN", "1280x800")
 TOKENS = "/tmp/ut-tokens"
+# profils et copies sur le disque du serveur : le /tmp donné par Pelican est un petit tmpfs (100 Mo)
+WORK = "/home/container/sessions"
 USERJS = "/opt/ut/user.js"
 START = "https://accounts.google.com/ServiceLogin?service=youtube&hl=fr&continue=https%3A%2F%2Fwww.youtube.com%2F"
 MAX_AGE = 15 * 60
@@ -41,9 +43,9 @@ def start(tok, pw):
     n = next(i for i in range(40) if i not in used)
     disp, port = f":{10 + n}", 5910 + n
     w, h = SCREEN.split("x")
-    prof = tempfile.mkdtemp(prefix="ff-", dir="/tmp")
+    prof = tempfile.mkdtemp(prefix="ff-", dir=WORK)
     shutil.copy(USERJS, os.path.join(prof, "user.js"))
-    env = dict(os.environ, DISPLAY=disp)
+    env = dict(os.environ, DISPLAY=disp, TMPDIR=WORK)
     procs = [subprocess.Popen(["Xvfb", disp, "-screen", "0", f"{SCREEN}x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
     time.sleep(1)
     pwf = os.path.join(prof, "vncpass")
@@ -79,7 +81,7 @@ def cookies(prof):
     src = os.path.join(prof, "cookies.sqlite")
     if not os.path.exists(src):
         return ""
-    d = tempfile.mkdtemp()
+    d = tempfile.mkdtemp(dir=WORK)
     try:
         for ext in ("", "-wal", "-shm"):
             if os.path.exists(src + ext):
@@ -89,7 +91,7 @@ def cookies(prof):
             "SELECT name, value FROM moz_cookies WHERE host = 'youtube.com' OR host LIKE '%.youtube.com' ORDER BY host DESC, lastAccessed"
         ).fetchall()
         con.close()
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
         return ""
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -103,6 +105,8 @@ def cookies(prof):
 
 def main():
     os.makedirs(TOKENS, exist_ok=True)
+    shutil.rmtree(WORK, ignore_errors=True)
+    os.makedirs(WORK, exist_ok=True)
     ready = None
     while True:
         try:
@@ -121,7 +125,16 @@ def main():
             if ready is not False:
                 print(f"serveur injoignable : {e}", flush=True)
                 ready = False
-        now = time.time()
+        try:
+            watch()
+        except Exception as e:  # une erreur sur une connexion ne doit jamais arrêter le contrôleur
+            print(f"contrôleur : {e}", flush=True)
+        time.sleep(2)
+
+
+def watch():
+    now = time.time()
+    if True:
         for tok, s in list(sessions.items()):
             if now - s["at"] > MAX_AGE:
                 stop(tok, "délai dépassé")
@@ -137,7 +150,6 @@ def main():
                     stop(tok, "session envoyée au serveur")
                 else:
                     print(f"connexion {tok[:4]}… : {r.strip()}", flush=True)
-        time.sleep(2)
 
 
 if __name__ == "__main__":

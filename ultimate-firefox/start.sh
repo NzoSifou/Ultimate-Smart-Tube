@@ -12,9 +12,14 @@ if [ -z "${UT_TOKEN:-}" ]; then
 fi
 mkdir -p /tmp/ut-tokens
 rm -f /tmp/ut-tokens/* /tmp/.X*-lock
-rm -rf /tmp/ff-*
+rm -rf /tmp/ff-* /home/container/sessions
 
 websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /tmp/ut-tokens "${P}" >websockify.log 2>&1 &
 echo "Ultimate Firefox Tube prêt (port ${P}) : en attente des connexions demandées sur la page de liaison"
-python3 -u /opt/ut/controller.py &
+# contrôleur relancé s'il s'arrête
+while true; do
+  python3 -u /opt/ut/controller.py
+  echo "contrôleur arrêté : redémarrage dans 3 s"
+  sleep 3
+done &
 wait
