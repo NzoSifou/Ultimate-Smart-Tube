@@ -49,7 +49,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
 ## Serveur
 
 - [x] Retirer le journal de diagnostic `direct : isLiveDvrEnabled = …` (yt.rs).
-- [ ] Très grandes playlists : chargées jusqu'à 165 vidéos seulement.
+- [x] Très grandes playlists (22 nov.) : 165 premières vidéos, puis la suite en descendant (20 pages à la fois).
+  Vérifié : 182/182 ; « À regarder plus tard » 255 sur 301 annoncées (vidéos supprimées/privées non renvoyées).
 - [ ] **Configuration du serveur depuis la TV** (compte administrateur protégé par un mot de passe) :
   réglages du serveur (DNS du serveur, durée des caches, comptes…) modifiables depuis une page de l'appli.
 
