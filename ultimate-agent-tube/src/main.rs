@@ -20,6 +20,7 @@ mod api;
 mod feed;
 mod home;
 mod cast;
+mod chapters;
 mod dearrow;
 mod endscreen;
 mod history;
@@ -377,7 +378,15 @@ fn handle(mut s: TcpStream) {
                 let id = id.to_owned();
                 thread::spawn(move || ryd::dislikes(&id))
             });
+            // chapitres de YouTube (description validée ou automatiques), en parallèle eux aussi
+            let ch = {
+                let id = id.to_owned();
+                thread::spawn(move || chapters::get(&id))
+            };
             let mut s = api::video(&a, id)?;
+            if let Ok(c) = ch.join() {
+                s.push_str(&c);
+            }
             if let Some(d) = rd.and_then(|h| h.join().ok().flatten()) {
                 s.push_str(&format!("x {d}
 "));
