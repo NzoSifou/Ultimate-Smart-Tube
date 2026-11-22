@@ -219,6 +219,8 @@ pub struct Caps {
     pub max_fps: i64,
     pub hdr: bool,
     pub audio: Vec<String>, // ordre de préférence : opus, mp4a
+    /// « Volume stable » : piste au volume normalisé (DRC) quand YouTube en propose une
+    pub drc: bool,
 }
 
 fn fam(codec: &str) -> &'static str {
@@ -246,7 +248,7 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
         .fmts
         .iter()
         .filter(|f| f.mime.starts_with("audio/"))
-        .max_by_key(|f| (f.def_audio, !f.drc, c.audio.iter().rev().position(|x| f.codec.starts_with(x.as_str())), f.br));
+        .max_by_key(|f| (f.def_audio, f.drc == c.drc, c.audio.iter().rev().position(|x| f.codec.starts_with(x.as_str())), f.br));
     (v, a)
 }
 

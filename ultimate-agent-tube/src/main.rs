@@ -95,6 +95,7 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         max_fps: q.get("fps").and_then(|s| s.parse().ok()).unwrap_or(60),
         hdr: q.get("hdr") == Some(&"1"),
         audio: q.get("ac").unwrap_or(&"opus,mp4a").split(',').map(str::to_owned).collect(),
+        drc: q.get("drc") == Some(&"1"),
     };
     let t = Instant::now();
     let (p, cached) = yt::player(id)?;
