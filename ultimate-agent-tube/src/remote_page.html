@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ultimate Smart Tube · Télécommande</title>
+<style>
+:root{--bg:#0b0b0c;--card:#161618;--card2:#1e1e21;--line:#2a2a2e;--txt:#f3f3f4;--dim:#a2a2a8;--red:#ff0033;--blue:#3ea6ff;--ok:#22c55e}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:radial-gradient(1200px 600px at 50% -200px,#2a0a12 0%,var(--bg) 60%) fixed;color:var(--txt);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:28px 16px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.logo{width:44px;height:31px;background:var(--red);border-radius:9px;display:grid;place-items:center;box-shadow:0 6px 24px #ff003355;flex:none}
+.logo:after{content:"";border-left:13px solid #fff;border-top:8px solid transparent;border-bottom:8px solid transparent;margin-left:3px}
+header b{font-size:18px}header span{display:block;color:var(--dim);font-size:13px}
+select,input{font:inherit;color:var(--txt);background:#0f0f11;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+select:focus,input:focus{outline:none;border-color:var(--blue)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.bar select{flex:1;min-width:200px}
+.search{display:flex;gap:10px;margin-bottom:18px}.search input{flex:1;min-width:0}
+button{font:600 15px system-ui,sans-serif;border:0;border-radius:999px;padding:12px 18px;cursor:pointer;background:var(--txt);color:#0b0b0c}
+button.g{background:var(--card2);color:var(--txt);border:1px solid var(--line)}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px}
+.now{color:var(--dim);font-size:14px;margin:-6px 0 16px;min-height:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.v{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;transition:transform .12s,border-color .12s}
+.v:hover{transform:translateY(-2px);border-color:#444}
+.th{position:relative;aspect-ratio:16/9;background:#222}.th img{width:100%;height:100%;object-fit:cover;display:block}
+.th span{position:absolute;right:6px;bottom:6px;background:#000c;border-radius:4px;padding:1px 5px;font-size:12px;font-weight:600}
+.v div.t{padding:10px 12px 12px;font-size:14px;font-weight:600;line-height:1.35}
+.v div.t small{display:block;color:var(--dim);font-weight:400;margin-top:4px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:10px 18px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+.empty{color:var(--dim);text-align:center;padding:40px 0}
+</style></head>
+<body><div class="wrap">
+<header><div class="logo"></div><div><b>Ultimate Smart Tube</b><span>Télécommande : chercher et envoyer une vidéo à la TV</span></div></header>
+<div class="bar"><select id="tv"><option value="">Recherche des TV…</option></select><button class="g" id="ref">Actualiser</button></div>
+<div class="now" id="now"></div>
+<div class="ctl"><button class="g" data-c="play">▶ Lecture</button><button class="g" data-c="pause">❚❚ Pause</button><button class="g" data-c="prev">⏮ Précédente</button><button class="g" data-c="next">⏭ Suivante</button><button class="g" data-c="stop">■ Arrêter</button></div>
+<form class="search" id="f"><input id="q" placeholder="Rechercher sur YouTube" autocomplete="off"><button>Rechercher</button></form>
+<div class="grid" id="res"></div>
+<div class="empty" id="empty">Choisissez une TV, cherchez une vidéo, puis cliquez dessus : elle se lance sur la TV.</div>
+</div><div class="toast" id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let tt=0;const toast=t=>{$('toast').textContent=t;$('toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('toast').classList.remove('on'),2200)};
+async function tvs(){const t=await (await fetch('/v1/tele/tvs')).text();const sel=$('tv'),cur=sel.value||localStorage.getItem('tv')||'';
+ const rows=t.split('\n').filter(l=>l.startsWith('t\t')).map(l=>l.split('\t'));
+ sel.innerHTML=rows.length?rows.map(r=>'<option value="'+esc(r[1])+'">'+esc(r[2])+'</option>').join(''):'<option value="">Aucune TV à l\'écoute (appli ouverte, cast activé)</option>';
+ if(rows.some(r=>r[1]===cur))sel.value=cur;now()}
+async function now(){const d=$('tv').value;if(!d){$('now').textContent='';return}localStorage.setItem('tv',d);
+ const t=await (await fetch('/v1/tele/tvs')).text();const r=t.split('\n').map(l=>l.split('\t')).find(r=>r[0]==='t'&&r[1]===d);
+ $('now').textContent=r&&r[3]?'En cours : '+r[3]:''}
+async function send(c,id){const d=$('tv').value;if(!d){toast('Choisissez une TV');return}
+ const r=await fetch('/v1/tele/send?t='+encodeURIComponent(d)+'&c='+c+(id?'&id='+id:''),{method:'POST'});
+ toast(r.ok?(id?'Envoyé à la TV':'Commande envoyée'):'Échec : '+(await r.text()).replace(/^e /,''));setTimeout(now,1500)}
+document.querySelectorAll('.ctl button').forEach(b=>b.onclick=()=>send(b.dataset.c));
+$('ref').onclick=tvs;$('tv').onchange=now;
+$('f').onsubmit=async e=>{e.preventDefault();const d=$('tv').value,q=$('q').value.trim();if(!q)return;if(!d){toast('Choisissez une TV');return}
+ $('empty').textContent='Recherche…';$('empty').style.display='block';$('res').innerHTML='';
+ const t=await (await fetch('/v1/tele/search?t='+encodeURIComponent(d)+'&q='+encodeURIComponent(q))).text();
+ const v=t.split('\n').filter(l=>l.startsWith('h\t')).map(l=>l.split('\t')).filter(f=>f[1]&&f[1].length===11);
+ $('empty').style.display=v.length?'none':'block';$('empty').textContent='Aucun résultat';
+ $('res').innerHTML=v.map(f=>'<div class="v" data-id="'+f[1]+'"><div class="th"><img loading="lazy" src="/v1/thumb?id='+f[1]+'&w=320">'+(f[3]==='1'?'<span style="background:#e00">EN DIRECT</span>':f[2]?'<span>'+esc(f[2])+'</span>':'')+'</div><div class="t">'+esc(f[6])+'<small>'+esc(f[4])+'</small></div></div>').join('');
+ document.querySelectorAll('.v').forEach(x=>x.onclick=()=>send('p',x.dataset.id))};
+tvs();setInterval(now,10000);
+</script></body></html>

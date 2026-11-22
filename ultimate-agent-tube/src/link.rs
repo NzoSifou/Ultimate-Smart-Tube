@@ -27,6 +27,13 @@ fn norm_code(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
 
+/// Nom des TV (réglages Android), envoyé avec chaque code de liaison ; gardé pour la télécommande web.
+static TV_NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+pub fn tv_label(dev: &str) -> String {
+    TV_NAMES.lock().unwrap().as_ref().and_then(|m| m.get(dev).cloned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "TV".into())
+}
+
 /// Instance Ultimate Firefox : adresse de sa vue web (signal de vie du contrôleur), et connexions demandées
 /// sur la page : jeton de la session -> (code de la TV, mot de passe de la vue, demandée à, transmise au contrôleur).
 static FF_VIEW: Mutex<Option<(String, Instant)>> = Mutex::new(None);
@@ -182,6 +189,9 @@ pub fn new_code(dev: &str, host: &str, tv: &str) -> Result<String, String> {
     let clean = |s: &str| s.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>' | '&' | '"')).take(60).collect::<String>().trim().to_owned();
     let (tn, tm) = tv.split_once('|').unwrap_or((tv, ""));
     let tv = (clean(tn), clean(tm));
+    if !tv.0.is_empty() {
+        TV_NAMES.lock().unwrap().get_or_insert_default().insert(dev.to_owned(), tv.0.clone());
+    }
     let a = crate::acct::account_of(dev).ok_or("TV non connectée à un compte")?;
     let mut x = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 ^ (dev.len() as u64) << 40 | 1;
     for b in dev.bytes() {

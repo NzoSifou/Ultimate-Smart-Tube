@@ -534,3 +534,58 @@ pub fn stop(dev: &str) -> Result<String, String> {
     }
     Ok("ok\n".into())
 }
+
+// ---------- télécommande web (page /tele du serveur) ----------
+
+/// Clé d'une TV pour la page : jamais l'identifiant de la TV lui-même (il donne accès à l'API du compte).
+fn tele_key(dev: &str) -> String {
+    let h = ring::digest::digest(&ring::digest::SHA256, format!("tele:{dev}:{}", crate::link::token()).as_bytes());
+    h.as_ref()[..6].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// TV qui écoutent (cast activé, appli ouverte : interrogation il y a moins de 90 s) :
+/// « t clé nom état » (état : vidéo en cours et position).
+pub fn tele_tvs() -> String {
+    let screens: Vec<(String, Arc<Screen>)> = SCREENS.lock().unwrap().get_or_insert_default().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut o = String::new();
+    for (dev, s) in screens {
+        let g = s.st.lock().unwrap();
+        if g.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(90)) {
+            continue;
+        }
+        let acct = crate::acct::account_of(&dev).map(|a| a.name).unwrap_or_default();
+        let tv = crate::link::tv_label(&dev);
+        let name = if acct.is_empty() { tv } else { format!("{tv} · {acct}") };
+        let (v, t, d, st, _) = &g.now;
+        let state = if v.is_empty() || *st == 0 {
+            String::new()
+        } else {
+            let mmss = |x: f64| format!("{}:{:02}", (x as u64) / 60, (x as u64) % 60);
+            format!("{} {} / {} (youtu.be/{v})", if *st == 2 { "En pause" } else { "En lecture" }, mmss(*t), mmss(*d))
+        };
+        o.push_str(&format!("t\t{}\t{}\t{}\n", tele_key(&dev), name.replace(['\t', '\n'], " "), state));
+    }
+    o
+}
+
+/// TV d'une clé de la page.
+pub fn tele_dev(key: &str) -> Result<String, String> {
+    let devs: Vec<String> = SCREENS.lock().unwrap().get_or_insert_default().keys().cloned().collect();
+    devs.into_iter().find(|d| tele_key(d) == key).ok_or_else(|| "TV inconnue : actualisez la liste".to_owned())
+}
+
+/// Commande de la page pour une TV : « p » + vidéo (lecture), play, pause, next, prev, stop.
+pub fn tele_send(key: &str, c: &str, id: &str) -> Result<String, String> {
+    let dev = tele_dev(key)?;
+    let cmd = match c {
+        "p" if id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => format!("p\t{id}\t0\t\t{id}"),
+        "play" | "pause" | "next" | "prev" | "stop" => c.to_owned(),
+        _ => return Err("commande inconnue".into()),
+    };
+    let s = screen(&dev)?;
+    let mut g = s.st.lock().unwrap();
+    g.cmds.push_back(cmd);
+    s.cv.notify_all();
+    println!("télécommande web : « {c} » {id} pour la TV {dev}");
+    Ok("ok\n".into())
+}

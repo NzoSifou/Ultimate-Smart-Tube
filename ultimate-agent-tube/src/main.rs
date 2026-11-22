@@ -223,6 +223,12 @@ fn handle(mut s: TcpStream) {
     // DeArrow demandé par la TV : 1 titres, 2 miniatures
     let da: u8 = q.get("da").and_then(|v| v.parse().ok()).unwrap_or(0);
     // page de liaison de la session web (historique), ouverte depuis un ordinateur
+    // télécommande web : chercher une vidéo et l'envoyer à une TV
+    if path == "/tele" {
+        let b = include_str!("remote_page.html");
+        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{b}", b.len());
+        return;
+    }
     if path == "/" || path == "/lier" || path == "/lier/ff" {
         let (code, ctype, b) = if line.starts_with("POST ") {
             match if path == "/lier/ff" { link::ff_start(&body_in) } else { link::post(&body_in) } {
@@ -329,6 +335,12 @@ fn handle(mut s: TcpStream) {
         "/v1/web/status" => Ok(link::status(q.get("c").copied().unwrap_or(""))),
         "/v1/web/forget" => dev(&q).and_then(history::forget),
         "/v1/web/ff" => Ok(link::ff_info()),
+        "/v1/tele/tvs" => Ok(cast::tele_tvs()),
+        "/v1/tele/send" => cast::tele_send(q.get("t").copied().unwrap_or(""), q.get("c").copied().unwrap_or(""), q.get("id").copied().unwrap_or("")),
+        "/v1/tele/search" => cast::tele_dev(q.get("t").copied().unwrap_or("")).and_then(|d| acct::account_of(&d).ok_or_else(|| "TV sans compte".to_owned())).and_then(|a| {
+            let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
+            if s.is_empty() || s.len() > 200 { Err("recherche vide".into()) } else { home::search(&a, &s) }
+        }),
         "/v1/web/push" => link::push(&tok, &view, &sess, &body_in),
         "/v1/web/ff/poll" => link::ff_poll(&tok, &view),
         "/v1/web/ff/cancel" => link::ff_cancel(q.get("t").copied().unwrap_or("")),
