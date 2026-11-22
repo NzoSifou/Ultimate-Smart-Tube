@@ -340,7 +340,10 @@ fn handle(mut s: TcpStream) {
         }),
         "/v1/browse" => acct_of(&q).and_then(|a| {
             let b = q.get("b").copied().filter(|b| (b.starts_with("FE") || b.starts_with("VL")) && b.len() < 80 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')).ok_or("page inconnue")?;
-            home::page(&a, b)
+            match q.get("c").map(|c| pct(c)).filter(|c| !c.is_empty() && c.len() < 4000 && !c.contains(['\n', '\r', '\t'])) {
+                Some(c) => home::page_more(&a, b, &c),
+                None => home::page(&a, b),
+            }
         }),
         "/v1/search" => acct_of(&q).and_then(|a| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();

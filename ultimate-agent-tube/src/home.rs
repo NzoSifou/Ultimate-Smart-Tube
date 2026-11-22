@@ -720,10 +720,46 @@ fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
 
 /// Page générique de l'appli TV (Bibliothèque, Historique, À regarder plus tard, playlist…) :
 /// « T titre », puis les rangées ; une grille ou une liste de playlist devient des rangées de 3 sans titre.
+/// Pages suivantes d'une liste (playlist, grille) à partir du jeton `c` : au plus `pages` pages ; renvoie le
+/// jeton qui reste (liste plus longue).
+fn list_more(tok: &str, mut c: Option<String>, pages: usize, items: &mut Vec<Tile>) -> Option<String> {
+    for _ in 0..pages {
+        let t = c.take()?;
+        let Ok(v2) = browse(tok, json!({"context": ctx(), "continuation": t})) else { return None };
+        let g2 = find(&v2, "playlistVideoListContinuation").or_else(|| find(&v2, "gridContinuation"))?;
+        let n0 = items.len();
+        tiles(g2, items);
+        if items.len() == n0 {
+            return None;
+        }
+        c = next_cont(g2);
+    }
+    c
+}
+
+/// Suite d'une page longue (jeton « C » de `page`) : rangées suivantes, et « C » s'il en reste.
+pub fn page_more(a: &Acct, b: &str, c: &str) -> Result<String, String> {
+    let t0 = Instant::now();
+    let tok = acct::token(a)?;
+    let mut items = Vec::new();
+    let rest = list_more(&tok, Some(c.to_owned()), 20, &mut items);
+    let per = if b.starts_with("VL") { 1 } else { 3 };
+    let rows: Vec<(Shelf, Option<String>)> = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec() }, None)).collect();
+    let mut o = String::with_capacity(64 << 10);
+    let n = rows_txt(&rows, &mut o);
+    if let Some(t) = rest.filter(|t| t.len() < 4000 && !t.contains(['\n', '\r', '\t'])) {
+        o.push_str(&format!("C {t}\n"));
+    }
+    println!("page {b} « {} », suite : {n} cartes en {} ms", a.name, t0.elapsed().as_millis());
+    save_menus(a);
+    Ok(o)
+}
+
 pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
     let v = browse(&tok, json!({"context": ctx(), "browseId": b}))?;
+    let mut rest = None;
     let mut o = String::with_capacity(64 << 10);
     let em = find(&v, "entityMetadataRenderer");
     let title = em.map(|e| text(&e["title"])).unwrap_or_default();
@@ -746,25 +782,17 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         let mut items = Vec::new();
         if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")) {
             tiles(g, &mut items);
-            // suite de la liste (playlists, historique) : jusqu'à 10 pages
-            let mut c = next_cont(g);
-            for _ in 0..10 {
-                let Some(t) = c.take() else { break };
-                let Ok(v2) = browse(&tok, json!({"context": ctx(), "continuation": t})) else { break };
-                let Some(g2) = find(&v2, "playlistVideoListContinuation").or_else(|| find(&v2, "gridContinuation")) else { break };
-                let n0 = items.len();
-                tiles(g2, &mut items);
-                if items.len() == n0 {
-                    break;
-                }
-                c = next_cont(g2);
-            }
+            // suite de la liste (playlists, historique) : 10 pages tout de suite, le reste en descendant (« C »)
+            rest = list_more(&tok, next_cont(g), 10, &mut items);
         }
         // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; ailleurs, grille de 3
         let per = if b.starts_with("VL") { 1 } else { 3 };
         rows = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec() }, None)).collect();
     }
     let n = rows_txt(&rows, &mut o);
+    if let Some(t) = rest.filter(|t| t.len() < 4000 && !t.contains(['\n', '\r', '\t'])) {
+        o.push_str(&format!("C {t}\n"));
+    }
     println!("page {b} « {} » : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
     save_menus(a);
     Ok(o)

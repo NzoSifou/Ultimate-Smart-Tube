@@ -301,9 +301,26 @@ pub fn fetch_page(c: &super::Cfg, b: &str, ck: Option<String>) {
             Ok(s) => {
                 let title = s.lines().find_map(|l| l.strip_prefix("T ")).unwrap_or("").to_owned();
                 let by = s.lines().find_map(|l| l.strip_prefix("B ")).unwrap_or("").to_owned();
-                send(Ev::Page(b, format!("{title}\u{1}{by}"), parse_rows(&s), String::new()));
+                // longue playlist : la suite se charge en descendant (« C »)
+                let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
+                send(Ev::Page(b, format!("{title}\u{1}{by}"), parse_rows(&s), more));
             }
             Err(e) => send(Ev::Err(format!("Bibliothèque : {e}"))),
+        }
+    });
+}
+
+/// Suite d'une longue playlist (ou grille) de l'appli TV.
+pub fn fetch_page_more(c: &super::Cfg, b: &str, tok: &str) {
+    let (c, b, tok) = (c.clone(), b.to_owned(), tok.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/browse?b={b}&c={}", enc(&tok))) {
+        Ok(s) => {
+            let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
+            send(Ev::PageMore(b, parse_rows(&s), more));
+        }
+        Err(e) => {
+            crate::l!("page {b}, suite : {e}");
+            send(Ev::PageMore(b, vec![], String::new()));
         }
     });
 }
@@ -2689,13 +2706,20 @@ impl St {
     fn hist_more(&mut self) {
         let r = self.r;
         let ck = self.web_cookie.clone();
-        let Some(p) = self.lstack.last_mut().filter(|p| p.b == "FEhistory") else { return };
-        if p.more.is_empty() || p.busy || r + 4 < p.rows.len() {
+        let Some(p) = self.lstack.last_mut() else { return };
+        // playlist : une vidéo par rangée, on anticipe davantage
+        let ahead = if p.b.starts_with("VL") { 12 } else { 4 };
+        if p.more.is_empty() || p.busy || r + ahead < p.rows.len() {
             return;
         }
-        let Some(ck) = ck else { return };
-        p.busy = true;
-        fetch_hist_more(&self.c, ck, p.more.clone());
+        if p.b == "FEhistory" {
+            let Some(ck) = ck else { return };
+            p.busy = true;
+            fetch_hist_more(&self.c, ck, p.more.clone());
+        } else {
+            p.busy = true;
+            fetch_page_more(&self.c, &p.b, &p.more);
+        }
     }
 
     /// Barre de l'historique : recherche limitée à l'historique (page de recherche, bouton ←).

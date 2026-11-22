@@ -2359,7 +2359,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         p.more = more;
                         for r in rows {
                             match p.rows.last_mut() {
-                                Some(l) if l.title == r.title => l.items.extend(r.items),
+                                Some(l) if !l.title.is_empty() && l.title == r.title => l.items.extend(r.items),
                                 _ => p.rows.push(r),
                             }
                         }
