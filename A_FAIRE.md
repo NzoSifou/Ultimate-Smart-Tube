@@ -149,8 +149,11 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [ ] **Sous-titres générés** quand une vidéo n'en a aucun : whisper.cpp sur le home lab (lent sur le CPU, à mesurer).
 - [ ] **Home Assistant** (déjà sur le home lab) : la vidéo se met en pause quand on sonne, lumières tamisées à la
   lecture, « Lire sur la TV » depuis HA ; via un webhook du serveur.
-- [ ] **Page web de télécommande** servie par le serveur : chercher depuis un PC/téléphone et envoyer à la TV,
-  sans passer par YouTube (complète le cast).
+- [x] **Page web de télécommande** (22 nov.) : http://192.168.1.124:47820/tele (ou ultimate-smart-tube.local/tele) :
+  liste des TV à l'écoute (appli ouverte, cast activé), recherche avec miniatures, clic = lecture sur la TV,
+  boutons lecture / pause / précédente / suivante / arrêter (par le canal du cast). La page ne voit jamais
+  l'identifiant des TV (clé dérivée). Vérifié : recherche, commande « arrêter » reçue par la TV ; lancement d'une
+  vidéo pas essayé (ajouterait à l'historique).
 - [ ] **Rangée « Prochaines vidéos » sur l'écran d'accueil d'Android TV** (canaux Leanback / Watch Next) et
   notification des nouvelles vidéos des abonnements.
 - [ ] **Vidéos « À regarder plus tard » préchargées sur le serveur** (début ou totalité) : démarrage instantané
