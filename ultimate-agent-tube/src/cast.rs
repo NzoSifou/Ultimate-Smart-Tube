@@ -584,6 +584,10 @@ pub fn tele_send(key: &str, c: &str, id: &str) -> Result<String, String> {
     };
     let s = screen(&dev)?;
     let mut g = s.st.lock().unwrap();
+    // appli fermée : la commande ne doit pas attendre (elle se lancerait à la prochaine ouverture)
+    if g.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(40)) {
+        return Err("l'appli n'est pas ouverte sur cette TV".into());
+    }
     g.cmds.push_back(cmd);
     s.cv.notify_all();
     println!("télécommande web : « {c} » {id} pour la TV {dev}");
