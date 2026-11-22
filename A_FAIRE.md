@@ -57,6 +57,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
   propres) -> cookies youtube.com envoyés à /v1/web/push -> Firefox fermé, le serveur renouvelle la session.
   Image ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions), egg ultimate-firefox/egg-ultimate-firefox-tube.json (« Ultimate Firefox Tube »).
   L'utilisateur importe l'egg et crée le serveur ; puis vérifier une liaison complète et deux en même temps.
+- [x] Ultimate Firefox Tube (22 nov.) : vue sans barre noVNC, Firefox en kiosque, pavé numérique et collage (texte
+  tapé), touches répétées, écran qui suit la taille de l'onglet en temps réel (TigerVNC + matchbox) : validé.
 - [ ] Ultimate Firefox Tube : fermeture manuelle de l'onglet Firefox toujours pas détectée (testé le 22 nov. :
   surveillance de la fenêtre par la page + sendBeacon de la vue au pagehide -> /v1/web/ff/cancel). Le chemin
   serveur marche (état « s cancel », Firefox fermé) ; c'est le signal du navigateur qui n'arrive pas. Pistes :
