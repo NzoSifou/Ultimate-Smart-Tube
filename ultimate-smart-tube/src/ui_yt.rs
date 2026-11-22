@@ -628,6 +628,7 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 
 /// Valeurs par défaut des réglages.
 const PREF_DEF: &[(&str, &str)] = &[
+    ("next_cd", "8"),
     ("clock", "0"),
     ("f_shorts", "0"),
     ("f_seen", "0"),
@@ -783,6 +784,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
     SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
+    SetE::Choice { key: "next_cd", title: "Compte à rebours de la vidéo suivante", desc: "La carte « À suivre » apparaît autant de secondes avant la fin ; à zéro, la vidéo suivante démarre", icon: ic::SKIP_NEXT, opts: &[("3 secondes", "3"), ("5 secondes", "5"), ("8 secondes", "8"), ("10 secondes", "10"), ("15 secondes", "15"), ("20 secondes", "20")] },
     SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et lecteur", "2")] },
     SetE::Hdr("FILTRES"),
     SetE::Choice { key: "f_shorts", title: "Masquer les Shorts", desc: "Plus de Shorts dans l'accueil, les abonnements et la recherche (la section Shorts reste)", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
@@ -3481,6 +3483,7 @@ impl St {
                     }
                     ES_X => {
                         self.upnext = None;
+                        self.up_skip = self.playing_id.clone();
                         self.es_foc = t.first().map_or(0, |x| x.0);
                     }
                     i => {
@@ -3499,6 +3502,7 @@ impl St {
             }
             4 | 111 if self.upnext.is_some() => {
                 self.upnext = None;
+                self.up_skip = self.playing_id.clone();
                 self.es_foc = t.first().map_or(0, |x| x.0);
                 Some(true)
             }
@@ -3508,6 +3512,93 @@ impl St {
             }
             _ => None,
         }
+    }
+
+    /// Icône « croix directionnelle » (assets/dpad.png, dessinée d'après l'appli YouTube), chargée une fois.
+    fn dpad_tex(&mut self, gl: &mut Gl) -> u32 {
+        if let Some(t) = self.dpad {
+            return t;
+        }
+        let mut dec = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../assets/dpad.png")[..]));
+        dec.set_transformations(png::Transformations::EXPAND);
+        let t = match dec.read_info() {
+            Ok(mut rd) => {
+                let mut buf = vec![0u8; rd.output_buffer_size()];
+                match rd.next_frame(&mut buf) {
+                    Ok(info) => {
+                        // alpha prémultiplié (mélange de l'interface)
+                        for px in buf.chunks_exact_mut(4) {
+                            let a = px[3] as u32;
+                            for c in &mut px[..3] {
+                                *c = ((*c as u32 * a + 127) / 255) as u8;
+                            }
+                        }
+                        gl.tex_rgba(info.width as i32, info.height as i32, &buf)
+                    }
+                    Err(_) => 0,
+                }
+            }
+            Err(_) => 0,
+        };
+        self.dpad = Some(t);
+        t
+    }
+
+    /// Carte « À suivre » : apparaît quand il reste autant de secondes que le réglage (lecture automatique,
+    /// hors direct, boucle et minuteur « fin de la vidéo ») ; à l'échéance, la vidéo suivante démarre tout de suite.
+    /// Revenir en arrière dans la vidéo la retire.
+    pub(super) fn upnext_tick(&mut self, dirty: &mut bool) {
+        let Some(p) = self.playing.as_ref() else {
+            self.upnext = None;
+            return;
+        };
+        let (live, dur) = (p.live, p.dur);
+        let pos = crate::play_pos_ms().unwrap_or(0);
+        let cd = self.pref("next_cd").parse::<i64>().unwrap_or(8).clamp(1, 60) * 1000;
+        if let Some((it, at, stop)) = self.upnext.clone() {
+            if !stop && !self.ended && dur > 0 && pos < dur - cd - 2000 {
+                // retour en arrière : plus de compte à rebours
+                self.upnext = None;
+                *dirty = true;
+            } else if !stop && Instant::now() >= at {
+                self.upnext = None;
+                self.play_next(it.id);
+                *dirty = true;
+            } else if !stop {
+                *dirty = true;
+            }
+            return;
+        }
+        if live || dur <= 0 || self.pref("autoplay") != "1" || self.reel || self.sleep_end || self.ended {
+            return;
+        }
+        if self.looping.is_some() && self.looping == self.playing_id {
+            return;
+        }
+        if self.up_skip.is_some() && self.up_skip == self.playing_id {
+            return;
+        }
+        let left = dur - pos;
+        if left > cd || left < 300 || self.paused {
+            return;
+        }
+        // suivante : la file (playlist, cast), sinon la proposition de YouTube
+        let next = if self.qpos + 1 < self.queue.len() && self.playing_id.as_deref() == self.queue.get(self.qpos).map(|s| s.as_str()) {
+            self.queue.get(self.qpos + 1).cloned()
+        } else {
+            self.sugg_auto.clone().or_else(|| self.sugg.first().map(|x| x.id.clone()))
+        };
+        let Some(id) = next else { return };
+        let it = self.sugg.iter().find(|x| x.id == id).cloned().or_else(|| self.find_item(&id)).unwrap_or_else(|| Item { id: id.clone(), ..Default::default() });
+        if self.queue.get(self.qpos + 1) == Some(&id) {
+            self.qpos += 1;
+        }
+        let nav = self.es_nav;
+        self.upnext = Some((it, Instant::now() + Duration::from_millis(left as u64), nav));
+        if !nav {
+            self.es_foc = ES_CARD;
+        }
+        *dirty = true;
     }
 
     /// Chaîne abonnée ? (connu pour la chaîne de la vidéo en cours)
@@ -3591,8 +3682,8 @@ impl St {
             }
             gl.ring(x - 2.0, y - 2.0, w + 4.0, h + 4.0, r + 2.0, 9.0, if foc { FOC } else { GRAY });
         }
-        // aide en bas (pas une fois la vidéo terminée : la carte « À suivre » prend le relais)
-        if !self.ended {
+        // aide en bas (pas une fois la vidéo terminée ni pendant le compte à rebours : la carte prend le relais)
+        if !self.ended && self.upnext.is_none() {
             if self.es_nav {
                 let t = "Reprendre la vidéo";
                 let tw = gl.measure(t, 26, 0);
@@ -3604,15 +3695,12 @@ impl St {
                     gl.rect(968.0 - k * 2.0, 1012.0 + k * 2.0, 3.0, 3.0, WHITE);
                 }
             } else {
-                // croix directionnelle, haut en évidence, puis « Liens dans la vidéo »
-                let (cx, cy) = (126.0, 977.0);
-                gl.circle(cx, cy, 30.0, [0.82, 0.82, 0.82, 1.0]);
-                gl.circle(cx, cy, 11.0, [0.45, 0.45, 0.45, 1.0]);
-                gl.circle(cx, cy - 20.0, 7.0, [0.3, 0.3, 0.3, 1.0]);
-                gl.circle(cx, cy + 20.0, 4.0, [0.6, 0.6, 0.6, 1.0]);
-                gl.circle(cx - 20.0, cy, 4.0, [0.6, 0.6, 0.6, 1.0]);
-                gl.circle(cx + 20.0, cy, 4.0, [0.6, 0.6, 0.6, 1.0]);
-                Self::text_sh(gl, "Liens dans la vidéo", 173.0, 988.0, 28, 0, WHITE, 600.0);
+                // dégradé noir depuis le bas, croix directionnelle (haut en blanc), « Liens dans la vidéo »
+                gl.grad(0.0, 760.0, 1920.0, 220.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.9]);
+                gl.rect(0.0, 980.0, 1920.0, 100.0, [0.0, 0.0, 0.0, 0.9]);
+                let t = self.dpad_tex(gl);
+                gl.image_rgba(t, 96.0, 947.0, 60.0, 60.0, 1.0);
+                gl.text("Liens dans la vidéo", 173.0, 988.0, 28, 0, WHITE, 600.0);
             }
         }
         gl.alpha = a;
@@ -3622,9 +3710,11 @@ impl St {
     /// (miniature, durée), titre et chaîne dessous, bouton ✕ ; la carte est sélectionnée d'office.
     pub(super) fn draw_upnext(&self, gl: &mut Gl) {
         let Some((it, t0, stop)) = &self.upnext else { return };
-        let left = 8u64.saturating_sub(t0.elapsed().as_secs()).max(1);
+        let left = t0.saturating_duration_since(Instant::now()).as_secs_f32().ceil().max(1.0) as u64;
         let a = gl.alpha;
         gl.alpha = 1.0;
+        // le reste de l'écran (vidéo, éléments du créateur) est assombri : la carte ressort
+        gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.0, 0.0, 0.0, 0.62]);
         let (x, y, w, h) = (1428.0, 565.0, 406.0, 228.0);
         let cx = x + w / 2.0;
         let label = if *stop { "À suivre".to_owned() } else { format!("À suivre dans  {left}") };

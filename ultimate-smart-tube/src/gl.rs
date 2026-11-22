@@ -276,6 +276,20 @@ impl Gl {
         t
     }
 
+    /// Image RVBA (alpha prémultiplié), lissée.
+    pub fn tex_rgba(&self, w: i32, h: i32, d: &[u8]) -> c_uint {
+        let mut t = 0;
+        unsafe {
+            glGenTextures(1, &mut t);
+            glBindTexture(0x0DE1, t);
+            for (p, v) in [(0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)] {
+                glTexParameteri(0x0DE1, p, v);
+            }
+            glTexImage2D(0x0DE1, 0, 0x1908, w, h, 0, 0x1908, 0x1401, d.as_ptr() as _);
+        }
+        t
+    }
+
     pub fn tex_free(&self, t: c_uint) {
         unsafe { glDeleteTextures(1, &t) };
     }
@@ -366,6 +380,11 @@ impl Gl {
         let (p0, p1, p2, p3) = ((a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny));
         self.tri(p0, p1, p2, c);
         self.tri(p0, p2, p3, c);
+    }
+
+    /// Image avec transparence (RVBA prémultipliée : icônes).
+    pub fn image_rgba(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, a: f32) {
+        self.quad(3, t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, a]);
     }
 
     pub fn image(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, a: f32) {

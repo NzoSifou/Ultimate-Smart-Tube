@@ -615,7 +615,12 @@ struct St {
     looping: Option<String>,
     /// lecture automatique : vidéo suivante (id, titre) lancée à la fin du compte à rebours (OK : tout de suite,
     /// Retour : annuler)
+    /// (vidéo, échéance du compte à rebours, compte à rebours arrêté)
     upnext: Option<(Item, Instant, bool)>,
+    /// compte à rebours annulé pour cette vidéo (pas de nouvelle carte avant la fin)
+    up_skip: Option<String>,
+    /// icône « croix directionnelle » de « Liens dans la vidéo »
+    dpad: Option<u32>,
     /// écran de fin : éléments du créateur, élément sélectionné (ou carte « À suivre » / ✕), vidéo terminée
     es: Vec<yt::Es>,
     es_foc: usize,
@@ -2006,6 +2011,8 @@ fn new_st(c: Cfg) -> St {
         sleep_end: false,
         looping: None,
         upnext: None,
+        up_skip: None,
+        dpad: None,
         es: vec![],
         es_foc: yt::ES_CARD,
         ended: false,
@@ -2417,25 +2424,20 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             continue;
                         }
                     }
-                    if st.qpos + 1 < st.queue.len() && st.playing_id.as_deref() == st.queue.get(st.qpos).map(|s| s.as_str()) {
+                    if st.upnext.is_none() && st.qpos + 1 < st.queue.len() && st.playing_id.as_deref() == st.queue.get(st.qpos).map(|s| s.as_str()) {
                         st.qpos += 1;
                         let id = st.queue[st.qpos].clone();
                         st.play_next(id);
                         dirty = true;
                         continue;
                     }
-                    // lecture automatique : la vidéo suivante proposée par YouTube
-                    if st.playing.as_ref().is_some_and(|p| !p.live) && st.pref("autoplay") == "1" {
-                        if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
-                            // compte à rebours de 8 s, comme l'appli YouTube
-                            let it = st.sugg.iter().find(|x| x.id == id).cloned().unwrap_or_else(|| Item { id: id.clone(), ..Default::default() });
-                            // on parcourait les éléments : pas de lancement automatique sous ses yeux
-                            let nav = st.es_nav;
-                            st.upnext = Some((it, Instant::now(), nav));
-                            if !nav {
-                                st.es_foc = yt::ES_CARD;
-                            }
+                    // lecture automatique : le compte à rebours a commencé avant la fin ; arrivé ici, on enchaîne
+                    if let Some((it, _, stop)) = st.upnext.clone() {
+                        if !stop {
+                            st.upnext = None;
+                            st.play_next(it.id);
                             dirty = true;
+                            continue;
                         }
                     }
                 }
@@ -2726,18 +2728,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 dirty = true;
             }
         }
-        // vidéo suivante : compte à rebours (redessin chaque seconde, lancement à 0)
-        if let Some((it, t0, stop)) = st.upnext.clone() {
-            if st.playing.is_none() {
-                st.upnext = None;
-            } else if !stop && t0.elapsed() >= Duration::from_secs(8) {
-                st.upnext = None;
-                st.play_next(it.id);
-                dirty = true;
-            } else if !stop {
-                dirty = true;
-            }
-        }
+        // vidéo suivante : la carte « À suivre » apparaît N s avant la fin (réglage), et à 0 on enchaîne
+        st.upnext_tick(&mut dirty);
         // horloge : redessin quand la minute change
         if st.pref("clock") != "0" {
             let m = yt::local_hm().1;

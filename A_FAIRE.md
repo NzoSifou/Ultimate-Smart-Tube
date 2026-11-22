@@ -183,6 +183,11 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   vidéo lue, playlist ouverte, chaîne ouverte) ; carte « À suivre dans N » (miniature, durée, titre, chaîne, ✕),
   OK la lance, ✕ ou Retour annule, se déplacer arrête le compte à rebours. Vérifié sur la TV (capture) ; navigation
   entre les éléments pas encore essayée. La carte peut chevaucher un élément du créateur (selon sa mise en page).
+- [x] Écran de fin, retouches (22 nov.) : « Liens dans la vidéo » avec l'icône croix directionnelle de YouTube
+  (assets/dpad.png) sur dégradé noir ; Haut : navigation, « Reprendre la vidéo » ; chaîne : panneau + S'ABONNER
+  (vers la droite près du bord) ; carte « À suivre » qui apparaît N s avant la fin (Paramètres → « Compte à
+  rebours de la vidéo suivante », 3 à 20 s, 8 par défaut) avec le reste de l'écran assombri, et à 0 la vidéo
+  suivante démarre sans attendre la fin ; ✕ ou Retour l'annule pour cette vidéo. Vérifié sur la TV (captures).
 - [ ] Langue préférée des sous-titres (déjà retenue) et activation automatique selon la langue de la vidéo.
 
 ### Personnalisation simple
