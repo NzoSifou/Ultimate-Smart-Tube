@@ -338,12 +338,8 @@ pub fn cc_list(id: &str) -> Result<String, String> {
         };
         o.push_str(&format!("t {i}\t{l}\t{}\t{}\n", name.replace(['\t', '\n'], " "), *a as u8));
     }
-    // pas de piste en français : traduction automatique de YouTube (piste 1000 + source, manuelle de préférence)
-    if !p.cc.iter().any(|c| c.0.split('-').next() == Some("fr")) {
-        if let Some(src) = p.cc.iter().position(|c| !c.3).or(if p.cc.is_empty() { None } else { Some(0) }) {
-            o.push_str(&format!("t {}\tfr\tFrançais (traduction automatique)\t1\n", 1000 + src));
-        }
-    }
+    // (traduction automatique de YouTube, « &tlang=fr » : refusée depuis le serveur, page anti-robot « Sorry… » ;
+    // cc_text sait la demander pour une piste 1000 + n si un jour elle redevient possible)
     Ok(o)
 }
 

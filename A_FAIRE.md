@@ -226,7 +226,9 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Sous-titres automatiques (22 nov.) : Paramètres → « Sous-titres automatiques » : Dernier choix (comme avant),
   Langue étrangère (sous-titres dans votre langue seulement si la langue parlée, donnée par la piste automatique
   de YouTube, est différente ; langue = la dernière choisie, français sinon), Jamais. Pas testé sur la TV.
-- [ ] Sous-titres traduits automatiquement (YouTube sait traduire une piste) quand il n'y en a pas dans votre langue.
+- [ ] Sous-titres traduits automatiquement quand il n'y en a pas dans votre langue. Essayé le 22 nov. avec la
+  traduction de YouTube (« &tlang=fr ») : refusée depuis le serveur (page anti-robot « Sorry… », il faut un jeton
+  que seul le lecteur officiel obtient). Piste : LibreTranslate sur le home lab (voir plus haut).
 
 ### Personnalisation simple
 
