@@ -59,7 +59,9 @@ fn fetch(id: &str) -> Result<String, String> {
         let title = c["title"]["simpleText"].as_str().map(str::to_owned).unwrap_or_else(|| {
             c["title"]["runs"].as_array().map(|r| r.iter().filter_map(|x| x["text"].as_str()).collect()).unwrap_or_default()
         });
-        o.push_str(&format!("C {t}\t{}\n", title.replace(['\t', '\n', '\r'], " ")));
+        // miniature du chapitre (la plus grande, 336×188 : la taille de la rangée des chapitres de l'appli TV)
+        let th = c["thumbnail"]["thumbnails"].as_array().and_then(|v| v.last()).and_then(|x| x["url"].as_str()).unwrap_or("");
+        o.push_str(&format!("C {t}\t{}\t{th}\n", title.replace(['\t', '\n', '\r'], " ")));
     }
     Ok(o)
 }
