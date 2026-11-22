@@ -38,6 +38,8 @@ pub struct VInfo {
     pub desc: Vec<String>,
     /// chapitres donnés par YouTube (début ms, titre) ; vide : ceux de la description, s'il y en a
     pub chaps: Vec<(i64, String)>,
+    /// miniature de chaque chapitre (336×188)
+    pub chap_th: Vec<String>,
     pub comments: u64,
     pub handle: String,
     pub title: String,
@@ -113,10 +115,11 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
                 "p" => v.ts = x.parse().unwrap_or(0),
                 "D" => v.desc.push(x.into()),
                 "C" => {
-                    if let Some((t, n)) = x.split_once('\t') {
-                        if let Ok(t) = t.parse::<i64>() {
-                            v.chaps.push((t, n.chars().take(80).collect()));
-                        }
+                    // début_ms TAB titre TAB miniature
+                    let f: Vec<&str> = x.split('\t').collect();
+                    if let (Some(Ok(t)), Some(n)) = (f.first().map(|t| t.parse::<i64>()), f.get(1)) {
+                        v.chaps.push((t, n.chars().take(80).collect()));
+                        v.chap_th.push(f.get(2).unwrap_or(&"").to_string());
                     }
                 }
                 "m" => v.comments = x.parse().unwrap_or(0),
@@ -1305,6 +1308,31 @@ impl St {
         }
         // avance rapide aux flèches : OK applique (commandes masquées, comme YouTube), Retour annule, Haut / Bas
         // annulent aussi ; gauche / droite continuent
+        // rangée des chapitres (Haut quand elle est affichée) : gauche / droite passent d'un chapitre à l'autre, le
+        // curseur se place au début du chapitre ; OK applique ; Retour ou Bas reviennent à l'avance rapide
+        if let Some(ci) = self.chap_nav.filter(|_| self.seek_wait && self.seek.is_some()) {
+            let n = self.chapters.len();
+            match k {
+                21 | 22 => {
+                    let ni = if k == 21 { ci.saturating_sub(1) } else { (ci + 1).min(n - 1) };
+                    self.chap_nav = Some(ni);
+                    let at = self.seek.map_or(Instant::now(), |s| s.1);
+                    self.seek = Some((self.chapters[ni].0, at));
+                }
+                23 | 66 | 96 => {
+                    self.do_seek();
+                    self.ov_until = Instant::now();
+                    self.ov_hide = true;
+                }
+                _ => self.chap_nav = None,
+            }
+            return true;
+        }
+        if k == 19 && self.strip_shown() {
+            let t = self.seek.map_or(0, |s| s.0);
+            self.chap_nav = Some(self.chapters.iter().rposition(|c| c.0 <= t).unwrap_or(0));
+            return true;
+        }
         if self.seek_wait && self.seek.is_some() && !matches!(k, 21 | 22) {
             match k {
                 23 | 66 | 96 => {
@@ -1353,6 +1381,7 @@ impl St {
             }
             21 | 22 if !vis && self.playing.as_ref().is_some_and(|p| !p.live || p.dvr > 0) => {
                 self.ov_focus = 0;
+                self.scrub_min = true;
                 self.scrub(if k == 21 { -1 } else { 1 });
             }
             _ if !vis => self.ov_focus = PLAY,
@@ -1370,8 +1399,12 @@ impl St {
                 self.ov_until = Instant::now() + Duration::from_secs(30);
                 return true;
             }
-            21 if self.ov_focus == 0 => self.scrub(-1),
-            22 if self.ov_focus == 0 => self.scrub(1),
+            21 | 22 if self.ov_focus == 0 => {
+                if self.seek.is_none() {
+                    self.scrub_min = false;
+                }
+                self.scrub(if k == 21 { -1 } else { 1 });
+            }
             21 => self.ov_focus = (self.ov_focus - 1).max(1),
             22 => self.ov_focus = (self.ov_focus + 1).min(B_SET),
             23 | 66 | 96 => match self.ov_focus {
@@ -4966,10 +4999,84 @@ impl St {
     }
 
     /// Aperçu pendant l'avance rapide : miniature de la position visée au-dessus de la barre.
-    pub(super) fn draw_seek_preview(&mut self, gl: &mut Gl, t: i64, dur: i64) {
+    /// Image de la planche de miniatures à l'instant t (avance rapide), dans le cadre donné.
+    fn sb_frame(&mut self, gl: &mut Gl, t: i64, dur: i64, x: f32, y: f32, w: f32, h: f32) {
+        let Some((id, sb)) = self.sb.clone() else { return };
+        let idx = if sb.every > 0 { (t / sb.every) as usize } else { (t * sb.n as i64 / dur.max(1)) as usize }.min(sb.n.saturating_sub(1));
+        let per = (sb.cols * sb.rows).max(1);
+        let (sheet, cell) = (idx / per, idx % per);
+        let key = format!("sb/{id}/{sheet}");
+        match self.avatars.get(&key) {
+            Some(&tx) => {
+                let (c, r) = ((cell % sb.cols) as f32, (cell / sb.cols) as f32);
+                let (cw, rh) = (1.0 / sb.cols as f32, 1.0 / sb.rows as f32);
+                gl.rimage_uv(tx, x, y, w, h, 8.0, [c * cw, r * rh, (c + 1.0) * cw, (r + 1.0) * rh]);
+            }
+            None => {
+                if self.avatar_asked.insert(key.clone()) {
+                    fetch_sheet(&self.c, &key, &sb.url.replace("$N", &sheet.to_string()));
+                }
+            }
+        }
+    }
+
+    /// Rangée des chapitres de l'avance rapide, comme l'appli YouTube : miniatures 336×188 tous les 354 px (haut
+    /// 387), le chapitre visé à la place de l'aperçu (image de l'instant visé), titres en gras 24 px (blanc pour
+    /// le chapitre visé, gris sinon), temps dessous ; « Appuyez sur la flèche vers le haut… » au-dessus.
+    pub(super) fn draw_chap_strip(&mut self, gl: &mut Gl, t: i64, at: i64, dur: i64) {
+        let ci = self.chap_nav.unwrap_or_else(|| self.chapters.iter().rposition(|c| c.0 <= t).unwrap_or(0));
+        let cx = 96.0 + 1728.0 * (at as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
+        let bx = (cx - 168.0).clamp(76.0, 1844.0 - 336.0);
+        if self.chap_nav.is_none() {
+            let h = "Appuyez sur la flèche vers le haut pour afficher les chapitres";
+            let w = gl.measure(h, 24, 0);
+            gl.text(h, 960.0 - w / 2.0, 348.0, 24, 0, FOC, 1200.0);
+        }
+        let id = self.playing_id.clone().unwrap_or_default();
+        for i in 0..self.chapters.len() {
+            let x = bx + (i as f32 - ci as f32) * 354.0;
+            if x + 336.0 < 0.0 || x > 1920.0 {
+                continue;
+            }
+            let (y, w, h) = (387.0, 336.0, 188.0);
+            if i == ci && self.chap_nav.is_none() {
+                self.sb_frame(gl, t, dur, x, y, w, h);
+            } else {
+                let key = format!("cth/{id}/{i}");
+                match (self.avatars.get(&key), self.chap_th.get(i).filter(|u| !u.is_empty())) {
+                    (Some(&tx), _) => gl.rimage(tx, x, y, w, h, 8.0, 1.0),
+                    (None, Some(u)) => {
+                        if self.avatar_asked.insert(key.clone()) {
+                            fetch_sheet(&self.c, &key, u);
+                        }
+                        gl.rrect(x, y, w, h, 8.0, [0.2, 0.2, 0.2, 1.0]);
+                    }
+                    (None, None) => {
+                        let st = self.chapters[i].0;
+                        self.sb_frame(gl, st, dur, x, y, w, h);
+                    }
+                }
+            }
+            if self.chap_nav == Some(i) {
+                gl.ring(x - 8.0, y - 8.0, w + 16.0, h + 16.0, 14.0, 5.0, FOC);
+            }
+            let title = self.chapters[i].1.clone();
+            let col = if i == ci { FOC } else { [0.667, 0.667, 0.667, 1.0] };
+            let tw = gl.measure(&title, 24, 2).min(w);
+            gl.text(&title, x + (w - tw) / 2.0, 621.0, 24, 2, col, w);
+            if i == ci {
+                let tm = super::hms(t);
+                let mw = gl.measure(&tm, 24, 0);
+                gl.text(&tm, x + (w - mw) / 2.0, 657.0, 24, 0, FOC, 300.0);
+            }
+        }
+    }
+
+    pub(super) fn draw_seek_preview(&mut self, gl: &mut Gl, t: i64, at: i64, dur: i64) {
         // comme l'appli YouTube : miniature 335×188 sans bordure, centrée sur le curseur, bas à 575 ; dessous, le
-        // chapitre visé (gras 24 px) puis le temps (24 px), centrés
-        let f = (t as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
+        // chapitre visé (gras 24 px) puis le temps (24 px), centrés. Le cadre suit le curseur qui glisse (at),
+        // l'image et le temps sont ceux de la position choisie (t).
+        let f = (at as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
         let cx = 96.0 + 1728.0 * f;
         let sbi = self.sb.clone();
         let ratio = sbi.as_ref().map_or(16.0 / 9.0, |(_, sb)| sb.w.max(1.0) / sb.h.max(1.0));

@@ -319,3 +319,18 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Passages SponsorBlock : bulle de la couleur du passage, 12 px de haut (2 px de plus que la barre en haut et
   en bas), coins arrondis, sans coupure dans la barre. Vérifié sur la TV.
 
+### Avance rapide façon YouTube, suite (22 nov., soir)
+
+- [x] Glissement du curseur : nouvelle courbe (sortie douce cubique, durée fixe de 200 ms, relancée à chaque appui)
+  au lieu du rattrapage amorti jugé bizarre. L'image et le temps de l'aperçu sont ceux de la position choisie, seul
+  le cadre suit le curseur. À juger à l'œil.
+- [x] Rangée des chapitres (mesurée sur l'appli YouTube) : avance rapide commandes masquées, arrêtée depuis 1 s sans
+  OK → miniatures des chapitres 336×188 tous les 354 px (images de YouTube, données par le serveur), titres en gras,
+  « Appuyez sur la flèche vers le haut pour afficher les chapitres » ; Haut → gauche/droite passent de chapitre en
+  chapitre (curseur au début du chapitre), OK applique, Retour / Bas reviennent à l'avance rapide. Vérifié sur la TV.
+- [x] Comme YouTube : avance rapide depuis la barre affichée → tout reste affiché, pas d'aperçu ni de rangée ;
+  commandes masquées → seulement la barre fine et l'aperçu.
+- [x] Barre sélectionnée plus épaisse comme YouTube (8 → 12 px, mesuré), mais en douceur (YouTube : d'un coup).
+- [x] Passages SponsorBlock : morceaux de barre à part comme des chapitres (coupures de 6 px), de leur couleur,
+  même épaisseur que la barre. Vérifié sur la TV.
+

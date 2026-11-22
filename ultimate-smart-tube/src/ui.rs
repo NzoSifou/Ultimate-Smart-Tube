@@ -571,9 +571,22 @@ struct St {
     seek_last: Option<(i64, Instant)>,
     /// avance rapide aux flèches, comme l'appli YouTube : rien n'est appliqué avant OK (Retour annule)
     seek_wait: bool,
-    /// curseur de l'avance rapide qui glisse vers la position choisie (ms), comme l'appli YouTube
-    aseek: Anim,
+    /// curseur de l'avance rapide qui glisse vers la position choisie (ms) : départ, arrivée, début du glissement
+    /// (courbe de sortie douce sur une durée fixe, relancée à chaque appui)
+    aseek_from: f32,
+    aseek_to: f32,
+    aseek_t0: Instant,
     aseek_on: bool,
+    /// barre de lecture sélectionnée : plus épaisse (8 → 12 px), en douceur
+    abar: Anim,
+    /// rangée des chapitres de l'avance rapide : chapitre sélectionné (après Haut), dernier redessin demandé
+    chap_nav: Option<usize>,
+    /// avance rapide commencée commandes masquées : seulement la barre (fine) et l'aperçu, comme YouTube ;
+    /// commencée depuis la barre affichée : tout reste affiché
+    scrub_min: bool,
+    strip_at: Option<Instant>,
+    /// miniatures des chapitres (adresses données par YouTube)
+    chap_th: Vec<String>,
     /// arrêt à un chapitre : position (et sens) qu'aurait donnée l'appui, reprise à l'appui suivant
     seek_grid: Option<(i64, i64)>,
     /// vidéo mise en pause le temps de choisir l'endroit (relancée à la validation ou à l'annulation)
@@ -871,14 +884,22 @@ impl St {
         // avance rapide : le curseur part de la position actuelle et glisse vers chaque nouvelle cible
         match self.seek {
             Some((t, _)) if t != i64::MAX => {
+                let tf = t as f32;
                 if !self.aseek_on {
-                    self.aseek.snap(self.shown_pos().unwrap_or(0) as f32);
-                    self.aseek_on = true;
+                    let p = self.shown_pos().unwrap_or(0) as f32;
+                    (self.aseek_from, self.aseek_to, self.aseek_on) = (p, p, true);
+                    self.aseek_t0 = Instant::now() - Duration::from_secs(1);
                 }
-                self.aseek.set(t as f32);
+                if tf != self.aseek_to {
+                    self.aseek_from = self.aseek_v();
+                    self.aseek_to = tf;
+                    self.aseek_t0 = Instant::now();
+                }
             }
             _ => self.aseek_on = false,
         }
+        let thin = self.seek_wait && self.seek.is_some() && self.scrub_min;
+        self.abar.set(if self.playing.is_some() && self.ov_focus == 0 && !thin { 1.0 } else { 0.0 });
         // menu Paramètres du lecteur : la vidéo se réduit à gauche comme dans l'appli YouTube, et revient en
         // plein écran à la fermeture
         if self.playing.is_some() && self.panel == 0 && !self.reel {
@@ -891,7 +912,7 @@ impl St {
         }
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.aseek.step(dt, 40.0) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+        let mut any = (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230)) | self.abar.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -1039,6 +1060,7 @@ impl St {
         // fiche déjà là (pas de nouvel événement) : chapitres pris tout de suite
         if let Some(v) = self.info.as_ref().filter(|i| i.id == id) {
             self.chapters = yt::chapters_of(v);
+            self.chap_th = if v.chaps.len() >= 2 { v.chap_th.clone() } else { vec![] };
             // vidéo absente des rangées (cast, lien) : titre pris dans la fiche
             let t = v.title.clone();
             if let Some(p) = self.playing.as_mut().filter(|p| p.title.is_empty()) {
@@ -1242,8 +1264,21 @@ impl St {
         self.seek = Some(((base + d).clamp(0, dur - 1000), Instant::now()));
     }
 
+    /// Position du curseur pendant son glissement : sortie douce (cubique) en 200 ms vers la dernière cible.
+    fn aseek_v(&self) -> f32 {
+        let u = (self.aseek_t0.elapsed().as_secs_f32() / 0.2).min(1.0);
+        let e = 1.0 - (1.0 - u).powi(3);
+        self.aseek_from + (self.aseek_to - self.aseek_from) * e
+    }
+
+    /// Rangée des chapitres affichée : avance rapide arrêtée depuis 1 s (sans OK), ou chapitres parcourus (Haut).
+    pub(super) fn strip_shown(&self) -> bool {
+        self.seek_wait && self.scrub_min && !self.chapters.is_empty() && (self.chap_nav.is_some() || self.seek.is_some_and(|s| s.1.elapsed() >= Duration::from_secs(1)))
+    }
+
     /// Applique la position choisie (avance rapide, chapitre, moment fort).
     fn do_seek(&mut self) {
+        self.chap_nav = None;
         let Some((t, _)) = self.seek.take() else { return };
         self.seek_wait = false;
         self.seek_grid = None;
@@ -1264,6 +1299,7 @@ impl St {
 
     /// Avance rapide aux flèches annulée (Retour) : la vidéo reprend là où elle était.
     fn cancel_seek(&mut self) {
+        self.chap_nav = None;
         self.seek = None;
         self.seek_grid = None;
         self.seek_wait = false;
@@ -2011,7 +2047,7 @@ impl St {
         if tg > 0.0 {
             gl.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55 * tg]);
         }
-        let scrubbing = self.seek_wait && self.seek.is_some();
+        let scrubbing = self.seek_wait && self.seek.is_some() && self.scrub_min;
         if !scrubbing {
             let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
             gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
@@ -2044,13 +2080,14 @@ impl St {
             gl.rrect(96.0, 668.0, bw, 40.0, 8.0, RED);
             gl.text("EN DIRECT", 110.0, 697.0, 24, 1, WHITE, bw);
         } else {
-            let pos = if self.aseek_on { self.aseek.v as i64 } else { self.seek.map(|s| s.0).or_else(|| self.shown_pos()).unwrap_or(0) };
+            let pos = if self.aseek_on { self.aseek_v() as i64 } else { self.seek.map(|s| s.0).or_else(|| self.shown_pos()).unwrap_or(0) };
+            let target = self.seek.map_or(pos, |s| s.0);
             let f = (pos as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
             // temps et chapitre (« 0:11 • The goal of the video ») en gris clair, durée plus sombre, comme l'appli TV
             const TC: [f32; 4] = [0.82, 0.82, 0.82, 1.0];
             const DC: [f32; 4] = [0.667, 0.667, 0.667, 1.0];
             // avance rapide aux flèches : seulement la barre et l'aperçu (comme l'appli YouTube)
-            let scrub = self.seek_wait && self.seek.is_some();
+            let scrub = self.seek_wait && self.seek.is_some() && self.scrub_min;
             if !scrub {
                 let lbl = match self.chapters.iter().rev().find(|c| c.0 <= pos) {
                     Some((_, ct)) => format!("{} • {ct}", hms(pos)),
@@ -2065,7 +2102,22 @@ impl St {
             // sélectionnée (avance rapide) : partie lue en couleur + curseur blanc
             let fx = 96.0 + 1728.0 * f;
             let dur_f = p.dur.max(1) as f32;
-            let mut cuts: Vec<f32> = self.chapters.iter().skip(1).map(|c| 96.0 + 1728.0 * (c.0 as f32 / dur_f).clamp(0.0, 1.0)).collect();
+            let xof = |ms: i64| 96.0 + 1728.0 * (ms as f32 / dur_f).clamp(0.0, 1.0);
+            // épaisseur : 8 px, 12 px quand la barre est sélectionnée (comme YouTube), centrée sur 714
+            let bh = 8.0 + 4.0 * self.abar.v;
+            let by = 714.0 - bh / 2.0;
+            // passages SponsorBlock : morceaux de barre à part, de leur couleur, comme des chapitres
+            let sbs: Vec<(f32, f32, crate::gl::Rgba)> = self.skips.iter().filter(|g| self.skip_on(&g.2) && g.1 > g.0).map(|g| (xof(g.0), xof(g.1), yt::skip_color(&g.2))).collect();
+            let mut cuts: Vec<f32> = self.chapters.iter().skip(1).map(|c| xof(c.0)).collect();
+            for (a, b, _) in &sbs {
+                if *a > 104.0 {
+                    cuts.push(*a);
+                }
+                cuts.push(b + 6.0);
+            }
+            cuts.sort_by(f32::total_cmp);
+            cuts.dedup_by(|a, b| (*a - *b).abs() < 8.0);
+            cuts.retain(|c| *c > 104.0 && *c < 1824.0);
             cuts.push(1830.0);
             let mut x0 = 96.0f32;
             let bc = self.bar_color(fbar);
@@ -2073,19 +2125,17 @@ impl St {
                 let last = i + 1 == cuts.len();
                 let x1 = if last { 1824.0 } else { c - 6.0 };
                 if x1 > x0 {
-                    gl.rrect(x0, 710.0, x1 - x0, 8.0, 3.0, [1.0, 1.0, 1.0, 0.35]);
-                    if fx > x0 {
-                        gl.rrect(x0, 710.0, (fx.min(x1) - x0).max(6.0), 8.0, 3.0, bc);
+                    let mid = (x0 + x1) / 2.0;
+                    if let Some((_, _, col)) = sbs.iter().find(|s| mid >= s.0 && mid <= s.1) {
+                        gl.rrect(x0, by, x1 - x0, bh, 3.0, *col);
+                    } else {
+                        gl.rrect(x0, by, x1 - x0, bh, 3.0, [1.0, 1.0, 1.0, 0.35]);
+                        if fx > x0 {
+                            gl.rrect(x0, by, (fx.min(x1) - x0).max(6.0), bh, 3.0, bc);
+                        }
                     }
                 }
                 x0 = *c;
-            }
-            for (a, b, cat) in self.skips.iter().filter(|g| self.skip_on(&g.2)) {
-                let (x0, x1) = (96.0 + 1728.0 * (*a as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0), 96.0 + 1728.0 * (*b as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0));
-                // bulle de la couleur du passage, plus épaisse que la barre (2 px de plus en haut et en bas) pour
-                // ressortir, coins arrondis, sans coupure dans la barre
-                let w = (x1 - x0).max(12.0);
-                gl.rrect(x0, 708.0, w, 12.0, 6.0, yt::skip_color(cat));
             }
             // moment fort (SponsorBlock) : losange blanc sur la barre ; barre sélectionnée : « ▲ Moment fort »
             if self.pref("sponsorblock") != "off" {
@@ -2103,9 +2153,14 @@ impl St {
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
-            if self.seek.is_some() {
+            // aperçu et rangée des chapitres : avance rapide commandes masquées seulement (comme YouTube)
+            if self.seek.is_some() && (self.scrub_min || !self.seek_wait) {
                 let dur = p.dur;
-                self.draw_seek_preview(gl, pos, dur);
+                if self.strip_shown() {
+                    self.draw_chap_strip(gl, target, pos, dur);
+                } else {
+                    self.draw_seek_preview(gl, target, pos, dur);
+                }
             }
         }
         // boutons : chaîne, description, abonnement, précédente / lecture / suivante, j'aime, je n'aime pas, commentaires
@@ -2199,8 +2254,15 @@ fn new_st(c: Cfg) -> St {
         seek_last: None,
         seek_wait: false,
         seek_pause: false,
-        aseek: Anim::default(),
+        aseek_from: 0.0,
+        aseek_to: 0.0,
+        aseek_t0: Instant::now(),
         aseek_on: false,
+        abar: Anim::default(),
+        chap_nav: None,
+        scrub_min: false,
+        strip_at: None,
+        chap_th: vec![],
         seek_grid: None,
         back_at: None,
         start_pending: true,
@@ -2817,6 +2879,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                     if st.playing_id.as_deref() == Some(v.id.as_str()) {
                         st.chapters = yt::chapters_of(&v);
+                        st.chap_th = if v.chaps.len() >= 2 { v.chap_th.clone() } else { vec![] };
                         // vitesse retenue pour la chaîne (fiche arrivée après le début de la lecture)
                         if !v.ch.is_empty() && st.cur_ch != v.ch {
                             st.cur_ch = v.ch.clone();
@@ -3019,6 +3082,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         // recherche différée : on regroupe les appuis successifs
+        // rangée des chapitres : apparaît 1 s après le dernier appui de l'avance rapide
+        if let Some((_, at)) = st.seek.filter(|_| st.seek_wait && st.scrub_min && !st.chapters.is_empty()) {
+            if at.elapsed() >= Duration::from_secs(1) && st.strip_at != Some(at) {
+                st.strip_at = Some(at);
+                dirty = true;
+            }
+        }
         // (touches média, chapitres, moment fort : appliquée 600 ms après le dernier appui ; flèches : attend OK)
         if let Some((_, at)) = st.seek {
             if !st.seek_wait && at.elapsed() >= Duration::from_millis(600) {
