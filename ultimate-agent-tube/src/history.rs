@@ -68,7 +68,7 @@ fn jar_get(k: &str) -> Option<String> {
     let m = g.get_or_insert_default();
     if !m.contains_key(k) {
         let c = std::fs::read_to_string(jar_path(k)).ok().filter(|c| c.contains("SAPISID"))?;
-        m.insert(k.to_owned(), Jar { c: c.trim().to_owned(), at: None, fails: 0, every: EVERY, checked: None });
+        m.insert(k.to_owned(), Jar { c: c.trim().to_owned(), at: Some(Instant::now()), fails: 0, every: EVERY, checked: None });
     }
     m.get(k).map(|j| j.c.clone())
 }
