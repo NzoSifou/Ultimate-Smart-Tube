@@ -120,8 +120,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Cast : volume du téléphone (setVolume) non appliqué à la TV ; sous-titres demandés par le téléphone ignorés.
 - [ ] Cast : appareils un par un (YouTube ne permet que « tout oublier » côté écran : nouvel identifiant d'écran).
 - [x] **DeArrow** : titres (serveur) et miniatures (image de la vidéo), activables séparément.
-- [ ] DeArrow : premier chargement partiel (DeArrow lent à froid, 8 requêtes à la fois) — préchauffer le cache
-  en arrière-plan pour l'accueil des TV qui l'ont activé ; titres aussi dans le lecteur et la page de chaîne.
+- [x] DeArrow (22 nov.) : accueil des comptes concernés préchauffé toutes les 45 min (cache de 1 h) ; titre DeArrow
+  aussi dans la fiche du lecteur (vérifié) ; page de chaîne : déjà fait.
 - [x] **Aperçu vidéo** : après 1,5 s sur une carte, la vidéo démarre sans le son à sa place (480p).
 - [ ] Aperçu : garder le son coupé mais montrer une barre de progression fine, comme l'appli YouTube.
 
