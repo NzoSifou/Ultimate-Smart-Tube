@@ -22,7 +22,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Confirmer que la session tient plus de 24 h (liaison du 22 nov. à 4 h 16) : `docker logs` ne doit pas
   contenir « SESSION WEB EXPIRÉE » (vérification chaque heure par le serveur). Le 22 nov. à 16 h (≈ 12 h) : toujours
   valide, renouvelée toutes les 10 min (nouveaux PSIDTS). À revérifier après 4 h 16 le 23 nov.
-- [ ] Historique : vérifier une reprise en cours de vidéo de la TV vers le téléphone (arrêt vers le milieu).
+- [x] Historique : reprise en cours de vidéo (arrêt au milieu → le téléphone montrait ~1/4). Envois corrigés le
+  22 nov. : cadence de l'appli web (10, 20, 30 s puis toutes les 40 s au lieu de 60 s), envoi juste avant chaque
+  saut et nouveau morceau à la position choisie (avant, un saut comptait comme regardé), dernier envoi en pause.
+  À revérifier par l'utilisateur.
 - [x] Ultimate Firefox Tube (22 nov.) : egg Pelican (ultimate-firefox/egg-ultimate-firefox-tube.json), image
   ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions, publique). Au repos : contrôleur + websockify ;
   par liaison : Firefox temporaire en kiosque sur un profil neuf (TigerVNC + matchbox, écran à la taille de
@@ -34,8 +37,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Nom local (22 nov.) : avahi + service ut-mdns + site nginx (deploy/), réseau local seulement. Sur le PC de
   l'utilisateur, Tailscale capte tout le DNS (règle « . » → 100.100.100.100) : désactiver « Use Tailscale DNS »
   sur ce PC, ou passer par l'IP.
-- [ ] La liaison directement depuis la TV (connexion Google dans une page web de l'appli) est impossible :
-  Google refuse les vues web intégrées. D'où la page sur un ordinateur.
+- [x] La liaison directement depuis la TV (connexion Google dans une page web de l'appli) est impossible :
+  Google refuse les vues web intégrées. Remplacée par Ultimate Firefox Tube (validé par l'utilisateur).
 
 ## Lecteur
 
@@ -241,43 +244,40 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [ ] Son de l'aperçu (coupé / bas) : l'aperçu est lu sans piste son aujourd'hui (il faudrait la télécharger aussi).
 - [ ] Économiseur d'écran : miniatures des abonnements qui défilent.
 
-## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui)
+## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui) — liste à jour du 22 nov. au soir
 
-- Menu d'options : À regarder plus tard, Masquer, ajout à une playlist (actions qui écrivent sur le compte).
-- Lecture d'une playlist dans l'ordre jusqu'au bout.
-- Multi-comptes avec un deuxième compte Google.
-- Recherche par l'Assistant Google au-delà du premier essai.
-- HDR : rendu à l'écran.
-- Son aux différentes vitesses.
-- Quitter une vidéo en deux appuis sur Retour (réglage fait, pas essayé sur la TV).
-- Cast depuis le vrai téléphone (testé depuis le PC en télécommande Lounge, et découverte réseau vérifiée).
-- Aperçu vidéo : rendu à l'écran (la capture d'écran ne voit pas le plan vidéo).
-- DeArrow : miniatures (titres vérifiés).
-
-### Retours du 22 nov. (après-midi) — à faire vérifier
-
+Important :
 - Deux liaisons Ultimate Firefox Tube en même temps.
 - Session web qui tient plus de 24 h (liaison du 22 nov. à 4 h 16).
-- Chapitre précédent / suivant avec les touches de la télécommande.
-- Icône de « Liens dans la vidéo » : ne doit plus être remplacée par une miniature (cause : après une mise en veille
-  ou un retour à l'appli, toutes les images sont recréées et l'icône gardait un ancien numéro d'image, repris par
-  une miniature). Pas reproduit ici.
-- Shorts lancés hors de l'écran Shorts (cast, recherche, rangée) : au bon format avec bandes noires, plus étirés
-  (toutes les vidéos qui ne sont pas en 16:9, 4:3 compris). Position du plan vidéo vérifiée (centré, 607 px de
-  large) mais la capture d'écran ne voit pas l'image d'une vidéo réduite.
-- Horloge : nouvelle taille, et les deux choix « en permanence ».
-- Passages SponsorBlock : nouveau dessin (arrondi + coupures).
-- Liste de diffusion du téléphone : « TV (Ultimate Smart Tube) » (nom de la TV + Ultimate Smart Tube). Le téléphone
-  peut garder l'ancien nom un moment.
+- Historique : reprise d'une vidéo arrêtée au milieu, vue sur le téléphone (envois corrigés le 22 nov. au soir :
+  cadence de l'appli web 10/20/30 s puis 40 s, et un saut dans la vidéo ne compte plus comme regardé).
+
+Lecteur :
+- Chapitre précédent / suivant avec les touches ⏮ ⏭ de la télécommande.
 - Fin de vidéo : se déplacer sur la carte « À suivre » ne doit pas arrêter le décompte.
-- Vidéos ajoutées par erreur à l'historique pendant les tests : 3Q7WUu_hU08 (enchaînée par le compte à rebours).
+- Icône de « Liens dans la vidéo » après une mise en veille / un retour dans l'appli (ne doit plus être une miniature).
+- Shorts lancés hors de l'écran Shorts (cast, recherche, rangée) : bon format avec bandes noires, plus étirés.
+- Miniatures de la rangée des chapitres sans bandes noires (sur la vidéo où c'était visible).
+- ⚙ du lecteur : « Remplir l'écran ».
+- Son aux différentes vitesses ; HDR : rendu à l'écran.
+- Quitter une vidéo en deux appuis sur Retour (réglage).
 
-### Ajouts du 22 nov. (soir) — à faire vérifier
+Paramètres ajoutés :
+- « Volume des vidéos » (à l'oreille : une vidéo très forte doit être baissée).
+- « Sous-titres automatiques » → Langue étrangère.
+- « Délai de l'aperçu vidéo » ; Personnalisation : durée, badges, vues et date sur les cartes.
 
-- ⚙ du lecteur : « Statistiques pour les geeks » et « Image : remplir l'écran » (vérifiés ici).
-- Paramètres : « Volume des vidéos » (à l'oreille : une vidéo très forte doit être baissée), « Sous-titres
-  automatiques » (Langue étrangère), « Délai de l'aperçu vidéo », et en Personnalisation : durée, badges, vues et
-  date sur les cartes.
+Compte, cast, divers :
+- Liste de diffusion du téléphone : « TV (Ultimate Smart Tube) ».
+- Cast depuis le vrai téléphone.
+- Menu d'options : À regarder plus tard, Masquer, ajout à une playlist (écrivent sur le compte).
+- Lecture d'une playlist dans l'ordre jusqu'au bout ; multi-comptes avec un deuxième compte Google.
+- Recherche par l'Assistant Google au-delà du premier essai.
+- Aperçu vidéo sur les cartes (rendu) ; DeArrow : miniatures.
+
+Validé par l'utilisateur le 22 nov. : écran de fin, compte à rebours, avance rapide maintenue, retour depuis une
+chaîne, fermeture d'un vrai onglet Firefox, lecture en boucle, télécommande web, chapitres (barre, touches de la
+rangée), vitesse par chaîne, horloge, avance rapide / rangée des chapitres / épaisseurs de la barre / animations.
 
 ### Comparaison avec l'appli YouTube officielle (22 nov., soir)
 
@@ -298,10 +298,11 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] « Stats pour les nerds » comme YouTube : mêmes lignes en anglais (Video ID / sCPN, Viewport / Frames, Current /
   Optimal Res, Volume / Normalized, Codecs, Color, Connection Speed, Network Activity, Buffer Health, Mystery
   Text, Date), cadre noir à 80 %, calé à droite (à gauche quand le menu ⚙ est ouvert), graphes circulaires.
-- [ ] Menu ⚙ : entrées de YouTube encore absentes : Qualité (choix pour la vidéo en cours), Audio (volume stable),
-  Piste audio (doublages), Signaler, Commentaires (avis).
-- [ ] Avance rapide : courbe « les plus regardés » au-dessus de la barre, et rangée des chapitres en miniatures
-  (« Appuyez sur la flèche vers le haut pour afficher les chapitres ») qui apparaît après un instant.
+- [x] Menu ⚙ (22 nov., soir) : « Qualité » en tête comme YouTube (« Auto (1080p) », choix pour la vidéo en cours :
+  relue à la même position, vérifié 1080p → 480p) et « Audio » (Comme YouTube / Volume stable / Sans
+  normalisation, appliqué tout de suite).
+- [ ] Menu ⚙ : entrées de YouTube encore absentes : Piste audio (doublages), Signaler, Commentaires (avis).
+- [x] Avance rapide : courbe « les plus regardés » et rangée des chapitres en miniatures : faites.
 - [ ] Aperçu sur les cartes : pas pu comparer avec celui de YouTube (l'appli reprend directement la dernière vidéo).
 - Sans équivalent chez YouTube (gardés en plus) : Remplir l'écran, réglage du volume des vidéos (YouTube normalise
   toujours, comme notre « Comme YouTube » par défaut), affichage des cartes, délai de l'aperçu, horloge.
@@ -346,7 +347,9 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Curseur rond de 29 px (YouTube) au lieu de 24.
 - [x] Arrondis de la barre et des chapitres : demi-hauteur, recalculés avec l'épaisseur (plus arrondi que YouTube,
   qui n'arrondit que les deux bouts : choix de l'utilisateur).
-- [ ] Courbe « les plus regardés » au-dessus de la barre pendant l'avance rapide (visible sur YouTube).
+- [x] Courbe « les plus regardés » pendant l'avance rapide (22 nov., soir) : 100 intensités données par YouTube
+  (réponse « next », lues par le serveur), courbe blanche à 20 % posée sur la barre, de 6 à 60 px (4 à 40 dp),
+  coupée aux chapitres, comme YouTube. Vérifié sur la TV.
 - [x] Position des miniatures dans le parcours des chapitres (d'après 11 captures de l'utilisateur sur YouTube) :
   miniature visée centrée sur le début de son chapitre dans la barre ; si elle sortait à gauche de l'écran, calée
   sur le début de la barre (premier chapitre) ; la rangée ne finit jamais avant la fin de la barre (derniers

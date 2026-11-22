@@ -596,6 +596,8 @@ struct St {
     strip_at: Option<Instant>,
     /// miniatures des chapitres (adresses données par YouTube)
     chap_th: Vec<String>,
+    /// courbe « les plus regardés » (intensités 0 à 1)
+    heat: Vec<f32>,
     /// arrêt à un chapitre : position (et sens) qu'aurait donnée l'appui, reprise à l'appui suivant
     seek_grid: Option<(i64, i64)>,
     /// vidéo mise en pause le temps de choisir l'endroit (relancée à la validation ou à l'annulation)
@@ -668,6 +670,8 @@ struct St {
     geek_t: Instant,
     /// sous-menu ouvert depuis « Paramètres » : ligne à resélectionner au retour
     sheet_back: Option<usize>,
+    /// qualité choisie pour la vidéo en cours (⚙ → Qualité) : (vidéo, hauteur max) ; sinon le réglage général
+    q_force: Option<(String, i32)>,
     /// historique des graphes (vitesse de connexion Kbit/s, activité réseau Ko, tampon s), octets déjà comptés,
     /// identifiant de lecture affiché (sCPN)
     geek_hist: std::collections::VecDeque<(f32, f32, f32)>,
@@ -681,6 +685,10 @@ struct St {
     web_poll: Instant,
     hist_id: Option<String>,
     hist_at: Instant,
+    /// envois de temps regardé pour la vidéo en cours (cadence de l'appli web : 10, 20, 30 s puis toutes les 40 s)
+    hist_n: u32,
+    /// début du prochain morceau regardé quand il ne suit pas le précédent (saut dans la vidéo)
+    hist_seg: Option<f64>,
     hist_paused: bool,
     pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
@@ -1076,6 +1084,7 @@ impl St {
         if let Some(v) = self.info.as_ref().filter(|i| i.id == id) {
             self.chapters = yt::chapters_of(v);
             self.chap_th = if v.chaps.len() >= 2 { v.chap_th.clone() } else { vec![] };
+            self.heat = v.heat.clone();
             // vidéo absente des rangées (cast, lien) : titre pris dans la fiche
             let t = v.title.clone();
             if let Some(p) = self.playing.as_mut().filter(|p| p.title.is_empty()) {
@@ -1295,6 +1304,11 @@ impl St {
     fn do_seek(&mut self) {
         self.chap_nav = None;
         let Some((t, _)) = self.seek.take() else { return };
+        if self.hist_id.is_some() && t != i64::MAX {
+            let p = self.paused;
+            self.hist_send(p);
+            self.hist_seg = Some(t as f64 / 1000.0);
+        }
         self.seek_wait = false;
         self.seek_grid = None;
         self.seek_pause = false;
@@ -1474,7 +1488,7 @@ impl St {
     fn stop_playing(&mut self) {
         // historique : dernière position regardée
         if self.hist_id.is_some() {
-            self.hist_send(false);
+            self.hist_send(true);
             self.hist_id = None;
         }
         self.note_pos(false);
@@ -1491,6 +1505,7 @@ impl St {
         self.panel = 0;
         self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
         self.chapters.clear();
+        self.heat.clear();
         self.es_nav = false;
         self.es_paused = false;
         self.es.clear();
@@ -2150,6 +2165,25 @@ impl St {
             cuts.dedup_by(|a, b| (*a - *b).abs() < 8.0);
             cuts.retain(|c| *c > 104.0 && *c < 1824.0);
             cuts.push(1830.0);
+            // « les plus regardés » pendant l'avance rapide (comme YouTube) : courbe blanche à 20 % posée sur la
+            // barre, de 6 à 60 px, coupée aux chapitres
+            if self.seek_wait && self.seek.is_some() && self.scrub_min && self.heat.len() >= 2 {
+                let n = self.heat.len();
+                let mut x = 96.0f32;
+                while x < 1824.0 {
+                    let in_gap = cuts.iter().any(|c| x + 3.0 > c - 6.0 && x < *c);
+                    if !in_gap {
+                        let f = ((x + 1.5 - 96.0) / 1728.0 * n as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+                        let i = (f.floor() as usize).min(n - 2);
+                        let u = f - i as f32;
+                        let u = u * u * (3.0 - 2.0 * u);
+                        let v = self.heat[i] + (self.heat[i + 1] - self.heat[i]) * u;
+                        let h = 6.0 + 54.0 * v.clamp(0.0, 1.0);
+                        gl.rect(x, 710.0 - h, 3.0f32.min(1824.0 - x), h, [1.0, 1.0, 1.0, 0.2]);
+                    }
+                    x += 3.0;
+                }
+            }
             let mut x0 = 96.0f32;
             let bc = self.bar_color(fbar);
             for (i, c) in cuts.iter().enumerate() {
@@ -2307,6 +2341,7 @@ fn new_st(c: Cfg) -> St {
         scrub_min: false,
         strip_at: None,
         chap_th: vec![],
+        heat: vec![],
         seek_grid: None,
         back_at: None,
         start_pending: true,
@@ -2352,12 +2387,15 @@ fn new_st(c: Cfg) -> St {
         geek: false,
         geek_t: Instant::now(),
         sheet_back: None,
+        q_force: None,
         geek_hist: std::collections::VecDeque::new(),
         geek_dl: 0,
         geek_n: 0,
         geek_cpn: String::new(),
         hist_id: None,
         hist_at: now,
+        hist_n: 0,
+        hist_seg: None,
         hist_paused: false,
         pending_play: None,
         drawn_once: false,
@@ -2924,6 +2962,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if st.playing_id.as_deref() == Some(v.id.as_str()) {
                         st.chapters = yt::chapters_of(&v);
                         st.chap_th = if v.chaps.len() >= 2 { v.chap_th.clone() } else { vec![] };
+                        st.heat = v.heat.clone();
                         // vitesse retenue pour la chaîne (fiche arrivée après le début de la lecture)
                         if !v.ch.is_empty() && st.cur_ch != v.ch {
                             st.cur_ch = v.ch.clone();

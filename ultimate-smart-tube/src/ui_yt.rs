@@ -40,6 +40,8 @@ pub struct VInfo {
     pub chaps: Vec<(i64, String)>,
     /// miniature de chaque chapitre (336×188)
     pub chap_th: Vec<String>,
+    /// « les plus regardés » : intensités (0 à 1) le long de la vidéo
+    pub heat: Vec<f32>,
     pub comments: u64,
     pub handle: String,
     pub title: String,
@@ -114,6 +116,7 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
                 "r" => v.rating = x.into(),
                 "p" => v.ts = x.parse().unwrap_or(0),
                 "D" => v.desc.push(x.into()),
+                "H" => v.heat = x.split(',').filter_map(|s| s.trim().parse().ok()).collect(),
                 "C" => {
                     // début_ms TAB titre TAB miniature
                     let f: Vec<&str> = x.split('\t').collect();
@@ -559,6 +562,12 @@ fn fetch_sheet(c: &super::Cfg, key: &str, url: &str) {
         send(Ev::Avatar(key, i.width as i32, i.height as i32, px));
     });
 }
+
+/// Qualités proposées (⚙ → Qualité) : (libellé, hauteur max ; 0 = automatique).
+const QUALS: [(&str, i32); 8] = [("Auto", 0), ("2160p", 2160), ("1440p", 1440), ("1080p", 1080), ("720p", 720), ("480p", 480), ("360p", 360), ("240p", 240)];
+
+/// Volume (⚙ → Audio, comme « Volume stable » chez YouTube) : (libellé, valeur du réglage « drc »).
+const VOLS: [(&str, &str); 3] = [("Comme YouTube", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")];
 
 /// Vitesses proposées (comme l'appli TV).
 const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -3298,7 +3307,8 @@ impl St {
         }
     }
 
-    /// Historique YouTube : déclaration au début de la vidéo, à chaque pause/reprise et toutes les 60 s.
+    /// Historique YouTube : déclaration au début de la vidéo, à chaque pause/reprise, et le temps regardé à la
+    /// cadence de l'appli web (10, 20, 30 s, puis toutes les 40 s).
     pub(super) fn hist_tick(&mut self) {
         if self.web_cookie.is_none() || self.pref("hist") != "1" || self.reel {
             return;
@@ -3308,7 +3318,12 @@ impl St {
             return;
         }
         let new = self.hist_id.as_deref() != Some(id.as_str());
-        if new || self.paused != self.hist_paused || (!self.paused && self.hist_at.elapsed() >= Duration::from_secs(60)) {
+        if new {
+            self.hist_n = 0;
+            self.hist_seg = None;
+        }
+        let every = Duration::from_secs(if self.hist_n <= 3 { 10 } else { 40 });
+        if new || self.paused != self.hist_paused || (!self.paused && self.hist_at.elapsed() >= every) {
             self.hist_id = Some(id);
             self.hist_send(self.paused);
         }
@@ -3320,9 +3335,11 @@ impl St {
         let d = self.playing.as_ref().map_or(0, |p| p.dur) as f64 / 1000.0;
         self.hist_at = Instant::now();
         self.hist_paused = paused;
+        self.hist_n += 1;
+        let seg = self.hist_seg.take().map(|s| format!("&s={s:.1}")).unwrap_or_default();
         let (srv, dev) = (self.c.srv.clone(), self.c.dev.clone());
         thread::spawn(move || {
-            let p = format!("/v1/history/ping?dev={dev}&id={id}&t={t:.1}&d={d:.1}&p={}", paused as u8);
+            let p = format!("/v1/history/ping?dev={dev}&id={id}&t={t:.1}&d={d:.1}&p={}{seg}", paused as u8);
             match net::http_post(&srv, &p, &c) {
                 Ok(_) => {}
                 Err(e) => {
@@ -3512,7 +3529,11 @@ impl St {
             "avc1" => "avc1",
             _ => "av01,vp9,avc1",
         };
-        format!("c={c}&h={}&fps=60&hdr={}&ac=opus,mp4a&drc={}", self.pref("quality"), (self.pref("hdr") != "0") as u8, (self.pref("drc") == "1") as u8)
+        let h = match &self.q_force {
+            Some((id, h)) if self.playing_id.as_deref() == Some(id.as_str()) || self.pending_play.as_ref().is_some_and(|p| p.0 == *id) => h.to_string(),
+            _ => self.pref("quality").to_owned(),
+        };
+        format!("c={c}&h={h}&fps=60&hdr={}&ac=opus,mp4a&drc={}", (self.pref("hdr") != "0") as u8, (self.pref("drc") == "1") as u8)
     }
 
     /// Vitesse retenue pour une chaîne (1 si aucune).
@@ -4708,7 +4729,9 @@ impl St {
         match self.sheet {
             1 => self.cc_tracks.len() + 1,
             3 => SLEEPS.len(),
-            4 => 6,
+            4 => 8,
+            5 => QUALS.len(),
+            6 => VOLS.len(),
             _ => SPEEDS.len(),
         }
     }
@@ -4744,29 +4767,69 @@ impl St {
                     match self.sheet_i {
                         0 => {
                             self.sheet_back = Some(0);
+                            self.sheet = 5;
+                            let cur = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
+                            self.sheet_i = QUALS.iter().position(|q| q.1 == cur).unwrap_or(0);
+                        }
+                        1 => {
+                            self.sheet_back = Some(1);
                             self.sheet = 1;
                             self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
                         }
-                        1 if self.playing.as_ref().is_some_and(|p| p.live) => self.toast("Vitesse : indisponible en direct"),
-                        1 => {
-                            self.sheet_back = Some(1);
+                        2 => {
+                            self.sheet_back = Some(2);
+                            self.sheet = 6;
+                            self.sheet_i = VOLS.iter().position(|v| v.1 == self.pref("drc")).unwrap_or(0);
+                        }
+                        3 if self.playing.as_ref().is_some_and(|p| p.live) => self.toast("Vitesse : indisponible en direct"),
+                        3 => {
+                            self.sheet_back = Some(3);
                             self.sheet = 2;
                             self.sheet_i = SPEEDS.iter().position(|s| *s == self.speed).unwrap_or(3);
                         }
-                        2 => {
-                            self.sheet_back = Some(2);
+                        4 => {
+                            self.sheet_back = Some(4);
                             self.sheet = 3;
                             self.sheet_i = if self.sleep_end { 1 } else if self.sleep_at.is_some() { 99 } else { 0 }.min(SLEEPS.len() - 1);
                         }
                         // cases à cocher : le menu reste ouvert, la case change
-                        3 => self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() },
-                        4 => {
+                        5 => self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() },
+                        6 => {
                             // format de l'image : d'origine (bandes noires) ou remplir l'écran (bords coupés)
                             let z = if self.pref("zoom") == "1" { "0" } else { "1" };
                             self.set_pref("zoom", z);
                         }
                         _ => self.geek = !self.geek,
                     }
+                    return true;
+                }
+                if self.sheet == 6 {
+                    // volume : appliqué tout de suite à la vidéo en cours
+                    let v = VOLS[self.sheet_i].1;
+                    self.set_pref("drc", v);
+                    let loud = self.playing_id.as_ref().and_then(|id| self.res.get(id)).map_or(0.0, |r| r.0.loud);
+                    let db = match v {
+                        "0" => 0.0,
+                        "1" => (-loud).min(4.0),
+                        _ => (-loud).min(0.0),
+                    };
+                    crate::set_gain(10f32.powf(db / 20.0));
+                    self.sheet_i = self.sheet_back.take().unwrap_or(0);
+                    self.sheet = 4;
+                    return true;
+                }
+                if self.sheet == 5 {
+                    // qualité pour cette vidéo : on relit à la même position avec la nouvelle limite
+                    let h = QUALS[self.sheet_i].1;
+                    if let Some(id) = self.playing_id.clone() {
+                        self.q_force = (h > 0).then(|| (id.clone(), h));
+                        let pos = crate::play_pos_ms().unwrap_or(0);
+                        self.res.remove(&id);
+                        self.cast_at = Some((id.clone(), pos.max(1001)));
+                        let at = self.playing.as_ref().and_then(|p| p.at);
+                        self.play(id, at);
+                    }
+                    self.sheet = 0;
                     return true;
                 }
                 if self.sheet == 3 {
@@ -4833,6 +4896,19 @@ impl St {
                 }
                 "Vitesse"
             }
+            6 => {
+                for (l, v) in VOLS {
+                    items.push((None, l.to_string(), String::new(), if v == self.pref("drc") { 4 } else { 0 }));
+                }
+                "Audio"
+            }
+            5 => {
+                let cur = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
+                for (l, h) in QUALS {
+                    items.push((None, l.to_string(), String::new(), if h == cur { 4 } else { 0 }));
+                }
+                "Qualité"
+            }
             3 => {
                 for (l, m) in SLEEPS {
                     let on = (m == -1 && self.sleep_end) || (m == 0 && !self.sleep_end && self.sleep_at.is_none());
@@ -4845,7 +4921,14 @@ impl St {
                 let sp = if self.speed == 1.0 { "Normale".to_string() } else { format!("{}", self.speed).replace('.', ",") + "×" };
                 let sl = self.sleep_label();
                 let sl = sl[..1].to_uppercase() + &sl[1..];
+                // « Auto (1080p) » : la hauteur de la vidéo en cours
+                let h = self.playing_id.as_ref().and_then(|id| self.res.get(id)).map_or(0, |r| r.0.h.min(r.0.w));
+                let forced = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).is_some();
+                let qv = if forced { format!("{h}p") } else if h > 0 { format!("Auto ({h}p)") } else { "Auto".into() };
+                items.push((Some(ic::HD), "Qualité".into(), qv, 1));
                 items.push((Some(ic::CLOSED_CAPTION), "Sous-titres".into(), cc, 1));
+                let vol = VOLS.iter().find(|v| v.1 == self.pref("drc")).map_or("Comme YouTube", |v| v.0);
+                items.push((Some(ic::VOLUME_UP), "Audio".into(), vol.to_string(), 1));
                 items.push((Some(ic::SPEED), "Vitesse".into(), sp, 1));
                 items.push((Some(ic::BEDTIME), "Minuteur de mise en veille".into(), sl, 1));
                 items.push((Some(ic::REPEAT), "Lire en boucle".into(), String::new(), if self.looping.is_some() { 3 } else { 2 }));
