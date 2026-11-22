@@ -140,7 +140,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] **Chapitres YouTube** (22 nov.) : tirés de la description comme YouTube (0:00 en premier, ≥ 3, croissants,
   ≥ 10 s) ; coupures dans la barre, titre du chapitre en cours (ou visé en avance rapide) à côté du temps. Analyse
   vérifiée sur une vraie description ; affichage dans le lecteur pas encore vu.
-- [ ] Chapitres : saut au chapitre suivant / précédent (touche à choisir).
+- [x] Chapitres : touches média suivant / précédent (22 nov.) : chapitre suivant / précédent (début du chapitre en
+  cours s'il a commencé depuis plus de 3 s) ; sans chapitres, vidéo suivante / précédente de la file. Pas testé.
 - [ ] **Chat en direct** pour les directs (lu via InnerTube), affiché sur le côté, réglable (taille, transparence).
 - [ ] **Pistes audio doublées** : choix de la langue audio quand YouTube en propose plusieurs (doublage auto).
 - [ ] **Volume stable** : préférer les pistes audio normalisées (« DRC ») déjà repérées par le serveur.
@@ -169,13 +170,16 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 - [x] Minuteur de mise en veille (fait le 19 nov. : ⚙ du lecteur → Minuteur ; fin de la vidéo, 15 min à 2 h ;
   pas encore vu à l'écran).
-- [ ] Lecture en boucle de la vidéo, répétition A-B.
+- [x] Lecture en boucle (22 nov.) : ⚙ du lecteur → « Lecture en boucle » (pour la vidéo en cours). Pas testé.
+- [ ] Répétition A-B.
 - [ ] Image par image en pause (gauche/droite).
 - [ ] Mode audio seul (musique, podcasts : écran éteint ou pochette).
 - [ ] Zoom / format d'image (remplir l'écran pour les vidéos 21:9 ou 4:3).
 - [ ] « Statistiques pour les geeks » : codec, définition, débit, tampon, images perdues, serveur googlevideo.
-- [ ] Vitesse retenue par chaîne (podcasts en 1,5×, musique en 1×).
-- [ ] Compte à rebours avant la vidéo suivante, avec « Annuler ».
+- [x] Vitesse retenue par chaîne (22 nov.) : la vitesse choisie est gardée pour la chaîne (speeds.txt), les autres
+  chaînes restent en vitesse normale. Pas testé.
+- [x] Compte à rebours avant la vidéo suivante (22 nov.) : carte « Vidéo suivante dans 8 s » (titre, barre),
+  OK la lance, Retour annule. Pas testé.
 - [ ] Langue préférée des sous-titres (déjà retenue) et activation automatique selon la langue de la vidéo.
 
 ### Personnalisation simple

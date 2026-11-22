@@ -1212,6 +1212,22 @@ impl St {
     /// Touches du lecteur : barre de progression + boutons (chaîne, description, abonnement,
     /// précédente / lecture / suivante, j'aime, je n'aime pas, commentaires).
     pub(super) fn key_play(&mut self, k: i32) -> bool {
+        // compte à rebours de la vidéo suivante : OK la lance tout de suite, Retour annule
+        if let Some((id, _, _)) = self.upnext.clone() {
+            match k {
+                23 | 66 | 96 => {
+                    self.upnext = None;
+                    self.play_next(id);
+                    return true;
+                }
+                4 | 111 => {
+                    self.upnext = None;
+                    self.toast("Lecture automatique annulée");
+                    return true;
+                }
+                _ => self.upnext = None,
+            }
+        }
         if self.panel != 0 {
             return self.key_panel(k);
         }
@@ -3377,6 +3393,23 @@ impl St {
         }
         let s: String = m.iter().map(|(c, v)| format!("{}\t{v}\n", c.replace(['\t', '\n'], " "))).collect();
         let _ = std::fs::write(format!("{}/speeds.txt", self.c.files), s);
+    }
+
+    /// Compte à rebours de la vidéo suivante : carte en bas à droite (titre, secondes restantes, aide).
+    pub(super) fn draw_upnext(&self, gl: &mut Gl) {
+        let Some((_, title, t0)) = &self.upnext else { return };
+        let left = 8u64.saturating_sub(t0.elapsed().as_secs());
+        let a = gl.alpha;
+        gl.alpha = 1.0;
+        let (x, y, w, h) = (1180.0, 760.0, 660.0, 220.0);
+        gl.rrect(x, y, w, h, 20.0, [0.09, 0.09, 0.09, 0.94]);
+        gl.text(&format!("Vidéo suivante dans {left} s"), x + 32.0, y + 56.0, 26, 1, [0.75, 0.75, 0.75, 1.0], w - 64.0);
+        gl.text_wrap(title, x + 32.0, y + 106.0, 42.0, 32, 2, FOC, w - 64.0, 2);
+        gl.text("OK : lire maintenant   ·   Retour : annuler", x + 32.0, y + h - 28.0, 22, 0, [0.75, 0.75, 0.75, 1.0], w - 64.0);
+        // barre du compte à rebours
+        let f = (t0.elapsed().as_secs_f32() / 8.0).clamp(0.0, 1.0);
+        gl.rect(x + 20.0, y + h - 6.0, (w - 40.0) * f, 4.0, [1.0, 0.0, 0.2, 1.0]);
+        gl.alpha = a;
     }
 
     /// Horloge (Paramètres → Horloge) : « 14:05 », alignée à droite sur `xr`.

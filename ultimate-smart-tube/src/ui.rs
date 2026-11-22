@@ -611,6 +611,9 @@ struct St {
     sleep_end: bool,
     /// lecture en boucle de la vidéo en cours (⚙ du lecteur)
     looping: Option<String>,
+    /// lecture automatique : vidéo suivante (id, titre) lancée à la fin du compte à rebours (OK : tout de suite,
+    /// Retour : annuler)
+    upnext: Option<(String, String, Instant)>,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -1757,6 +1760,7 @@ impl St {
         if a <= 0.0 {
             self.draw_cc(gl, false);
             self.draw_sheet(gl);
+            self.draw_upnext(gl);
             self.draw_toast(gl, 900.0);
             gl.present([0.0; 4]);
             return;
@@ -1856,6 +1860,7 @@ impl St {
         }
         self.draw_sheet(gl);
         self.draw_menu(gl);
+        self.draw_upnext(gl);
         self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
     }
@@ -1962,6 +1967,7 @@ fn new_st(c: Cfg) -> St {
         search_back: None,
         sleep_end: false,
         looping: None,
+        upnext: None,
         hist_id: None,
         hist_at: now,
         hist_paused: false,
@@ -2366,7 +2372,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // lecture automatique : la vidéo suivante proposée par YouTube
                     if st.playing.as_ref().is_some_and(|p| !p.live) && st.pref("autoplay") == "1" {
                         if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
-                            st.play_next(id);
+                            // compte à rebours de 8 s, comme l'appli YouTube
+                            let title = st.sugg.iter().find(|x| x.id == id).map(|x| x.title.clone()).unwrap_or_default();
+                            st.upnext = Some((id, title, Instant::now()));
                             dirty = true;
                         }
                     }
@@ -2650,6 +2658,18 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             }
         }
         // suggestions : demandées 250 ms après la dernière touche
+        // vidéo suivante : compte à rebours (redessin chaque seconde, lancement à 0)
+        if let Some((id, _, t0)) = st.upnext.clone() {
+            if st.playing.is_none() {
+                st.upnext = None;
+            } else if t0.elapsed() >= Duration::from_secs(8) {
+                st.upnext = None;
+                st.play_next(id);
+                dirty = true;
+            } else {
+                dirty = true;
+            }
+        }
         // horloge : redessin quand la minute change
         if st.pref("clock") != "0" {
             let m = yt::local_hm().1;
