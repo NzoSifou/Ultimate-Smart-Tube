@@ -337,18 +337,18 @@ compte Google dedans ; elle se ferme toute seule dès que c'est fait, et le serv
 const $=id=>document.getElementById(id),code=$('code'),k=$('k'),go=$('go'),drop=$('drop'),msg=$('msg');
 const fix=()=>{let v=code.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);code.value=v.length>3?v.slice(0,3)+' '+v.slice(3):v;check()};
 const check=()=>go.disabled=code.value.replace(/\s/g,'').length<6||!k.value.trim();
-const ffgo=$('ffgo'),ffst=$('ffst');let view='',timer=0;
+const ffgo=$('ffgo'),ffst=$('ffst');let view='',timer=0,ffw=null;
 const check2=()=>{ffgo.disabled=code.value.replace(/\s/g,'').length<6};
 code.oninput=()=>{fix();check2()};k.oninput=check;
 fetch('/v1/web/ff').then(r=>r.text()).then(t=>{view=(t.match(/^v (.*)$/m)||[])[1]||'';if(view){$('ff').hidden=false;$('mt').textContent='Ou manuellement'}});
-const done=n=>{clearInterval(timer);ffst.textContent='';show(true,'<h2>✓ Session de « '+esc(n)+' » liée</h2><p class="dim">La TV l\'affiche dans quelques secondes. Le navigateur du home lab garde la session en vie : laissez-le connecté.</p>');ffgo.textContent='Session liée'};
+const done=n=>{clearInterval(timer);ffst.textContent='';try{if(ffw&&!ffw.closed)ffw.close()}catch(e){}window.focus();show(true,'<h2>✓ Session de « '+esc(n)+' » liée</h2><p class="dim">La TV l\'affiche dans quelques secondes. Le navigateur du home lab garde la session en vie : laissez-le connecté.</p>');ffgo.textContent='Session liée'};
 ffgo.onclick=async()=>{ffgo.disabled=true;
- const w=window.open('about:blank','_blank');
+ const w=window.open('about:blank','_blank');ffw=w;
  const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code.value)});
  const t=await r.text();
  if(!r.ok){if(w)w.close();show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');check2();return}
  const u=(t.match(/^u (.*)$/m)||[])[1]||'';
- if(w)w.location=u;else window.open(u,'_blank');
+ if(w)w.location=u;else ffw=window.open(u,'_blank');
  ffst.innerHTML='Connectez-vous à Google dans l\'onglet qui vient de s\'ouvrir (Firefox met quelques secondes à apparaître). <b>En attente…</b>';
  const c=code.value.replace(/\s/g,'');
  timer=setInterval(async()=>{const s=await (await fetch('/v1/web/status?c='+c)).text();

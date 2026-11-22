@@ -5,17 +5,21 @@
 html,body{margin:0;height:100%;background:#0f0f0f;overflow:hidden}
 #s{width:100%;height:100%}
 #m{position:fixed;inset:0;display:grid;place-items:center;color:#aaa;font:16px system-ui,"Segoe UI",sans-serif;pointer-events:none}
+#cb{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
 </style></head>
-<body><div id="s"></div><div id="m">Ouverture de Firefox…</div>
+<body><div id="s"></div><div id="m">Ouverture de Firefox…</div><textarea id="cb" aria-hidden="true"></textarea>
 <script type="module">
-// Vue minimale (sans la barre d'outils de noVNC) : seulement l'écran du Firefox de cette connexion.
+// Vue minimale (sans la barre d'outils de noVNC) : seulement l'écran du Firefox de cette connexion,
+// avec le pavé numérique et le copier-coller entre l'ordinateur et Firefox.
 import RFB from './core/rfb.js';
 const q = new URLSearchParams(location.search);
 const url = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/' + (q.get('path') || 'websockify');
-const m = document.getElementById('m');
-let seen = false, tries = 0;
+const m = document.getElementById('m'), cb = document.getElementById('cb');
+const CTRL = 0xffe3, V = 0x0076, RET = 0xff0d;
+let rfb = null, seen = false, tries = 0, pasting = false;
+
 function go() {
-  const rfb = new RFB(document.getElementById('s'), url, { credentials: { password: q.get('password') || '' } });
+  rfb = new RFB(document.getElementById('s'), url, { credentials: { password: q.get('password') || '' } });
   rfb.scaleViewport = true;
   rfb.resizeSession = false;
   rfb.focusOnClick = true;
@@ -23,15 +27,66 @@ function go() {
   rfb.addEventListener('disconnect', () => {
     m.style.display = 'grid';
     if (seen) {
-      // Firefox fermé après la connexion : la page de liaison affiche le résultat
+      // Firefox fermé après la connexion : retour à la page de liaison, qui affiche le résultat
       m.textContent = 'Connexion terminée : vous pouvez fermer cet onglet.';
-      setTimeout(() => window.close(), 1500);
+      try { window.opener && window.opener.focus(); } catch (e) {}
+      setTimeout(() => window.close(), 300);
     } else if (++tries < 30) {
       setTimeout(go, 1000); // Firefox démarre encore
     } else {
       m.textContent = 'Firefox ne répond pas : relancez la connexion depuis la page de liaison.';
     }
   });
+  // copie dans Firefox -> presse-papiers de l'ordinateur (pendant l'élan du Ctrl+C)
+  rfb.addEventListener('clipboard', e => {
+    const t = e.detail.text;
+    if (!t) return;
+    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(t).catch(() => {}); return; }
+    const a = document.activeElement;
+    cb.value = t; cb.select();
+    try { document.execCommand('copy'); } catch (err) {}
+    cb.value = '';
+    if (a && a.focus) a.focus(); else rfb.focus();
+  });
 }
+
+// Pavé numérique : envoyé comme les chiffres et signes ordinaires (indépendant du Verr. Num. de l'écran virtuel)
+const PAD = { '0': 0x30, '1': 0x31, '2': 0x32, '3': 0x33, '4': 0x34, '5': 0x35, '6': 0x36, '7': 0x37, '8': 0x38, '9': 0x39,
+  '.': 0x2e, ',': 0x2c, '+': 0x2b, '-': 0x2d, '*': 0x2a, '/': 0x2f };
+function onKey(e) {
+  if (!rfb || !seen) return;
+  const down = e.type === 'keydown';
+  if (e.code && e.code.startsWith('Numpad')) {
+    const sym = e.code === 'NumpadEnter' ? RET : PAD[e.key];
+    if (sym) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      rfb.sendKey(sym, null, down);
+      return;
+    }
+  }
+  // Ctrl+V : le texte de l'ordinateur est d'abord envoyé à Firefox (événement « paste »), puis le collage
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'v' || e.key === 'V')) {
+    e.stopImmediatePropagation(); // pas de preventDefault : le navigateur produit l'événement « paste »
+    if (down) { pasting = true; cb.value = ''; cb.focus(); }
+  }
+}
+window.addEventListener('keydown', onKey, true);
+window.addEventListener('keyup', onKey, true);
+document.addEventListener('paste', e => {
+  if (!rfb || !pasting) return;
+  pasting = false;
+  const t = (e.clipboardData && e.clipboardData.getData('text')) || '';
+  e.preventDefault();
+  rfb.focus();
+  if (!t) return;
+  rfb.clipboardPasteFrom(t);
+  setTimeout(() => {
+    rfb.sendKey(CTRL, 'ControlLeft', true);
+    rfb.sendKey(V, 'KeyV', true);
+    rfb.sendKey(V, 'KeyV', false);
+    rfb.sendKey(CTRL, 'ControlLeft', false);
+  }, 150);
+}, true);
+
 go();
 </script></body></html>
