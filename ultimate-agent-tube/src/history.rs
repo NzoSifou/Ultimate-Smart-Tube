@@ -112,25 +112,6 @@ fn is_ff(k: &str) -> bool {
     std::path::Path::new(&format!("data/web_{}.ff", safe(k))).exists()
 }
 
-/// Copie à jour envoyée par le pont : remplace les sessions venues de Firefox qui ont le même __Secure-3PSID.
-pub fn ff_update(c: &str) -> usize {
-    let sid = |x: &str| cookie_val(x, "__Secure-3PSID").map(str::to_owned);
-    let Some(s) = sid(c) else { return 0 };
-    let mut g = JARS.lock().unwrap();
-    let mut n = 0;
-    for (k, j) in g.get_or_insert_default().iter_mut() {
-        if sid(&j.c).as_ref() == Some(&s) && is_ff(k) {
-            if j.c != c {
-                j.c = c.to_owned();
-                save_jar(k, c);
-            }
-            j.fails = 0;
-            n += 1;
-        }
-    }
-    n
-}
-
 /// Oublie la session web du compte de la TV.
 pub fn forget(dev: &str) -> Result<String, String> {
     let k = key(dev)?;

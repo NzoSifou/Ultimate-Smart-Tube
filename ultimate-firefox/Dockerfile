@@ -12,7 +12,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -d /home/container -s /bin/bash container
 
-COPY start.sh bridge.py user.js /opt/ut/
+COPY start.sh controller.py user.js /opt/ut/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 755 /opt/ut/start.sh /entrypoint.sh
 

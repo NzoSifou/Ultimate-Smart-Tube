@@ -1,0 +1,144 @@
+"""Contrôleur Ultimate Firefox : un Firefox temporaire par liaison demandée sur la page du serveur.
+
+Toutes les 2 s, demande au serveur Ultimate Smart Tube (/v1/web/ff/poll) les connexions à ouvrir ou fermer.
+Pour chacune : écran virtuel, Firefox sur un profil neuf (comme une navigation privée), VNC local avec un mot de
+passe propre à la session, et une entrée dans le dossier des jetons de websockify (un seul port pour toutes).
+Dès que les cookies youtube.com d'un compte connecté apparaissent, ils sont envoyés au serveur (/v1/web/push),
+puis Firefox est fermé et son profil effacé : le serveur garde la session et la renouvelle lui-même.
+Au repos, rien d'autre que ce script et websockify ne tourne."""
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+SRV = os.environ.get("UT_SERVER", "http://192.168.1.124:47820").rstrip("/")
+TOKEN = os.environ.get("UT_TOKEN", "")
+VIEW = os.environ.get("UT_VIEW", "").rstrip("/")
+SCREEN = os.environ.get("SCREEN", "1280x800")
+TOKENS = "/tmp/ut-tokens"
+USERJS = "/opt/ut/user.js"
+START = "https://accounts.google.com/ServiceLogin?service=youtube&hl=fr&continue=https%3A%2F%2Fwww.youtube.com%2F"
+MAX_AGE = 15 * 60
+
+sessions = {}  # jeton -> dict(n, procs, profile, at, last)
+
+
+def http(path, body=None, extra=None):
+    h = {"X-UT-Token": TOKEN, "X-UT-View": VIEW, "Content-Type": "text/plain"}
+    h.update(extra or {})
+    req = urllib.request.Request(SRV + path, data=None if body is None else body.encode(), method="GET" if body is None else "POST", headers=h)
+    try:
+        return urllib.request.urlopen(req, timeout=20).read().decode()
+    except urllib.error.HTTPError as e:
+        return e.read().decode(errors="replace")
+
+
+def start(tok, pw):
+    used = {s["n"] for s in sessions.values()}
+    n = next(i for i in range(40) if i not in used)
+    disp, port = f":{10 + n}", 5910 + n
+    w, h = SCREEN.split("x")
+    prof = tempfile.mkdtemp(prefix="ff-", dir="/tmp")
+    shutil.copy(USERJS, os.path.join(prof, "user.js"))
+    env = dict(os.environ, DISPLAY=disp)
+    procs = [subprocess.Popen(["Xvfb", disp, "-screen", "0", f"{SCREEN}x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+    time.sleep(1)
+    pwf = os.path.join(prof, "vncpass")
+    subprocess.run(["x11vnc", "-storepasswd", pw, pwf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    procs.append(subprocess.Popen(["x11vnc", "-display", disp, "-rfbport", str(port), "-localhost", "-forever", "-shared", "-rfbauth", pwf, "-quiet"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    procs.append(subprocess.Popen(["firefox-esr", "--profile", prof, "--no-remote", "--width", w, "--height", h, START], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    with open(os.path.join(TOKENS, tok), "w") as f:
+        f.write(f"{tok}: localhost:{port}\n")
+    sessions[tok] = {"n": n, "procs": procs, "profile": prof, "at": time.time(), "last": ""}
+    print(f"connexion {tok[:4]}… ouverte (écran {disp}, {len(sessions)} en cours)", flush=True)
+
+
+def stop(tok, why):
+    s = sessions.pop(tok, None)
+    if not s:
+        return
+    for p in reversed(s["procs"]):
+        p.terminate()
+    for p in s["procs"]:
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    shutil.rmtree(s["profile"], ignore_errors=True)
+    try:
+        os.remove(os.path.join(TOKENS, tok))
+    except OSError:
+        pass
+    print(f"connexion {tok[:4]}… fermée ({why})", flush=True)
+
+
+def cookies(prof):
+    src = os.path.join(prof, "cookies.sqlite")
+    if not os.path.exists(src):
+        return ""
+    d = tempfile.mkdtemp()
+    try:
+        for ext in ("", "-wal", "-shm"):
+            if os.path.exists(src + ext):
+                shutil.copy(src + ext, os.path.join(d, "c.sqlite" + ext))
+        con = sqlite3.connect(os.path.join(d, "c.sqlite"))
+        rows = con.execute(
+            "SELECT name, value FROM moz_cookies WHERE host = 'youtube.com' OR host LIKE '%.youtube.com' ORDER BY host DESC, lastAccessed"
+        ).fetchall()
+        con.close()
+    except sqlite3.Error:
+        return ""
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    kv = {}
+    for n, v in rows:
+        if n and ";" not in v and "\n" not in v:
+            kv[n] = v
+    c = "; ".join(f"{n}={v}" for n, v in kv.items())
+    return c if "SAPISID" in c and "__Secure-3PSID=" in c else ""
+
+
+def main():
+    os.makedirs(TOKENS, exist_ok=True)
+    ready = None
+    while True:
+        try:
+            r = http("/v1/web/ff/poll")
+            ok = not r.startswith("e ")
+            if ok != ready:
+                print("serveur joint : en attente des connexions" if ok else f"serveur : {r.strip()}", flush=True)
+                ready = ok
+            for line in r.splitlines():
+                f = line.split()
+                if len(f) == 3 and f[0] == "s" and f[1] not in sessions:
+                    start(f[1], f[2])
+                elif len(f) == 2 and f[0] == "k":
+                    stop(f[1], "annulée ou expirée")
+        except Exception as e:  # serveur arrêté : on réessaie
+            if ready is not False:
+                print(f"serveur injoignable : {e}", flush=True)
+                ready = False
+        now = time.time()
+        for tok, s in list(sessions.items()):
+            if now - s["at"] > MAX_AGE:
+                stop(tok, "délai dépassé")
+                continue
+            c = cookies(s["profile"])
+            if c and c != s["last"]:
+                s["last"] = c
+                # laisser les redirections de la connexion se terminer (cookies complets)
+                time.sleep(4)
+                c = cookies(s["profile"]) or c
+                r = http("/v1/web/push", c, {"X-UT-Session": tok})
+                if r.startswith("ok"):
+                    stop(tok, "session envoyée au serveur")
+                else:
+                    print(f"connexion {tok[:4]}… : {r.strip()}", flush=True)
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

@@ -195,13 +195,15 @@ fn handle(mut s: TcpStream) {
         return;
     }
     // lire tous les en-têtes : fermer avec des octets non lus provoque un RST qui écrase la réponse
-    let (mut h, mut clen, mut host, mut tok, mut view) = (String::new(), 0usize, String::new(), String::new(), String::new());
+    let (mut h, mut clen, mut host, mut tok, mut view, mut sess) = (String::new(), 0usize, String::new(), String::new(), String::new(), String::new());
     while rd.read_line(&mut h).is_ok_and(|n| n > 2) {
         if let Some((k, v)) = h.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 clen = v.trim().parse().unwrap_or(0);
             } else if k.trim().eq_ignore_ascii_case("x-ut-token") {
                 tok = v.trim().chars().take(64).collect();
+            } else if k.trim().eq_ignore_ascii_case("x-ut-session") {
+                sess = v.trim().chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect();
             } else if k.trim().eq_ignore_ascii_case("x-ut-view") {
                 view = v.trim().chars().filter(|c| !c.is_control()).take(200).collect();
             } else if k.trim().eq_ignore_ascii_case("host") {
@@ -326,7 +328,8 @@ fn handle(mut s: TcpStream) {
         "/v1/web/status" => Ok(link::status(q.get("c").copied().unwrap_or(""))),
         "/v1/web/forget" => dev(&q).and_then(history::forget),
         "/v1/web/ff" => Ok(link::ff_info()),
-        "/v1/web/push" => link::push(&tok, &view, &body_in),
+        "/v1/web/push" => link::push(&tok, &view, &sess, &body_in),
+        "/v1/web/ff/poll" => link::ff_poll(&tok, &view),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
@@ -397,7 +400,7 @@ fn main() {
     thread::spawn(yt::warm);
     thread::spawn(feed::background);
     thread::spawn(history::keeper);
-    println!("pont Firefox : jeton {} (variable « Jeton du pont » de l'egg Ultimate Firefox)", link::token());
+    println!("pont Firefox : jeton {} (variable « Jeton du serveur » de l'egg Ultimate Firefox)", link::token());
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {
         thread::spawn(move || handle(s));

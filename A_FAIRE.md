@@ -48,11 +48,11 @@ faits ; une fois faits, on les retire au bout d'un moment.
   par YouTube (600 s), vérification « encore connectée ? » chaque heure dans les logs. À vérifier après la nouvelle
   liaison : « avec un nouveau PSIDTS » dans `docker logs`, et session vivante après 24 h. Si PSIDTS ne revient
   jamais : cookies exportés de Chrome liés à l'appareil (DBSC) -> relier depuis Firefox.
-- [ ] (en pause à la demande de l'utilisateur) Ultimate Firefox (22 nov.) : image ghcr.io/nzosifou/ultimate-firefox:latest construite par GitHub Actions,
-  egg ultimate-firefox/egg-ultimate-firefox.json, pont bridge.py -> /v1/web/push (jeton data/push_token.txt,
-  affiché dans la console du serveur). À faire par l'utilisateur : rendre le paquet GHCR public, importer l'egg,
-  créer le serveur (allocation pour la vue noVNC). Puis vérifier une liaison complète (code TV -> page -> Google).
-  Sessions venues de Firefox : marquées data/web_<compte>.ff, pas renouvelées par le serveur (le navigateur le fait).
+- [ ] Ultimate Firefox (22 nov., version « un seul conteneur ») : au repos, contrôleur + websockify seulement ;
+  « Ouvrir la connexion Google » sur la page -> Firefox temporaire (profil neuf, écran, VNC à mot de passe et jeton
+  propres) -> cookies youtube.com envoyés à /v1/web/push -> Firefox fermé, le serveur renouvelle la session.
+  Image ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions), egg ultimate-firefox/egg-ultimate-firefox.json.
+  L'utilisateur importe l'egg et crée le serveur ; puis vérifier une liaison complète et deux en même temps.
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :

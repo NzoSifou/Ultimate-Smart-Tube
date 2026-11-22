@@ -25,11 +25,18 @@ fn norm_code(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
 
-/// Instance Ultimate Firefox : adresse de sa page (signal de vie du pont), dernière session envoyée,
-/// et code en attente d'une connexion faite dans ce navigateur.
+/// Instance Ultimate Firefox : adresse de sa vue web (signal de vie du contrôleur), et connexions demandées
+/// sur la page : jeton de la session -> (code de la TV, mot de passe de la vue, demandée à, transmise au contrôleur).
 static FF_VIEW: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-static FF_LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-static FF_WAIT: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+struct FfSess {
+    code: String,
+    pw: String,
+    at: Instant,
+    sent: bool,
+    done: bool,
+}
+static FF: Mutex<Option<HashMap<String, FfSess>>> = Mutex::new(None);
+const FF_TTL: Duration = Duration::from_secs(15 * 60);
 
 fn rnd(n: usize) -> String {
     let mut x = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 ^ (std::process::id() as u64) << 32 | 1;
@@ -58,33 +65,48 @@ pub fn token() -> String {
     t
 }
 
-/// Envoi du pont : signal de vie (adresse de la page Firefox) et, si connecté, les cookies youtube.com.
-pub fn push(tok: &str, view: &str, body: &str) -> Result<String, String> {
+fn auth(tok: &str, view: &str) -> Result<(), String> {
     if tok.is_empty() || tok != token() {
         return Err("jeton du pont refusé".into());
     }
-    let view = view.trim();
+    let view = view.trim().trim_end_matches('/');
     if view.starts_with("http") && view.len() < 200 {
         *FF_VIEW.lock().unwrap() = Some((view.to_owned(), Instant::now()));
     }
-    let c = norm_cookies(body);
-    let Some(c) = c else {
-        *FF_LAST.lock().unwrap() = None;
-        return Ok("ok\ns pas de session YouTube dans Firefox : connectez-vous\n".into());
-    };
-    *FF_LAST.lock().unwrap() = Some((c.clone(), Instant::now()));
-    let wait = FF_WAIT.lock().unwrap().take().filter(|w| w.1.elapsed() < TTL);
-    if let Some((code, _)) = wait {
-        return match complete_ff(&code, &c) {
-            Ok(n) => Ok(format!("ok\ns session de « {n} » liée (code {code})\n")),
-            Err(e) => Ok(format!("ok\ns liaison refusée : {e}\n")),
-        };
-    }
-    let n = crate::history::ff_update(&c);
-    Ok(if n > 0 { format!("ok\ns session à jour ({n} compte(s))\n") } else { "ok\ns session non associée : saisissez le code de la TV sur la page\n".into() })
+    Ok(())
 }
 
-/// Lie la session de Firefox au compte du code.
+/// Contrôleur Firefox (toutes les 2 s) : « s jeton motdepasse » à ouvrir, « k jeton » à fermer.
+pub fn ff_poll(tok: &str, view: &str) -> Result<String, String> {
+    auth(tok, view)?;
+    let mut g = FF.lock().unwrap();
+    let m = g.get_or_insert_default();
+    let mut o = String::from("ok\n");
+    let gone: Vec<String> = m.iter().filter(|(_, x)| x.done || x.at.elapsed() > FF_TTL).map(|(k, _)| k.clone()).collect();
+    for k in gone {
+        m.remove(&k);
+        o.push_str(&format!("k {k}\n"));
+    }
+    for (k, x) in m.iter_mut().filter(|(_, x)| !x.sent) {
+        x.sent = true;
+        o.push_str(&format!("s {k} {}\n", x.pw));
+    }
+    Ok(o)
+}
+
+/// Cookies d'un Firefox temporaire où la personne vient de se connecter : session liée au compte du code.
+pub fn push(tok: &str, view: &str, sess: &str, body: &str) -> Result<String, String> {
+    auth(tok, view)?;
+    let code = FF.lock().unwrap().as_ref().and_then(|m| m.get(sess)).filter(|x| !x.done).map(|x| x.code.clone()).ok_or("connexion inconnue ou terminée")?;
+    let c = norm_cookies(body).ok_or("cookies youtube.com incomplets")?;
+    let n = complete_ff(&code, &c)?;
+    if let Some(x) = FF.lock().unwrap().get_or_insert_default().get_mut(sess) {
+        x.done = true;
+    }
+    Ok(format!("ok\nn {n}\n"))
+}
+
+/// Lie la session au compte du code (le serveur la renouvelle ensuite lui-même).
 fn complete_ff(code: &str, c: &str) -> Result<String, String> {
     let acct = {
         let g = CODES.lock().unwrap();
@@ -92,24 +114,24 @@ fn complete_ff(code: &str, c: &str) -> Result<String, String> {
     }
     .ok_or("code expiré")?;
     let name = crate::history::link(&acct, c)?;
-    crate::history::mark_ff(&acct, true);
+    crate::history::mark_ff(&acct, false);
     if let Some(x) = CODES.lock().unwrap().get_or_insert_default().get_mut(code) {
         x.done = Some(name.clone());
     }
-    println!("liaison web : session Firefox de « {name} » liée (code {code})");
+    println!("liaison web : session de « {name} » liée depuis Firefox (code {code})");
     Ok(name)
 }
 
-/// Pour la page : « v adresse » si l'instance Firefox s'est signalée il y a moins de 3 min, sinon « v ».
+/// Pour la page : « v adresse » si le contrôleur Firefox s'est signalé il y a moins d'une minute, sinon « v ».
 pub fn ff_info() -> String {
-    match FF_VIEW.lock().unwrap().as_ref().filter(|v| v.1.elapsed() < Duration::from_secs(180)) {
+    match FF_VIEW.lock().unwrap().as_ref().filter(|v| v.1.elapsed() < Duration::from_secs(60)) {
         Some((u, _)) => format!("v {u}\n"),
         None => "v\n".into(),
     }
 }
 
-/// Connexion par Firefox demandée sur la page pour un code : liée tout de suite si Firefox a déjà une session,
-/// sinon au prochain envoi du pont (après la connexion à Google dans la page Firefox).
+/// Connexion Google demandée sur la page pour un code : un Firefox temporaire s'ouvre pour cette personne ;
+/// renvoie « wait » et l'adresse de sa vue (jeton et mot de passe propres à cette connexion).
 pub fn ff_start(body: &str) -> Result<String, String> {
     let field = |k: &str| body.split('&').find_map(|kv| kv.strip_prefix(k).and_then(|x| x.strip_prefix('='))).map(form_dec).unwrap_or_default();
     let code = norm_code(&field("code"));
@@ -118,13 +140,19 @@ pub fn ff_start(body: &str) -> Result<String, String> {
         FAILS.lock().unwrap().0 += 1;
         return Err("Code inconnu ou expiré : vérifiez le code affiché sur la TV.".into());
     }
-    let last = FF_LAST.lock().unwrap().clone().filter(|l| l.1.elapsed() < Duration::from_secs(150));
-    if let Some((c, _)) = last {
-        let n = complete_ff(&code, &c)?;
-        return Ok(format!("ok\nn {n}\n"));
+    let view = FF_VIEW.lock().unwrap().as_ref().filter(|v| v.1.elapsed() < Duration::from_secs(60)).map(|v| v.0.clone()).ok_or("Navigateur du home lab indisponible : utilisez la méthode manuelle.")?;
+    let mut g = FF.lock().unwrap();
+    let m = g.get_or_insert_default();
+    if m.values().filter(|x| !x.done).count() >= 6 {
+        return Err("Trop de connexions en cours : réessayez dans quelques minutes.".into());
     }
-    *FF_WAIT.lock().unwrap() = Some((code, Instant::now()));
-    Ok("wait\n".into())
+    // un seul Firefox par code (la page relancée réutilise le même)
+    m.retain(|_, x| x.code != code || x.done);
+    let (tok, pw) = (rnd(20), rnd(8));
+    m.insert(tok.clone(), FfSess { code: code.clone(), pw: pw.clone(), at: Instant::now(), sent: false, done: false });
+    println!("liaison web : connexion Firefox demandée (code {code})");
+    let u = format!("{view}/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=websockify%3Ftoken%3D{tok}&password={pw}");
+    Ok(format!("wait\nu {u}\n"))
 }
 
 /// Nouveau code pour la TV : « c CODE », « u adresse de la page ».
@@ -284,13 +312,11 @@ button.sec{margin-top:14px;background:#3ea6ff;color:#0f0f0f}
 <input id="code" class="code" maxlength="7" autocomplete="off" spellcheck="false" placeholder="······"></div>
 
 <div class="card" id="ff" hidden><h2>2. Se connecter à Google</h2>
-<p class="dim">Le plus simple : un navigateur du home lab s'ouvre dans un nouvel onglet ; connectez-vous à votre compte Google
-dedans, une seule fois. Il garde ensuite la session en vie tout seul.</p>
+<p class="dim">Le plus simple : une fenêtre Firefox privée du home lab s'ouvre dans un nouvel onglet. Connectez-vous à votre
+compte Google dedans ; elle se ferme toute seule dès que c'est fait, et le serveur garde ensuite la session en vie.</p>
 <button id="ffgo" class="sec" disabled>Ouvrir la connexion Google</button>
 <p class="dim" id="ffst" style="margin-top:10px"></p>
-<details style="margin-top:14px"><summary>Une autre personne est déjà connectée dans ce navigateur ?</summary>
-<p class="dim">Une instance Firefox sert un seul compte Google. Pour un autre compte, utilisez la méthode manuelle ci-dessous
-(ou demandez une deuxième instance à l'administrateur du home lab).</p></details></div>
+</div>
 
 <div class="card"><h2 id="mt">2. Session YouTube de ce compte</h2>
 <ol>
@@ -317,12 +343,13 @@ code.oninput=()=>{fix();check2()};k.oninput=check;
 fetch('/v1/web/ff').then(r=>r.text()).then(t=>{view=(t.match(/^v (.*)$/m)||[])[1]||'';if(view){$('ff').hidden=false;$('mt').textContent='Ou manuellement'}});
 const done=n=>{clearInterval(timer);ffst.textContent='';show(true,'<h2>✓ Session de « '+esc(n)+' » liée</h2><p class="dim">La TV l\'affiche dans quelques secondes. Le navigateur du home lab garde la session en vie : laissez-le connecté.</p>');ffgo.textContent='Session liée'};
 ffgo.onclick=async()=>{ffgo.disabled=true;
+ const w=window.open('about:blank','_blank');
  const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code.value)});
  const t=await r.text();
- if(!r.ok){show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');check2();return}
- if(t.startsWith('ok')){done((t.match(/^n (.*)$/m)||[])[1]||'');return}
- window.open(view,'_blank');
- ffst.innerHTML='Connectez-vous à Google dans l\'onglet qui vient de s\'ouvrir (mot de passe de la vue : demandez-le à l\'administrateur). <b>En attente…</b>';
+ if(!r.ok){if(w)w.close();show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');check2();return}
+ const u=(t.match(/^u (.*)$/m)||[])[1]||'';
+ if(w)w.location=u;else window.open(u,'_blank');
+ ffst.innerHTML='Connectez-vous à Google dans l\'onglet qui vient de s\'ouvrir (Firefox met quelques secondes à apparaître). <b>En attente…</b>';
  const c=code.value.replace(/\s/g,'');
  timer=setInterval(async()=>{const s=await (await fetch('/v1/web/status?c='+c)).text();
   if(s.includes('s ok'))done((s.match(/^n (.*)$/m)||[])[1]||'');
