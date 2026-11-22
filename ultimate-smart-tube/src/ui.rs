@@ -50,6 +50,9 @@ pub enum Ev {
     /// suggestions pour une saisie, résultats d'une recherche
     Suggest(String, Vec<String>),
     Search(String, Vec<Row>),
+    /// recherche dans l'historique : jeton des résultats suivants (envoyé juste avant Search) ; résultats suivants
+    SearchCont(String, String),
+    SearchMore(String, Vec<Row>, String),
     /// page de la Bibliothèque (id, titre, rangées)
     /// page, titre, rangées, jeton de la suite (historique par jour)
     Page(String, String, Vec<Row>, String),
@@ -668,6 +671,9 @@ struct St {
     sask: bool,
     /// recherche automatique à lancer (dès 4 caractères, après une courte pause de saisie)
     sauto: bool,
+    /// recherche dans l'historique : jeton des résultats suivants, demande en cours
+    smore: String,
+    sbusy: bool,
     /// requête de la recherche automatique en cours (ses résultats ne prennent pas la sélection)
     squiet: String,
     /// recherches faites dans l'historique (les plus récentes d'abord)
@@ -1924,6 +1930,8 @@ fn new_st(c: Cfg) -> St {
         sli2: 0,
         sask: false,
         sauto: false,
+        smore: String::new(),
+        sbusy: false,
         squiet: String::new(),
         hshist: vec![],
         lstack: vec![],
@@ -2302,6 +2310,27 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.ssug = v;
                         let n = st.slist().len();
                         st.sli2 = st.sli2.min(n.saturating_sub(1));
+                        dirty = true;
+                    }
+                }
+                Ev::SearchCont(q, tok) => {
+                    if q == st.sq {
+                        st.smore = tok;
+                        st.sbusy = false;
+                    }
+                }
+                Ev::SearchMore(q, rows, tok) => {
+                    if q == st.sq && st.tab == 3 {
+                        st.sbusy = false;
+                        st.smore = tok;
+                        for r in rows {
+                            match st.sres.last_mut() {
+                                Some(l) if l.title == r.title => l.items.extend(r.items),
+                                _ => st.sres.push(r),
+                            }
+                        }
+                        let n = st.rows().len();
+                        st.cols.resize(n, 0);
                         dirty = true;
                     }
                 }

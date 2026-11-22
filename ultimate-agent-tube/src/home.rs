@@ -692,6 +692,10 @@ pub fn web_history(v: &Value) -> (Vec<(String, Vec<Tile>)>, Option<String>) {
             _ => days.push((h, tl)),
         }
     }
+    // recherche dans l'historique : la suite est rangée plus profondément (dans la dernière section)
+    if cont.is_none() {
+        cont = find(v, "continuationItemRenderer").and_then(|c| find(c, "token")).and_then(|t| t.as_str()).map(str::to_owned);
+    }
     (days, cont)
 }
 

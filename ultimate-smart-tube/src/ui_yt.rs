@@ -327,8 +327,26 @@ pub fn fetch_hist_more(c: &super::Cfg, ck: String, tok: String) {
 pub fn fetch_hsearch(c: &super::Cfg, ck: String, q: &str) {
     let (c, q) = (c.clone(), q.to_owned());
     thread::spawn(move || match net::http_post(&c.srv, &format!("/v1/history/page?dev={}&q={}", c.dev, enc(&q)), &ck) {
-        Ok(s) => send(Ev::Search(q, parse_rows(&s))),
+        Ok(s) => {
+            send(Ev::SearchCont(q.clone(), s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned()));
+            send(Ev::Search(q, parse_rows(&s)));
+        }
         Err(e) => send(Ev::Err(format!("Recherche dans l'historique : {e}"))),
+    });
+}
+
+/// Résultats suivants d'une recherche dans l'historique (en descendant dans les résultats).
+pub fn fetch_hsearch_more(c: &super::Cfg, ck: String, q: &str, tok: &str) {
+    let (c, q, tok) = (c.clone(), q.to_owned(), tok.to_owned());
+    thread::spawn(move || match net::http_post(&c.srv, &format!("/v1/history/page?dev={}&c={}", c.dev, enc(&tok)), &ck) {
+        Ok(s) => {
+            let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
+            send(Ev::SearchMore(q, parse_rows(&s), more));
+        }
+        Err(e) => {
+            crate::l!("recherche dans l'historique, suite : {e}");
+            send(Ev::SearchMore(q, vec![], String::new()));
+        }
     });
 }
 
@@ -2243,7 +2261,16 @@ impl St {
                 match k {
                     19 if self.r == 0 => self.sfoc = 1,
                     19 => self.r -= 1,
-                    20 if self.r + 1 < n => self.r += 1,
+                    20 if self.r + 1 < n => {
+                        self.r += 1;
+                        // recherche dans l'historique : jours suivants quand on approche du bas
+                        if self.hsearch && !self.smore.is_empty() && !self.sbusy && self.r + 4 >= n {
+                            if let Some(ck) = self.web_cookie.clone() {
+                                self.sbusy = true;
+                                fetch_hsearch_more(&self.c, ck, &self.sq, &self.smore);
+                            }
+                        }
+                    }
                     21 if c > 0 => self.cols[self.r] = c - 1,
                     21 => self.search_left(),
                     22 if c + 1 < len => self.cols[self.r] = c + 1,
