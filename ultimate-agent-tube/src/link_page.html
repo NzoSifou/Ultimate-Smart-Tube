@@ -22,13 +22,16 @@ header b{font-size:18px;letter-spacing:.2px}header span{display:block;color:var(
 @keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 h1{font-size:24px;margin:0 0 6px;letter-spacing:-.2px}
 p.lead{color:var(--dim);margin:0 0 24px}
-.code{display:flex;gap:8px;justify-content:center;margin:8px 0 6px}
-.code input{width:56px;height:68px;border-radius:14px;border:2px solid var(--line);background:#0f0f11;color:var(--txt);
- font:700 30px ui-monospace,Consolas,monospace;text-align:center;text-transform:uppercase;caret-color:var(--red);transition:border-color .2s,transform .2s}
-.code input:focus{outline:none;border-color:var(--blue)}
-.code .sep{width:10px}
-.code.good input{border-color:var(--ok)}
-.code.bad input{border-color:#e5484d;animation:shake .35s}
+.code{position:relative;display:flex;gap:8px;justify-content:center;margin:8px 0 6px}
+.code div{flex:1;max-width:56px;min-width:0;height:68px;border-radius:14px;border:2px solid var(--line);background:#0f0f11;color:var(--txt);
+ font:700 30px ui-monospace,Consolas,monospace;display:grid;place-items:center;transition:border-color .2s}
+.code div.cur{border-color:var(--blue)}
+.code div.cur:empty:after{content:"";width:2px;height:30px;background:var(--red);animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.code .sep{flex:none;width:6px;max-width:6px;border:0;background:none}
+.code.good div:not(.sep){border-color:var(--ok)}
+.code.bad{animation:shake .35s}.code.bad div:not(.sep){border-color:#e5484d}
+#ci{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;font-size:16px;cursor:text}
 @keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
 .hint{text-align:center;color:var(--dim);font-size:13px;min-height:20px;margin-bottom:18px}
 .hint.bad{color:#ff6b6b}
@@ -86,7 +89,8 @@ textarea:focus{outline:none;border-color:var(--blue)}
   <h1>Code de la TV</h1>
   <p class="lead">Sur la TV : Paramètres → Historique YouTube → <b>Lier la session web</b>, puis saisissez le code affiché.</p>
   <div class="code" id="code">
-   <input maxlength="1" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Caractère 1"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 2"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 3"><span class="sep"></span><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 4"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 5"><input maxlength="1" autocomplete="off" spellcheck="false" aria-label="Caractère 6">
+   <div></div><div></div><div></div><div class="sep"></div><div></div><div></div><div></div>
+   <input id="ci" maxlength="7" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-label="Code de la TV">
   </div>
   <div class="hint" id="hint">6 caractères · valable 10 minutes</div>
   <div id="tvbox"></div>
@@ -136,25 +140,18 @@ textarea:focus{outline:none;border-color:var(--blue)}
 </div>
 <script>
 const $=id=>document.getElementById(id);
-const boxes=[...document.querySelectorAll('#code input')],codeEl=$('code'),hint=$('hint');
+const boxes=[...document.querySelectorAll('#code div:not(.sep)')],codeEl=$('code'),hint=$('hint'),ci=$('ci');
 let code='',tv=null,ffAvail=false,timer=0,ffw=null,fft='';
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const field=(t,k)=>(t.match(new RegExp('^'+k+' (.*)$','m'))||[])[1]||'';
 
 // ---------- étape 1 ----------
-const read=()=>boxes.map(b=>b.value).join('');
-function setChars(s,from){s=s.toUpperCase().replace(/[^A-Z0-9]/g,'');let i=from;for(const ch of s){if(i>=6)break;boxes[i++].value=ch}
- (boxes[Math.min(i,5)]).focus();changed()}
-boxes.forEach((b,i)=>{
- b.addEventListener('input',e=>{const v=b.value;b.value='';setChars(v,i)});
- b.addEventListener('keydown',e=>{
-  if(e.key==='Backspace'&&!b.value&&i>0){boxes[i-1].value='';boxes[i-1].focus();changed();e.preventDefault()}
-  else if(e.key==='ArrowLeft'&&i>0)boxes[i-1].focus();
-  else if(e.key==='ArrowRight'&&i<5)boxes[i+1].focus();
-  else if(e.key==='Enter'&&!$('next').disabled)$('next').click()});
- b.addEventListener('paste',e=>{e.preventDefault();boxes.forEach(x=>x.value='');setChars((e.clipboardData||window.clipboardData).getData('text'),0)});
- b.addEventListener('focus',()=>b.select());
-});
+// un seul vrai champ (invisible, posé sur les cases) : frappe rapide, collage et saisie automatique fiables
+const read=()=>ci.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+function paint(){const v=read();boxes.forEach((b,i)=>{b.textContent=v[i]||'';b.classList.toggle('cur',document.activeElement===ci&&i===Math.min(v.length,5))})}
+ci.addEventListener('input',()=>{const v=read();if(ci.value!==v)ci.value=v;paint();changed()});
+ci.addEventListener('focus',paint);ci.addEventListener('blur',paint);
+ci.addEventListener('keydown',e=>{if(e.key==='Enter'&&!$('next').disabled)$('next').click()});
 let ask=0;
 async function changed(){
  const c=read();codeEl.classList.remove('good','bad');$('tvbox').innerHTML='';$('next').disabled=true;tv=null;
@@ -171,7 +168,7 @@ async function changed(){
 function show(n){['st1','st2','st3'].forEach((s,i)=>$(s).classList.toggle('on',i===n-1));['s1','s2','s3'].forEach((s,i)=>$(s).classList.toggle('on',i<n))}
 $('next').onclick=()=>{$('tvpill').lastChild.textContent=tv.name+(tv.acct?' · '+tv.acct:'');show(2);
  if(!ffAvail)tab('M');startPoll()};
-$('back').onclick=()=>{clearInterval(timer);boxes.forEach(b=>b.value='');changed();show(1);boxes[0].focus()};
+$('back').onclick=()=>{clearInterval(timer);ci.value='';paint();changed();show(1);ci.focus()};
 
 // ---------- étape 2 ----------
 fetch('/v1/web/ff').then(r=>r.text()).then(t=>{ffAvail=!!field(t,'v');if(!ffAvail){$('tA').disabled=true;$('tA').querySelector('small').textContent='indisponible';$('tA').querySelector('small').style.color='var(--dim)'}});
@@ -213,5 +210,5 @@ function finish(n){clearInterval(timer);try{if(ffw&&!ffw.closed)ffw.close()}catc
  $('wtxt').textContent='La TV « '+(tv?tv.name:'TV')+' » envoie maintenant ce que vous regardez dans votre historique YouTube. Elle affiche aussi « Session liée » dans ses paramètres.';
  show(3)}
 
-boxes[0].focus();
+ci.focus();paint();
 </script></body></html>
