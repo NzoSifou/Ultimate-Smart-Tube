@@ -628,6 +628,10 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 
 /// Valeurs par défaut des réglages.
 const PREF_DEF: &[(&str, &str)] = &[
+    ("f_shorts", "0"),
+    ("f_seen", "0"),
+    ("f_live", "0"),
+    ("f_min", "0"),
     ("hdr", "1"),
     ("autoplay", "1"),
     ("quality", "2160"),
@@ -778,6 +782,11 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
     SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
+    SetE::Hdr("FILTRES"),
+    SetE::Choice { key: "f_shorts", title: "Masquer les Shorts", desc: "Plus de Shorts dans l'accueil, les abonnements et la recherche (la section Shorts reste)", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
+    SetE::Choice { key: "f_seen", title: "Masquer les vidéos déjà vues", desc: "Les vidéos regardées en entier (barre rouge pleine) disparaissent des listes", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
+    SetE::Choice { key: "f_live", title: "Masquer les directs", desc: "Les directs en cours n'apparaissent plus dans les listes", icon: ic::LIVE_TV, opts: &[("Non", "0"), ("Oui", "1")] },
+    SetE::Choice { key: "f_min", title: "Durée minimale", desc: "Les vidéos plus courtes sont masquées (hors Shorts et directs)", icon: ic::SCHEDULE, opts: &[("Aucune", "0"), ("1 minute", "60"), ("3 minutes", "180"), ("10 minutes", "600")] },
     SetE::Hdr("RÉSEAU"),
     SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
     SetE::Hdr("HISTORIQUE YOUTUBE"),
@@ -3300,6 +3309,35 @@ impl St {
         format!("c={c}&h={}&fps=60&hdr={}&ac=opus,mp4a", self.pref("quality"), (self.pref("hdr") != "0") as u8)
     }
 
+    /// Filtres de contenu (Paramètres → Filtres) : Shorts, vidéos déjà vues, directs, durée minimale.
+    /// Les rangées vides après filtrage disparaissent.
+    pub(super) fn filt(&self, rows: Vec<Row>) -> Vec<Row> {
+        let (shorts, seen, live) = (self.pref("f_shorts") == "1", self.pref("f_seen") == "1", self.pref("f_live") == "1");
+        let min: u64 = self.pref("f_min").parse().unwrap_or(0);
+        if !shorts && !seen && !live && min == 0 {
+            return rows;
+        }
+        // « 1:02:03 » -> secondes (0 si inconnue : la carte est gardée)
+        let secs = |d: &str| d.split(':').try_fold(0u64, |a, x| x.trim().parse::<u64>().ok().map(|v| a * 60 + v)).unwrap_or(0);
+        rows.into_iter()
+            .filter(|r| !(shorts && r.title.trim().eq_ignore_ascii_case("shorts")))
+            .map(|mut r| {
+                r.items.retain(|x| {
+                    // chaînes, playlists, tuiles de la Bibliothèque : jamais filtrées
+                    if x.id.len() != 11 {
+                        return true;
+                    }
+                    !(shorts && x.short)
+                        && !(seen && x.pct >= 90)
+                        && !(live && x.live)
+                        && !(min > 0 && !x.live && !x.short && secs(&x.dur) > 0 && secs(&x.dur) < min)
+                });
+                r
+            })
+            .filter(|r| !r.items.is_empty())
+            .collect()
+    }
+
     fn set_pref(&mut self, k: &str, v: &str) {
         self.prefs.insert(k.to_owned(), v.to_owned());
         let s: String = self.prefs.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
@@ -3308,6 +3346,21 @@ impl St {
         }
         if k == "dns" {
             net::set_dns(v);
+        }
+        // filtres : les listes déjà chargées sont refaites depuis les copies sur disque (sans attendre le serveur)
+        if k.starts_with("f_") {
+            self.pcache.clear();
+            self.stabs.clear();
+            let f = self.c.files.clone();
+            if let Ok(t) = std::fs::read_to_string(format!("{f}/home.txt")) {
+                send(Ev::Home(super::parse_home(&t), false));
+            }
+            if let Ok(t) = std::fs::read_to_string(format!("{f}/feed.txt")) {
+                send(Ev::Subs(super::parse_subs(&t), false));
+            }
+            if let Ok(t) = std::fs::read_to_string(format!("{f}/subspage.txt")) {
+                send(Ev::SubsPage(parse_subs_page(&t)));
+            }
         }
         if k == "cast" || k == "dial" {
             crate::cast::set_flags(self.pref("cast") == "1", self.pref("dial") == "1");

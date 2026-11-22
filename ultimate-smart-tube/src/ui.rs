@@ -2318,7 +2318,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // « Tous » affiché tant que l'utilisateur n'a pas choisi une chaîne
                     let first = st.spage.is_none();
                     if first || st.ssel == 0 {
-                        st.srows = p.all.clone();
+                        st.srows = st.filt(p.all.clone());
                     }
                     st.spage = Some(p);
                     if first && st.tab == 1 {
@@ -2328,6 +2328,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
                 Ev::SubTab(tok, rows) => {
+                    let rows = st.filt(rows);
                     let cur = st.spage.as_ref().and_then(|p| p.list.get(st.ssel)).map(|e| e.tok.clone());
                     if cur.as_deref() == Some(tok.as_str()) && st.tab == 1 {
                         st.srows = rows.clone();
@@ -2373,7 +2374,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         // la sélection reste sur le clavier
                         let quiet = st.squiet == q;
                         st.squiet.clear();
-                        st.sres = rows;
+                        st.sres = st.filt(rows);
                         if !quiet {
                             st.sfoc = if st.sres.is_empty() { 1 } else { 2 };
                         }
@@ -2406,6 +2407,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Page(b, title, rows, more) => {
+                    // playlists : la liste telle quelle ; ailleurs, filtres de contenu
+                    let rows = if b.starts_with("VL") { rows } else { st.filt(rows) };
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.rows = rows;
                         p.more = more;
@@ -2483,7 +2486,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Subs(v, net) => {
                     let keep = st.tab == 1 || st.home.is_empty();
                     let fid = if keep { st.cur().map(|x| x.id.clone()) } else { None };
-                    st.subs = subs_rows(&v);
+                    st.subs = st.filt(subs_rows(&v));
                     if net {
                         st.login = None;
                     }
@@ -2504,7 +2507,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Home(rows, net) => {
                     let first_home = st.home.is_empty();
-                    st.home = rows;
+                    st.home = st.filt(rows);
                     if net {
                         st.home_err = None;
                         st.login = None;
