@@ -563,11 +563,11 @@ fn fetch_sheet(c: &super::Cfg, key: &str, url: &str) {
     });
 }
 
-/// Qualités proposées (⚙ → Qualité) : (libellé, hauteur max ; 0 = automatique).
-const QUALS: [(&str, i32); 8] = [("Auto", 0), ("2160p", 2160), ("1440p", 1440), ("1080p", 1080), ("720p", 720), ("480p", 480), ("360p", 360), ("240p", 240)];
+/// Qualités proposées (⚙ → Qualité) quand le serveur ne donne pas celles de la vidéo (0 = automatique).
+const QUALS: [i32; 8] = [0, 2160, 1440, 1080, 720, 480, 360, 240];
 
 /// Volume (⚙ → Audio, comme « Volume stable » chez YouTube) : (libellé, valeur du réglage « drc »).
-const VOLS: [(&str, &str); 3] = [("Comme YouTube", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")];
+const VOLS: [(&str, &str); 3] = [("Normalisé", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")];
 
 /// Vitesses proposées (comme l'appli TV).
 const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -803,7 +803,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "autoplay", title: "Lecture automatique de la vidéo suivante", desc: "À la fin d'une vidéo, la vidéo suivante démarre automatiquement", icon: ic::PLAYLIST_PLAY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
     SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Choice { key: "drc", title: "Volume des vidéos", desc: "Comme YouTube : les vidéos trop fortes sont baissées. Volume stable : les vidéos trop faibles sont aussi remontées (jusqu'à +4 dB)", icon: ic::TUNE, opts: &[("Comme YouTube", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")] },
+    SetE::Choice { key: "drc", title: "Volume des vidéos", desc: "Normalisé (comme YouTube) : les vidéos trop fortes sont baissées. Volume stable : les vidéos trop faibles sont aussi remontées (jusqu'à +4 dB). Sans normalisation : le son tel quel", icon: ic::TUNE, opts: &[("Normalisé", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")] },
     SetE::Choice { key: "seek_step", title: "Avance et recul", desc: "Durée parcourue à chaque appui sur la barre de lecture (touche maintenue : le pas grandit)", icon: ic::FORWARD_10, opts: &[("5 secondes", "5"), ("10 secondes", "10"), ("15 secondes", "15"), ("30 secondes", "30")] },
     SetE::Choice { key: "seek_chap", title: "Arrêt aux chapitres", desc: "En avançant ou en reculant, s'arrêter au début d'un chapitre quand on le croise", icon: ic::VIEW_LIST, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "cc_auto", title: "Sous-titres automatiques", desc: "Dernier choix : comme la vidéo précédente. Langue étrangère : sous-titres dans votre langue seulement quand la vidéo est dans une autre langue", icon: ic::SUBTITLES, opts: &[("Dernier choix", "mem"), ("Langue étrangère", "foreign"), ("Jamais", "never")] },
@@ -2514,8 +2514,29 @@ impl St {
         }
     }
 
+    /// ⚙ → Qualité : « Auto » puis les qualités de la vidéo en cours (comme YouTube : rien au-dessus de la source).
+    fn qual_opts(&self) -> Vec<i32> {
+        let q = self.playing_id.as_ref().and_then(|id| self.res.get(id)).map(|r| r.0.quals.clone()).unwrap_or_default();
+        if q.is_empty() {
+            QUALS.to_vec()
+        } else {
+            std::iter::once(0).chain(q).collect()
+        }
+    }
+
+    /// Titre de rangée ; la rangée « Shorts » a le logo devant, comme l'appli TV.
+    pub(super) fn row_title(gl: &mut Gl, row: &Row, x: f32, ty: f32, foc: bool) {
+        let c = if foc { FOC } else { [0.87, 0.87, 0.87, 1.0] };
+        if !row.items.is_empty() && row.items.iter().all(|x| x.short) {
+            gl.icon(ic::SMART_DISPLAY, x + 27.0, ty - 13.0, 36, false, c);
+            gl.text(&row.title, x + 54.0, ty, 30, 1, c, 1500.0);
+        } else {
+            gl.text(&row.title, x, ty, 30, 1, c, 1600.0);
+        }
+    }
+
     /// Rangée de cartes (recommandations / résultats) à partir de x0 ; renvoie rien.
-    fn draw_row_items(&mut self, gl: &mut Gl, r: usize, x0: f32, ty: f32, foc_row: bool) {
+    pub(super) fn draw_row_items(&mut self, gl: &mut Gl, r: usize, x0: f32, ty: f32, foc_row: bool) {
         let Some(row) = self.rows().get(r).cloned() else { return };
         let cf = self.ax.get(r).map_or(0.0, |x| x.v);
         let c = self.cols.get(r).copied().unwrap_or(0);
@@ -2576,7 +2597,7 @@ impl St {
                     continue;
                 }
                 let foc_row = r == self.r && self.sfoc == 2;
-                gl.text(&rows[r].title, 156.0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1600.0);
+                Self::row_title(gl, &rows[r], 156.0, ty, foc_row);
                 self.draw_row_items(gl, r, 156.0, ty, foc_row);
             }
             gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
@@ -4730,7 +4751,7 @@ impl St {
             1 => self.cc_tracks.len() + 1,
             3 => SLEEPS.len(),
             4 => 8,
-            5 => QUALS.len(),
+            5 => self.qual_opts().len(),
             6 => VOLS.len(),
             _ => SPEEDS.len(),
         }
@@ -4769,7 +4790,7 @@ impl St {
                             self.sheet_back = Some(0);
                             self.sheet = 5;
                             let cur = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
-                            self.sheet_i = QUALS.iter().position(|q| q.1 == cur).unwrap_or(0);
+                            self.sheet_i = self.qual_opts().iter().position(|q| *q == cur).unwrap_or(0);
                         }
                         1 => {
                             self.sheet_back = Some(1);
@@ -4820,7 +4841,7 @@ impl St {
                 }
                 if self.sheet == 5 {
                     // qualité pour cette vidéo : on relit à la même position avec la nouvelle limite
-                    let h = QUALS[self.sheet_i].1;
+                    let h = self.qual_opts().get(self.sheet_i).copied().unwrap_or(0);
                     if let Some(id) = self.playing_id.clone() {
                         self.q_force = (h > 0).then(|| (id.clone(), h));
                         let pos = crate::play_pos_ms().unwrap_or(0);
@@ -4904,8 +4925,9 @@ impl St {
             }
             5 => {
                 let cur = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
-                for (l, h) in QUALS {
-                    items.push((None, l.to_string(), String::new(), if h == cur { 4 } else { 0 }));
+                for h in self.qual_opts() {
+                    let l = if h == 0 { "Auto".to_owned() } else { format!("{h}p") };
+                    items.push((None, l, String::new(), if h == cur { 4 } else { 0 }));
                 }
                 "Qualité"
             }
@@ -4927,7 +4949,7 @@ impl St {
                 let qv = if forced { format!("{h}p") } else if h > 0 { format!("Auto ({h}p)") } else { "Auto".into() };
                 items.push((Some(ic::HD), "Qualité".into(), qv, 1));
                 items.push((Some(ic::CLOSED_CAPTION), "Sous-titres".into(), cc, 1));
-                let vol = VOLS.iter().find(|v| v.1 == self.pref("drc")).map_or("Comme YouTube", |v| v.0);
+                let vol = VOLS.iter().find(|v| v.1 == self.pref("drc")).map_or("Normalisé", |v| v.0);
                 items.push((Some(ic::VOLUME_UP), "Audio".into(), vol.to_string(), 1));
                 items.push((Some(ic::SPEED), "Vitesse".into(), sp, 1));
                 items.push((Some(ic::BEDTIME), "Minuteur de mise en veille".into(), sl, 1));

@@ -186,6 +186,8 @@ pub struct Res {
     pub acodec: String,
     pub fps: i32,
     pub vclen: u64,
+    /// qualités disponibles (petit côté, de la meilleure à la moins bonne)
+    pub quals: Vec<i32>,
 }
 
 pub struct Resp {
@@ -410,6 +412,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
     let (mut d, mut v, mut a, mut mime, mut w, mut h, mut color, mut seg, mut dvr) = (0i64, None, None, String::new(), 0, 0, 0, 5000i64, 0i64);
     let mut loud = 0f32;
     let (mut vcodec, mut acodec, mut fps, mut vclen) = (String::new(), String::new(), 0i32, 0u64);
+    let mut quals = Vec::new();
     for l in body.lines() {
         match l.split_once(' ') {
             Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
@@ -431,6 +434,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
                 acodec = x.split(' ').nth(2).unwrap_or("").to_owned();
             }
             Some(("g", x)) => loud = x.trim().parse().unwrap_or(0.0),
+            Some(("q", x)) => quals = x.trim().split(',').filter_map(|s| s.parse().ok()).collect(),
             Some(("x", x)) => color = if x.trim() == "hlg" { 2 } else { 1 },
             // L durée_segment_s dvr fenêtre_s
             Some(("L", x)) => {
@@ -443,5 +447,5 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
             _ => {}
         }
     }
-    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen })
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen, quals })
 }

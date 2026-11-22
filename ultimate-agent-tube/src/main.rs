@@ -138,7 +138,10 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         + &format!("g {:.2}
 ", a.loud)
         + &if v.hdr { format!("x {}
-", v.tf) } else { String::new() })
+", v.tf) } else { String::new() }
+        // qualités disponibles (⚙ → Qualité ne propose que celles-ci)
+        + &format!("q {}
+", yt::quals(&p, &caps).iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")))
 }
 
 fn subs(q: &HashMap<&str, &str>) -> Result<String, String> {
@@ -168,7 +171,8 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
     for sh in v.iter() {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges)));
+            // à la fin : Short vertical (rangée « Shorts ») et couverture d'une playlist (anciennes TV : ignorés)
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
         }
     }
     println!("home dev={d} « {} » : {} rangées ({} ms)", a.name, v.len(), t.elapsed().as_millis());

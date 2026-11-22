@@ -250,7 +250,7 @@ fn parse_home(s: &str) -> Vec<Row> {
             Some(&"s") => rows.push(Row { title: f.get(1).unwrap_or(&"").to_string(), items: vec![] }),
             Some(&"h") if f.len() >= 7 => {
                 if let Some(r) = rows.last_mut() {
-                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: false, pct: f.get(7).and_then(|p| p.parse().ok()).unwrap_or(0), th: String::new(), start: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0), badges: f.get(9).unwrap_or(&"").to_string() });
+                    r.items.push(Item { id: f[1].into(), dur: f[2].into(), live: f[3] == "1", ch: f[4].into(), meta: f[5].into(), title: f[6].into(), ts: 0, short: f.get(10) == Some(&"1"), pct: f.get(7).and_then(|p| p.parse().ok()).unwrap_or(0), th: f.get(11).unwrap_or(&"").to_string(), start: f.get(8).and_then(|p| p.parse().ok()).unwrap_or(0), badges: f.get(9).unwrap_or(&"").to_string() });
                 }
             }
             _ => {}
@@ -1670,7 +1670,7 @@ impl St {
             let c = self.cols.get(k).copied().unwrap_or(0);
             let it = &rows[k].items;
             for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
-                let vertical = self.tab >= 2 || (self.tab == 1 && self.spage.is_some());
+                let vertical = self.tab != 1 || self.spage.is_some();
                 let key = if it[j].id.starts_with("VL") {
                     it[j].th.clone()
                 } else if vertical && it[j].short {
@@ -1870,7 +1870,13 @@ impl St {
         // page de chaîne : l'en-tête occupe le haut tant qu'on est sur la première rangée
         let extra = if self.tab == 2 { 250.0 * (1.0 - ry.min(1.0)) } else { 0.0 };
         let scale = |k: usize| 1.0 - (1.0 - SMALL) * (k as f32 - ry).abs().min(1.0);
-        let pitch = |k: usize| PITCH - CH * (1.0 - scale(k));
+        // rangée de chaînes (rondes) ou de Shorts (verticaux) : taille fixe, comme l'appli TV
+        let special = |k: usize| rows.get(k).map_or(0, |r| if r.items.iter().any(|x| x.id.len() == 24 && x.id.starts_with("UC")) { 1 } else if !r.items.is_empty() && r.items.iter().all(|x| x.short) { 2 } else { 0 });
+        let pitch = |k: usize| match special(k) {
+            1 => 656.0,
+            2 => 740.0,
+            _ => PITCH - CH * (1.0 - scale(k)),
+        };
         let base = ry.floor().max(0.0) as usize;
         let k0 = base.saturating_sub(1);
         let y_base = TY + extra - (ry - base as f32) * pitch(base);
@@ -1881,6 +1887,7 @@ impl St {
                 y_base - (k..base).map(|i| pitch(i)).sum::<f32>()
             }
         };
+        let mut later = Vec::new();
         for k in k0..(base + 3).min(if subs_page { 0 } else { rows.len() }) {
             let ty = ty_of(k);
             let sc = scale(k);
@@ -1888,7 +1895,11 @@ impl St {
                 continue;
             }
             let foc_row = k == self.r && !self.rail && self.hbar == 0;
-            gl.text(&rows[k].title, X0 + sx, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1600.0);
+            Self::row_title(gl, &rows[k], X0 + sx, ty, foc_row);
+            if special(k) != 0 {
+                later.push((k, ty, foc_row));
+                continue;
+            }
             let cf = self.ax.get(k).map_or(0.0, |a| a.v);
             let c = self.cols.get(k).copied().unwrap_or(0);
             let j0 = (cf.floor() as isize - 1).max(0) as usize;
@@ -1900,7 +1911,11 @@ impl St {
                 self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c, sc);
             }
         }
-        if rows.is_empty() && matches!(self.tab, 0 | 1) && !subs_page {
+        let empty = rows.is_empty();
+        for (k, ty, foc_row) in later {
+            self.draw_row_items(gl, k, X0 + sx, ty, foc_row);
+        }
+        if empty && matches!(self.tab, 0 | 1) && !subs_page {
             self.draw_skeleton(gl, X0 + sx, TY, 1.0, 2);
         }
         // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
