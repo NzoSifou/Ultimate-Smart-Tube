@@ -135,6 +135,8 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         a.clen,
         a.url
     ) + &if p.live { format!("L {} {} {}\n", p.seg.max(1), p.dvr as u8, p.maxdvr) } else { String::new() }
+        + &format!("g {:.2}
+", a.loud)
         + &if v.hdr { format!("x {}
 ", v.tf) } else { String::new() })
 }

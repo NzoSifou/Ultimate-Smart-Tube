@@ -81,6 +81,8 @@ pub struct Fmt {
     /// courbe HDR : « pq » (HDR10) ou « hlg »
     pub tf: &'static str,
     pub drc: bool,
+    /// écart de volume avec la cible de YouTube (dB, positif = trop fort), pour la normalisation
+    pub loud: f64,
     pub def_audio: bool,
     pub url: String,
 }
@@ -158,6 +160,7 @@ fn parse(v: &Value) -> Result<Player, String> {
             hdr,
             tf: if tc.contains("ARIB_STD_B67") { "hlg" } else if hdr { "pq" } else { "" },
             drc: f["isDrc"].as_bool().unwrap_or(false),
+            loud: f["loudnessDb"].as_f64().or_else(|| v["playerConfig"]["audioConfig"]["loudnessDb"].as_f64()).unwrap_or(0.0),
             def_audio: f["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true),
             url: url.to_owned(),
         });
