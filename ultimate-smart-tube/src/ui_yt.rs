@@ -1268,6 +1268,8 @@ impl St {
                 return true;
             }
             85 | 126 | 127 => self.paused = crate::play_pause(),
+            // suivant / précédent (touches média) : chapitre suivant / précédent, sinon vidéo de la file
+            87 | 88 => self.chapter_or_track(k == 87),
             89 => self.seek_key(-1),
             90 => self.seek_key(1),
             // touche OK, commandes masquées : selon le réglage
@@ -1355,6 +1357,32 @@ impl St {
     }
 
     /// Lit une vidéo suggérée ; la vidéo en cours rejoint l'historique (bouton Précédente).
+    /// Touches média suivant / précédent : chapitre suivant / précédent (précédent : début du chapitre en cours
+    /// s'il a commencé depuis plus de 3 s, comme YouTube) ; sans chapitres, vidéo suivante / précédente de la file.
+    fn chapter_or_track(&mut self, next: bool) {
+        let pos = self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0);
+        if !self.chapters.is_empty() && self.playing.as_ref().is_some_and(|p| !p.live) {
+            let to = if next {
+                self.chapters.iter().find(|c| c.0 > pos + 1000).map(|c| (c.0, c.1.clone()))
+            } else {
+                let cur = self.chapters.iter().rposition(|c| c.0 <= pos).unwrap_or(0);
+                let i = if pos - self.chapters[cur].0 > 3000 || cur == 0 { cur } else { cur - 1 };
+                Some((self.chapters[i].0, self.chapters[i].1.clone()))
+            };
+            if let Some((t, title)) = to {
+                self.seek = Some((t, Instant::now()));
+                self.show_ov();
+                self.toast(if title.is_empty() { "Chapitre".to_owned() } else { title });
+                return;
+            }
+        }
+        let n = self.qpos as isize + if next { 1 } else { -1 };
+        if let Some(id) = (n >= 0).then(|| self.queue.get(n as usize).cloned()).flatten() {
+            self.qpos = n as usize;
+            self.play_next(id);
+        }
+    }
+
     pub(super) fn play_next(&mut self, id: String) {
         if let Some(cur) = self.playing_id.clone() {
             if cur != id {
