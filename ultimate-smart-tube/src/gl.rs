@@ -344,6 +344,22 @@ impl Gl {
         self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, 0.0);
     }
 
+    /// Morceau (x, y, w, h) d'un rectangle arrondi plus grand (bx, by, bw, bh, rad) : suit ses coins (barre de
+    /// visionnage en bas d'une miniature arrondie).
+    pub fn rrect_part(&mut self, x: f32, y: f32, w: f32, h: f32, bx: f32, by: f32, bw: f32, bh: f32, rad: f32, c: Rgba) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let c = pm(c, self.alpha);
+        let st = (self.verts.len() / VF) as i32;
+        let (gx, x1, y1) = (x + self.ox, x + w, y + h);
+        let (lx0, ly0) = (x - bx, y - by);
+        for (px, py, lx, ly) in [(gx, y, lx0, ly0), (x1 + self.ox, y, lx0 + w, ly0), (gx, y1, lx0, ly0 + h), (x1 + self.ox, y, lx0 + w, ly0), (x1 + self.ox, y1, lx0 + w, ly0 + h), (gx, y1, lx0, ly0 + h)] {
+            self.verts.extend_from_slice(&[px, py, 0.0, 0.0, c[0], c[1], c[2], c[3], lx, ly, bw, bh, rad, 0.0]);
+        }
+        self.call(0, 0, st, 6);
+    }
+
     /// Anneau (contour arrondi) d'épaisseur `t`, tracé à l'intérieur du rectangle donné.
     pub fn ring(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, t: f32, c: Rgba) {
         self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, t);

@@ -638,6 +638,8 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 /// Valeurs par défaut des réglages.
 const PREF_DEF: &[(&str, &str)] = &[
     ("pv_delay", "1500"),
+    ("seek_step", "10"),
+    ("seek_chap", "1"),
     ("cc_auto", "mem"),
     ("drc", "yt"),
     ("c_dur", "1"),
@@ -790,6 +792,8 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
     SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "drc", title: "Volume des vidéos", desc: "Comme YouTube : les vidéos trop fortes sont baissées. Volume stable : les vidéos trop faibles sont aussi remontées (jusqu'à +4 dB)", icon: ic::TUNE, opts: &[("Comme YouTube", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")] },
+    SetE::Choice { key: "seek_step", title: "Avance et recul", desc: "Durée parcourue à chaque appui sur la barre de lecture (touche maintenue : le pas grandit)", icon: ic::FORWARD_10, opts: &[("5 secondes", "5"), ("10 secondes", "10"), ("15 secondes", "15"), ("30 secondes", "30")] },
+    SetE::Choice { key: "seek_chap", title: "Arrêt aux chapitres", desc: "En avançant ou en reculant, s'arrêter au début d'un chapitre quand on le croise", icon: ic::VIEW_LIST, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "cc_auto", title: "Sous-titres automatiques", desc: "Dernier choix : comme la vidéo précédente. Langue étrangère : sous-titres dans votre langue seulement quand la vidéo est dans une autre langue", icon: ic::SUBTITLES, opts: &[("Dernier choix", "mem"), ("Langue étrangère", "foreign"), ("Jamais", "never")] },
     SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre sans le son à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
@@ -5060,7 +5064,7 @@ impl St {
                 gl.text(&it.dur, lx + 284.0 - 2.0 - bw, y + 160.0 - 15.0, 20, 2, FOC, bw);
             }
             if it.pct > 0 {
-                gl.rect(lx, y + 156.0, 284.0 * it.pct as f32 / 100.0, 4.0, [1.0, 0.0, 0.2, 1.0]);
+                gl.rrect_part(lx, y + 156.0, 284.0 * it.pct as f32 / 100.0, 4.0, lx, y, 284.0, 160.0, 10.0, [1.0, 0.0, 0.2, 1.0]);
             }
             let tl = wrap(gl, &it.title, 30, 2, 680.0, 2);
             for (k, l) in tl.iter().enumerate() {

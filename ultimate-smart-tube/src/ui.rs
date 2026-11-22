@@ -571,6 +571,11 @@ struct St {
     seek_last: Option<(i64, Instant)>,
     /// avance rapide aux flèches, comme l'appli YouTube : rien n'est appliqué avant OK (Retour annule)
     seek_wait: bool,
+    /// curseur de l'avance rapide qui glisse vers la position choisie (ms), comme l'appli YouTube
+    aseek: Anim,
+    aseek_on: bool,
+    /// arrêt à un chapitre : position (et sens) qu'aurait donnée l'appui, reprise à l'appui suivant
+    seek_grid: Option<(i64, i64)>,
     /// vidéo mise en pause le temps de choisir l'endroit (relancée à la validation ou à l'annulation)
     seek_pause: bool,
     /// premier appui sur Retour (réglages « deux appuis »)
@@ -863,6 +868,17 @@ impl St {
         self.ahdr.set(if self.hdr { 1.0 } else { 0.0 });
         self.agr.set(self.sg.map_or(0.0, |(r, _)| r as f32));
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
+        // avance rapide : le curseur part de la position actuelle et glisse vers chaque nouvelle cible
+        match self.seek {
+            Some((t, _)) if t != i64::MAX => {
+                if !self.aseek_on {
+                    self.aseek.snap(self.shown_pos().unwrap_or(0) as f32);
+                    self.aseek_on = true;
+                }
+                self.aseek.set(t as f32);
+            }
+            _ => self.aseek_on = false,
+        }
         // menu Paramètres du lecteur : la vidéo se réduit à gauche comme dans l'appli YouTube, et revient en
         // plein écran à la fermeture
         if self.playing.is_some() && self.panel == 0 && !self.reel {
@@ -875,7 +891,7 @@ impl St {
         }
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+        let mut any = self.aseek.step(dt, 40.0) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -1158,16 +1174,51 @@ impl St {
             return;
         }
         let dur = self.playing.as_ref().map_or(0, |p| if p.live { p.dvr } else { p.dur });
+        // pas réglable (Paramètres → « Avance et recul » : 5, 10, 15 ou 30 s) ; touche maintenue : il grandit
+        let base = self.pref("seek_step").parse::<i64>().unwrap_or(10).clamp(1, 60) * 1000;
         let step = match held.as_millis() {
-            0..=1499 => 10_000,
-            1500..=3499 => 30_000,
-            3500..=5999 => 60_000,
-            _ => 120_000,
+            0..=1499 => base,
+            1500..=3499 => base.max(30_000),
+            3500..=5999 => base.max(60_000),
+            _ => base.max(120_000),
         };
-        // vidéo courte : le pas reste raisonnable (au plus 1/20 de la durée, jamais moins de 10 s)
-        let step = if dur > 0 { step.min((dur / 20).max(10_000)) } else { step };
+        // vidéo courte : le pas reste raisonnable (au plus 1/20 de la durée, jamais moins que le pas réglé)
+        let step = if dur > 0 { step.min((dur / 20).max(base)) } else { step };
         self.hold = Some((dir, t0, now, now));
-        self.seek_by(dir * step);
+        // arrêt au début d'un chapitre croisé (réglage), sauf quand la touche est maintenue (pas accéléré)
+        let d = if step == base && self.pref("seek_chap") != "0" {
+            self.chapter_stop(dir * step)
+        } else {
+            self.seek_grid = None;
+            dir * step
+        };
+        self.seek_by(d);
+    }
+
+    /// Avance / recul qui croise le début d'un chapitre : on s'y arrête, puis l'appui suivant reprend le pas
+    /// d'origine (3:14 → 3:21 si un chapitre commence à 3:21, puis 3:21 → 3:24).
+    fn chapter_stop(&mut self, d: i64) -> i64 {
+        let grid = self.seek_grid.take();
+        if self.chapters.is_empty() || self.playing.as_ref().is_some_and(|p| p.live) {
+            return d;
+        }
+        let base = self.seek.map(|s| s.0).or_else(|| self.recent_seek()).or_else(crate::play_pos_ms).unwrap_or(0);
+        let t = match grid {
+            Some((g, sg)) if sg == d.signum() && (g - base) * sg > 0 => g,
+            _ => base + d,
+        };
+        let c = if d > 0 {
+            self.chapters.iter().map(|c| c.0).find(|&c| c > base + 300 && c < t)
+        } else {
+            self.chapters.iter().rev().map(|c| c.0).find(|&c| c < base - 300 && c > t)
+        };
+        match c {
+            Some(c) => {
+                self.seek_grid = Some((t, d.signum()));
+                c - base
+            }
+            None => t - base,
+        }
     }
 
     fn seek_by(&mut self, d: i64) {
@@ -1195,6 +1246,7 @@ impl St {
     fn do_seek(&mut self) {
         let Some((t, _)) = self.seek.take() else { return };
         self.seek_wait = false;
+        self.seek_grid = None;
         self.seek_pause = false;
         let edge = crate::live_edge_ms().unwrap_or(0);
         self.seek_last = Some((if t == i64::MAX { edge - self.playing.as_ref().map_or(0, |p| p.seg) } else { t }, Instant::now()));
@@ -1213,6 +1265,7 @@ impl St {
     /// Avance rapide aux flèches annulée (Retour) : la vidéo reprend là où elle était.
     fn cancel_seek(&mut self) {
         self.seek = None;
+        self.seek_grid = None;
         self.seek_wait = false;
         if std::mem::take(&mut self.seek_pause) && self.paused {
             self.paused = crate::play_pause();
@@ -1678,15 +1731,15 @@ impl St {
                 let pos = crate::play_pos_ms().filter(|t| *t > 0).unwrap_or_else(|| p.shown_at.map_or(0, |t| t.elapsed().as_millis() as i64));
                 if dur > 0 {
                     let f = (pos as f32 / dur as f32).clamp(0.0, 1.0);
-                    gl.rect(x, y + h - 5.0, w, 5.0, [1.0, 1.0, 1.0, 0.3]);
-                    gl.rect(x, y + h - 5.0, w * f, 5.0, [1.0, 0.0, 0.2, 1.0]);
+                    gl.rrect_part(x, y + h - 5.0, w, 5.0, x, y, w, h, RAD, [1.0, 1.0, 1.0, 0.3]);
+                    gl.rrect_part(x, y + h - 5.0, w * f, 5.0, x, y, w, h, RAD, [1.0, 0.0, 0.2, 1.0]);
                 }
             }
         }
         if it.pct > 0 && !pl && !pv {
-            // déjà regardée : barre rouge en bas de la miniature
-            gl.rect(x + 2.0, y + h - 6.0, w - 4.0, 6.0, [1.0, 1.0, 1.0, 0.3]);
-            gl.rect(x + 2.0, y + h - 6.0, (w - 4.0) * it.pct as f32 / 100.0, 6.0, [1.0, 0.0, 0.2, 1.0]);
+            // déjà regardée : barre rouge en bas de la miniature, qui suit ses coins arrondis (comme YouTube)
+            gl.rrect_part(x, y + h - 6.0, w, 6.0, x, y, w, h, RAD, [1.0, 1.0, 1.0, 0.3]);
+            gl.rrect_part(x, y + h - 6.0, w * it.pct as f32 / 100.0, 6.0, x, y, w, h, RAD, [1.0, 0.0, 0.2, 1.0]);
         }
         if foc && !pv {
             gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
@@ -1991,7 +2044,7 @@ impl St {
             gl.rrect(96.0, 668.0, bw, 40.0, 8.0, RED);
             gl.text("EN DIRECT", 110.0, 697.0, 24, 1, WHITE, bw);
         } else {
-            let pos = self.seek.map(|s| s.0).or_else(|| self.shown_pos()).unwrap_or(0);
+            let pos = if self.aseek_on { self.aseek.v as i64 } else { self.seek.map(|s| s.0).or_else(|| self.shown_pos()).unwrap_or(0) };
             let f = (pos as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
             // temps et chapitre (« 0:11 • The goal of the video ») en gris clair, durée plus sombre, comme l'appli TV
             const TC: [f32; 4] = [0.82, 0.82, 0.82, 1.0];
@@ -2029,12 +2082,10 @@ impl St {
             }
             for (a, b, cat) in self.skips.iter().filter(|g| self.skip_on(&g.2)) {
                 let (x0, x1) = (96.0 + 1728.0 * (*a as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0), 96.0 + 1728.0 * (*b as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0));
-                // passage arrondi, détaché du reste de la barre par deux fines coupures (comme les chapitres de YouTube) :
-                // visible quelle que soit la couleur de la barre (vert « sponsor » sur barre verte)
-                let w = (x1 - x0).max(6.0);
-                gl.rect(x0 - 3.0, 710.0, 3.0, 8.0, [0.0, 0.0, 0.0, 0.85]);
-                gl.rect(x0 + w, 710.0, 3.0, 8.0, [0.0, 0.0, 0.0, 0.85]);
-                gl.rrect(x0, 710.0, w, 8.0, 4.0, yt::skip_color(cat));
+                // bulle de la couleur du passage, plus épaisse que la barre (2 px de plus en haut et en bas) pour
+                // ressortir, coins arrondis, sans coupure dans la barre
+                let w = (x1 - x0).max(12.0);
+                gl.rrect(x0, 708.0, w, 12.0, 6.0, yt::skip_color(cat));
             }
             // moment fort (SponsorBlock) : losange blanc sur la barre ; barre sélectionnée : « ▲ Moment fort »
             if self.pref("sponsorblock") != "off" {
@@ -2052,9 +2103,9 @@ impl St {
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
-            if let Some((t, _)) = self.seek {
+            if self.seek.is_some() {
                 let dur = p.dur;
-                self.draw_seek_preview(gl, t, dur);
+                self.draw_seek_preview(gl, pos, dur);
             }
         }
         // boutons : chaîne, description, abonnement, précédente / lecture / suivante, j'aime, je n'aime pas, commentaires
@@ -2148,6 +2199,9 @@ fn new_st(c: Cfg) -> St {
         seek_last: None,
         seek_wait: false,
         seek_pause: false,
+        aseek: Anim::default(),
+        aseek_on: false,
+        seek_grid: None,
         back_at: None,
         start_pending: true,
         sec: (0, 0, false),

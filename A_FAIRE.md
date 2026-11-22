@@ -306,3 +306,16 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - Sans équivalent chez YouTube (gardés en plus) : Remplir l'écran, réglage du volume des vidéos (YouTube normalise
   toujours, comme notre « Comme YouTube » par défaut), affichage des cartes, délai de l'aperçu, horloge.
 
+### Retours du 22 nov. (soir) — validés : chapitres, vitesse par chaîne, horloge, télécommande web
+
+- [x] Barre de visionnage rouge sous les miniatures (accueil, suggestions, playlists, aperçu) : suit les coins
+  arrondis du bas, comme YouTube (nouvelle primitive gl.rrect_part). Vérifié sur la TV.
+- [x] Avance rapide : le curseur glisse vers la nouvelle position au lieu de sauter (même amorti que le reste de
+  l'interface). À juger à l'œil (capture impossible pendant le glissement).
+- [x] Arrêt aux chapitres (Paramètres → « Arrêt aux chapitres », activé par défaut) : 0:16 → 0:24 (début de
+  « Filtering ») → 0:26, le pas d'origine reprend après l'arrêt. Pas d'arrêt quand la touche est maintenue (pas
+  accéléré). Vérifié sur la TV.
+- [x] Paramètres → « Avance et recul » : 5, 10 (défaut), 15 ou 30 s par appui.
+- [x] Passages SponsorBlock : bulle de la couleur du passage, 12 px de haut (2 px de plus que la barre en haut et
+  en bas), coins arrondis, sans coupure dans la barre. Vérifié sur la TV.
+
