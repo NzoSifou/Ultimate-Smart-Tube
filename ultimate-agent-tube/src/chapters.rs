@@ -63,5 +63,17 @@ fn fetch(id: &str) -> Result<String, String> {
         let th = c["thumbnail"]["thumbnails"].as_array().and_then(|v| v.last()).and_then(|x| x["url"].as_str()).unwrap_or("");
         o.push_str(&format!("C {t}\t{}\t{th}\n", title.replace(['\t', '\n', '\r'], " ")));
     }
+    // « les plus regardés » : 100 intensités (0 à 1) le long de la vidéo, courbe au-dessus de la barre
+    let heat: Vec<String> = v["frameworkUpdates"]["entityBatchUpdate"]["mutations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|m| m["payload"]["macroMarkersListEntity"]["markersList"]["markers"].as_array().filter(|a| !a.is_empty()))
+        .map(|a| a.iter().map(|x| format!("{:.2}", x["intensityScoreNormalized"].as_f64().unwrap_or(0.0))).collect())
+        .unwrap_or_default();
+    if !heat.is_empty() {
+        o.push_str(&format!("H {}
+", heat.join(",")));
+    }
     Ok(o)
 }

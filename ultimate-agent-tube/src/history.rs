@@ -621,7 +621,7 @@ fn ping(url: &str, c: &str) -> Result<(), String> {
 
 /// Lecture sur la TV : au premier appel pour une vidéo, déclaration du visionnage (historique) ;
 /// ensuite, temps regardé jusqu'à `t` (s) pour une vidéo de `d` s (reprise sur les autres appareils).
-pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Result<String, String> {
+pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Option<f64>) -> Result<String, String> {
     let c = session(dev, c)?;
     let known = TRACKS.lock().unwrap().get_or_insert_default().get(dev).is_some_and(|x| x.v == v);
     if !known {
@@ -651,7 +651,8 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool) -> Resu
     let (url, st) = {
         let mut g = TRACKS.lock().unwrap();
         let tr = g.get_or_insert_default().get_mut(dev).ok_or("suivi perdu")?;
-        let st = tr.last.min(t);
+        // morceau regardé depuis le dernier envoi ; après un saut, il commence à la nouvelle position
+        let st = seg.map_or(tr.last, |s| s).min(t);
         tr.last = t;
         (
             format!(

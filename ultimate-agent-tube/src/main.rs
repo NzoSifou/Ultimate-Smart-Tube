@@ -328,7 +328,9 @@ fn handle(mut s: TcpStream) {
         "/v1/history/check" => history::check(q.get("dev").copied().filter(|d| d.len() <= 64 && d.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or(""), &body_in),
         "/v1/history/ping" => dev(&q).and_then(|d| {
             let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
-            history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"))
+            // s : début du morceau regardé quand il ne suit pas le précédent (après un saut)
+            let s = q.get("s").and_then(|v| v.parse::<f64>().ok());
+            history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"), s)
         }),
         "/v1/history/page" => dev(&q).and_then(|d| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
