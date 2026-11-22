@@ -48,8 +48,9 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Renouvellement de la session (22 nov.) : la session liée le 21 à 20 h 40 est morte le 22 à 1 h 01 malgré
   34 renouvellements (corps factice [000,"-000…"] : YouTube ne renvoyait que SIDCC, jamais PSIDTS). Corrigé : flux
   du navigateur (GET RotateCookiesPage -> jeton init('…') -> POST RotateCookies [m,"jeton",o,l]), intervalle conseillé
-  par YouTube (600 s), vérification « encore connectée ? » chaque heure dans les logs. À vérifier après la nouvelle
-  liaison : « avec un nouveau PSIDTS » dans `docker logs`, et session vivante après 24 h. Si PSIDTS ne revient
+  par YouTube (600 s), vérification « encore connectée ? » chaque heure dans les logs. VÉRIFIÉ le 22 nov. à 3 h 02 :
+  session liée par Ultimate Firefox Tube à 2 h 50, premier renouvellement « avec un nouveau PSIDTS », session
+  toujours valide ensuite. Reste à voir qu'elle tient plus de 24 h (logs : pas de « SESSION WEB EXPIRÉE »). Si PSIDTS ne revient
   jamais : cookies exportés de Chrome liés à l'appareil (DBSC) -> relier depuis Firefox.
 - [ ] Ultimate Firefox (22 nov., version « un seul conteneur ») : au repos, contrôleur + websockify seulement ;
   « Ouvrir la connexion Google » sur la page -> Firefox temporaire (profil neuf, écran, VNC à mot de passe et jeton
