@@ -950,7 +950,9 @@ impl St {
         // laisser le plan vidéo à la place d'une carte)
         self.pv = None;
         if !self.reel {
-            crate::jv::vr(0, 0, 1920, 1080, 0);
+            // format d'origine (vidéo verticale, 4:3…) : bandes noires plutôt qu'une image étirée
+            let (x, y, w, h) = self.full_rect_for(id);
+            crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
         }
         let it = self.find_item(id).unwrap_or_default();
         crate::set_vcolor(self.res.get(id).map_or(0, |r| r.0.color));
@@ -968,7 +970,6 @@ impl St {
             }
         }
         self.pos_at = Instant::now();
-        let it_ch = it.ch.clone();
         let meta = [it.ch, it.meta].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" • ");
         let (seg, dvr) = self.res.get(id).map_or((5000, 0), |r| (r.0.seg, r.0.dvr));
         self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0, seg, dvr, at });
@@ -979,6 +980,15 @@ impl St {
         self.panel = 0;
         self.ov_focus = yt::PLAY;
         self.info_for(id);
+        // fiche déjà là (pas de nouvel événement) : chapitres pris tout de suite
+        if let Some(v) = self.info.as_ref().filter(|i| i.id == id) {
+            self.chapters = yt::chapters_of(v);
+            // vidéo absente des rangées (cast, lien) : titre pris dans la fiche
+            let t = v.title.clone();
+            if let Some(p) = self.playing.as_mut().filter(|p| p.title.is_empty()) {
+                p.title = t;
+            }
+        }
         self.full_video();
         self.sheet = 0;
         self.menu = None;
@@ -1006,8 +1016,9 @@ impl St {
             }
         }
         // vitesse : celle retenue pour cette chaîne (podcast en 1,5×…), sinon normale
-        self.speed = self.chan_speed(&it_ch);
-        self.cur_ch = it_ch;
+        // (chaîne repérée par son identifiant, connu par la fiche ; sinon fixée à l'arrivée de la fiche)
+        self.cur_ch = self.info.as_ref().filter(|i| i.id == id).map(|i| i.ch.clone()).unwrap_or_default();
+        self.speed = if self.cur_ch.is_empty() { 1.0 } else { let c = self.cur_ch.clone(); self.chan_speed(&c) };
         // écran de fin : éléments demandés au serveur (affichés sur les dernières secondes)
         self.es.clear();
         self.ended = false;
@@ -1694,8 +1705,8 @@ impl St {
 
     /// Menu de gauche (replié : icônes ; déplié : libellés), commun à toutes les pages.
     pub(super) fn draw_rail(&mut self, gl: &mut Gl) {
-        if self.pref("clock") != "0" {
-            self.draw_clock(gl, 1860.0, 114.0);
+        if matches!(self.pref("clock"), "1" | "2" | "3") {
+            self.draw_clock(gl, 1860.0, 118.0, false);
         }
         let t = self.arail.v;
         let sx = t * RAIL_SHIFT;
@@ -1802,7 +1813,25 @@ impl St {
             _ => self.playing.as_ref().map(|p| p.meta.clone()).unwrap_or_default(),
         };
         let Some(p) = &self.playing else { return };
+        // vidéo pas au format de l'écran (verticale, 4:3…) : bandes noires autour du plan vidéo
+        if !self.reel && self.vid_p() <= 0.0 {
+            let (x, y, w, h) = self.play_rect();
+            if w < 1919.0 || h < 1079.0 {
+                const K: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+                gl.rect(0.0, 0.0, x, 1080.0, K);
+                gl.rect(x + w, 0.0, 1920.0 - x - w, 1080.0, K);
+                gl.rect(x, 0.0, w, y, K);
+                gl.rect(x, y + h, w, 1080.0 - y - h, K);
+            }
+        }
         let a = self.aov.v;
+        // horloge permanente : sur la vidéo quand les commandes sont masquées (fondu avec celle des commandes)
+        if matches!(self.pref("clock"), "3" | "4") && a < 1.0 && !self.reel {
+            let ga = gl.alpha;
+            gl.alpha = 1.0 - a;
+            self.draw_clock(gl, 1824.0, 138.0, true);
+            gl.alpha = ga;
+        }
         if a <= 0.0 {
             self.draw_cc(gl, false);
             self.draw_sheet(gl);
@@ -1823,8 +1852,8 @@ impl St {
         }
         let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
         gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
-        if self.pref("clock") == "2" {
-            self.draw_clock(gl, 1824.0, 138.0);
+        if matches!(self.pref("clock"), "2" | "3" | "4") {
+            self.draw_clock(gl, 1824.0, 138.0, false);
         }
         gl.alpha = a * (1.0 - tg);
         let fbar = self.ov_focus == 0;
@@ -1867,9 +1896,12 @@ impl St {
             gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, self.bar_color(fbar));
             for (a, b, cat) in self.skips.iter().filter(|g| self.skip_on(&g.2)) {
                 let (x0, x1) = (96.0 + 1728.0 * (*a as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0), 96.0 + 1728.0 * (*b as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0));
-                // liseré sombre : le passage reste visible quelle que soit la couleur de la barre (vert « sponsor » sur barre verte)
-                gl.rect(x0 - 2.0, 707.0, (x1 - x0).max(3.0) + 4.0, 14.0, [0.0, 0.0, 0.0, 0.75]);
-                gl.rect(x0, 710.0, (x1 - x0).max(3.0), 8.0, yt::skip_color(cat));
+                // passage arrondi, détaché du reste de la barre par deux fines coupures (comme les chapitres de YouTube) :
+                // visible quelle que soit la couleur de la barre (vert « sponsor » sur barre verte)
+                let w = (x1 - x0).max(6.0);
+                gl.rect(x0 - 3.0, 710.0, 3.0, 8.0, [0.0, 0.0, 0.0, 0.85]);
+                gl.rect(x0 + w, 710.0, 3.0, 8.0, [0.0, 0.0, 0.0, 0.85]);
+                gl.rrect(x0, 710.0, w, 8.0, 4.0, yt::skip_color(cat));
             }
             // moment fort (SponsorBlock) : losange blanc sur la barre ; barre sélectionnée : « ▲ Moment fort »
             if self.pref("sponsorblock") != "off" {
@@ -2213,6 +2245,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.want.clear();
                     // les textures meurent avec le contexte : avatars et bannières seront redemandés
                     st.avatars.clear();
+                    st.dpad = None;
                     st.avatar_asked.clear();
                     let _ = ack.send(());
                 }
@@ -2579,7 +2612,19 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.open_channel(&ch);
                     }
                     if st.playing_id.as_deref() == Some(v.id.as_str()) {
-                        st.chapters = yt::chapters(&v.desc);
+                        st.chapters = yt::chapters_of(&v);
+                        // vitesse retenue pour la chaîne (fiche arrivée après le début de la lecture)
+                        if !v.ch.is_empty() && st.cur_ch != v.ch {
+                            st.cur_ch = v.ch.clone();
+                            let sp = st.chan_speed(&v.ch);
+                            if st.playing.as_ref().is_some_and(|p| !p.live) && !st.reel {
+                                st.speed = sp;
+                                crate::set_speed(sp);
+                                if (sp - 1.0).abs() > 0.01 {
+                                    st.toast(format!("Vitesse {}× (retenue pour cette chaîne)", format!("{sp}").replace('.', ",")));
+                                }
+                            }
+                        }
                         // vidéo absente des rangées (cast, lien) : titre pris dans la fiche
                         if let Some(p) = st.playing.as_mut().filter(|p| p.title.is_empty()) {
                             p.title = v.title.clone();

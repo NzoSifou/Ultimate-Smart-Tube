@@ -22,6 +22,13 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 pub const NAME: &str = "Ultimate Smart Tube";
 
+/// Nom dans la liste de diffusion du téléphone : « <nom de la TV> (Ultimate Smart Tube) », comme « TV (Ultimate Smart Tube) ».
+pub fn cast_name() -> String {
+    let t = crate::tv_name();
+    let n = t.split('|').next().unwrap_or("").trim();
+    if n.is_empty() { NAME.to_owned() } else { format!("{} ({NAME})", n.chars().take(40).collect::<String>()) }
+}
+
 pub fn set_cfg(srv: &str, dev: &str, dev0: &str) {
     *CFG.lock().unwrap() = (srv.to_owned(), dev.to_owned(), dev0.to_owned());
 }
@@ -71,7 +78,7 @@ fn poll_loop() {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
-        match net::http(&srv, &format!("/v1/cast/poll?dev={dev}&name={}", enc(NAME))) {
+        match net::http(&srv, &format!("/v1/cast/poll?dev={dev}&name={}", enc(&cast_name()))) {
             Ok(b) => {
                 for l in String::from_utf8_lossy(&b).lines().filter(|l| !l.is_empty()) {
                     crate::l!("cast : {}", l.split('\t').take(3).collect::<Vec<_>>().join(" "));
@@ -97,7 +104,7 @@ pub fn state(v: &str, t: f64, d: f64, st: i32, i: usize) {
 pub fn code() {
     let (srv, dev, _) = CFG.lock().unwrap().clone();
     std::thread::spawn(move || {
-        let r = net::http(&srv, &format!("/v1/cast/code?dev={dev}&name={}", enc(NAME)));
+        let r = net::http(&srv, &format!("/v1/cast/code?dev={dev}&name={}", enc(&cast_name())));
         let c = r.ok().and_then(|b| String::from_utf8_lossy(&b).lines().find_map(|l| l.strip_prefix("c ").map(str::to_owned)));
         let c = c.map(|c| c.as_bytes().chunks(3).map(|x| String::from_utf8_lossy(x).into_owned()).collect::<Vec<_>>().join(" "));
         send(Ev::CastCode(c));
@@ -249,7 +256,8 @@ fn dial_conn(mut c: TcpStream) {
     match (m, path) {
         ("GET", "/dd.xml") => {
             let x = format!(
-                "<?xml version=\"1.0\"?>\n<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>0</minor></specVersion><URLBase>{base}</URLBase><device><deviceType>urn:dial-multiscreen-org:device:dial:1</deviceType><friendlyName>{NAME}</friendlyName><manufacturer>Ultimate Smart Tube</manufacturer><modelName>Android TV</modelName><UDN>uuid:{}</UDN><serviceList><service><serviceType>urn:dial-multiscreen-org:service:dial:1</serviceType><serviceId>urn:dial-multiscreen-org:serviceId:dial</serviceId><controlURL>/ssdp/notfound</controlURL><eventSubURL>/ssdp/notfound</eventSubURL><SCPDURL>/ssdp/notfound</SCPDURL></service></serviceList></device></root>",
+                "<?xml version=\"1.0\"?>\n<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>0</minor></specVersion><URLBase>{base}</URLBase><device><deviceType>urn:dial-multiscreen-org:device:dial:1</deviceType><friendlyName>{}</friendlyName><manufacturer>Ultimate Smart Tube</manufacturer><modelName>Android TV</modelName><UDN>uuid:{}</UDN><serviceList><service><serviceType>urn:dial-multiscreen-org:service:dial:1</serviceType><serviceId>urn:dial-multiscreen-org:serviceId:dial</serviceId><controlURL>/ssdp/notfound</controlURL><eventSubURL>/ssdp/notfound</eventSubURL><SCPDURL>/ssdp/notfound</SCPDURL></service></serviceList></device></root>",
+                cast_name().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"),
                 uuid()
             );
             reply(&mut c, "200 OK", &format!("Application-URL: {base}/apps\r\n"), "application/xml", &x);
@@ -266,7 +274,7 @@ fn dial_conn(mut c: TcpStream) {
             if !code.is_empty() {
                 let (srv, dev, _) = CFG.lock().unwrap().clone();
                 std::thread::spawn(move || {
-                    let _ = net::http(&srv, &format!("/v1/cast/pair?dev={dev}&code={}&name={}", enc(&code), enc(NAME)));
+                    let _ = net::http(&srv, &format!("/v1/cast/pair?dev={dev}&code={}&name={}", enc(&code), enc(&cast_name())));
                 });
             }
             reply(&mut c, "201 Created", &format!("Location: {base}/apps/YouTube/run\r\n"), "text/plain", "");

@@ -36,6 +36,8 @@ pub struct VInfo {
     pub rating: String,
     pub ts: i64,
     pub desc: Vec<String>,
+    /// chapitres donnés par YouTube (début ms, titre) ; vide : ceux de la description, s'il y en a
+    pub chaps: Vec<(i64, String)>,
     pub comments: u64,
     pub handle: String,
     pub title: String,
@@ -110,6 +112,13 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
                 "r" => v.rating = x.into(),
                 "p" => v.ts = x.parse().unwrap_or(0),
                 "D" => v.desc.push(x.into()),
+                "C" => {
+                    if let Some((t, n)) = x.split_once('\t') {
+                        if let Ok(t) = t.parse::<i64>() {
+                            v.chaps.push((t, n.chars().take(80).collect()));
+                        }
+                    }
+                }
                 "m" => v.comments = x.parse().unwrap_or(0),
                 "t" => v.title = x.into(),
                 "h" => v.handle = x.into(),
@@ -787,7 +796,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
     SetE::Choice { key: "end_exit", title: "Fin de la vidéo sans vidéo suivante", desc: "Lecture automatique désactivée ou vidéo suivante refusée (✕, Retour) : revenir à l'écran précédent, ou rester sur la dernière image", icon: ic::EXIT_TO_APP, opts: &[("Revenir à l'écran précédent", "1"), ("Rester sur la dernière image", "0")] },
     SetE::Choice { key: "next_cd", title: "Compte à rebours de la vidéo suivante", desc: "La carte « À suivre » apparaît autant de secondes avant la fin ; à zéro, la vidéo suivante démarre", icon: ic::SKIP_NEXT, opts: &[("3 secondes", "3"), ("5 secondes", "5"), ("8 secondes", "8"), ("10 secondes", "10"), ("15 secondes", "15"), ("20 secondes", "20")] },
-    SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et lecteur", "2")] },
+    SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et commandes du lecteur", "2"), ("Pages et lecteur en permanence", "3"), ("Lecteur en permanence seulement", "4")] },
     SetE::Hdr("FILTRES"),
     SetE::Choice { key: "f_shorts", title: "Masquer les Shorts", desc: "Plus de Shorts dans l'accueil, les abonnements et la recherche (la section Shorts reste)", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
     SetE::Choice { key: "f_seen", title: "Masquer les vidéos déjà vues", desc: "Les vidéos regardées en entier (barre rouge pleine) disparaissent des listes", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
@@ -1091,7 +1100,7 @@ impl St {
     fn vid_to(&mut self, to: f32) {
         let cur = self.vid_p();
         self.vb = (cur, to, Instant::now());
-        let (x, y, w, h) = if to > 0.5 { VBOX } else if self.reel { self.reel_rect() } else { (0.0, 0.0, 1920.0, 1080.0) };
+        let (x, y, w, h) = if to > 0.5 { VBOX } else { self.play_rect() };
         // le plan vidéo saute une fois la vidéo cachée (voir VB_MS)
         self.vbr = Some((x as i32, y as i32, w as i32, h as i32));
     }
@@ -1110,7 +1119,8 @@ impl St {
         if self.vid_p() > 0.0 || self.vb.1 > 0.0 || self.vbr.is_some() {
             self.vb = (0.0, 0.0, Instant::now());
             self.vbr = None;
-            crate::jv::vr(0, 0, 1920, 1080, 0);
+            let (x, y, w, h) = self.play_rect();
+            crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
         }
         self.pstack.clear();
     }
@@ -1596,7 +1606,7 @@ impl St {
     pub(super) fn draw_panel(&mut self, gl: &mut Gl, e: f32) {
         // masque : fond partout sauf le cadre de la vidéo (coins arrondis), voile noir pendant la transition
         let (fx, fy, fw, fh) = VBOX;
-        let (rx, ry, rw, rh) = if self.reel { self.reel_rect() } else { (0.0, 0.0, 1920.0, 1080.0) };
+        let (rx, ry, rw, rh) = self.play_rect();
         let lerp = |a: f32, b: f32| a + (b - a) * e;
         let (x, y, w, h) = (lerp(rx, fx), lerp(ry, fy), lerp(rw, fw), lerp(rh, fh));
         let r = 30.0 * e;
@@ -2615,6 +2625,33 @@ impl St {
     }
 
     /// Cadre de la vidéo d'un Short (appli TV : 666×1062 à x=534, y=8), à la proportion de la vidéo.
+    /// Plan vidéo de la lecture en cours : cadre des Shorts, sinon plein écran au format de la vidéo.
+    pub(super) fn play_rect(&self) -> (f32, f32, f32, f32) {
+        if self.reel {
+            return self.reel_rect();
+        }
+        match self.playing_id.clone() {
+            Some(id) => self.full_rect_for(&id),
+            None => (0.0, 0.0, 1920.0, 1080.0),
+        }
+    }
+
+    /// Plein écran sans étirer : la vidéo garde son format (bandes noires sur les côtés ou en haut et en bas).
+    pub(super) fn full_rect_for(&self, id: &str) -> (f32, f32, f32, f32) {
+        let Some((r, _)) = self.res.get(id).filter(|r| r.0.w > 0 && r.0.h > 0) else { return (0.0, 0.0, 1920.0, 1080.0) };
+        let ratio = r.w as f32 / r.h as f32;
+        if (ratio - 16.0 / 9.0).abs() < 0.03 {
+            return (0.0, 0.0, 1920.0, 1080.0);
+        }
+        if ratio < 16.0 / 9.0 {
+            let w = (1080.0 * ratio).round();
+            ((1920.0 - w) / 2.0, 0.0, w, 1080.0)
+        } else {
+            let h = (1920.0 / ratio).round();
+            (0.0, (1080.0 - h) / 2.0, 1920.0, h)
+        }
+    }
+
     pub(super) fn reel_rect(&self) -> (f32, f32, f32, f32) {
         let ratio = self.playing_id.as_ref().and_then(|id| self.res.get(id)).map(|r| r.0.w as f32 / r.0.h.max(1) as f32).unwrap_or(9.0 / 16.0);
         let w = (1062.0 * ratio).min(666.0);
@@ -3773,11 +3810,16 @@ impl St {
     }
 
     /// Horloge (Paramètres → Horloge) : « 14:05 », alignée à droite sur `xr`.
-    pub(super) fn draw_clock(&self, gl: &mut Gl, xr: f32, y: f32) {
+    /// Heure en haut à droite (calée à droite sur xr) ; ombrée quand elle est posée sur la vidéo.
+    pub(super) fn draw_clock(&self, gl: &mut Gl, xr: f32, y: f32, shadow: bool) {
         let (h, m) = local_hm();
         let t = format!("{h:02}:{m:02}");
-        let w = gl.measure(&t, 32, 1);
-        gl.text(&t, xr - w, y, 32, 1, [0.93, 0.93, 0.93, 1.0], 200.0);
+        let w = gl.measure(&t, 44, 1);
+        if shadow {
+            Self::text_sh(gl, &t, xr - w, y, 44, 1, [0.95, 0.95, 0.95, 1.0], 260.0);
+        } else {
+            gl.text(&t, xr - w, y, 44, 1, [0.93, 0.93, 0.93, 1.0], 260.0);
+        }
     }
 
     /// Filtres de contenu (Paramètres → Filtres) : Shorts, vidéos déjà vues, directs, durée minimale.
@@ -4947,6 +4989,10 @@ pub fn local_hm() -> (u32, u32) {
 
 /// Chapitres d'une vidéo d'après sa description, avec les règles de YouTube : un horodatage par ligne, le premier à
 /// 0:00, au moins trois, dans l'ordre croissant, chacun d'au moins 10 s. Renvoie (début en ms, titre).
+pub fn chapters_of(v: &VInfo) -> Vec<(i64, String)> {
+    if v.chaps.len() >= 2 { v.chaps.clone() } else { chapters(&v.desc) }
+}
+
 pub fn chapters(desc: &[String]) -> Vec<(i64, String)> {
     // « 1:02:03 » / « 12:34 » en tête de ligne (après une puce ou une parenthèse éventuelles)
     fn ts(w: &str) -> Option<i64> {

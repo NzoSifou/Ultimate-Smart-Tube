@@ -134,14 +134,22 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] **Return YouTube Dislike** (fait le 19 nov. : fiche « J'aime / Je n'aime pas », bulle du bouton, réglage ; affichage à l'écran pas encore vu) (API publique returnyoutubedislikeapi.com) : remet le nombre de « Je n'aime pas »
   sous la vidéo, que YouTube a masqué. Même logique que SponsorBlock (un appel par vidéo, cache serveur).
 - [x] SponsorBlock : moment fort (22 nov.) : losange jaune sur la barre, « Haut : moment fort » quand la barre est
-  sélectionnée, Haut y va. Serveur vérifié (poi_highlight reçus) ; affichage dans le lecteur pas encore vu.
+  sélectionnée, Haut y va. Validé par l'utilisateur le 22 nov.
+- [ ] **Moment fort : ergonomie à revoir** (demandé le 22 nov.) : ça fonctionne, mais l'utilisateur n'est pas sûr
+  de l'ergonomie ; à reprendre avec le reste du travail sur SponsorBlock.
+- [x] Passages SponsorBlock dans la barre (22 nov., 2e version) : le liseré sombre « pas joli » remplacé par un
+  passage arrondi détaché du reste de la barre par deux fines coupures, comme les chapitres de YouTube.
 - [ ] **SponsorBlock, le reste de l'API** : étiquette « vidéo entièrement sponsorisée / accès exclusif » sur les
   cartes, passages « remplissage » (filler) et chapitres de la communauté quand la vidéo n'en a pas.
-- [x] **Chapitres YouTube** (22 nov.) : tirés de la description comme YouTube (0:00 en premier, ≥ 3, croissants,
-  ≥ 10 s) ; coupures dans la barre, titre du chapitre en cours (ou visé en avance rapide) à côté du temps. Analyse
-  vérifiée sur une vraie description ; affichage dans le lecteur pas encore vu.
+- [x] **Chapitres YouTube** (22 nov.) : coupures dans la barre, titre du chapitre en cours (ou visé en avance
+  rapide) à côté du temps. Ne fonctionnait pas chez l'utilisateur : la lecture de la description ratait la plupart
+  des vidéos (horodatage en fin de ligne, chapitre de moins de 10 s…), et la fiche déjà chargée ne redonnait pas
+  les chapitres. Corrigé : le serveur donne les chapitres de YouTube lui-même (réponse « next » du client Web :
+  chapitres de la description validés par YouTube, sinon chapitres automatiques), la description ne sert plus que
+  de secours. Vérifié sur la TV (« Filtering », « Making the core », coupures dans la barre).
 - [x] Chapitres : touches média suivant / précédent (22 nov.) : chapitre suivant / précédent (début du chapitre en
-  cours s'il a commencé depuis plus de 3 s) ; sans chapitres, vidéo suivante / précédente de la file. Pas testé.
+  cours s'il a commencé depuis plus de 3 s) ; sans chapitres, vidéo suivante / précédente de la file. Vérifié
+  avec la touche « suivant » envoyée par adb (0:35 → 1:10 « Making the core ») ; à essayer avec la télécommande.
 - [ ] **Chat en direct** pour les directs (lu via InnerTube), affiché sur le côté, réglable (taille, transparence).
 - [ ] **Pistes audio doublées** : choix de la langue audio quand YouTube en propose plusieurs (doublage auto).
 - [ ] **Volume stable** : préférer les pistes audio normalisées (« DRC ») déjà repérées par le serveur.
@@ -170,14 +178,18 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 - [x] Minuteur de mise en veille (fait le 19 nov. : ⚙ du lecteur → Minuteur ; fin de la vidéo, 15 min à 2 h ;
   pas encore vu à l'écran).
-- [x] Lecture en boucle (22 nov.) : ⚙ du lecteur → « Lecture en boucle » (pour la vidéo en cours). Pas testé.
+- [x] Lecture en boucle (22 nov.) : ⚙ du lecteur → « Lecture en boucle » (pour la vidéo en cours). Validé.
 - [ ] Répétition A-B.
 - [ ] Image par image en pause (gauche/droite).
 - [ ] Mode audio seul (musique, podcasts : écran éteint ou pochette).
 - [ ] Zoom / format d'image (remplir l'écran pour les vidéos 21:9 ou 4:3).
 - [ ] « Statistiques pour les geeks » : codec, définition, débit, tampon, images perdues, serveur googlevideo.
 - [x] Vitesse retenue par chaîne (22 nov.) : la vitesse choisie est gardée pour la chaîne (speeds.txt), les autres
-  chaînes restent en vitesse normale. Pas testé.
+  chaînes restent en vitesse normale. Ne fonctionnait pas : la chaîne était reconnue par le nom écrit sur la carte,
+  vide pour une vidéo lancée par cast, écran de fin, lien… Corrigé : chaîne reconnue par son identifiant (fiche de
+  la vidéo), vitesse appliquée dès l'arrivée de la fiche, avec un message « Vitesse 1,5× (retenue pour cette
+  chaîne) ». Vérifié sur la TV (1,5× choisi, vidéo relancée : 3 s de vidéo toutes les 2 s, ✓ sur 1,5×).
+- [x] Titre absent dans le lecteur quand on relance une vidéo dont la fiche était déjà chargée (cast) : corrigé.
 - [x] Écran de fin comme YouTube (22 nov.) : éléments du créateur (vidéo, playlist, chaîne ; serveur /v1/endscreen,
   lecteur ANDROID) à leur place sur les dernières secondes, sélectionnables une fois la vidéo finie (flèches, OK :
   vidéo lue, playlist ouverte, chaîne ouverte) ; carte « À suivre dans N » (miniature, durée, titre, chaîne, ✕),
@@ -205,8 +217,10 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [ ] Couleur d'accent de l'interface (bordure de sélection, badges), pas seulement la barre.
 - [ ] Style des sous-titres : taille, couleur, fond, position.
 - [ ] Taille des cartes / densité (2, 3 ou 4 par rangée), taille du texte.
-- [x] Horloge à l'écran (22 nov.) : Paramètres → Horloge : masquée, sur les pages, ou pages et lecteur (commandes
-  affichées). Vérifié sur les pages (heure de Paris correcte) ; dans le lecteur pas encore vu.
+- [x] Horloge à l'écran (22 nov.) : Paramètres → Horloge. Plus grande (44 px au lieu de 32), et deux nouveaux
+  choix : « Pages et lecteur en permanence » et « Lecteur en permanence seulement » (ombrée sur la vidéo quand les
+  commandes sont masquées). Choix dans une liste plutôt que des cases à cocher (pas encore de cases dans les
+  Paramètres) ; à transformer en cases si l'utilisateur le préfère.
 - [ ] Masquer la durée, les badges, le nombre de vues, la date sur les cartes.
 - [ ] Qualité des miniatures (plus nettes ou plus légères).
 - [ ] Délai de l'aperçu vidéo (1 s, 1,5 s, 3 s) et son de l'aperçu (coupé / bas).
@@ -224,3 +238,21 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - Cast depuis le vrai téléphone (testé depuis le PC en télécommande Lounge, et découverte réseau vérifiée).
 - Aperçu vidéo : rendu à l'écran (la capture d'écran ne voit pas le plan vidéo).
 - DeArrow : miniatures (titres vérifiés).
+
+### Retours du 22 nov. (après-midi) — à faire vérifier
+
+- Deux liaisons Ultimate Firefox Tube en même temps.
+- Session web qui tient plus de 24 h (liaison du 22 nov. à 4 h 16).
+- Chapitre précédent / suivant avec les touches de la télécommande.
+- Icône de « Liens dans la vidéo » : ne doit plus être remplacée par une miniature (cause : après une mise en veille
+  ou un retour à l'appli, toutes les images sont recréées et l'icône gardait un ancien numéro d'image, repris par
+  une miniature). Pas reproduit ici.
+- Shorts lancés hors de l'écran Shorts (cast, recherche, rangée) : au bon format avec bandes noires, plus étirés
+  (toutes les vidéos qui ne sont pas en 16:9, 4:3 compris). Position du plan vidéo vérifiée (centré, 607 px de
+  large) mais la capture d'écran ne voit pas l'image d'une vidéo réduite.
+- Horloge : nouvelle taille, et les deux choix « en permanence ».
+- Passages SponsorBlock : nouveau dessin (arrondi + coupures).
+- Liste de diffusion du téléphone : « TV (Ultimate Smart Tube) » (nom de la TV + Ultimate Smart Tube). Le téléphone
+  peut garder l'ancien nom un moment.
+- Fin de vidéo : se déplacer sur la carte « À suivre » ne doit pas arrêter le décompte.
+- Vidéos ajoutées par erreur à l'historique pendant les tests : 3Q7WUu_hU08 (enchaînée par le compte à rebours).
