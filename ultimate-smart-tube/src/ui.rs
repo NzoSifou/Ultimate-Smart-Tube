@@ -558,6 +558,8 @@ struct St {
     ov_hide: bool,
     ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
     seek: Option<(i64, Instant)>,
+    /// touche d'avance maintenue : (sens, début de l'appui, dernière répétition, dernier pas appliqué)
+    hold: Option<(i64, Instant, Instant, Instant)>,
     /// dernière recherche lancée (cible ms, instant) : l'horloge du son met un instant à s'y recaler
     seek_last: Option<(i64, Instant)>,
     /// premier appui sur Retour (réglages « deux appuis »)
@@ -1042,6 +1044,33 @@ impl St {
             *x = n as usize;
         }
         self.play(it.id, Some((r, n as usize)));
+    }
+
+    /// Avance / recul par la touche : 10 s par appui ; touche maintenue, le pas grandit avec la durée de l'appui
+    /// (10 s, puis 30 s, 1 min, 2 min ; au plus 8 pas par seconde), comme l'appli YouTube.
+    fn seek_key(&mut self, dir: i64) {
+        let now = Instant::now();
+        let (t0, applied) = match self.hold {
+            // répétition de la même touche (Android répète toutes les ~50 ms tant qu'elle est enfoncée)
+            Some((d, t0, last, applied)) if d == dir && now.duration_since(last) < Duration::from_millis(250) => (t0, Some(applied)),
+            _ => (now, None),
+        };
+        let held = now.duration_since(t0);
+        if applied.is_some_and(|a| now.duration_since(a) < Duration::from_millis(120)) {
+            self.hold = Some((dir, t0, now, applied.unwrap_or(now)));
+            return;
+        }
+        let dur = self.playing.as_ref().map_or(0, |p| if p.live { p.dvr } else { p.dur });
+        let step = match held.as_millis() {
+            0..=1499 => 10_000,
+            1500..=3499 => 30_000,
+            3500..=5999 => 60_000,
+            _ => 120_000,
+        };
+        // vidéo courte : le pas reste raisonnable (au plus 1/20 de la durée, jamais moins de 10 s)
+        let step = if dur > 0 { step.min((dur / 20).max(10_000)) } else { step };
+        self.hold = Some((dir, t0, now, now));
+        self.seek_by(dir * step);
     }
 
     fn seek_by(&mut self, d: i64) {
@@ -1853,6 +1882,7 @@ fn new_st(c: Cfg) -> St {
         ov_hide: false,
         ov_focus: yt::PLAY,
         seek: None,
+        hold: None,
         seek_last: None,
         back_at: None,
         start_pending: true,

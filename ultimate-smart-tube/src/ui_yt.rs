@@ -1257,8 +1257,8 @@ impl St {
                 return true;
             }
             85 | 126 | 127 => self.paused = crate::play_pause(),
-            89 => self.seek_by(-10_000),
-            90 => self.seek_by(10_000),
+            89 => self.seek_key(-1),
+            90 => self.seek_key(1),
             // touche OK, commandes masquées : selon le réglage
             23 | 66 | 96 if !vis && self.pref("okbtn") == "pause" => {
                 self.paused = crate::play_pause();
@@ -1278,8 +1278,8 @@ impl St {
                 self.ov_until = Instant::now() + Duration::from_secs(30);
                 return true;
             }
-            21 if self.ov_focus == 0 => self.seek_by(-10_000),
-            22 if self.ov_focus == 0 => self.seek_by(10_000),
+            21 if self.ov_focus == 0 => self.seek_key(-1),
+            22 if self.ov_focus == 0 => self.seek_key(1),
             21 => self.ov_focus = (self.ov_focus - 1).max(1),
             22 => self.ov_focus = (self.ov_focus + 1).min(B_SET),
             23 | 66 | 96 => match self.ov_focus {

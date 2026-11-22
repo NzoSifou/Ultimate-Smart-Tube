@@ -38,8 +38,9 @@ faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Lecteur
 
-- [ ] **Avance rapide en maintenant la touche** : pas qui grandit avec la durée de l'appui (10 s, puis 30 s,
-  1 min…), comme l'appli YouTube ; vaut aussi pour remonter loin dans un direct (1 h = 360 appuis aujourd'hui).
+- [x] **Avance rapide en maintenant la touche** (22 nov.) : 10 s par appui ; maintenue, le pas grandit (10 s, puis
+  30 s après 1,5 s, 1 min après 3,5 s, 2 min après 6 s ; 8 pas/s au plus ; au plus 1/20 de la durée pour une vidéo
+  courte), aussi en direct. Pas testé sur la TV (adb ne sait pas maintenir une touche).
 - [ ] Direct : miniatures de l'avance rapide (pas de planches pour un direct : image clé du segment visé ?).
 - [ ] Direct : vitesse de lecture quand on est en retard sur le direct (bloquée en direct aujourd'hui).
 - [ ] Direct : tester une longue pause (plusieurs minutes) puis la reprise.
@@ -90,7 +91,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
   Historique : 10 dernières recherches dans l'historique (liste à part, hsearch.txt), mêmes règles, sans suggestions.
   Une recherche automatique est gardée dans la liste quand on ouvre une de ses vidéos.
 - [ ] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
-- [ ] Retour depuis une page de chaîne ouverte du lecteur : revient à l'accueil (YouTube revient à la vidéo).
+- [x] Retour depuis une page de chaîne ouverte du lecteur (22 nov.) : revient à la vidéo, reprise à la même position
+  (réglage « Reprise de la lecture » activé). Pas testé sur la TV.
 
 ## Paramètres (demandés le 18 nov. 2026, façon SmartTube)
 
