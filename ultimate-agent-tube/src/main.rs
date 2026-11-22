@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn query(path: &str) -> (&str, HashMap<&str, &str>) {
     let (p, q) = path.split_once('?').unwrap_or((path, ""));
@@ -383,6 +383,20 @@ fn handle(mut s: TcpStream) {
         }),
         _ => Err("route inconnue".to_owned()),
     };
+    if da & 1 != 0 && path == "/v1/home" {
+        if let Ok(a) = acct_of(&q) {
+            dearrow::want(&a.id);
+        }
+    }
+    // fiche de la vidéo (lecteur) : titre DeArrow aussi
+    let r = if da & 1 != 0 && path == "/v1/video" {
+        r.map(|s| match vid(&q).ok().and_then(|id| dearrow::lookup(&[id], Duration::from_millis(900)).remove(id)).and_then(|b| b.title) {
+            Some(t) => s.lines().map(|l| if l.starts_with("t ") { format!("t {t}") } else { l.to_owned() }).collect::<Vec<_>>().join("\n") + "\n",
+            None => s,
+        })
+    } else {
+        r
+    };
     let r = if da & 1 != 0 && matches!(path, "/v1/home" | "/v1/next" | "/v1/subs" | "/v1/browse" | "/v1/history/page" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
         r.map(dearrow::apply)
     } else {
@@ -405,6 +419,7 @@ fn main() {
     thread::spawn(yt::warm);
     thread::spawn(feed::background);
     thread::spawn(history::keeper);
+    thread::spawn(dearrow::warm_loop);
     println!("pont Firefox : jeton {} (variable « Jeton du serveur » de l'egg Ultimate Firefox Tube)", link::token());
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {

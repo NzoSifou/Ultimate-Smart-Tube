@@ -80,6 +80,30 @@ fn fetch(pre: &str) -> Result<HashMap<String, Brand>, String> {
 
 /// Marques des vidéos `ids` : téléchargement en parallèle des préfixes manquants, au plus `budget` d'attente
 /// (ce qui arrive après sert à la prochaine demande).
+/// Comptes dont une TV affiche les titres DeArrow (préchauffage du cache pour leur accueil).
+static WANT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+pub fn want(acct: &str) {
+    WANT.lock().unwrap().get_or_insert_default().insert(acct.to_owned());
+}
+
+/// Toutes les 45 min (avant l'expiration du cache, 1 h), redemande à DeArrow les vidéos de l'accueil des comptes
+/// concernés : à l'ouverture suivante, les titres sont tous là tout de suite (DeArrow est lent à froid).
+pub fn warm_loop() {
+    loop {
+        std::thread::sleep(Duration::from_secs(45 * 60));
+        let ids: Vec<String> = WANT.lock().unwrap().get_or_insert_default().iter().cloned().collect();
+        for id in ids {
+            let Some(a) = crate::acct::accounts().into_iter().find(|a| a.id == id) else { continue };
+            let Ok(home) = crate::home::get(&a, false) else { continue };
+            let vids: Vec<String> = home.iter().flat_map(|s| s.items.iter()).map(|t| t.id.clone()).filter(|v| v.len() == 11).collect();
+            let refs: Vec<&str> = vids.iter().map(String::as_str).collect();
+            let m = lookup(&refs, Duration::from_secs(60));
+            println!("DeArrow : accueil de « {} » préchauffé ({} vidéos, {} marques)", a.name, refs.len(), m.len());
+        }
+    }
+}
+
 pub fn lookup(ids: &[&str], budget: Duration) -> HashMap<String, Brand> {
     let t0 = Instant::now();
     let pres: Vec<(String, &str)> = ids.iter().map(|id| (prefix(id), *id)).collect();
