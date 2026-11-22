@@ -523,6 +523,10 @@ pub fn page(dev: &str, c: &str, q: &str, cont: &str) -> Result<String, String> {
     if logged_out(&v) {
         return Err("session web non connectée (cookies expirés)".into());
     }
+    // TEMPORAIRE (22 nov.) : réponse brute d'une recherche, pour trouver la suite des résultats
+    if !q.is_empty() {
+        let _ = std::fs::write("data/debug_hsearch.json", v.to_string());
+    }
     let (mut days, mut next) = crate::home::web_history(&v);
     // au premier affichage, assez de jours pour remplir l'écran et anticiper le défilement
     let mut pages = 1;
