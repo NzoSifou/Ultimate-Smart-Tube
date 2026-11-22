@@ -628,6 +628,7 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 
 /// Valeurs par défaut des réglages.
 const PREF_DEF: &[(&str, &str)] = &[
+    ("clock", "0"),
     ("f_shorts", "0"),
     ("f_seen", "0"),
     ("f_live", "0"),
@@ -782,6 +783,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
     SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
+    SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et lecteur", "2")] },
     SetE::Hdr("FILTRES"),
     SetE::Choice { key: "f_shorts", title: "Masquer les Shorts", desc: "Plus de Shorts dans l'accueil, les abonnements et la recherche (la section Shorts reste)", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
     SetE::Choice { key: "f_seen", title: "Masquer les vidéos déjà vues", desc: "Les vidéos regardées en entier (barre rouge pleine) disparaissent des listes", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
@@ -3309,6 +3311,14 @@ impl St {
         format!("c={c}&h={}&fps=60&hdr={}&ac=opus,mp4a", self.pref("quality"), (self.pref("hdr") != "0") as u8)
     }
 
+    /// Horloge (Paramètres → Horloge) : « 14:05 », alignée à droite sur `xr`.
+    pub(super) fn draw_clock(&self, gl: &mut Gl, xr: f32, y: f32) {
+        let (h, m) = local_hm();
+        let t = format!("{h:02}:{m:02}");
+        let w = gl.measure(&t, 32, 1);
+        gl.text(&t, xr - w, y, 32, 1, [0.93, 0.93, 0.93, 1.0], 200.0);
+    }
+
     /// Filtres de contenu (Paramètres → Filtres) : Shorts, vidéos déjà vues, directs, durée minimale.
     /// Les rangées vides après filtrage disparaissent.
     pub(super) fn filt(&self, rows: Vec<Row>) -> Vec<Row> {
@@ -4449,5 +4459,15 @@ impl St {
     pub(super) fn after_comments(&mut self) {
         self.cload = false;
         let _ = Duration::ZERO;
+    }
+}
+
+/// Heure locale de la TV (fuseau d'Android) : (heures, minutes).
+pub fn local_hm() -> (u32, u32) {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        (tm.tm_hour.max(0) as u32, tm.tm_min.max(0) as u32)
     }
 }

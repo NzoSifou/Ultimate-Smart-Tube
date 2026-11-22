@@ -558,6 +558,8 @@ struct St {
     ov_hide: bool,
     ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
     seek: Option<(i64, Instant)>,
+    /// horloge à l'écran : minute affichée (redessin à chaque changement)
+    clock_min: u32,
     /// touche d'avance maintenue : (sens, début de l'appui, dernière répétition, dernier pas appliqué)
     hold: Option<(i64, Instant, Instant, Instant)>,
     /// dernière recherche lancée (cible ms, instant) : l'horloge du son met un instant à s'y recaler
@@ -1631,6 +1633,9 @@ impl St {
 
     /// Menu de gauche (replié : icônes ; déplié : libellés), commun à toutes les pages.
     pub(super) fn draw_rail(&mut self, gl: &mut Gl) {
+        if self.pref("clock") != "0" {
+            self.draw_clock(gl, 1860.0, 114.0);
+        }
         let t = self.arail.v;
         let sx = t * RAIL_SHIFT;
         // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
@@ -1755,6 +1760,9 @@ impl St {
         }
         let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
         gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
+        if self.pref("clock") == "2" {
+            self.draw_clock(gl, 1824.0, 138.0);
+        }
         gl.alpha = a * (1.0 - tg);
         let fbar = self.ov_focus == 0;
         if p.live && p.dvr > 0 {
@@ -1883,6 +1891,7 @@ fn new_st(c: Cfg) -> St {
         ov_focus: yt::PLAY,
         seek: None,
         hold: None,
+        clock_min: 99,
         seek_last: None,
         back_at: None,
         start_pending: true,
@@ -2592,6 +2601,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             }
         }
         // suggestions : demandées 250 ms après la dernière touche
+        // horloge : redessin quand la minute change
+        if st.pref("clock") != "0" {
+            let m = yt::local_hm().1;
+            if m != st.clock_min {
+                st.clock_min = m;
+                dirty = true;
+            }
+        }
         if st.sask && st.focus_at.elapsed() >= Duration::from_millis(250) {
             st.sask = false;
             st.ask_suggest();
