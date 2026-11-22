@@ -742,6 +742,8 @@ struct St {
     prev: Option<(usize, usize, Vec<usize>)>,
     hdr: bool,
     chan_for_video: Option<String>,
+    /// chaîne ouverte depuis le lecteur : vidéo à reprendre (même position) en quittant la chaîne
+    chan_ret: Option<String>,
     /// compte connecté : (id de chaîne, nom) — avatar et nom en haut du menu
     me: Option<(String, String)>,
     /// confirmation de désabonnement en attente : (chaîne, nom)
@@ -1983,6 +1985,7 @@ fn new_st(c: Cfg) -> St {
         prev: None,
         hdr: false,
         chan_for_video: None,
+        chan_ret: None,
         me: None,
         confirm: None,
     }

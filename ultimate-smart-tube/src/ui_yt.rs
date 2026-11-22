@@ -979,6 +979,10 @@ impl St {
             self.ax.clear();
             self.ay.snap(r as f32);
         }
+        // chaîne ouverte depuis le lecteur : retour à la vidéo, reprise à la même position (comme YouTube)
+        if let Some(id) = self.chan_ret.take() {
+            self.play(id, None);
+        }
     }
 
     fn toggle_rate(&mut self, want: &str) {
@@ -1183,6 +1187,7 @@ impl St {
                     if self.pfocus == 0 {
                         self.toggle_sub(&ch);
                     } else {
+                        self.chan_ret = self.playing_id.clone();
                         self.stop_playing();
                         self.open_channel(&ch);
                     }
@@ -1280,6 +1285,7 @@ impl St {
             23 | 66 | 96 => match self.ov_focus {
                 B_CHAN => {
                     let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
+                    self.chan_ret = self.playing_id.clone();
                     self.stop_playing();
                     self.open_channel(&ch);
                     return true;
@@ -4046,6 +4052,7 @@ impl St {
                         "ch" => {
                             self.menu = None;
                             if self.playing.is_some() {
+                                self.chan_ret = self.playing_id.clone();
                                 self.stop_playing();
                             }
                             self.open_channel(&extra);
