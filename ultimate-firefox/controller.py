@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -54,16 +55,35 @@ def start(tok, pw):
     # (la taille de l'écran suit celle de l'onglet du navigateur, sans zoom)
     procs = [subprocess.Popen(
         ["Xtigervnc", disp, "-geometry", SCREEN, "-depth", "24", "-rfbport", str(port), "-localhost",
-         "-SecurityTypes", "VncAuth", "-rfbauth", pwf, "-AlwaysShared", "-AcceptSetDesktopSize", "-nolisten", "tcp"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+         "-SecurityTypes", "VncAuth", "-rfbauth", pwf, "-AlwaysShared", "-AcceptSetDesktopSize", "-nolisten", "tcp",
+         "-Log", "Connections:stderr:100"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)]
     time.sleep(1)
     # gestionnaire de fenêtres minimal : Firefox occupe tout l'écran et suit ses changements de taille
     procs.append(subprocess.Popen(["matchbox-window-manager", "-use_titlebar", "no", "-use_cursor", "yes"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     procs.append(subprocess.Popen(["firefox-esr", "--kiosk", "--profile", prof, "--no-remote", "--width", w, "--height", h, START], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     with open(os.path.join(TOKENS, tok), "w") as f:
         f.write(f"{tok}: localhost:{port}\n")
-    sessions[tok] = {"n": n, "procs": procs, "profile": prof, "at": time.time(), "last": ""}
+    sessions[tok] = {"n": n, "procs": procs, "profile": prof, "at": time.time(), "last": "", "clients": 0, "closed_at": None}
+    threading.Thread(target=vnc_log, args=(tok, procs[0].stderr), daemon=True).start()
     print(f"connexion {tok[:4]}… ouverte (écran {disp}, {len(sessions)} en cours)", flush=True)
+
+
+def vnc_log(tok, pipe):
+    """Journal de TigerVNC : la vue (onglet du navigateur) se connecte / se déconnecte. Onglet fermé à la main
+    avant la fin de la connexion Google : plus aucun client -> la connexion est annulée quelques secondes après."""
+    for raw in iter(pipe.readline, b""):
+        line = raw.decode(errors="replace")
+        s = sessions.get(tok)
+        if s is None:
+            break
+        if "Connections: accepted" in line:
+            s["clients"] += 1
+            s["closed_at"] = None
+        elif "Connections: closed" in line:
+            s["clients"] = max(0, s["clients"] - 1)
+            if s["clients"] == 0:
+                s["closed_at"] = time.time()
 
 
 def stop(tok, why):
@@ -146,6 +166,11 @@ def watch():
         for tok, s in list(sessions.items()):
             if now - s["at"] > MAX_AGE:
                 stop(tok, "délai dépassé")
+                continue
+            # onglet fermé (plus de vue connectée depuis 6 s) avant l'envoi de la session : annulée
+            if s.get("closed_at") and now - s["closed_at"] > 6:
+                http(f"/v1/web/ff/cancel?t={tok}")
+                stop(tok, "onglet fermé avant la fin de la connexion")
                 continue
             c = cookies(s["profile"])
             if c and c != s["last"]:
