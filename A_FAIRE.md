@@ -5,71 +5,35 @@ faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Important
 
-- [x] **Historique YouTube** (fait le 19 nov.) : la session web du compte (cookies youtube.com) est collée
-  depuis un ordinateur sur une page servie par la TV (Paramètres → Historique YouTube → Lier la session web),
-  gardée dans le stockage privé de l'appli (un fichier par compte), envoyée au serveur dans le corps de chaque
-  requête et jamais enregistrée sur le serveur. Le serveur déclare la lecture comme le lecteur web : ajout à
-  l'historique au démarrage, puis temps regardé (pause/reprise, toutes les 60 s, arrêt).
-- [x] Historique : validé le 19 nov. avec la session de NzoSifou (vidéo ajoutée, progression 10 % → 100 % après
-  183 s sur 213 s : YouTube la considère terminée au-delà d'environ 85 %).
-- [x] Historique dans l'autre sens (vidéo entamée sur le PC → barre rouge sur la TV) : l'accueil restait en cache
-  jusqu'à 10 min et le fil « Tous » des abonnements n'avait aucune progression. Corrigé le 19 nov. : accueil
-  redemandé à YouTube au démarrage et au retour dans l'appli, part regardée ajoutée au fil d'après l'historique.
+### Historique YouTube (session web)
+
+- [x] Déclaration des vidéos regardées à YouTube avec la session web du compte (ajout à l'historique, temps
+  regardé, pause/reprise, toutes les 60 s) : validé le 19 nov. (progression 10 % → 100 %).
+- [x] Sens inverse (vidéo entamée ailleurs → barre rouge sur la TV) : corrigé le 19 nov.
+- [x] Liaison depuis la page du serveur (22 nov.) : http://192.168.1.124:47820 (ou http://ultimate-smart-tube.local),
+  page en 3 étapes : code affiché par la TV (6 caractères, 10 min, un seul par TV) → TV reconnue (nom Android,
+  marque + modèle, compte) → connexion Automatique (Ultimate Firefox Tube) ou Manuelle (cookies.txt) →
+  « Session liée » + pseudo. Plus de page web ni de cookies sur la TV. Liaison complète validée le 22 nov. à 4 h 16.
+- [x] Session gardée par compte sur le serveur (data/web_<compte>.txt, droits 600), partagée par les TV du compte.
+- [x] Renouvellement 24 h/24 par le serveur, comme le navigateur : GET RotateCookiesPage → jeton init('…') →
+  POST RotateCookies [m,"jeton",o,l], intervalle conseillé par YouTube (600 s), pas de rotation juste après une
+  liaison ni au redémarrage (évite le 429). Vérifié le 22 nov. à 3 h 02 : nouveau __Secure-1PSIDTS/3PSIDTS reçu,
+  session toujours valide. (Avant : corps factice → seulement SIDCC → session morte au bout de ~5 h.)
+- [ ] Confirmer que la session tient plus de 24 h (liaison du 22 nov. à 4 h 16) : `docker logs` ne doit pas
+  contenir « SESSION WEB EXPIRÉE » (vérification chaque heure par le serveur).
 - [ ] Historique : vérifier une reprise en cours de vidéo de la TV vers le téléphone (arrêt vers le milieu).
-- [x] Historique : session renouvelée automatiquement (accounts.google.com/RotateCookies, cookies « 1P »,
-  au plus une fois par heure, au démarrage et toutes les heures), la TV garde le cookie neuf ; session expirée
-  signalée à l'écran et dans les Paramètres. Page de liaison : fichier cookies.txt accepté.
-- [ ] Historique : la session liée le 19 nov. à 21 h 01 a cessé de fonctionner le 20 nov. avant 17 h 23
-  (moins de 20 h), peu après le premier renouvellement automatique (seul __Secure-1PSIDTS renouvelé).
-  Renouvellement désactivé le 21 nov. ; session reliée le 21 nov. 2026 à 13 h 44 (heure de Paris), sans
-  renouvellement : vérifier dans `docker logs` la première « erreur /v1/history/check » pour connaître sa durée.
-  Si elle reste courte : plan B (navigateur sur le serveur) ou renouvellement des deux cookies 1P/3P.
-  Mesuré : dernière vérification réussie le 21 nov. à 14 h 42, expirée à 19 h 06 (moins de 4 h 30, sans
-  renouvellement). Piste : les cookies copiés depuis un navigateur resté ouvert sont renouvelés par ce
-  navigateur, ce qui invalide la copie. Méthode yt-dlp à essayer : fenêtre de navigation privée, connexion,
-  export des cookies, puis fermer la fenêtre sans se déconnecter.
-- [x] Historique : renouvellement remis en place le 21 nov. au soir, côté serveur et 24 h/24 : le serveur garde
-  une copie de la session (data/web_<dev>.txt, droits 600) et appelle accounts.youtube.com/RotateCookies toutes
-  les 9 min (comme le cadre RotateCookiesPage de youtube.com ; l'ancien appelait accounts.google.com, une fois
-  par heure et seulement TV allumée). Nouvelle liaison détectée par un autre __Secure-3PSID.
-- [ ] Historique : session reliée le 21 nov. 2026 à 19 h 40 (Paris), renouvelée par le serveur (réponse HTTP 200 avec
-  SIDCC ; PSIDTS ne revient qu'à échéance). Vérifier dans `docker logs` qu'un renouvellement avec
-  __Secure-1PSIDTS/3PSIDTS a lieu, puis que la session tient plus de 24 h (« erreur /v1/history » absente).
-  Si elle meurt quand même : essayer accounts.google.com en plus, ou plan B (navigateur sur le serveur).
-- [x] Liaison de la session web sur la page du serveur (22 nov.) : http://192.168.1.124:47820 ; la TV affiche un code
-  (6 caractères, 10 min, usage unique), la page le demande avec cookies.txt ; session gardée par compte
-  (data/web_<compte>.txt), partagée par toutes les TV du compte. Plus de page web ni de cookies sur la TV.
-- [x] .local installé par l'utilisateur le 22 nov. (avahi + ut-mdns + nginx) : publié et résolu sur NzoServer.
-  Le PC de l'utilisateur ne résout aucun .local à cause de Tailscale (règle NRPT « . » -> 100.100.100.100) :
-  désactiver « Use Tailscale DNS » sur ce PC, ou passer par l'IP.
-- [ ] (ancienne note) Nom local http://ultimate-smart-tube.local (22 nov.) : fichiers prêts dans deploy/ (avahi-publish en service
-  ut-mdns + site nginx limité à 192.168.0.0/16, proxy vers :47820). À installer sur NzoServer par l'utilisateur
-  (installation refusée par l'outil de Claude). La TV affiche le nom et l'IP en secours.
-- [ ] Renouvellement de la session (22 nov.) : la session liée le 21 à 20 h 40 est morte le 22 à 1 h 01 malgré
-  34 renouvellements (corps factice [000,"-000…"] : YouTube ne renvoyait que SIDCC, jamais PSIDTS). Corrigé : flux
-  du navigateur (GET RotateCookiesPage -> jeton init('…') -> POST RotateCookies [m,"jeton",o,l]), intervalle conseillé
-  par YouTube (600 s), vérification « encore connectée ? » chaque heure dans les logs. VÉRIFIÉ le 22 nov. à 3 h 02 :
-  session liée par Ultimate Firefox Tube à 2 h 50, premier renouvellement « avec un nouveau PSIDTS », session
-  toujours valide ensuite. Reste à voir qu'elle tient plus de 24 h (logs : pas de « SESSION WEB EXPIRÉE »). Si PSIDTS ne revient
-  jamais : cookies exportés de Chrome liés à l'appareil (DBSC) -> relier depuis Firefox.
-- [ ] Ultimate Firefox (22 nov., version « un seul conteneur ») : au repos, contrôleur + websockify seulement ;
-  « Ouvrir la connexion Google » sur la page -> Firefox temporaire (profil neuf, écran, VNC à mot de passe et jeton
-  propres) -> cookies youtube.com envoyés à /v1/web/push -> Firefox fermé, le serveur renouvelle la session.
-  Image ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions), egg ultimate-firefox/egg-ultimate-firefox-tube.json (« Ultimate Firefox Tube »).
-  L'utilisateur importe l'egg et crée le serveur ; puis vérifier une liaison complète et deux en même temps.
-- [x] Ultimate Firefox Tube (22 nov.) : vue sans barre noVNC, Firefox en kiosque, pavé numérique et collage (texte
-  tapé), touches répétées, écran qui suit la taille de l'onglet en temps réel (TigerVNC + matchbox) : validé.
-- [x] Page de liaison en 3 étapes (22 nov.) : code (un seul champ sous 6 cases) -> TV reconnue (nom Android,
-  marque + modèle, compte) -> onglets Automatique (Firefox) / Manuel (cookies.txt) -> « Session liée » + pseudo.
-  Nom commercial introuvable : Android ne donne que « MiTV-MOOQ1 » (renommer la TV dans ses réglages Android).
-- [ ] Ultimate Firefox Tube : fermeture manuelle de l'onglet Firefox toujours pas détectée (testé le 22 nov. :
-  surveillance de la fenêtre par la page + sendBeacon de la vue au pagehide -> /v1/web/ff/cancel). Le chemin
-  serveur marche (état « s cancel », Firefox fermé) ; c'est le signal du navigateur qui n'arrive pas. Pistes :
-  déconnexion du websocket vue par websockify/le contrôleur, ou signal de vie de la vue (ping toutes les 2 s).
-- [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
-  sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
-- [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :
-  Google refuse la connexion dans les vues web intégrées aux applis. D'où le passage par un ordinateur.
+- [x] Ultimate Firefox Tube (22 nov.) : egg Pelican (ultimate-firefox/egg-ultimate-firefox-tube.json), image
+  ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions, publique). Au repos : contrôleur + websockify ;
+  par liaison : Firefox temporaire en kiosque sur un profil neuf (TigerVNC + matchbox, écran à la taille de
+  l'onglet), vue sans barre noVNC, pavé numérique, collage tapé, touches répétées ; fermé dès l'envoi de la session.
+- [ ] Ultimate Firefox Tube : deux liaisons en même temps (deux codes, deux onglets) à vérifier.
+- [ ] Ultimate Firefox Tube : fermeture manuelle de l'onglet Firefox non détectée (signaux du navigateur
+  — fermeture de fenêtre, sendBeacon — inopérants). Le chemin serveur marche (« s cancel », Firefox fermé).
+- [x] Nom local (22 nov.) : avahi + service ut-mdns + site nginx (deploy/), réseau local seulement. Sur le PC de
+  l'utilisateur, Tailscale capte tout le DNS (règle « . » → 100.100.100.100) : désactiver « Use Tailscale DNS »
+  sur ce PC, ou passer par l'IP.
+- [ ] La liaison directement depuis la TV (connexion Google dans une page web de l'appli) est impossible :
+  Google refuse les vues web intégrées. D'où la page sur un ordinateur.
 
 ## Lecteur
 
