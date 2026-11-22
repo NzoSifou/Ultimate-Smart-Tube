@@ -51,7 +51,7 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Ultimate Firefox (22 nov., version « un seul conteneur ») : au repos, contrôleur + websockify seulement ;
   « Ouvrir la connexion Google » sur la page -> Firefox temporaire (profil neuf, écran, VNC à mot de passe et jeton
   propres) -> cookies youtube.com envoyés à /v1/web/push -> Firefox fermé, le serveur renouvelle la session.
-  Image ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions), egg ultimate-firefox/egg-ultimate-firefox.json.
+  Image ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions), egg ultimate-firefox/egg-ultimate-firefox-tube.json (« Ultimate Firefox Tube »).
   L'utilisateur importe l'egg et crée le serveur ; puis vérifier une liaison complète et deux en même temps.
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.

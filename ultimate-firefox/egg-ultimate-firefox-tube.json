@@ -1,22 +1,22 @@
 {
-    "_comment": "Egg Pelican : Ultimate Firefox (connexion Google pour Ultimate Smart Tube)",
+    "_comment": "Egg Pelican : Ultimate Firefox Tube (connexion Google pour Ultimate Smart Tube)",
     "meta": {
         "version": "PTDL_v2",
         "update_url": null
     },
     "exported_at": "2026-11-22T00:00:00+00:00",
-    "name": "Ultimate Firefox",
+    "name": "Ultimate Firefox Tube",
     "author": "admin@ultimate-smart-tube.local",
     "description": "Connexion Google pour Ultimate Smart Tube. Au repos, seul un petit contrôleur tourne. Quand quelqu'un lie son compte sur la page du serveur, un Firefox privé temporaire s'ouvre pour lui dans une page web (noVNC) ; dès qu'il est connecté, la session est envoyée au serveur et ce Firefox est fermé. Plusieurs connexions en même temps, chacune avec son propre Firefox et son mot de passe.",
     "features": null,
     "docker_images": {
-        "Ultimate Firefox": "ghcr.io/nzosifou/ultimate-firefox:latest"
+        "Ultimate Firefox Tube": "ghcr.io/nzosifou/ultimate-firefox:latest"
     },
     "file_denylist": [],
     "startup": "/opt/ut/start.sh",
     "config": {
         "files": "{}",
-        "startup": "{\r\n    \"done\": \"Ultimate Firefox prêt\"\r\n}",
+        "startup": "{\r\n    \"done\": \"Ultimate Firefox Tube prêt\"\r\n}",
         "logs": "{}",
         "stop": "^C"
     },

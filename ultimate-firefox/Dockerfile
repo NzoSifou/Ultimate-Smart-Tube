@@ -1,4 +1,4 @@
-# Ultimate Firefox : Firefox ESR dans un écran virtuel, affiché dans une page web (noVNC), pour lier la session
+# Ultimate Firefox Tube : Firefox ESR dans un écran virtuel, affiché dans une page web (noVNC), pour lier la session
 # YouTube d'un compte au serveur Ultimate Smart Tube et la garder en vie. Fait pour Pelican (Wings) :
 # utilisateur non root « container », données dans /home/container, démarrage par la variable STARTUP.
 FROM debian:bookworm-slim

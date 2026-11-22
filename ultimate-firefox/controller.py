@@ -1,4 +1,4 @@
-"""Contrôleur Ultimate Firefox : un Firefox temporaire par liaison demandée sur la page du serveur.
+"""Contrôleur Ultimate Firefox Tube : un Firefox temporaire par liaison demandée sur la page du serveur.
 
 Toutes les 2 s, demande au serveur Ultimate Smart Tube (/v1/web/ff/poll) les connexions à ouvrir ou fermer.
 Pour chacune : écran virtuel, Firefox sur un profil neuf (comme une navigation privée), VNC local avec un mot de

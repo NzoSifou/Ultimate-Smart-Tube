@@ -400,7 +400,7 @@ fn main() {
     thread::spawn(yt::warm);
     thread::spawn(feed::background);
     thread::spawn(history::keeper);
-    println!("pont Firefox : jeton {} (variable « Jeton du serveur » de l'egg Ultimate Firefox)", link::token());
+    println!("pont Firefox : jeton {} (variable « Jeton du serveur » de l'egg Ultimate Firefox Tube)", link::token());
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {
         thread::spawn(move || handle(s));
