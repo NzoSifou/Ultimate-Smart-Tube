@@ -5,6 +5,25 @@ faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Important
 
+### Accueil (22 nov. au soir, signalé par l'utilisateur)
+
+- [x] « Vos chaînes préférées » : chaînes en rond (avatar 296 px, nom, @identifiant, abonnés, « Nouvelle vidéo »),
+  comme l'appli TV (capture ref/youtube/01e-accueil-chaines.png). Avant : cartes 16:9 grises.
+- [x] Rangée « Shorts » de l'accueil : cartes verticales 306×458 + logo devant le titre
+  (ref/youtube/01f-accueil-shorts.png). Le serveur n'envoyait pas l'indicateur « Short » à l'accueil.
+- [x] « Émissions recommandées » (playlists) : couverture envoyée par le serveur (elle manquait → gris).
+  Non revu à l'écran : la rangée n'était pas sur l'accueil au moment du test.
+- [x] Miniature de Short absente (sardefault/oardefault en 404) : repli sur oar2, puis 16:9 recadrée.
+- [ ] Logo de la rangée Shorts : on utilise l'icône « smart_display » (comme notre menu) ; le vrai logo Shorts
+  n'est pas dans la police d'icônes, à dessiner.
+- [ ] Badge « Nouveauté » sur les Shorts de l'accueil (appli TV) : pas encore repris.
+- [x] ⚙ → Qualité : ne propose plus que les qualités de la vidéo (« q 1080,720,… » envoyé par le serveur) ;
+  avant, 2160p était proposé pour une vidéo 1080p et ne changeait rien. Qualité d'une vidéo verticale = petit côté
+  (1080×1920 = 1080p), comme YouTube, aussi pour le réglage général.
+- [x] ⚙ → Audio : « Comme YouTube » renommé « Normalisé ». Sur la vidéo du test (Dorodango, 6,6 dB sous la cible de
+  YouTube), Normalisé et Sans normalisation sont identiques (YouTube ne baisse que les vidéos trop fortes) ;
+  Volume stable la remonte de +4 dB. Différence à vérifier à l'oreille sur une vidéo très forte.
+
 ### Historique YouTube (session web)
 
 - [x] Déclaration des vidéos regardées à YouTube avec la session web du compte (ajout à l'historique, temps
@@ -25,7 +44,12 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Historique : reprise en cours de vidéo (arrêt au milieu → le téléphone montrait ~1/4). Envois corrigés le
   22 nov. : cadence de l'appli web (10, 20, 30 s puis toutes les 40 s au lieu de 60 s), envoi juste avant chaque
   saut et nouveau morceau à la position choisie (avant, un saut comptait comme regardé), dernier envoi en pause.
-  À revérifier par l'utilisateur.
+- [ ] Historique : toujours faux après ce correctif (22 nov. au soir : Short de 2:26 regardé jusqu'à 1:28, YouTube
+  n'a retenu que 10 %). Les envois arrivaient bien (journal : 0 → 88 s), mais YouTube les ignorait : il manquait les
+  paramètres du lecteur web, surtout « rt » (temps réel écoulé depuis le début de la lecture), que YouTube compare au
+  temps déclaré. Comparé à un vrai envoi du lecteur web (navigateur, sans compte) : ajout de rt, lact, rti, rtn,
+  fs, c=WEB, cver, hl, cr, len aussi sur la déclaration. Déployé le 22 nov. à 23 h 15. À revérifier par
+  l'utilisateur (vidéo arrêtée au milieu → barre rouge au milieu sur le téléphone).
 - [x] Ultimate Firefox Tube (22 nov.) : egg Pelican (ultimate-firefox/egg-ultimate-firefox-tube.json), image
   ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions, publique). Au repos : contrôleur + websockify ;
   par liaison : Firefox temporaire en kiosque sur un profil neuf (TigerVNC + matchbox, écran à la taille de

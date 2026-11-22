@@ -331,11 +331,13 @@ pub fn thumb_short(id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     if let Some(t) = c.lock().unwrap().get(&key) {
         return Ok(t.clone());
     }
-    let b = ytimg(id, "sardefault.jpg").or_else(|| ytimg(id, "oardefault.jpg")).ok_or("miniature introuvable")?;
+    // certains Shorts n'ont que oar2 (vertical) ; en dernier recours la miniature 16:9, recadrée au centre
+    let b = ["sardefault.jpg", "oardefault.jpg", "oar2.jpg", "hq720.jpg", "hqdefault.jpg"].iter().find_map(|n| ytimg(id, n)).ok_or("miniature introuvable")?;
     let img = image::load_from_memory(&b).map_err(|e| e.to_string())?;
     let (iw, ih) = img.dimensions();
-    let ch = (iw * 3 / 2).min(ih);
-    let rgb = img.crop_imm(0, (ih - ch) / 2, iw, ch).resize_exact(340, 510, FilterType::Triangle).to_rgb8();
+    // découpe 2:3 au centre (en hauteur pour une image verticale, en largeur pour une image horizontale)
+    let (cw, ch) = if iw * 3 > ih * 2 { (ih * 2 / 3, ih) } else { (iw, (iw * 3 / 2).min(ih)) };
+    let rgb = img.crop_imm((iw - cw) / 2, (ih - ch) / 2, cw, ch).resize_exact(340, 510, FilterType::Triangle).to_rgb8();
     let mut out = Vec::with_capacity(48 << 10);
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode(rgb.as_raw(), 340, 510, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
     let out = std::sync::Arc::new(out);

@@ -2509,8 +2509,8 @@ impl St {
         }
         let cx = x + d / 2.0;
         for (s, py, px, f, c) in [(&it.title, 356.0, 36u16, 2u8, if foc { FOC } else { TXT }), (&it.ch, 398.0, 24, 0, TXT), (&it.meta, 434.0, 24, 0, TXT)] {
-            let w = gl.measure(s, px, f).min(d + 120.0);
-            gl.text(s, cx - w / 2.0, y + py, px, f, c, d + 120.0);
+            let w = gl.measure(s, px, f).min(d + 24.0);
+            gl.text(s, cx - w / 2.0, y + py, px, f, c, d + 24.0);
         }
     }
 
