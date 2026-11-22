@@ -32,10 +32,14 @@ struct Jar {
     at: Option<Instant>,
     /// échecs de suite (le renouvellement espace ses essais)
     fails: u32,
+    /// intervalle conseillé par YouTube pour le prochain renouvellement
+    every: Duration,
+    /// dernière vérification « encore connectée ? »
+    checked: Option<Instant>,
 }
 static JARS: Mutex<Option<HashMap<String, Jar>>> = Mutex::new(None);
 /// Intervalle de renouvellement (le navigateur le fait toutes les quelques minutes ; __Secure-*PSIDTS vit peu).
-const EVERY: Duration = Duration::from_secs(9 * 60);
+const EVERY: Duration = Duration::from_secs(600);
 
 /// Nom de fichier sûr pour un identifiant de compte.
 fn safe(k: &str) -> String {
@@ -64,7 +68,7 @@ fn jar_get(k: &str) -> Option<String> {
     let m = g.get_or_insert_default();
     if !m.contains_key(k) {
         let c = std::fs::read_to_string(jar_path(k)).ok().filter(|c| c.contains("SAPISID"))?;
-        m.insert(k.to_owned(), Jar { c: c.trim().to_owned(), at: None, fails: 0 });
+        m.insert(k.to_owned(), Jar { c: c.trim().to_owned(), at: None, fails: 0, every: EVERY, checked: None });
     }
     m.get(k).map(|j| j.c.clone())
 }
@@ -89,7 +93,7 @@ pub fn link(acct: &str, c: &str) -> Result<String, String> {
     let n = find_text(&v, "accountName").ok_or("Compte introuvable dans cette session.")?;
     let k = safe(acct);
     save_jar(&k, &c);
-    JARS.lock().unwrap().get_or_insert_default().insert(k, Jar { c, at: None, fails: 0 });
+    JARS.lock().unwrap().get_or_insert_default().insert(k, Jar { c, at: None, fails: 0, every: EVERY, checked: None });
     Ok(n)
 }
 
@@ -151,56 +155,146 @@ fn merge(c: &str, kvs: &[String]) -> String {
     v.into_iter().map(|(k, x)| format!("{k}={x}")).collect::<Vec<_>>().join("; ")
 }
 
-/// Renouvelle la session comme le fait youtube.com (cadre accounts.youtube.com/RotateCookiesPage, qui appelle
-/// RotateCookies) : YouTube renvoie de nouveaux __Secure-1PSIDTS / __Secure-3PSIDTS pour .youtube.com.
-fn rotate(dev: &str) {
-    let Some(c) = jar_get(dev) else { return };
-    if let Some(j) = JARS.lock().unwrap().get_or_insert_default().get_mut(dev) {
+/// Cookies posés par une réponse (« nom=valeur », sans les suppressions).
+fn set_cookies(r: &ureq::http::Response<ureq::Body>) -> Vec<String> {
+    r.headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|h| h.to_str().ok())
+        .filter(|h| !h.to_ascii_lowercase().contains("max-age=0") && !h.contains("1970"))
+        .filter_map(|h| h.split(';').next())
+        .map(str::trim)
+        .filter(|kv| kv.contains('=') && !kv.contains(['\r', '\n']))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Renouvelle la session exactement comme le navigateur sur youtube.com : la page charge le cadre
+/// accounts.youtube.com/RotateCookiesPage, qui contient un jeton à usage unique (init('<jeton>', m, o, l)) ;
+/// le cadre l'envoie à /RotateCookies (corps [m, "<jeton>", o, l]), qui renvoie les nouveaux cookies
+/// (__Secure-1PSIDTS / 3PSIDTS quand ils arrivent à échéance, SIDCC à chaque fois) et l'intervalle conseillé.
+/// Avant le 22 nov., on envoyait un corps factice ([000,"-0000000000000000000"]) : YouTube ne renvoyait alors
+/// que SIDCC, jamais PSIDTS, et la session mourait au bout de ~5 h.
+fn rotate(k: &str) {
+    let Some(c) = jar_get(k) else { return };
+    if let Some(j) = JARS.lock().unwrap().get_or_insert_default().get_mut(k) {
         j.at = Some(Instant::now());
     }
-    let r = agent()
-        .post("https://accounts.youtube.com/RotateCookies")
+    let mut kvs: Vec<String> = Vec::new();
+    // 1. le cadre, avec ses cookies (comme un navigateur connecté)
+    let page = agent()
+        .get("https://accounts.youtube.com/RotateCookiesPage?origin=https%3A%2F%2Fwww.youtube.com&yt_pid=1")
         .header("Cookie", &c)
         .header("User-Agent", UA)
+        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .header("Accept-Language", "fr-FR,fr;q=0.9")
+        .header("Referer", "https://www.youtube.com/")
+        .header("Sec-Fetch-Dest", "iframe")
+        .header("Sec-Fetch-Mode", "navigate")
+        .header("Sec-Fetch-Site", "same-site")
+        .call();
+    let (pst, html) = match page {
+        Ok(mut r) => {
+            kvs.extend(set_cookies(&r));
+            let st = r.status().as_u16();
+            (st, r.body_mut().with_config().limit(1 << 20).read_to_string().unwrap_or_default())
+        }
+        Err(e) => (0, e.to_string()),
+    };
+    // init('-3614468034866697709', 1, 0, 0) : jeton, puis jusqu'à trois nombres (0 = null)
+    let body = html.find("init('").and_then(|i| {
+        let rest = &html[i + 6..];
+        let end = rest.find('\'')?;
+        let tok = &rest[..end];
+        if tok.is_empty() || !tok.trim_start_matches('-').bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let args = rest[end + 1..].split(')').next().unwrap_or("");
+        let nums: Vec<String> = args
+            .split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .take(3)
+            .map(|x| if x.parse::<f64>().ok().is_none_or(|v| v == 0.0) { "null".to_owned() } else { x.to_owned() })
+            .collect();
+        let n = |i: usize| nums.get(i).cloned().unwrap_or_else(|| "null".into());
+        Some(format!("[{},\"{tok}\",{},{}]", n(0), n(1), n(2)))
+    });
+    let Some(body) = body else {
+        let mut g = JARS.lock().unwrap();
+        if let Some(j) = g.get_or_insert_default().get_mut(k) {
+            j.fails += 1;
+            println!("historique {k} : renouvellement impossible, jeton absent de RotateCookiesPage (HTTP {pst}) — échec n° {}", j.fails);
+        }
+        return;
+    };
+    // 2. l'envoi du jeton, avec les cookies éventuellement reçus du cadre
+    let c2 = merge(&c, &kvs);
+    let r = agent()
+        .post("https://accounts.youtube.com/RotateCookies")
+        .header("Cookie", &c2)
+        .header("User-Agent", UA)
+        .header("Accept", "*/*")
+        .header("Accept-Language", "fr-FR,fr;q=0.9")
         .header("Content-Type", "application/json")
         .header("Origin", "https://accounts.youtube.com")
-        .header("Referer", "https://accounts.youtube.com/RotateCookiesPage?origin=https://www.youtube.com&yt_pid=1")
-        .send("[000,\"-0000000000000000000\"]");
-    let (st, kvs) = match r {
-        Ok(r) => {
-            let kvs: Vec<String> = r
-                .headers()
-                .get_all("set-cookie")
-                .iter()
-                .filter_map(|h| h.to_str().ok())
-                .filter(|h| !h.to_ascii_lowercase().contains("max-age=0") && !h.contains("1970"))
-                .filter_map(|h| h.split(';').next())
-                .map(str::trim)
-                .filter(|kv| kv.contains('=') && !kv.contains(['\r', '\n']))
-                .map(str::to_owned)
-                .collect();
-            (r.status().as_u16(), kvs)
+        .header("Referer", "https://accounts.youtube.com/RotateCookiesPage?origin=https%3A%2F%2Fwww.youtube.com&yt_pid=1")
+        .header("Sec-Fetch-Dest", "empty")
+        .header("Sec-Fetch-Mode", "cors")
+        .header("Sec-Fetch-Site", "same-origin")
+        .send(&body);
+    let (st, every) = match r {
+        Ok(mut r) => {
+            kvs.extend(set_cookies(&r));
+            let st = r.status().as_u16();
+            // « )]}' [["identity.hfcr",600],…] » : intervalle conseillé (s)
+            let t = r.body_mut().read_to_string().unwrap_or_default();
+            let every = t
+                .split("identity.hfcr\",")
+                .nth(1)
+                .and_then(|x| x.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|x| x.parse::<u64>().ok())
+                .map(|x| x.clamp(60, 3600));
+            (st, every)
         }
-        Err(e) => (0, vec![format!("({e})")]),
+        Err(e) => {
+            kvs.push(format!("({e})"));
+            (0, None)
+        }
     };
     let names: Vec<&str> = kvs.iter().map(|kv| kv.split('=').next().unwrap_or("")).collect();
-    // __Secure-*PSIDTS ne revient que quand il arrive à échéance ; SIDCC à chaque fois
-    let ok = st == 200 && kvs.iter().any(|kv| kv.contains("SIDCC=") || kv.contains("PSIDTS="));
+    let psidts = names.iter().any(|n| n.contains("PSIDTS"));
     let mut g = JARS.lock().unwrap();
-    let Some(j) = g.get_or_insert_default().get_mut(dev) else { return };
-    if ok {
+    let Some(j) = g.get_or_insert_default().get_mut(k) else { return };
+    if st == 200 {
         j.c = merge(&j.c, &kvs);
         j.fails = 0;
-        save_jar(dev, &j.c);
-        println!("historique {dev} : session web renouvelée ({})", names.join(", "));
+        j.every = every.map(Duration::from_secs).unwrap_or(EVERY);
+        save_jar(k, &j.c);
+        println!(
+            "historique {k} : session web renouvelée{} ({}), suivant dans {} s",
+            if psidts { " avec un nouveau PSIDTS" } else { "" },
+            names.join(", "),
+            j.every.as_secs()
+        );
     } else {
         j.fails += 1;
-        println!("historique {dev} : renouvellement refusé (HTTP {st}, {}) — échec n° {}", names.join(", "), j.fails);
+        println!("historique {k} : renouvellement refusé (HTTP {st}, {}) — échec n° {}", names.join(", "), j.fails);
     }
 }
 
-/// Garde les sessions web en vie, TV allumée ou non : renouvellement toutes les 9 min
-/// (après des échecs, toutes les 9 min × nombre d'échecs, au plus une fois par heure).
+/// Session encore connectée ? (une fois par heure, pour savoir quand et pourquoi elle meurt)
+fn alive(k: &str) {
+    let Some(c) = jar_get(k) else { return };
+    match innertube("account/account_menu", &c, json!({})) {
+        Ok(v) if !logged_out(&v) => {}
+        Ok(_) => println!("historique {k} : SESSION WEB EXPIRÉE (YouTube la voit déconnectée)"),
+        Err(e) => println!("historique {k} : vérification de la session impossible : {e}"),
+    }
+}
+
+/// Garde les sessions web en vie, TV allumée ou non : renouvellement à l'intervalle conseillé par YouTube
+/// (600 s ; après des échecs, intervalle × nombre d'échecs, au plus une fois par heure).
 pub fn keeper() {
     for e in std::fs::read_dir("data").into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
@@ -223,11 +317,25 @@ pub fn keeper() {
             .unwrap()
             .get_or_insert_default()
             .iter()
-            .filter(|(k, j)| !is_ff(k) && j.at.is_none_or(|t| t.elapsed() >= (EVERY * j.fails.max(1)).min(Duration::from_secs(3600))))
+            .filter(|(k, j)| !is_ff(k) && j.at.is_none_or(|t| t.elapsed() >= (j.every * j.fails.max(1)).min(Duration::from_secs(3600))))
             .map(|(d, _)| d.clone())
             .collect();
         for d in due {
             rotate(&d);
+        }
+        let check: Vec<String> = {
+            let mut g = JARS.lock().unwrap();
+            g.get_or_insert_default()
+                .iter_mut()
+                .filter(|(_, j)| j.checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600)))
+                .map(|(k, j)| {
+                    j.checked = Some(Instant::now());
+                    k.clone()
+                })
+                .collect()
+        };
+        for k in check {
+            alive(&k);
         }
         std::thread::sleep(Duration::from_secs(30));
     }

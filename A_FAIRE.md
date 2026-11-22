@@ -42,7 +42,13 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Nom local http://ultimate-smart-tube.local (22 nov.) : fichiers prêts dans deploy/ (avahi-publish en service
   ut-mdns + site nginx limité à 192.168.0.0/16, proxy vers :47820). À installer sur NzoServer par l'utilisateur
   (installation refusée par l'outil de Claude). La TV affiche le nom et l'IP en secours.
-- [ ] Ultimate Firefox (22 nov.) : image ghcr.io/nzosifou/ultimate-firefox:latest construite par GitHub Actions,
+- [ ] Renouvellement de la session (22 nov.) : la session liée le 21 à 20 h 40 est morte le 22 à 1 h 01 malgré
+  34 renouvellements (corps factice [000,"-000…"] : YouTube ne renvoyait que SIDCC, jamais PSIDTS). Corrigé : flux
+  du navigateur (GET RotateCookiesPage -> jeton init('…') -> POST RotateCookies [m,"jeton",o,l]), intervalle conseillé
+  par YouTube (600 s), vérification « encore connectée ? » chaque heure dans les logs. À vérifier après la nouvelle
+  liaison : « avec un nouveau PSIDTS » dans `docker logs`, et session vivante après 24 h. Si PSIDTS ne revient
+  jamais : cookies exportés de Chrome liés à l'appareil (DBSC) -> relier depuis Firefox.
+- [ ] (en pause à la demande de l'utilisateur) Ultimate Firefox (22 nov.) : image ghcr.io/nzosifou/ultimate-firefox:latest construite par GitHub Actions,
   egg ultimate-firefox/egg-ultimate-firefox.json, pont bridge.py -> /v1/web/push (jeton data/push_token.txt,
   affiché dans la console du serveur). À faire par l'utilisateur : rendre le paquet GHCR public, importer l'egg,
   créer le serveur (allocation pour la vue noVNC). Puis vérifier une liaison complète (code TV -> page -> Google).
