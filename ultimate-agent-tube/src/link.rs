@@ -36,6 +36,8 @@ struct FfSess {
     done: bool,
 }
 static FF: Mutex<Option<HashMap<String, FfSess>>> = Mutex::new(None);
+/// codes dont la fenêtre Firefox a été fermée avant la fin (la page de liaison l'affiche)
+static FF_CANCELLED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 const FF_TTL: Duration = Duration::from_secs(15 * 60);
 
 fn rnd(n: usize) -> String {
@@ -129,11 +131,13 @@ pub fn ff_cancel(sess: &str) -> Result<String, String> {
         Some(x) if !x.done => {
             x.done = true;
             println!("liaison web : connexion Firefox annulée (code {}, fenêtre fermée)", x.code);
-            Ok("ok
-".into())
+            let mut c = FF_CANCELLED.lock().unwrap();
+            let c = c.get_or_insert_default();
+            c.retain(|_, t| t.elapsed() < TTL);
+            c.insert(x.code.clone(), Instant::now());
+            Ok("ok\n".into())
         }
-        _ => Ok("ok
-".into()),
+        _ => Ok("ok\n".into()),
     }
 }
 
@@ -161,6 +165,7 @@ pub fn ff_start(body: &str) -> Result<String, String> {
     if m.values().filter(|x| !x.done).count() >= 6 {
         return Err("Trop de connexions en cours : réessayez dans quelques minutes.".into());
     }
+    FF_CANCELLED.lock().unwrap().get_or_insert_default().remove(&code);
     // un seul Firefox par code (la page relancée réutilise le même)
     m.retain(|_, x| x.code != code || x.done);
     let (tok, pw) = (rnd(20), rnd(8));
@@ -204,10 +209,13 @@ pub fn new_code(dev: &str, host: &str) -> Result<String, String> {
 
 /// État d'un code (la TV interroge pendant qu'elle l'affiche) : « s wait », « s ok » + « n nom », « s gone ».
 pub fn status(code: &str) -> String {
+    let code = norm_code(code);
+    let cancelled = FF_CANCELLED.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(&code));
     let g = CODES.lock().unwrap();
-    match g.as_ref().and_then(|m| m.get(&norm_code(code))) {
+    match g.as_ref().and_then(|m| m.get(&code)) {
         Some(c) if c.at.elapsed() < TTL => match &c.done {
             Some(n) => format!("s ok\nn {n}\n"),
+            None if cancelled => "s cancel\n".into(),
             None => "s wait\n".into(),
         },
         _ => "s gone\n".into(),
@@ -363,12 +371,13 @@ ffgo.onclick=async()=>{ffgo.disabled=true;
  const t=await r.text();
  if(!r.ok){if(w)w.close();show(false,'<h2>Impossible de lier</h2><p class="dim">'+esc(t.replace(/^e /,''))+'</p>');check2();return}
  const u=(t.match(/^u (.*)$/m)||[])[1]||'';fft=(u.match(/token%3D([A-Z0-9]+)/)||[])[1]||'';
- if(w)w.location=u;else ffw=window.open(u,'_blank');
+ const uu=u+'&srv='+encodeURIComponent(location.origin);
+ if(w)w.location=uu;else ffw=window.open(uu,'_blank');
  ffst.innerHTML='Connectez-vous à Google dans l\'onglet qui vient de s\'ouvrir (Firefox met quelques secondes à apparaître). <b>En attente…</b>';
  const c=code.value.replace(/\s/g,'');
  timer=setInterval(async()=>{const s=await (await fetch('/v1/web/status?c='+c)).text();
   if(s.includes('s ok'))done((s.match(/^n (.*)$/m)||[])[1]||'');
-  else if(ffw&&ffw.closed){clearInterval(timer);ffst.textContent='';fetch('/v1/web/ff/cancel?t='+fft);
+  else if(s.includes('s cancel')||(ffw&&ffw.closed)){clearInterval(timer);ffst.textContent='';fetch('/v1/web/ff/cancel?t='+fft);
    show(false,'<h2>Connexion non aboutie</h2><p class="dim">La fenêtre Firefox a été fermée avant la fin de la connexion à Google : la session n\'a pas été liée. Cliquez de nouveau sur « Ouvrir la connexion Google » pour recommencer.</p>');check2()}
   else if(s.includes('s gone')){clearInterval(timer);ffst.textContent='Code expiré : affichez-en un nouveau sur la TV.';check2()}},1500)};
 const load=f=>{if(!f)return;const r=new FileReader();r.onload=()=>{k.value=r.result;drop.classList.add('got');drop.innerHTML='<b>✓ '+f.name+'</b><br><span class="dim">fichier chargé</span>';check()};r.readAsText(f)};

@@ -94,5 +94,16 @@ document.addEventListener('paste', e => {
   if (t) typeText(t.slice(0, 2000));
 }, true);
 
+// Onglet fermé : le serveur est prévenu (sans effet si la session est déjà liée), la page de liaison l'affiche
+let told = false;
+function tell() {
+  if (told) return;
+  told = true;
+  const srv = q.get('srv'), tok = (q.get('path') || '').split('token=')[1] || '';
+  if (srv && tok) navigator.sendBeacon(srv + '/v1/web/ff/cancel?t=' + encodeURIComponent(tok));
+}
+window.addEventListener('pagehide', tell);
+window.addEventListener('beforeunload', tell);
+
 go();
 </script></body></html>
