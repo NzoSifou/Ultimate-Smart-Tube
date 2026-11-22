@@ -5023,8 +5023,17 @@ impl St {
     /// le chapitre visé, gris sinon), temps dessous ; « Appuyez sur la flèche vers le haut… » au-dessus.
     pub(super) fn draw_chap_strip(&mut self, gl: &mut Gl, t: i64, at: i64, dur: i64) {
         let ci = self.chap_nav.unwrap_or_else(|| self.chapters.iter().rposition(|c| c.0 <= t).unwrap_or(0));
+        // comme YouTube : la miniature visée est centrée sur sa position dans la barre, mais la rangée entière reste
+        // calée entre les bouts de la barre (la première ne commence pas après 96, la dernière ne finit pas avant
+        // 1824) ; elle suit le curseur qui glisse, donc défile en douceur
         let cx = 96.0 + 1728.0 * (at as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
-        let bx = (cx - 168.0).clamp(76.0, 1844.0 - 336.0);
+        let n = self.chapters.len();
+        let lo = 1824.0 - (n.saturating_sub(1)) as f32 * 354.0 - 336.0;
+        // (miniature qui sortirait de l'écran à gauche : calée sur le début de la barre, comme YouTube pour le
+        // premier chapitre)
+        let fx = if cx - 168.0 < 9.0 { 96.0 } else { cx - 168.0 };
+        let off = (fx - ci as f32 * 354.0).max(lo.min(96.0));
+        let bx = off + ci as f32 * 354.0;
         if self.chap_nav.is_none() {
             let h = "Appuyez sur la flèche vers le haut pour afficher les chapitres";
             let w = gl.measure(h, 24, 0);

@@ -347,4 +347,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Arrondis de la barre et des chapitres : demi-hauteur, recalculés avec l'épaisseur (plus arrondi que YouTube,
   qui n'arrondit que les deux bouts : choix de l'utilisateur).
 - [ ] Courbe « les plus regardés » au-dessus de la barre pendant l'avance rapide (visible sur YouTube).
+- [x] Position des miniatures dans le parcours des chapitres (d'après 11 captures de l'utilisateur sur YouTube) :
+  miniature visée centrée sur le début de son chapitre dans la barre ; si elle sortait à gauche de l'écran, calée
+  sur le début de la barre (premier chapitre) ; la rangée ne finit jamais avant la fin de la barre (derniers
+  chapitres calés à droite). Vérifié sur la TV (premier, deuxième, troisième et dernier chapitres).
 
