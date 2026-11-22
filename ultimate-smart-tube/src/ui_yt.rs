@@ -1282,6 +1282,13 @@ impl St {
                 self.ov_focus = PLAY;
             }
             _ if !vis => self.ov_focus = PLAY,
+            // barre sélectionnée : Haut va au moment fort de la vidéo (SponsorBlock)
+            19 if self.ov_focus == 0 && self.pref("sponsorblock") != "off" => {
+                if let Some(h) = self.skips.iter().find(|g| g.2 == "poi_highlight").map(|g| g.0) {
+                    self.seek = Some((h, Instant::now()));
+                    self.toast("Moment fort");
+                }
+            }
             19 => self.ov_focus = 0,
             20 if self.ov_focus == 0 => self.ov_focus = PLAY,
             20 if !self.sugg.is_empty() => {
@@ -1923,6 +1930,10 @@ impl St {
 
     /// Catégorie sautée selon le réglage SponsorBlock.
     pub(super) fn skip_on(&self, cat: &str) -> bool {
+        // moment fort : jamais sauté, c'est une destination (▲ sur la barre)
+        if cat == "poi_highlight" {
+            return false;
+        }
         match self.pref("sponsorblock") {
             "off" => false,
             "sponsor" => cat == "sponsor",

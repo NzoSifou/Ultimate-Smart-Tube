@@ -1811,6 +1811,19 @@ impl St {
                 gl.rect(x0 - 2.0, 707.0, (x1 - x0).max(3.0) + 4.0, 14.0, [0.0, 0.0, 0.0, 0.75]);
                 gl.rect(x0, 710.0, (x1 - x0).max(3.0), 8.0, yt::skip_color(cat));
             }
+            // moment fort (SponsorBlock) : losange blanc sur la barre ; barre sélectionnée : « ▲ Moment fort »
+            if self.pref("sponsorblock") != "off" {
+                if let Some(h) = self.skips.iter().find(|g| g.2 == "poi_highlight").map(|g| g.0) {
+                    let x = 96.0 + 1728.0 * (h as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
+                    gl.rect(x - 5.0, 709.0, 10.0, 10.0, [1.0, 0.85, 0.2, 1.0]);
+                    if fbar {
+                        let t = "Haut : moment fort";
+                        let w = gl.measure(t, 20, 1);
+                        let tx = (x - w / 2.0).clamp(96.0, 1824.0 - w);
+                        gl.text(t, tx, 698.0 - 30.0, 20, 1, [1.0, 0.85, 0.2, 1.0], 400.0);
+                    }
+                }
+            }
             // limites des chapitres : petites coupures dans la barre, comme YouTube
             for (t, _) in self.chapters.iter().skip(1) {
                 let x = 96.0 + 1728.0 * (*t as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
