@@ -78,3 +78,7 @@ pub const REPEAT: u32 = 0xe040;
 pub const BUG_REPORT: u32 = 0xe868;
 pub const ASPECT_RATIO: u32 = 0xe85b;
 pub const BEDTIME: u32 = 0xf159;
+pub const RECORD_VOICE_OVER: u32 = 0xe91f;
+pub const FLAG: u32 = 0xf0c6;
+pub const FEEDBACK: u32 = 0xe87f;
+pub const ADD_COMMENT: u32 = 0xe266;

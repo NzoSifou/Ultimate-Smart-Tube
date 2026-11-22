@@ -866,7 +866,7 @@ const PX0: f32 = 1254.0;
 const PW: f32 = 612.0;
 const PTX: f32 = 1278.0;
 const PTW: f32 = 564.0;
-const PCARD: Rgba = [0.153, 0.153, 0.153, 1.0];
+const PCARD: Rgba = [1.0, 1.0, 1.0, 0.1];
 const INK: Rgba = [0.06, 0.06, 0.06, 1.0];
 const INK2: Rgba = [0.38, 0.38, 0.38, 1.0];
 
@@ -1159,6 +1159,9 @@ impl St {
     fn close_panel(&mut self) {
         self.panel = 0;
         self.pstack.clear();
+        if self.reel {
+            return;
+        }
         self.vid_to(0.0);
         self.show_ov();
     }
@@ -1170,7 +1173,7 @@ impl St {
     }
 
     fn open_panel(&mut self, p: u8) {
-        if self.panel == 0 {
+        if self.panel == 0 && !self.reel {
             self.vid_to(1.0);
         }
         self.panel = p;
@@ -1216,10 +1219,17 @@ impl St {
                 },
                 _ => {}
             },
+            5 => {
+                if ok {
+                    self.push_panel(3);
+                }
+            }
             2 => match k {
                 19 => self.pfocus = self.pfocus.saturating_sub(1),
+                _ if ok && self.reel && self.pfocus == 0 => self.toast("Écrire un commentaire : pas encore disponible"),
                 20 => {
-                    self.pfocus = (self.pfocus + 1).min(self.comments.len().saturating_sub(1));
+                    let n = self.comments.len() + self.reel as usize;
+                    self.pfocus = (self.pfocus + 1).min(n.saturating_sub(1));
                     // on charge la suite en approchant de la fin
                     if !self.cload && self.pfocus + 4 >= self.comments.len() {
                         if let (Some(n), Some(id)) = (self.cnext.clone(), self.comments_for.clone()) {
@@ -1278,11 +1288,11 @@ impl St {
         if self.panel != 0 {
             return self.key_panel(k);
         }
-        if self.reel {
-            return self.key_reel(k);
-        }
         if self.sheet != 0 {
             return self.key_sheet(k);
+        }
+        if self.reel {
+            return self.key_reel(k);
         }
         let vis = self.ov_visible();
         if !vis {
@@ -1708,16 +1718,20 @@ impl St {
         let (x, y, w, h) = (lerp(rx, fx), lerp(ry, fy), lerp(rw, fw), lerp(rh, fh));
         let r = 30.0 * e;
         let cover = self.vid_cover();
-        if cover > 0.0 {
+        let reel = self.reel;
+        let bgc: Rgba = if reel { self.reel_flat() } else { [0.059, 0.059, 0.059, 1.0] };
+        if !reel && cover > 0.0 {
             gl.rrect(x, y, w, h, r, [0.0, 0.0, 0.0, cover]);
         }
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        if !reel {
         gl.rect(0.0, 0.0, gl.w, y, BGC);
         gl.rect(0.0, y + h, gl.w, gl.h - y - h, BGC);
         gl.rect(0.0, y, x, h, BGC);
         gl.rect(x + w, y, gl.w - x - w, h, BGC);
         if r > 0.5 {
             gl.ring(x - r, y - r, w + 2.0 * r, h + 2.0 * r, 2.0 * r, r, BGC);
+        }
         }
         if self.panel == 0 {
             return;
@@ -1727,8 +1741,9 @@ impl St {
         let title = self.playing.as_ref().map(|p| p.title.clone()).unwrap_or_default();
         let info = self.info.clone();
         match self.panel {
-            1 => {
-                // titre, compteurs, puis cartes chaîne / description / commentaires
+            1 | 5 => {
+                // titre, compteurs, puis cartes chaîne / description / commentaires (Short : description seule)
+                let short = self.panel == 5;
                 let n = gl.text_wrap(&title, PTX, 72.0, 48.0, 36, 2, FOC, PTW, 2).max(1);
                 let dy = (n as f32 - 2.0) * 48.0;
                 let Some(i) = info else {
@@ -1749,6 +1764,17 @@ impl St {
                     gl.text(&l, cx - lw / 2.0, 232.0 + dy, 21, 1, TXT, 260.0);
                 }
                 let mut cy = 276.0 + dy;
+                if short {
+                    let (a, _) = Self::pcard(gl, cy, 192.0, true);
+                    gl.text("Description", PTX, cy + 48.0, 24, 2, a, PTW);
+                    let flat = i.desc.iter().filter(|l| !l.trim().is_empty()).cloned().collect::<Vec<_>>().join(" ");
+                    let flat = if flat.is_empty() { "Aucune description".to_owned() } else { flat };
+                    for (k, l) in wrap(gl, &flat, 23, 0, PTW, 3).iter().enumerate() {
+                        gl.text(l, PTX, cy + 92.0 + 33.0 * k as f32, 23, 0, a, PTW);
+                    }
+                    gl.alpha = 1.0;
+                    return;
+                }
                 // chaîne
                 let (a, _) = Self::pcard(gl, cy, 102.0, self.pfocus == 0);
                 self.want_avatar(&i.ch);
@@ -1790,10 +1816,12 @@ impl St {
                 }
                 // hauteur d'une carte : auteur +58, texte +114 (33 px/ligne), actions +52, bas +27
                 let hgt = |n: usize| 193.0 + 33.0 * (n.max(1) - 1) as f32;
-                let mut top = 120.0;
-                let (mut ftop, mut fbot) = (0.0, 0.0);
+                let off = reel as usize;
+                let first = if reel { 228.0 } else { 120.0 };
+                let mut top = first;
+                let (mut ftop, mut fbot) = if reel && self.pfocus == 0 { (120.0, 215.0) } else { (0.0, 0.0) };
                 for (k, l) in self.cwrap.iter().enumerate() {
-                    if k == self.pfocus {
+                    if k + off == self.pfocus {
                         (ftop, fbot) = (top, top + hgt(l.len()));
                     }
                     top += hgt(l.len()) + 14.0;
@@ -1802,7 +1830,16 @@ impl St {
                 let cur = self.apan.to;
                 let to = if fbot - cur > 1060.0 { fbot - 1060.0 } else if ftop - cur < 120.0 { (ftop - 120.0).max(0.0) } else { cur };
                 self.apan.set(to);
-                let mut top = 120.0 + sh;
+                if reel {
+                    let (a, _) = Self::pcard(gl, 120.0 + sh, 95.0, self.pfocus == 0);
+                    if let Some(me) = self.me.clone() {
+                        self.want_avatar(&me.0);
+                        self.avatar(gl, &me.0, &me.1, PTX, 120.0 + sh + 20.0, 54.0);
+                        gl.text(&format!("Commenter en tant que {}", me.1), 1350.0, 120.0 + sh + 57.0, 26, 0, a, 420.0);
+                    }
+                    gl.icon(ic::ADD_COMMENT, 1823.0, 120.0 + sh + 47.0, 36, false, a);
+                }
+                let mut top = first + sh;
                 for k in 0..self.comments.len() {
                     let c = self.comments[k].clone();
                     let lines = self.cwrap[k].clone();
@@ -1811,7 +1848,7 @@ impl St {
                         break;
                     }
                     if top + hh > 0.0 {
-                        let foc = k == self.pfocus;
+                        let foc = k + off == self.pfocus;
                         let (a, a2) = Self::pcard(gl, top, hh, foc);
                         self.want_img(&c.img);
                         self.avatar(gl, &c.img, &c.author, PTX, top + 24.0, 52.0);
@@ -1831,7 +1868,7 @@ impl St {
                     top += hh + 14.0;
                 }
                 // en-tête fixe : les cartes passent dessous en défilant
-                gl.rect(PX0 - 24.0, 0.0, 1920.0 - PX0 + 24.0, 108.0, BGC);
+                gl.rect(PX0 - 24.0, 0.0, 1920.0 - PX0 + 24.0, 108.0, bgc);
                 let hw = gl.text("Commentaires", PX0, 72.0, 36, 2, FOC, 600.0);
                 if let Some(i) = &info {
                     if i.comments > 0 {
@@ -2730,6 +2767,7 @@ impl St {
         let Some(id) = self.rlist.get(i).cloned() else { return };
         self.ridx = i;
         self.reel = true;
+        self.rfoc_at = Instant::now();
         self.play(id, None);
         // la suite se résout d'avance ; on recharge le fil en approchant de la fin
         if let Some(n) = self.rlist.get(i + 1).cloned() {
@@ -2780,121 +2818,298 @@ impl St {
         }
     }
 
+    /// Cadre d'un Short (appli TV) : 1062 px de haut, bord droit à x 1200, largeur au format de la vidéo
+    /// (666 au plus) ; vidéo plus large : bandes noires en haut et en bas.
     pub(super) fn reel_rect(&self) -> (f32, f32, f32, f32) {
         let ratio = self.playing_id.as_ref().and_then(|id| self.res.get(id)).map(|r| r.0.w as f32 / r.0.h.max(1) as f32).unwrap_or(9.0 / 16.0);
-        let w = (1062.0 * ratio).min(666.0);
-        let h = (w / ratio).min(1062.0);
-        (534.0 + (666.0 - w) / 2.0, 8.0 + (1062.0 - h) / 2.0, w, h)
+        let w = (1062.0 * ratio).min(666.0).round();
+        let h = (w / ratio).min(1062.0).round();
+        (1200.0 - w, 8.0 + ((1062.0 - h) / 2.0).round(), w, h)
     }
 
     pub(super) fn exit_reel(&mut self) {
         self.reel = false;
+        self.panel = 0;
+        self.pstack.clear();
+        self.sheet = 0;
         self.stop_playing();
         crate::jv::vr(0, 0, 1920, 1080, 0);
     }
 
-    /// Touches des Shorts : haut/bas = Short précédent/suivant, droite = boutons, OK = pause ou action.
+    /// Couleurs du fond d'un Short : couleur du Short au centre, bords assombris (×0,62, mesuré).
+    fn reel_cols(&self) -> (Rgba, Rgba) {
+        let id = self.playing_id.clone().unwrap_or_default();
+        let base = self.tcol.get(&format!("s/{id}")).copied().unwrap_or([0.27, 0.22, 0.17, 1.0]);
+        let col: Rgba = [base[0] * 0.65, base[1] * 0.65, base[2] * 0.65, 1.0];
+        (col, [col[0] * 0.62, col[1] * 0.62, col[2] * 0.62, 1.0])
+    }
+
+    /// Fond uni quand la colonne de droite ou un panneau a la main (appli TV : 15 + 1/6 de la couleur).
+    pub(super) fn reel_flat(&self) -> Rgba {
+        let (col, _) = self.reel_cols();
+        super::mix(col, [0.059, 0.059, 0.059, 1.0], 0.83)
+    }
+
+    /// Ligne « S'abonner » : chaîne pas encore suivie (ou suivie depuis ce Short : « Abonné »).
+    fn reel_sub_shown(&self) -> bool {
+        let id = self.playing_id.as_deref().unwrap_or("");
+        self.info.as_ref().filter(|i| i.id == id).is_some_and(|i| !i.subbed || self.rsub.as_deref() == Some(id))
+    }
+
+    /// Touches des Shorts (appli TV) : vidéo sélectionnée (contour) : haut/bas = Short précédent/suivant,
+    /// OK = pause, droite = J'aime, gauche = pause + menu ; colonne de droite : boutons, puis vers le haut
+    /// S'abonner, chaîne, titre (fiche). Menu ouvert (arrivée par « Shorts ») : Short en pause, droite/OK y entre.
     pub(super) fn key_reel(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
-        match k {
-            4 | 111 => {
-                if self.rfoc > 0 {
-                    self.rfoc = 0;
-                } else {
-                    self.exit_reel();
+        let now = Instant::now();
+        if self.rail {
+            match k {
+                19 | 20 => {
+                    let o = self.rail_order();
+                    let p = o.iter().position(|x| *x == self.ri).unwrap_or(0);
+                    if k == 19 && p == 0 {
+                        return true;
+                    }
+                    let ni = o[if k == 19 { p - 1 } else { (p + 1).min(o.len() - 1) }];
+                    if ni != self.ri {
+                        // autre section : on quitte les Shorts, sa page s'affiche au survol
+                        self.exit_reel();
+                        self.rail = true;
+                        self.ri = ni;
+                        self.rail_hover = Some(now);
+                    }
                 }
-                return true;
+                22 | 23 | 66 | 96 | 85 | 126 => {
+                    self.rail = false;
+                    self.rfoc = 0;
+                    self.rfoc_at = now;
+                    if self.paused {
+                        self.paused = crate::play_pause();
+                    }
+                }
+                4 | 111 => {
+                    self.exit_reel();
+                    self.rail = true;
+                }
+                _ => {}
             }
+            return true;
+        }
+        let sub = self.reel_sub_shown();
+        match k {
+            4 | 111 if self.rfoc > 0 => {
+                self.rfoc = 0;
+                self.rfoc_at = now;
+            }
+            4 | 111 => self.exit_reel(),
             85 | 126 | 127 => self.paused = crate::play_pause(),
-            19 if self.ridx > 0 => {
-                self.rfoc = 0;
-                self.play_reel(self.ridx - 1);
+            19 if self.rfoc == 0 => {
+                if self.ridx > 0 {
+                    self.play_reel(self.ridx - 1);
+                    self.rfoc_at = now;
+                }
             }
-            20 if self.ridx + 1 < self.rlist.len() => {
-                self.rfoc = 0;
-                self.play_reel(self.ridx + 1);
+            20 if self.rfoc == 0 => {
+                if self.ridx + 1 < self.rlist.len() {
+                    self.play_reel(self.ridx + 1);
+                    self.rfoc_at = now;
+                }
             }
-            21 if self.rfoc > 0 => self.rfoc -= 1,
-            22 => self.rfoc = (self.rfoc + 1).min(3),
+            21 if self.rfoc == 0 => {
+                if !self.paused {
+                    self.paused = crate::play_pause();
+                }
+                self.rail = true;
+                self.rail_acct = false;
+                self.ri = 2;
+            }
+            21 if self.rfoc == 1 || self.rfoc >= 4 => {
+                self.rfoc = 0;
+                self.rfoc_at = now;
+            }
+            21 => self.rfoc -= 1,
+            22 if self.rfoc == 0 => self.rfoc = 1,
+            22 if self.rfoc < 3 => self.rfoc += 1,
+            19 if self.rfoc <= 3 => self.rfoc = if sub { 4 } else { 5 },
+            19 if self.rfoc < 6 => self.rfoc += 1,
+            20 if self.rfoc == 6 => self.rfoc = 5,
+            20 if self.rfoc == 5 && sub => self.rfoc = 4,
+            20 if self.rfoc >= 4 => self.rfoc = 1,
             _ if ok => match self.rfoc {
                 0 => self.paused = crate::play_pause(),
                 1 => self.toggle_rate("like"),
                 2 => self.open_panel(2),
-                _ => self.open_panel(1),
+                3 => {
+                    // « Plus » : sous-titres demandés à la première ouverture
+                    if self.cc_tracks.is_empty() {
+                        if let Some(id) = self.playing_id.clone() {
+                            fetch_cc_list(&self.c, &id);
+                        }
+                    }
+                    self.sheet = 7;
+                    self.sheet_i = 0;
+                    self.sheet_back = None;
+                }
+                4 => {
+                    let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
+                    self.rsub = self.playing_id.clone();
+                    self.toggle_sub(&ch);
+                }
+                5 => {
+                    let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
+                    if !ch.is_empty() {
+                        self.exit_reel();
+                        self.open_channel(&ch);
+                    }
+                }
+                _ => self.open_panel(5),
             },
             _ => {}
         }
         true
     }
 
-    /// Lecteur de Shorts (appli TV) : vidéo verticale dans un cadre arrondi, fond de la couleur du Short
-    /// assombri vers les bords, titre, chaîne et boutons à droite.
+    /// Lecteur de Shorts (appli TV, mesuré) : vidéo dans un cadre arrondi (bord droit à 1200), contour de
+    /// 9 px blanc 3 s puis gris quand elle est sélectionnée ; fond de la couleur du Short, bords assombris, uni
+    /// et sombre quand la colonne de droite a la main ; à droite, de bas en haut : boutons (J'aime,
+    /// commentaires, plus), S'abonner, chaîne, titre ; cartes translucides, blanche sous la sélection.
     pub(super) fn draw_reel(&mut self, gl: &mut Gl) {
-        let id = self.playing_id.clone().unwrap_or_default();
-        let base = self.tcol.get(&format!("s/{id}")).copied().unwrap_or([0.27, 0.22, 0.17, 1.0]);
-        let col: Rgba = [base[0] * 0.65, base[1] * 0.65, base[2] * 0.65, 1.0];
-        let dark: Rgba = [col[0] * 0.45, col[1] * 0.45, col[2] * 0.45, 1.0];
-        let (fx, fy, fw, fh, fr) = (534.0, 8.0, 666.0, 1062.0, 16.0);
-        // fond hors du cadre (dégradé vers les bords), coins arrondis
-        gl.hgrad(0.0, 0.0, fx, 1080.0, dark, col);
-        gl.hgrad(fx + fw, 0.0, 1920.0 - fx - fw, 1080.0, col, dark);
-        gl.rect(fx, 0.0, fw, fy, col);
-        gl.rect(fx, fy + fh, fw, 1080.0 - fy - fh, col);
-        gl.ring(fx - fr, fy - fr, fw + 2.0 * fr, fh + 2.0 * fr, 2.0 * fr, fr, col);
-        // bandes noires si la vidéo est plus étroite que le cadre
-        let (vx, vy, vw, vh) = self.reel_rect();
-        gl.rect(fx, fy, (vx - fx).max(0.0), fh, BLACK);
-        gl.rect(vx + vw, fy, (fx + fw - vx - vw).max(0.0), fh, BLACK);
-        gl.rect(vx, fy, vw, (vy - fy).max(0.0), BLACK);
-        gl.rect(vx, vy + vh, vw, (fy + fh - vy - vh).max(0.0), BLACK);
-        if self.rfoc == 0 {
-            gl.ring(fx - 5.0, fy - 5.0, fw + 10.0, fh + 10.0, fr + 5.0, 5.0, FOC);
+        // arrivée par le menu : la première image s'affiche, puis pause jusqu'à ce qu'on entre dans les Shorts
+        if self.rail && !self.paused && crate::video_ready() {
+            self.paused = crate::play_pause();
         }
-        if self.paused {
+        let id = self.playing_id.clone().unwrap_or_default();
+        let acts = !self.rail && (self.rfoc > 0 || self.panel != 0 || self.sheet != 0 || self.menu.is_some());
+        let (col, dark) = self.reel_cols();
+        let (vx, vy, vw, vh) = self.reel_rect();
+        let (fx, fy, fw, fh, fr) = (vx, 8.0, vw, 1062.0, 16.0);
+        // fond hors du cadre ; coins arrondis par un anneau de la couleur du fond
+        if acts {
+            let f = self.reel_flat();
+            gl.rect(0.0, 0.0, fx, 1080.0, f);
+            gl.rect(fx + fw, 0.0, 1920.0 - fx - fw, 1080.0, f);
+            gl.rect(fx, 0.0, fw, fy, f);
+            gl.rect(fx, fy + fh, fw, 1080.0 - fy - fh, f);
+            gl.ring(fx - fr, fy - fr, fw + 2.0 * fr, fh + 2.0 * fr, 2.0 * fr, fr, f);
+        } else {
+            gl.hgrad(0.0, 0.0, 420.0, 1080.0, dark, col);
+            gl.rect(420.0, 0.0, fx - 420.0, 1080.0, col);
+            gl.rect(fx + fw, 0.0, 1500.0 - fx - fw, 1080.0, col);
+            gl.hgrad(1500.0, 0.0, 420.0, 1080.0, col, dark);
+            gl.rect(fx, 0.0, fw, fy, col);
+            gl.rect(fx, fy + fh, fw, 1080.0 - fy - fh, col);
+            gl.ring(fx - fr, fy - fr, fw + 2.0 * fr, fh + 2.0 * fr, 2.0 * fr, fr, col);
+        }
+        // bandes noires si la vidéo est plus large que le cadre
+        gl.rect(fx, fy, fw, (vy - fy).max(0.0), BLACK);
+        gl.rect(fx, vy + vh, fw, (fy + fh - vy - vh).max(0.0), BLACK);
+        // contour : blanc les 3 premières secondes, puis gris (blanc à 28 %)
+        if self.rfoc == 0 && !self.rail && self.panel == 0 && self.sheet == 0 {
+            let t = self.rfoc_at.elapsed().as_secs_f32();
+            let a = 0.28 + 0.72 * (1.0 - ((t - 3.0) / 0.3).clamp(0.0, 1.0));
+            gl.ring(fx - 9.0, fy - 9.0, fw + 18.0, fh + 18.0, fr + 9.0, 9.0, [1.0, 1.0, 1.0, a]);
+        }
+        if self.paused && !self.rail {
             Self::glass(gl, fx + fw / 2.0 - 48.0, fy + fh / 2.0 - 48.0, 96.0, 96.0, 48.0);
             gl.icon(ic::PLAY_ARROW, fx + fw / 2.0, fy + fh / 2.0, 56, true, WHITE);
         }
-        // titre, chaîne, boutons
+        // sous-titres, dans le cadre
+        if self.cc_sel.is_some() && !self.cues.is_empty() {
+            let t = crate::play_pos_ms().unwrap_or(0);
+            let lines: Vec<String> = self.cues.iter().filter(|c| c.0 <= t && t < c.0 + c.1).flat_map(|c| c.2.split(" ⏎ ").map(str::to_owned).collect::<Vec<_>>()).collect();
+            let lines: Vec<String> = lines.iter().flat_map(|l| wrap(gl, l, 30, 1, fw - 60.0, 3)).collect();
+            let n = lines.len().min(3);
+            for (i, l) in lines.iter().rev().take(3).rev().enumerate() {
+                let w = gl.measure(l, 30, 1).min(fw - 60.0);
+                let y = fy + fh - 120.0 - 46.0 * (n - 1 - i) as f32;
+                gl.rect(fx + fw / 2.0 - w / 2.0 - 10.0, y - 34.0, w + 20.0, 46.0, [0.03, 0.03, 0.03, 0.75]);
+                gl.text(l, fx + fw / 2.0 - w / 2.0, y, 30, 1, WHITE, fw - 60.0);
+            }
+        }
+        if self.panel != 0 {
+            self.draw_panel(gl, 1.0);
+        } else if self.sheet != 0 {
+            self.draw_sheet(gl);
+        } else {
+            self.draw_reel_side(gl, &id, acts);
+        }
+        if self.geek {
+            self.draw_geek(gl);
+        }
+        // menu de gauche par-dessus le Short (voile sombre vers la gauche, mesuré : opaque au bord, nul à 530)
+        let t = self.arail.v;
+        if t > 0.01 {
+            gl.alpha = t;
+            gl.hgrad(0.0, 0.0, 530.0, 1080.0, [0.059, 0.059, 0.059, 1.0], [0.059, 0.059, 0.059, 0.0]);
+            gl.alpha = 1.0;
+            self.draw_rail(gl);
+        }
+        if self.menu.is_some() {
+            self.draw_menu(gl);
+        }
+        self.draw_toast(gl, 980.0);
+        self.draw_confirm(gl);
+        gl.present([0.0; 4]);
+    }
+
+    /// Colonne de droite des Shorts, ancrée en bas : boutons (y 948), S'abonner (cartes de 88, 12 d'écart),
+    /// chaîne, puis titre (48 px par ligne, 3 lignes au plus).
+    fn draw_reel_side(&mut self, gl: &mut Gl, id: &str, acts: bool) {
+        const CARD: Rgba = [1.0, 1.0, 1.0, 0.1];
         let info = self.info.clone().filter(|i| i.id == id);
         let title = info.as_ref().map(|i| i.title.clone()).filter(|t| !t.is_empty()).or_else(|| self.playing.as_ref().map(|p| p.title.clone())).unwrap_or_default();
-        let acts = self.rfoc > 0;
-        if acts {
-            gl.rrect(1254.0, 612.0, 612.0, 184.0, 16.0, [0.2, 0.2, 0.2, 1.0]);
-            gl.rrect(1254.0, 810.0, 612.0, 88.0, 16.0, [0.2, 0.2, 0.2, 1.0]);
-        }
-        let lines = wrap(gl, &title, 32, 2, 588.0, 3);
-        let n = lines.len();
-        for (i, l) in lines.iter().enumerate() {
-            gl.text(l, 1278.0, 764.0 - 48.0 * (n - 1 - i) as f32, 32, 2, FOC, 588.0);
+        let sub = self.reel_sub_shown();
+        let row = |gl: &mut Gl, y: f32, h: f32, foc: bool| -> Rgba {
+            if foc {
+                gl.rrect(PX0, y, PW, h, 16.0, FOC);
+            } else if acts {
+                gl.rrect(PX0, y, PW, h, 16.0, CARD);
+            }
+            if foc { INK } else { FOC }
+        };
+        let mut top = 810.0;
+        if sub {
+            let i = info.as_ref().unwrap();
+            let c = row(gl, top, 88.0, self.rfoc == 4);
+            let subbed = i.subbed;
+            gl.icon(if subbed { ic::CHECK } else { ic::ADD }, 1304.0, top + 44.0, 36, false, c);
+            gl.text(if subbed { "Abonné" } else { "S'abonner" }, 1350.0, top + 54.0, 28, 1, c, 480.0);
+            top -= 102.0;
         }
         if let Some(i) = &info {
+            let c = row(gl, top, 88.0, self.rfoc == 5);
             self.want_avatar(&i.ch);
-            self.avatar(gl, &i.ch, &i.ch_name, 1278.0, 827.0, 54.0);
+            self.avatar(gl, &i.ch, &i.ch_name, 1278.0, top + 17.0, 54.0);
             let h = if i.handle.is_empty() { i.ch_name.clone() } else { i.handle.clone() };
-            gl.text(&h, 1350.0, 864.0, 28, 1, FOC, 500.0);
+            gl.text(&h, 1350.0, top + 54.0, 28, 1, c, 490.0);
         }
+        let lines = wrap(gl, &title, 32, 2, 564.0, 3);
+        let n = lines.len().max(1);
+        let bottom = top - 13.0;
+        let c = row(gl, bottom - 90.0 - 48.0 * (n - 1) as f32, 90.0 + 48.0 * (n - 1) as f32, self.rfoc == 6);
+        for (k, l) in lines.iter().enumerate() {
+            gl.text(l, 1278.0, bottom - 33.0 - 48.0 * (n - 1 - k) as f32, 32, 2, c, 564.0);
+        }
+        // boutons (le Remix de l'appli TV n'est pas repris)
         let liked = info.as_ref().is_some_and(|i| i.rating == "like");
         for (b, (x, icon)) in [(1304.0, ic::FAVORITE), (1400.0, ic::CHAT), (1496.0, ic::MORE_VERT)].iter().enumerate() {
             let foc = self.rfoc == b + 1;
             if foc {
                 gl.circle(*x, 948.0, 36.0, FOC);
             } else if acts {
-                gl.circle(*x, 948.0, 36.0, [0.25, 0.25, 0.25, 1.0]);
+                gl.circle(*x, 948.0, 36.0, CARD);
             }
             gl.icon(*icon, *x, 948.0, 36, b == 0 && liked, if foc { BLACK } else { FOC });
             if foc {
                 let l = match b {
                     0 => info.as_ref().map(|i| count(i.likes)).unwrap_or_else(|| "J'aime".into()),
-                    1 => "Commentaires".into(),
+                    1 => info.as_ref().filter(|i| i.comments > 0).map(|i| count(i.comments)).unwrap_or_else(|| "Commentaires".into()),
                     _ => "Plus".into(),
                 };
                 let w = gl.measure(&l, 22, 1);
-                gl.text(&l, x - w / 2.0, 1020.0, 22, 1, FOC, 300.0);
+                gl.text(&l, x - w / 2.0, 1021.0, 22, 1, FOC, 300.0);
             }
         }
-        self.draw_toast(gl, 980.0);
-        self.draw_confirm(gl);
-        gl.present([0.0; 4]);
     }
 
     /// Rubrique du menu (Jeux vidéo, Musique, En direct…) : page de l'appli TV, comme la Bibliothèque.
@@ -4753,6 +4968,7 @@ impl St {
             4 => 8,
             5 => self.qual_opts().len(),
             6 => VOLS.len(),
+            7 => 6,
             _ => SPEEDS.len(),
         }
     }
@@ -4776,14 +4992,37 @@ impl St {
         let n = self.sheet_len();
         match k {
             // Retour dans un sous-menu ouvert depuis « Paramètres » : on y revient (comme YouTube)
-            4 | 111 | 21 if self.sheet != 4 && self.sheet_back.is_some() => {
+            4 | 111 | 21 if self.sheet != 4 && self.sheet != 7 && self.sheet_back.is_some() => {
                 self.sheet_i = self.sheet_back.take().unwrap_or(0);
-                self.sheet = 4;
+                self.sheet = if self.reel { 7 } else { 4 };
             }
             4 | 111 | 21 => self.sheet = 0,
             19 => self.sheet_i = self.sheet_i.saturating_sub(1),
             20 => self.sheet_i = (self.sheet_i + 1).min(n.saturating_sub(1)),
             23 | 66 | 96 => {
+                if self.sheet == 7 {
+                    match self.sheet_i {
+                        0 => {
+                            let (id, t) = (self.playing_id.clone().unwrap_or_default(), self.playing.as_ref().map(|p| p.title.clone()).unwrap_or_default());
+                            self.sheet = 0;
+                            self.open_menu(&id, &t, "");
+                            if let Some(m) = self.menu.as_mut() {
+                                m.mode = 1;
+                            }
+                            fetch_pls(&self.c, &id);
+                        }
+                        1 => {
+                            self.sheet_back = Some(1);
+                            self.sheet = 1;
+                            self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
+                        }
+                        2 => self.toast("Une seule piste audio pour ce Short"),
+                        3 => self.toast("Signaler : pas encore disponible"),
+                        4 => self.toast("Commentaires à YouTube : pas encore disponible"),
+                        _ => self.geek = !self.geek,
+                    }
+                    return true;
+                }
                 if self.sheet == 4 {
                     match self.sheet_i {
                         0 => {
@@ -4938,6 +5177,16 @@ impl St {
                 }
                 "Minuteur de mise en veille"
             }
+            7 => {
+                let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|t| t.0 == s)).map_or("Désactivés".to_string(), |t| t.2.clone());
+                items.push((Some(ic::BOOKMARK), "Enregistrer dans une playlist".into(), String::new(), 1));
+                items.push((Some(ic::CLOSED_CAPTION), "Sous-titres".into(), cc, 1));
+                items.push((Some(ic::RECORD_VOICE_OVER), "Piste audio".into(), "Originale".into(), 1));
+                items.push((Some(ic::FLAG), "Signaler".into(), String::new(), 1));
+                items.push((Some(ic::FEEDBACK), "Commentaires".into(), String::new(), 1));
+                items.push((Some(ic::BUG_REPORT), "Stats pour les nerds".into(), String::new(), if self.geek { 3 } else { 2 }));
+                "Plus"
+            }
             _ => {
                 let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|t| t.0 == s)).map_or("Désactivés".to_string(), |t| t.2.clone());
                 let sp = if self.speed == 1.0 { "Normale".to_string() } else { format!("{}", self.speed).replace('.', ",") + "×" };
@@ -4960,9 +5209,9 @@ impl St {
             }
         };
         let a = gl.alpha;
-        gl.alpha = self.vid_p().clamp(0.0, 1.0);
-        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
-        const CARD: Rgba = [0.153, 0.153, 0.153, 1.0];
+        gl.alpha = if self.reel { 1.0 } else { self.vid_p().clamp(0.0, 1.0) };
+        let bgc: Rgba = if self.reel { self.reel_flat() } else { [0.059, 0.059, 0.059, 1.0] };
+        const CARD: Rgba = [1.0, 1.0, 1.0, 0.1];
         const SEL: Rgba = [0.945, 0.945, 0.945, 1.0];
         const DARK: Rgba = [0.059, 0.059, 0.059, 1.0];
         let (cx, cw, ch, step) = (1254.0, 612.0, 96.0, 108.0);
@@ -4991,9 +5240,9 @@ impl St {
                 2 | 3 => {
                     gl.rrect(1810.0, y + 33.0, 28.0, 29.0, 3.0, fg);
                     if *right == 2 {
-                        gl.rrect(1813.0, y + 36.0, 22.0, 23.0, 1.0, if foc { SEL } else { CARD });
+                        gl.rrect(1813.0, y + 36.0, 22.0, 23.0, 1.0, if foc { SEL } else { super::mix(bgc, [1.0, 1.0, 1.0, 1.0], 0.1) });
                     } else {
-                        gl.icon(ic::CHECK, 1824.0, y + 47.5, 26, false, if foc { SEL } else { CARD });
+                        gl.icon(ic::CHECK, 1824.0, y + 47.5, 26, false, if foc { SEL } else { super::mix(bgc, [1.0, 1.0, 1.0, 1.0], 0.1) });
                     }
                 }
                 4 => gl.icon(ic::CHECK, 1824.0, y + 48.0, 36, false, fg),
@@ -5001,7 +5250,7 @@ impl St {
             }
         }
         // la liste passe sous le titre
-        gl.rect(1240.0, 0.0, 680.0, 120.0, BGC);
+        gl.rect(1240.0, 0.0, 680.0, 120.0, bgc);
         gl.text(title, 1255.0, 71.0, 36, 2, FOC, 620.0);
         gl.alpha = a;
     }

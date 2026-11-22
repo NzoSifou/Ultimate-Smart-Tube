@@ -760,13 +760,17 @@ struct St {
     hshist: Vec<String>,
     /// Bibliothèque : pile des pages ouvertes (Bibliothèque > Historique, playlist…)
     lstack: Vec<yt::LPage>,
-    /// lecteur de Shorts : actif, liste, position, suite, bouton (0 vidéo, 1 j'aime, 2 commentaires, 3 plus),
-    /// couleur dominante de chaque Short (tirée de sa miniature)
+    /// lecteur de Shorts : actif, liste, position, suite, sélection (0 vidéo, 1 j'aime, 2 commentaires, 3 plus,
+    /// 4 S'abonner, 5 chaîne, 6 titre), couleur dominante de chaque Short (tirée de sa miniature)
     reel: bool,
     rlist: Vec<String>,
     ridx: usize,
     rcont: Option<String>,
     rfoc: usize,
+    /// arrivée sur la vidéo (contour blanc 3 s, puis gris)
+    rfoc_at: Instant,
+    /// Short où l'on s'est abonné : la ligne « Abonné » reste affichée
+    rsub: Option<String>,
     tcol: HashMap<String, Rgba>,
     /// dernier arrêt de lecture (pas de décodeur préparé juste après : la mémoire 4K n'est pas encore libre)
     stopped_at: Instant,
@@ -942,6 +946,12 @@ impl St {
             any |= a.step(dt, 0.002);
         }
         any |= self.acct_anim.is_some_and(|t| t.elapsed() < Duration::from_millis(900));
+        // Shorts : contour qui passe au gris après 3 s ; menu ouvert : pause dès la première image
+        if self.reel && self.playing.is_some() {
+            let t = self.rfoc_at.elapsed();
+            any |= self.rfoc == 0 && t > Duration::from_millis(2900) && t < Duration::from_millis(4300);
+            any |= self.rail && !self.paused;
+        }
         any
     }
 
@@ -1409,7 +1419,14 @@ impl St {
     /// Survol d'une entrée du menu : sa page s'affiche à droite, le menu reste ouvert (Shorts : rien, c'est un lecteur).
     fn preview_section(&mut self) {
         let id = self.ri;
-        if id == 2 || self.rail_here() == id && self.tab != 3 || (id == 0 && self.tab == 3) {
+        if id == 2 {
+            if !self.reel {
+                self.open_shorts();
+            }
+            self.rail = true;
+            return;
+        }
+        if self.rail_here() == id && self.tab != 3 || (id == 0 && self.tab == 3) {
             return;
         }
         self.open_section(id);
@@ -1642,8 +1659,16 @@ impl St {
             22 if c + 1 < len => self.cols[self.r] = c + 1,
             23 | 66 | 96 | 85 | 126 => {
                 if let Some(id) = self.cur().map(|x| x.id.clone()) {
-                    let at = Some((self.r, c));
-                    self.play(id, at);
+                    if id.len() == 24 && id.starts_with("UC") {
+                        // « Vos chaînes préférées » : page de la chaîne
+                        self.open_channel(&id);
+                    } else if self.tab == 0 && self.cur().is_some_and(|x| x.short) {
+                        // rangée « Shorts » de l'accueil : lecteur de Shorts sur cette rangée
+                        self.open_reel_from_row();
+                    } else {
+                        let at = Some((self.r, c));
+                        self.play(id, at);
+                    }
                 }
             }
             _ => return false,
@@ -1952,7 +1977,9 @@ impl St {
         let t = self.arail.v;
         let sx = t * RAIL_SHIFT;
         // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
-        gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
+        if !(self.reel && self.playing.is_some()) {
+            gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
+        }
         if let Some(id) = self.me.as_ref().map(|m| m.0.clone()) {
             self.want_avatar(&id);
         }
@@ -2032,6 +2059,10 @@ impl St {
     fn draw_overlay(&mut self, gl: &mut Gl) {
         if self.playing.is_none() {
             return;
+        }
+        // Shorts : panneaux, menu Plus et menu de gauche dessinés par le lecteur de Shorts lui-même
+        if self.reel {
+            return self.draw_reel(gl);
         }
         let vp = self.vid_p();
         if self.panel != 0 || vp > 0.001 || self.vid_cover() > 0.001 {
@@ -2466,6 +2497,8 @@ fn new_st(c: Cfg) -> St {
         ridx: 0,
         rcont: None,
         rfoc: 0,
+        rfoc_at: Instant::now(),
+        rsub: None,
         tcol: HashMap::new(),
         stopped_at: Instant::now(),
         replay: None,
@@ -2665,6 +2698,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Shorts(ids, cont, append) => {
+                    // menu parti ailleurs pendant le chargement : on oublie
+                    if st.reel && st.rail && st.ri != 2 && st.playing.is_none() {
+                        st.reel = false;
+                    }
                     if st.reel {
                         let start = !append || st.rlist.is_empty();
                         if append {

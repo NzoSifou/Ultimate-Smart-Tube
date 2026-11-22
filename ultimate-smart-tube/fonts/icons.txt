@@ -76,3 +76,7 @@ repeat e040
 bug_report e868
 aspect_ratio e85b
 bedtime f159
+record_voice_over e91f
+flag f0c6
+feedback e87f
+add_comment e266

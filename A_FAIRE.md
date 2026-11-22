@@ -5,6 +5,24 @@ faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Important
 
+### Lecteur de Shorts comme l'appli TV (23 nov., captures de l'utilisateur)
+
+- [x] Cadre : 1062 px de haut, bord droit à x 1200, largeur au format de la vidéo (666 au plus). Contour de 9 px
+  quand la vidéo est sélectionnée : blanc 3 s, puis gris (blanc à 28 %, mesuré sur ref/youtube/13b).
+- [x] Fond de la couleur du Short, bords assombris ; uni et sombre dès que la colonne de droite, un panneau ou le
+  menu Plus a la main (mesuré sur 13d : 15 + 1/6 de la couleur).
+- [x] Colonne de droite ancrée en bas : J'aime, Commentaires, Plus (pas de Remix, à la demande de l'utilisateur),
+  S'abonner (seulement si on n'est pas abonné), chaîne, titre. Droite depuis la vidéo → J'aime ; haut → S'abonner,
+  chaîne, titre ; cartes translucides, blanche sous la sélection ; nombre sous le bouton sélectionné.
+- [x] Titre + OK : fiche (titre, J'aime / vues / date, carte Description ; OK → description complète).
+  Commentaires : « Commenter en tant que … » en tête (écrire : pas encore possible), puis les commentaires.
+  Plus : Enregistrer dans une playlist, Sous-titres, Piste audio, Signaler, Commentaires, Stats pour les nerds.
+- [x] Gauche depuis la vidéo : pause + menu de gauche par-dessus le Short (voile sombre mesuré sur 13) ;
+  droite / OK y revient et relance. Survol de « Shorts » dans le menu : premier Short affiché en pause.
+  Non vu sur la TV de l'utilisateur : l'entrée Shorts y est masquée dans ses sections.
+- [ ] Shorts / Plus : Piste audio (doublages), Signaler et Commentaires à YouTube ne font qu'un message.
+- [ ] Shorts : sous-titres dessinés dans le cadre (taille et position à comparer avec l'appli TV).
+
 ### Accueil (22 nov. au soir, signalé par l'utilisateur)
 
 - [x] « Vos chaînes préférées » : chaînes en rond (avatar 296 px, nom, @identifiant, abonnés, « Nouvelle vidéo »),
@@ -14,6 +32,9 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] « Émissions recommandées » (playlists) : couverture envoyée par le serveur (elle manquait → gris).
   Non revu à l'écran : la rangée n'était pas sur l'accueil au moment du test.
 - [x] Miniature de Short absente (sardefault/oardefault en 404) : repli sur oar2, puis 16:9 recadrée.
+- [x] Clic sur une chaîne de « Vos chaînes préférées » : la TV la lançait comme une vidéo (« pas d'identifiant »),
+  ouvre maintenant la page de la chaîne ; un Short de la rangée « Shorts » ouvre le lecteur de Shorts.
+  À vérifier par l'utilisateur (la rangée des chaînes n'était pas sur l'accueil pendant le test).
 - [ ] Logo de la rangée Shorts : on utilise l'icône « smart_display » (comme notre menu) ; le vrai logo Shorts
   n'est pas dans la police d'icônes, à dessiner.
 - [ ] Badge « Nouveauté » sur les Shorts de l'accueil (appli TV) : pas encore repris.
