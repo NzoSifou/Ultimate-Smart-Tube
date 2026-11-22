@@ -93,7 +93,8 @@ pub fn link(acct: &str, c: &str) -> Result<String, String> {
     let n = find_text(&v, "accountName").ok_or("Compte introuvable dans cette session.")?;
     let k = safe(acct);
     save_jar(&k, &c);
-    JARS.lock().unwrap().get_or_insert_default().insert(k, Jar { c, at: None, fails: 0, every: EVERY, checked: None });
+    // session toute neuve : le navigateur vient de la renouveler, YouTube refuse (429) une rotation trop proche
+    JARS.lock().unwrap().get_or_insert_default().insert(k, Jar { c, at: Some(Instant::now()), fails: 0, every: EVERY, checked: Some(Instant::now()) });
     Ok(n)
 }
 
