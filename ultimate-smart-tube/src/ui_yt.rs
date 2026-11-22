@@ -3322,6 +3322,35 @@ impl St {
         format!("c={c}&h={}&fps=60&hdr={}&ac=opus,mp4a", self.pref("quality"), (self.pref("hdr") != "0") as u8)
     }
 
+    /// Vitesse retenue pour une chaîne (1 si aucune).
+    pub(super) fn chan_speed(&mut self, ch: &str) -> f32 {
+        if self.ch_speed.is_none() {
+            let m = std::fs::read_to_string(format!("{}/speeds.txt", self.c.files))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.rsplit_once('\t').and_then(|(c, v)| v.parse::<f32>().ok().map(|v| (c.to_owned(), v))))
+                .collect();
+            self.ch_speed = Some(m);
+        }
+        self.ch_speed.as_ref().and_then(|m| m.get(ch).copied()).filter(|v| *v > 0.2 && *v < 4.0).unwrap_or(1.0)
+    }
+
+    /// Retient la vitesse choisie pour la chaîne de la vidéo en cours (vitesse normale : oubliée).
+    fn keep_chan_speed(&mut self, ch: &str, sp: f32) {
+        if ch.is_empty() {
+            return;
+        }
+        let _ = self.chan_speed(ch);
+        let m = self.ch_speed.get_or_insert_default();
+        if (sp - 1.0).abs() < 0.01 {
+            m.remove(ch);
+        } else {
+            m.insert(ch.to_owned(), sp);
+        }
+        let s: String = m.iter().map(|(c, v)| format!("{}\t{v}\n", c.replace(['\t', '\n'], " "))).collect();
+        let _ = std::fs::write(format!("{}/speeds.txt", self.c.files), s);
+    }
+
     /// Horloge (Paramètres → Horloge) : « 14:05 », alignée à droite sur `xr`.
     pub(super) fn draw_clock(&self, gl: &mut Gl, xr: f32, y: f32) {
         let (h, m) = local_hm();
@@ -4036,6 +4065,8 @@ impl St {
                 } else {
                     self.speed = SPEEDS[self.sheet_i];
                     crate::set_speed(self.speed);
+                    let (ch, sp) = (self.cur_ch.clone(), self.speed);
+                    self.keep_chan_speed(&ch, sp);
                 }
                 self.sheet = 0;
             }

@@ -718,6 +718,9 @@ struct St {
     sheet: u8,
     sheet_i: usize,
     speed: f32,
+    /// vitesse retenue par chaîne (nom de la chaîne -> vitesse), speeds.txt ; chaîne de la vidéo en cours
+    ch_speed: Option<HashMap<String, f32>>,
+    cur_ch: String,
     /// menu d'options ouvert (appui long, bouton Enregistrer), planches de miniatures de la vidéo en cours
     menu: Option<yt::MenuSt>,
     sb: Option<(String, yt::Sb)>,
@@ -940,6 +943,7 @@ impl St {
             }
         }
         self.pos_at = Instant::now();
+        let it_ch = it.ch.clone();
         let meta = [it.ch, it.meta].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" • ");
         let (seg, dvr) = self.res.get(id).map_or((5000, 0), |r| (r.0.seg, r.0.dvr));
         self.playing = Some(Playing { title: it.title, meta, dur, live: it.live || dur == 0, seg, dvr, at });
@@ -976,6 +980,9 @@ impl St {
                 yt::fetch_cc_list(&self.c, id);
             }
         }
+        // vitesse : celle retenue pour cette chaîne (podcast en 1,5×…), sinon normale
+        self.speed = self.chan_speed(&it_ch);
+        self.cur_ch = it_ch;
         if it.live || dur == 0 {
             crate::set_speed(1.0);
         } else {
@@ -2031,6 +2038,8 @@ fn new_st(c: Cfg) -> St {
         sheet: 0,
         sheet_i: 0,
         speed: 1.0,
+        ch_speed: None,
+        cur_ch: String::new(),
         menu: None,
         sb: None,
         queue: vec![],
