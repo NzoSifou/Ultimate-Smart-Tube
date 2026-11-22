@@ -562,6 +562,8 @@ struct St {
     clock_min: u32,
     /// touche d'avance maintenue : (sens, début de l'appui, dernière répétition, dernier pas appliqué)
     hold: Option<(i64, Instant, Instant, Instant)>,
+    /// chapitres de la vidéo en cours (début en ms, titre), tirés de sa description comme le fait YouTube
+    chapters: Vec<(i64, String)>,
     /// dernière recherche lancée (cible ms, instant) : l'horloge du son met un instant à s'y recaler
     seek_last: Option<(i64, Instant)>,
     /// premier appui sur Retour (réglages « deux appuis »)
@@ -1247,6 +1249,7 @@ impl St {
         self.paused = false;
         self.panel = 0;
         self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
+        self.chapters.clear();
     }
 
     fn key(&mut self, k: i32) -> bool {
@@ -1791,7 +1794,11 @@ impl St {
             let pos = self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0);
             let f = (pos as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
             const TC: [f32; 4] = [0.72, 0.72, 0.72, 1.0];
-            gl.text(&hms(pos), 96.0, 685.0, 22, 1, TC, 300.0);
+            let tw = gl.text(&hms(pos), 96.0, 685.0, 22, 1, TC, 300.0);
+            // chapitre en cours (ou visé pendant l'avance rapide)
+            if let Some((_, ct)) = self.chapters.iter().rev().find(|c| c.0 <= pos) {
+                gl.text(&format!("•  {ct}"), 96.0 + tw + 14.0, 685.0, 22, 1, [0.93, 0.93, 0.93, 1.0], 1100.0);
+            }
             let d = hms(p.dur);
             let dw = gl.measure(&d, 22, 1);
             gl.text(&d, 1824.0 - dw, 685.0, 22, 1, TC, 300.0);
@@ -1800,7 +1807,14 @@ impl St {
             gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, self.bar_color(fbar));
             for (a, b, cat) in self.skips.iter().filter(|g| self.skip_on(&g.2)) {
                 let (x0, x1) = (96.0 + 1728.0 * (*a as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0), 96.0 + 1728.0 * (*b as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0));
+                // liseré sombre : le passage reste visible quelle que soit la couleur de la barre (vert « sponsor » sur barre verte)
+                gl.rect(x0 - 2.0, 707.0, (x1 - x0).max(3.0) + 4.0, 14.0, [0.0, 0.0, 0.0, 0.75]);
                 gl.rect(x0, 710.0, (x1 - x0).max(3.0), 8.0, yt::skip_color(cat));
+            }
+            // limites des chapitres : petites coupures dans la barre, comme YouTube
+            for (t, _) in self.chapters.iter().skip(1) {
+                let x = 96.0 + 1728.0 * (*t as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
+                gl.rect(x - 2.0, 708.0, 4.0, 12.0, [0.0, 0.0, 0.0, 0.9]);
             }
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
@@ -1891,6 +1905,7 @@ fn new_st(c: Cfg) -> St {
         ov_focus: yt::PLAY,
         seek: None,
         hold: None,
+        chapters: vec![],
         clock_min: 99,
         seek_last: None,
         back_at: None,
@@ -2450,6 +2465,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.open_channel(&ch);
                     }
                     if st.playing_id.as_deref() == Some(v.id.as_str()) {
+                        st.chapters = yt::chapters(&v.desc);
                         // vidéo absente des rangées (cast, lien) : titre pris dans la fiche
                         if let Some(p) = st.playing.as_mut().filter(|p| p.title.is_empty()) {
                             p.title = v.title.clone();

@@ -4471,3 +4471,39 @@ pub fn local_hm() -> (u32, u32) {
         (tm.tm_hour.max(0) as u32, tm.tm_min.max(0) as u32)
     }
 }
+
+/// Chapitres d'une vidéo d'après sa description, avec les règles de YouTube : un horodatage par ligne, le premier à
+/// 0:00, au moins trois, dans l'ordre croissant, chacun d'au moins 10 s. Renvoie (début en ms, titre).
+pub fn chapters(desc: &[String]) -> Vec<(i64, String)> {
+    // « 1:02:03 » / « 12:34 » en tête de ligne (après une puce ou une parenthèse éventuelles)
+    fn ts(w: &str) -> Option<i64> {
+        let w = w.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']'));
+        let parts: Vec<&str> = w.split(':').collect();
+        if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| p.is_empty() || p.len() > 2 || !p.bytes().all(|b| b.is_ascii_digit())) {
+            return None;
+        }
+        if parts[1..].iter().any(|p| p.len() != 2) {
+            return None;
+        }
+        let v: Vec<i64> = parts.iter().map(|p| p.parse().unwrap_or(0)).collect();
+        if v[1..].iter().any(|x| *x >= 60) {
+            return None;
+        }
+        Some(v.iter().fold(0, |a, x| a * 60 + x) * 1000)
+    }
+    let mut out: Vec<(i64, String)> = Vec::new();
+    for l in desc.iter().flat_map(|d| d.split('\n')) {
+        let l = l.trim().trim_start_matches(|c: char| matches!(c, '-' | '•' | '*' | '▶' | '►' | '·')).trim();
+        let mut it = l.splitn(2, char::is_whitespace);
+        let (Some(first), rest) = (it.next(), it.next()) else { continue };
+        let Some(t) = ts(first) else { continue };
+        let title = rest.unwrap_or("").trim().trim_start_matches(|c: char| matches!(c, '-' | '–' | '—' | ':' | '|' | '·' | '•')).trim();
+        if out.last().is_some_and(|p| t <= p.0) {
+            // ordre non croissant : ce ne sont pas des chapitres
+            return vec![];
+        }
+        out.push((t, title.chars().take(80).collect()));
+    }
+    let ok = out.len() >= 3 && out[0].0 == 0 && out.windows(2).all(|w| w[1].0 - w[0].0 >= 10_000);
+    if ok { out } else { vec![] }
+}
