@@ -176,7 +176,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [ ] Couleur d'accent de l'interface (bordure de sélection, badges), pas seulement la barre.
 - [ ] Style des sous-titres : taille, couleur, fond, position.
 - [ ] Taille des cartes / densité (2, 3 ou 4 par rangée), taille du texte.
-- [ ] Horloge à l'écran (accueil et lecteur).
+- [x] Horloge à l'écran (22 nov.) : Paramètres → Horloge : masquée, sur les pages, ou pages et lecteur (commandes
+  affichées). Vérifié sur les pages (heure de Paris correcte) ; dans le lecteur pas encore vu.
 - [ ] Masquer la durée, les badges, le nombre de vues, la date sur les cartes.
 - [ ] Qualité des miniatures (plus nettes ou plus légères).
 - [ ] Délai de l'aperçu vidéo (1 s, 1,5 s, 3 s) et son de l'aperçu (coupé / bas).
