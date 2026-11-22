@@ -20,7 +20,19 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Gauche depuis la vidéo : pause + menu de gauche par-dessus le Short (voile sombre mesuré sur 13) ;
   droite / OK y revient et relance. Survol de « Shorts » dans le menu : premier Short affiché en pause.
   Non vu sur la TV de l'utilisateur : l'entrée Shorts y est masquée dans ses sections.
-- [ ] Shorts / Plus : Piste audio (doublages), Signaler et Commentaires à YouTube ne font qu'un message.
+- [x] Shorts / Plus → Piste audio (23 nov.) : pistes doublées données par le serveur (« A id nom défaut », noms
+  en français d'après le code de langue), choix → relecture à la même position avec cette piste (« at= »).
+  Vérifié sur une vidéo MrBeast doublée (passage à la piste turque, journal du serveur : opus [tr.3]).
+  Aussi dans ⚙ du lecteur classique, après « Audio », quand la vidéo a plusieurs pistes.
+- [x] Shorts / Plus → Signaler : motifs de l'API officielle YouTube (videoAbuseReportReasons, traduits : l'API
+  répond en anglais), motif secondaire si besoin, confirmation, puis videos/reportAbuse. Liste et confirmation
+  vérifiées ; envoi non essayé (signalerait vraiment une vidéo). La liste de l'API est plus courte que celle de
+  l'appli (pas de « Spam », « Problème juridique »…).
+- [x] Shorts / Plus → Commentaires : YouTube n'a pas d'API pour ses « Commentaires » (avis Google). À la place :
+  avis sur Ultimate Smart Tube (problème de lecture, d'image, de son, d'affichage, autre), gardés par le serveur
+  dans data/feedback.txt avec la vidéo et la version de l'appli. Vérifié (une ligne de test « Problème de lecture »).
+- [ ] Avis sur l'appli : dicter un message (micro) en plus du motif.
+- [ ] Piste audio : ordre de la liste (YouTube met l'originale en dernier ; l'appli TV trie par nom).
 - [ ] Shorts : sous-titres dessinés dans le cadre (taille et position à comparer avec l'appli TV).
 
 ### Accueil (22 nov. au soir, signalé par l'utilisateur)
@@ -348,7 +360,8 @@ rangée), vitesse par chaîne, horloge, avance rapide / rangée des chapitres / 
 - [x] Menu ⚙ (22 nov., soir) : « Qualité » en tête comme YouTube (« Auto (1080p) », choix pour la vidéo en cours :
   relue à la même position, vérifié 1080p → 480p) et « Audio » (Comme YouTube / Volume stable / Sans
   normalisation, appliqué tout de suite).
-- [ ] Menu ⚙ : entrées de YouTube encore absentes : Piste audio (doublages), Signaler, Commentaires (avis).
+- [x] Menu ⚙ : Piste audio (doublages) ajoutée le 23 nov. ; Signaler et Commentaires sont dans Plus des Shorts.
+- [ ] Menu ⚙ du lecteur classique : Signaler et Commentaires (avis) à ajouter aussi.
 - [x] Avance rapide : courbe « les plus regardés » et rangée des chapitres en miniatures : faites.
 - [ ] Aperçu sur les cartes : pas pu comparer avec celui de YouTube (l'appli reprend directement la dernière vidéo).
 - Sans équivalent chez YouTube (gardés en plus) : Remplir l'écran, réglage du volume des vidéos (YouTube normalise
