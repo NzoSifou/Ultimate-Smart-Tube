@@ -57,6 +57,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
   propres) -> cookies youtube.com envoyés à /v1/web/push -> Firefox fermé, le serveur renouvelle la session.
   Image ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions), egg ultimate-firefox/egg-ultimate-firefox-tube.json (« Ultimate Firefox Tube »).
   L'utilisateur importe l'egg et crée le serveur ; puis vérifier une liaison complète et deux en même temps.
+- [ ] Ultimate Firefox Tube : fermeture manuelle de l'onglet Firefox toujours pas détectée (testé le 22 nov. :
+  surveillance de la fenêtre par la page + sendBeacon de la vue au pagehide -> /v1/web/ff/cancel). Le chemin
+  serveur marche (état « s cancel », Firefox fermé) ; c'est le signal du navigateur qui n'arrive pas. Pistes :
+  déconnexion du websocket vue par websockify/le contrôleur, ou signal de vie de la vue (ping toutes les 2 s).
 - [ ] Historique, plan B si la session expire malgré tout : un navigateur sur le serveur (conteneur Firefox
   sur le home lab) où l'on se connecte une seule fois ; il garde la session vivante de lui-même.
 - [ ] Historique : la liaison directement depuis la TV (connexion Google dans une page web) est impossible :

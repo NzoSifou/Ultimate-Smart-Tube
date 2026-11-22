@@ -46,13 +46,19 @@ def start(tok, pw):
     prof = tempfile.mkdtemp(prefix="ff-", dir=WORK)
     shutil.copy(USERJS, os.path.join(prof, "user.js"))
     env = dict(os.environ, DISPLAY=disp, TMPDIR=WORK)
-    procs = [subprocess.Popen(["Xvfb", disp, "-screen", "0", f"{SCREEN}x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
-    time.sleep(1)
-    # pavé numérique : Verr. Num. activé sur l'écran virtuel
-    subprocess.run(["numlockx", "on"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # mot de passe VNC de cette connexion (format TigerVNC)
     pwf = os.path.join(prof, "vncpass")
-    subprocess.run(["x11vnc", "-storepasswd", pw, pwf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    procs.append(subprocess.Popen(["x11vnc", "-display", disp, "-rfbport", str(port), "-localhost", "-forever", "-shared", "-rfbauth", pwf, "-xkb", "-repeat", "-quiet"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    with open(pwf, "wb") as f:
+        subprocess.run(["tigervncpasswd", "-f"], input=(pw + "\n").encode(), stdout=f, stderr=subprocess.DEVNULL)
+    # TigerVNC : écran virtuel et serveur VNC en un ; accepte le redimensionnement demandé par la vue
+    # (la taille de l'écran suit celle de l'onglet du navigateur, sans zoom)
+    procs = [subprocess.Popen(
+        ["Xtigervnc", disp, "-geometry", SCREEN, "-depth", "24", "-rfbport", str(port), "-localhost",
+         "-SecurityTypes", "VncAuth", "-rfbauth", pwf, "-AlwaysShared", "-AcceptSetDesktopSize", "-nolisten", "tcp"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+    time.sleep(1)
+    # gestionnaire de fenêtres minimal : Firefox occupe tout l'écran et suit ses changements de taille
+    procs.append(subprocess.Popen(["matchbox-window-manager", "-use_titlebar", "no", "-use_cursor", "yes"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     procs.append(subprocess.Popen(["firefox-esr", "--kiosk", "--profile", prof, "--no-remote", "--width", w, "--height", h, START], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     with open(os.path.join(TOKENS, tok), "w") as f:
         f.write(f"{tok}: localhost:{port}\n")

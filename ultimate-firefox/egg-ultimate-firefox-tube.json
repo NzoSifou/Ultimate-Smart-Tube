@@ -60,7 +60,7 @@
         },
         {
             "name": "Taille de l'écran",
-            "description": "Résolution de l'écran virtuel de chaque Firefox.",
+            "description": "Taille de départ de l'écran de chaque Firefox (il prend ensuite la taille de l'onglet, en temps réel).",
             "env_variable": "SCREEN",
             "default_value": "1280x800",
             "user_viewable": true,

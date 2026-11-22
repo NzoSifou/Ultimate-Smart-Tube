@@ -20,8 +20,8 @@ let rfb = null, seen = false, tries = 0, pasting = false;
 
 function go() {
   rfb = new RFB(document.getElementById('s'), url, { credentials: { password: q.get('password') || '' } });
-  rfb.scaleViewport = true;
-  rfb.resizeSession = false;
+  rfb.scaleViewport = false;
+  rfb.resizeSession = true; // l'écran de Firefox prend la taille de l'onglet, en temps réel (TigerVNC)
   rfb.focusOnClick = true;
   rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; rfb.focus(); });
   rfb.addEventListener('disconnect', () => {
