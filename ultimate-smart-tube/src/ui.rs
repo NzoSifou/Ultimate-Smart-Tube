@@ -622,6 +622,8 @@ struct St {
     ended: bool,
     /// « Liens dans la vidéo » : navigation entre les éléments ouverte par Haut (la vidéo continue)
     es_nav: bool,
+    /// éléments de l'écran de fin affichés au dernier dessin (redessin quand ils apparaissent / disparaissent)
+    es_shown: bool,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -937,7 +939,10 @@ impl St {
 
     fn start_play(&mut self, id: &str, dur: i64, v: String, a: String, at: Option<(usize, usize)>) {
         // aperçu en cours : la vraie lecture le remplace (play_urls arrête ses fils), vidéo en plein écran
-        if self.pv.take().is_some() {
+        // la vraie lecture est toujours en plein écran (un aperçu, même déjà annulé ailleurs — cast —, a pu
+        // laisser le plan vidéo à la place d'une carte)
+        self.pv = None;
+        if !self.reel {
             crate::jv::vr(0, 0, 1920, 1080, 0);
         }
         let it = self.find_item(id).unwrap_or_default();
@@ -2005,6 +2010,7 @@ fn new_st(c: Cfg) -> St {
         es_foc: yt::ES_CARD,
         ended: false,
         es_nav: false,
+        es_shown: false,
         hist_id: None,
         hist_at: now,
         hist_paused: false,
@@ -2398,7 +2404,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.note_pos(true);
                     st.save_pos();
                     st.ended = true;
-                    st.es_foc = if st.es.is_empty() { yt::ES_CARD } else { 0 };
+                    // navigation en cours : la sélection reste où elle est
+                    if !st.es_nav {
+                        st.es_foc = if st.es.is_empty() { yt::ES_CARD } else { 0 };
+                    }
                     dirty = true;
                     // lecture en boucle : la même vidéo depuis le début
                     if st.looping.is_some() && st.looping == st.playing_id {
@@ -2420,8 +2429,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
                             // compte à rebours de 8 s, comme l'appli YouTube
                             let it = st.sugg.iter().find(|x| x.id == id).cloned().unwrap_or_else(|| Item { id: id.clone(), ..Default::default() });
-                            st.upnext = Some((it, Instant::now(), false));
-                            st.es_foc = yt::ES_CARD;
+                            // on parcourait les éléments : pas de lancement automatique sous ses yeux
+                            let nav = st.es_nav;
+                            st.upnext = Some((it, Instant::now(), nav));
+                            if !nav {
+                                st.es_foc = yt::ES_CARD;
+                            }
                             dirty = true;
                         }
                     }
@@ -2705,6 +2718,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             }
         }
         // suggestions : demandées 250 ms après la dernière touche
+        // écran de fin : redessin quand ses éléments apparaissent ou disparaissent (dernières secondes)
+        if st.playing.is_some() || st.es_shown {
+            let v = st.es_visible();
+            if v != st.es_shown {
+                st.es_shown = v;
+                dirty = true;
+            }
+        }
         // vidéo suivante : compte à rebours (redessin chaque seconde, lancement à 0)
         if let Some((it, t0, stop)) = st.upnext.clone() {
             if st.playing.is_none() {

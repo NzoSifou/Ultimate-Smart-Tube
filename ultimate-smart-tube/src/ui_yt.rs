@@ -3549,13 +3549,16 @@ impl St {
                 let r = w / 2.0;
                 if foc {
                     // panneau sombre qui part de l'avatar vers la gauche : nom + bouton d'abonnement
-                    let (px, py, pw, ph) = (x - w * 1.12, y - w * 0.09, w * 2.17, w * 1.1);
+                    // vers la gauche comme YouTube ; vers la droite si la chaîne est trop près du bord gauche
+                    let left = x - w * 1.12 >= 20.0;
+                    let (px, py, pw, ph) = if left { (x - w * 1.12, y - w * 0.09, w * 2.17, w * 1.1) } else { (x - w * 0.05, y - w * 0.09, w * 2.17, w * 1.1) };
                     gl.rect(px, py, pw, ph, [0.12, 0.12, 0.12, 0.92]);
-                    gl.text(&e.title, px + 56.0, py + ph * 0.36, 32, 2, WHITE, w * 1.0);
+                    let tx = if left { px + 56.0 } else { x + w + 40.0 };
+                    gl.text(&e.title, tx, py + ph * 0.36, 32, 2, WHITE, w * 1.0);
                     let sub = self.es_subbed(&e.id);
                     let label = if sub { "ABONNÉ" } else { "S'ABONNER" };
                     let bw = gl.measure(label, 22, 2) + 66.0;
-                    let (bx, by) = (px + 96.0, py + ph * 0.5);
+                    let (bx, by) = (if left { px + 96.0 } else { tx + 40.0 }, py + ph * 0.5);
                     gl.rrect(bx, by, bw, 70.0, 35.0, if sub { [0.3, 0.3, 0.3, 1.0] } else { FOC });
                     gl.text(label, bx + 33.0, by + 44.0, 22, 2, if sub { WHITE } else { BLACK }, bw);
                 }
