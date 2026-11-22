@@ -405,7 +405,7 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
     serde_json::from_str(&s).map_err(|e| e.to_string())
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
 }
 

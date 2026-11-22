@@ -84,6 +84,9 @@ pub struct Fmt {
     /// écart de volume avec la cible de YouTube (dB, positif = trop fort), pour la normalisation
     pub loud: f64,
     pub def_audio: bool,
+    /// piste audio (doublage) : identifiant YouTube (« fr.10 ») et nom (« Français (FR) original »)
+    pub atrack: String,
+    pub aname: String,
     pub url: String,
 }
 
@@ -162,6 +165,8 @@ fn parse(v: &Value) -> Result<Player, String> {
             drc: f["isDrc"].as_bool().unwrap_or(false),
             loud: f["loudnessDb"].as_f64().or_else(|| v["playerConfig"]["audioConfig"]["loudnessDb"].as_f64()).unwrap_or(0.0),
             def_audio: f["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true),
+            atrack: f["audioTrack"]["id"].as_str().unwrap_or("").to_owned(),
+            aname: f["audioTrack"]["displayName"].as_str().unwrap_or("").to_owned(),
             url: url.to_owned(),
         });
     }
@@ -224,6 +229,19 @@ pub struct Caps {
     pub audio: Vec<String>, // ordre de préférence : opus, mp4a
     /// « Volume stable » : piste au volume normalisé (DRC) quand YouTube en propose une
     pub drc: bool,
+    /// piste audio choisie (identifiant YouTube) ; vide : celle par défaut
+    pub atrack: String,
+}
+
+/// Pistes audio d'une vidéo (doublages) : (identifiant, nom, par défaut), dans l'ordre de YouTube.
+pub fn atracks(p: &Player) -> Vec<(String, String, bool)> {
+    let mut v: Vec<(String, String, bool)> = Vec::new();
+    for f in p.fmts.iter().filter(|f| f.mime.starts_with("audio/") && !f.atrack.is_empty()) {
+        if !v.iter().any(|x| x.0 == f.atrack) {
+            v.push((f.atrack.clone(), f.aname.clone(), f.def_audio));
+        }
+    }
+    v
 }
 
 fn fam(codec: &str) -> &'static str {
@@ -269,7 +287,7 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
         .fmts
         .iter()
         .filter(|f| f.mime.starts_with("audio/"))
-        .max_by_key(|f| (f.def_audio, f.drc == c.drc, c.audio.iter().rev().position(|x| f.codec.starts_with(x.as_str())), f.br));
+        .max_by_key(|f| (!c.atrack.is_empty() && f.atrack == c.atrack, f.def_audio, f.drc == c.drc, c.audio.iter().rev().position(|x| f.codec.starts_with(x.as_str())), f.br));
     (v, a)
 }
 

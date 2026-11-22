@@ -163,6 +163,41 @@ pub fn rate(a: &Acct, id: &str, r: &str) -> Result<String, String> {
     Ok(format!("r {r}\n"))
 }
 
+/// Motifs de signalement (API officielle, en français) : « r id TAB libellé » puis « s parent TAB id TAB libellé »
+/// pour les motifs secondaires. Gardés 24 h.
+pub fn abuse_reasons(a: &Acct) -> Result<String, String> {
+    static C: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+    if let Some((t, s)) = C.lock().unwrap().as_ref() {
+        if t.elapsed() < std::time::Duration::from_secs(86400) {
+            return Ok(s.clone());
+        }
+    }
+    let tok = acct::token(a)?;
+    let v = api_get(&format!("{API}/videoAbuseReportReasons?part=snippet&hl=fr_FR"), &tok)?;
+    let mut o = String::new();
+    for it in v["items"].as_array().into_iter().flatten() {
+        let id = it["id"].as_str().unwrap_or("");
+        o.push_str(&format!("r {id}\t{}\n", clean(it["snippet"]["label"].as_str().unwrap_or(""))));
+        for s in it["snippet"]["secondaryReasons"].as_array().into_iter().flatten() {
+            o.push_str(&format!("s {id}\t{}\t{}\n", s["id"].as_str().unwrap_or(""), clean(s["label"].as_str().unwrap_or(""))));
+        }
+    }
+    *C.lock().unwrap() = Some((std::time::Instant::now(), o.clone()));
+    Ok(o)
+}
+
+/// Signale une vidéo à YouTube (motif, motif secondaire facultatif).
+pub fn report(a: &Acct, id: &str, r: &str, s: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let mut b = json!({"videoId": id, "reasonId": r, "language": "fr"});
+    if !s.is_empty() {
+        b["secondaryReasonId"] = json!(s);
+    }
+    send("POST", &format!("{API}/videos/reportAbuse"), &tok, Some(b))?;
+    println!("signalement de {id} : motif {r} {s} (compte « {} »)", a.name);
+    Ok("ok\n".into())
+}
+
 /// S'abonner (on) / se désabonner.
 pub fn subscribe(a: &Acct, ch: &str, on: bool) -> Result<String, String> {
     let tok = acct::token(a)?;

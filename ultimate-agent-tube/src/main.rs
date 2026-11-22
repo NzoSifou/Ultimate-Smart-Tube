@@ -96,6 +96,7 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         hdr: q.get("hdr") == Some(&"1"),
         audio: q.get("ac").unwrap_or(&"opus,mp4a").split(',').map(str::to_owned).collect(),
         drc: q.get("drc") == Some(&"1"),
+        atrack: q.get("at").map(|s| pct(s)).filter(|s| s.len() < 40).unwrap_or_default(),
     };
     let t = Instant::now();
     let (p, cached) = yt::player(id)?;
@@ -139,6 +140,9 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
 ", a.loud)
         + &if v.hdr { format!("x {}
 ", v.tf) } else { String::new() }
+        // pistes audio (doublages) : « A identifiant TAB nom TAB défaut », puis celle choisie
+        + &yt::atracks(&p).iter().map(|t| format!("A {}\t{}\t{}\n", clean(&t.0), clean(&t.1), t.2 as u8)).collect::<String>()
+        + &if a.atrack.is_empty() { String::new() } else { format!("k {}\n", a.atrack) }
         // qualités disponibles (⚙ → Qualité ne propose que celles-ci)
         + &format!("q {}
 ", yt::quals(&p, &caps).iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")))
@@ -356,6 +360,23 @@ fn handle(mut s: TcpStream) {
         "/v1/web/ff/poll" => link::ff_poll(&tok, &view),
         "/v1/web/ff/cancel" => link::ff_cancel(q.get("t").copied().unwrap_or("")),
         "/v1/endscreen" => vid(&q).and_then(endscreen::get),
+        // Signaler : motifs de YouTube (API officielle), puis signalement d'une vidéo
+        "/v1/report/reasons" => acct_of(&q).and_then(|a| api::abuse_reasons(&a)),
+        "/v1/report" => acct_of(&q).and_then(|a| {
+            let ok = |s: &str| s.len() < 40 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_' || c == b'-');
+            let r = q.get("r").copied().filter(|s| !s.is_empty() && ok(s)).ok_or("motif manquant")?;
+            let s = q.get("s").copied().filter(|s| ok(s)).unwrap_or("");
+            api::report(&a, vid(&q)?, r, s)
+        }),
+        // avis sur l'appli (⚙ → Commentaires) : gardés sur le serveur pour le développement
+        "/v1/feedback" => dev(&q).and_then(|d| {
+            let f = |k: &str| clean(&pct(q.get(k).copied().unwrap_or(""))).chars().take(300).collect::<String>();
+            let line = format!("{} dev={d} vidéo={} version={} motif={} : {}\n", history::unix_now(), f("id"), f("v"), f("k"), f("t"));
+            use std::io::Write as _;
+            std::fs::OpenOptions::new().create(true).append(true).open("data/feedback.txt").and_then(|mut x| x.write_all(line.as_bytes())).map_err(|e| e.to_string())?;
+            println!("avis : {}", line.trim_end());
+            Ok("ok\n".into())
+        }),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
