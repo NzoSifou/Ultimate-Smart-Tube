@@ -1215,13 +1215,21 @@ impl St {
     /// précédente / lecture / suivante, j'aime, je n'aime pas, commentaires).
     pub(super) fn key_play(&mut self, k: i32) -> bool {
         // écran de fin : navigation (Haut sur « Liens dans la vidéo », ou vidéo terminée), carte « À suivre », ✕
-        if self.es_nav || self.ended || self.upnext.is_some() {
+        if self.es_nav || self.upnext.is_some() {
             if let Some(r) = self.key_end(k) {
                 return r;
             }
-        } else if k == 19 && !self.ov_visible() && self.es_visible() {
+        } else if k == 19 && (self.ended || !self.ov_visible()) && self.es_visible() {
+            // « Liens dans la vidéo » : la vidéo se met en pause le temps de choisir, commandes du lecteur masquées
             self.es_nav = true;
+            self.ov_until = Instant::now();
+            self.ov_hide = true;
+            self.aov.snap(0.0);
             self.es_foc = self.end_targets().first().map_or(ES_CARD, |t| t.0);
+            if !self.paused && !self.ended {
+                self.paused = crate::play_pause();
+                self.es_paused = self.paused;
+            }
             return true;
         }
         if self.panel != 0 {
@@ -3418,11 +3426,23 @@ impl St {
             })
             .collect();
         v.sort_by(|a, b| (a.2 / 200.0).floor().total_cmp(&(b.2 / 200.0).floor()).then(a.1.total_cmp(&b.1)));
+        // carte « À suivre » affichée : seulement elle et le ✕ (comme YouTube)
         if self.upnext.is_some() {
-            v.push((ES_CARD, 1631.0, 679.0));
-            v.push((ES_X, 1631.0, 938.0));
+            return vec![(ES_CARD, 1631.0, 679.0), (ES_X, 1631.0, 938.0)];
         }
         v
+    }
+
+    /// « Reprendre la vidéo » : fin de la navigation, lecture relancée si on l'avait mise en pause, commandes du
+    /// lecteur affichées et sélectionnées.
+    fn es_leave(&mut self) {
+        self.es_nav = false;
+        if self.es_paused && self.paused {
+            self.paused = crate::play_pause();
+        }
+        self.es_paused = false;
+        self.ov_focus = PLAY;
+        self.show_ov();
     }
 
     /// Touches de l'écran de fin : flèches entre les éléments, OK ouvre (vidéo, playlist) ou abonne (chaîne),
@@ -3433,7 +3453,7 @@ impl St {
             self.es_nav = false;
             return None;
         }
-        if !self.es_nav && !self.ended && self.upnext.is_none() {
+        if !self.es_nav && self.upnext.is_none() {
             return None;
         }
         if !t.iter().any(|x| x.0 == self.es_foc) {
@@ -3469,7 +3489,7 @@ impl St {
                         stop(self);
                     }
                     // rien plus bas : « Reprendre la vidéo »
-                    None if k == 20 && !self.ended => self.es_nav = false,
+                    None if k == 20 && !self.ended && self.upnext.is_none() => self.es_leave(),
                     None => {}
                 }
                 Some(true)
@@ -3484,7 +3504,8 @@ impl St {
                     ES_X => {
                         self.upnext = None;
                         self.up_skip = self.playing_id.clone();
-                        self.es_foc = t.first().map_or(0, |x| x.0);
+                        self.es_nav = false;
+                        self.es_foc = 0;
                     }
                     i => {
                         let Some(e) = self.es.get(i).cloned() else { return Some(true) };
@@ -3503,11 +3524,17 @@ impl St {
             4 | 111 if self.upnext.is_some() => {
                 self.upnext = None;
                 self.up_skip = self.playing_id.clone();
-                self.es_foc = t.first().map_or(0, |x| x.0);
+                self.es_nav = false;
+                self.es_foc = 0;
+                Some(true)
+            }
+            // vidéo terminée : Retour ferme la navigation (un second Retour quitte la vidéo)
+            4 | 111 if self.es_nav && self.ended => {
+                self.es_nav = false;
                 Some(true)
             }
             4 | 111 if self.es_nav && !self.ended => {
-                self.es_nav = false;
+                self.es_leave();
                 Some(true)
             }
             _ => None,
@@ -3634,7 +3661,7 @@ impl St {
             }
             let (x, y, w) = (e.l * 1920.0, e.t * 1080.0, e.w * 1920.0);
             let h = w / e.ar;
-            let foc = act && self.es_foc == i && (self.es_nav || self.ended);
+            let foc = act && self.es_foc == i && self.es_nav && self.upnext.is_none();
             if e.kind == 2 {
                 self.want_avatar(&e.id);
                 let r = w / 2.0;
@@ -3682,9 +3709,11 @@ impl St {
             }
             gl.ring(x - 2.0, y - 2.0, w + 4.0, h + 4.0, r + 2.0, 9.0, if foc { FOC } else { GRAY });
         }
-        // aide en bas (pas une fois la vidéo terminée ni pendant le compte à rebours : la carte prend le relais)
-        if !self.ended && self.upnext.is_none() {
-            if self.es_nav {
+        // aide en bas (pas pendant le compte à rebours : la carte prend le relais)
+        if self.upnext.is_none() {
+            if self.es_nav && self.ended {
+                // vidéo terminée : rien à reprendre
+            } else if self.es_nav {
                 let t = "Reprendre la vidéo";
                 let tw = gl.measure(t, 26, 0);
                 Self::text_sh(gl, t, 960.0 - tw / 2.0, 990.0, 26, 0, WHITE, 600.0);

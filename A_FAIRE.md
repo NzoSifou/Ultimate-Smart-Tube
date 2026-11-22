@@ -188,6 +188,10 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   (vers la droite près du bord) ; carte « À suivre » qui apparaît N s avant la fin (Paramètres → « Compte à
   rebours de la vidéo suivante », 3 à 20 s, 8 par défaut) avec le reste de l'écran assombri, et à 0 la vidéo
   suivante démarre sans attendre la fin ; ✕ ou Retour l'annule pour cette vidéo. Vérifié sur la TV (captures).
+- [x] Écran de fin, navigation (22 nov.) : Haut met la vidéo en pause et masque les commandes (« Reprendre la
+  vidéo » ˅ en bas au centre) ; Bas ou Retour relance la lecture et rend la main aux commandes du lecteur (Retour
+  ne quitte plus la vidéo) ; pendant la carte « À suivre », seuls la carte (OK = tout de suite) et le ✕ sont
+  sélectionnables, Retour = ✕, puis « Liens dans la vidéo » revient. Vérifié sur la TV (captures).
 - [ ] Langue préférée des sous-titres (déjà retenue) et activation automatique selon la langue de la vidéo.
 
 ### Personnalisation simple

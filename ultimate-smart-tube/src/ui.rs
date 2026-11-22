@@ -629,6 +629,8 @@ struct St {
     es_nav: bool,
     /// éléments de l'écran de fin affichés au dernier dessin (redessin quand ils apparaissent / disparaissent)
     es_shown: bool,
+    /// vidéo mise en pause en entrant dans « Liens dans la vidéo » (relancée en sortant)
+    es_paused: bool,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -1010,7 +1012,9 @@ impl St {
         self.es.clear();
         self.ended = false;
         self.es_nav = false;
+        self.es_paused = false;
         self.upnext = None;
+        self.up_skip = None;
         if !it.live && !self.reel {
             yt::fetch_endscreen(&self.c, id);
         }
@@ -1289,6 +1293,7 @@ impl St {
         self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
         self.chapters.clear();
         self.es_nav = false;
+        self.es_paused = false;
         self.es.clear();
         self.ended = false;
         self.upnext = None;
@@ -2018,6 +2023,7 @@ fn new_st(c: Cfg) -> St {
         ended: false,
         es_nav: false,
         es_shown: false,
+        es_paused: false,
         hist_id: None,
         hist_at: now,
         hist_paused: false,
