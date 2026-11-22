@@ -338,14 +338,22 @@ pub fn cc_list(id: &str) -> Result<String, String> {
         };
         o.push_str(&format!("t {i}\t{l}\t{}\t{}\n", name.replace(['\t', '\n'], " "), *a as u8));
     }
+    // pas de piste en français : traduction automatique de YouTube (piste 1000 + source, manuelle de préférence)
+    if !p.cc.iter().any(|c| c.0.split('-').next() == Some("fr")) {
+        if let Some(src) = p.cc.iter().position(|c| !c.3).or(if p.cc.is_empty() { None } else { Some(0) }) {
+            o.push_str(&format!("t {}\tfr\tFrançais (traduction automatique)\t1\n", 1000 + src));
+        }
+    }
     Ok(o)
 }
 
 /// Texte d'une piste : « c début_ms TAB durée_ms TAB texte » (⏎ = retour à la ligne).
 pub fn cc_text(id: &str, i: usize) -> Result<String, String> {
     let (p, _) = player(id)?;
-    let (_, _, u, _) = p.cc.get(i).ok_or("piste inconnue")?;
-    let mut r = agent().get(&format!("{u}&fmt=json3")).call().map_err(|e| e.to_string())?;
+    // piste 1000 + n : la piste n traduite en français par YouTube
+    let (src, tl) = if i >= 1000 { (i - 1000, "&tlang=fr") } else { (i, "") };
+    let (_, _, u, _) = p.cc.get(src).ok_or("piste inconnue")?;
+    let mut r = agent().get(&format!("{u}&fmt=json3{tl}")).call().map_err(|e| e.to_string())?;
     let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
     if s.trim().is_empty() {
         return Err("sous-titres vides".into());
