@@ -178,8 +178,11 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [ ] « Statistiques pour les geeks » : codec, définition, débit, tampon, images perdues, serveur googlevideo.
 - [x] Vitesse retenue par chaîne (22 nov.) : la vitesse choisie est gardée pour la chaîne (speeds.txt), les autres
   chaînes restent en vitesse normale. Pas testé.
-- [x] Compte à rebours avant la vidéo suivante (22 nov.) : carte « Vidéo suivante dans 8 s » (titre, barre),
-  OK la lance, Retour annule. Pas testé.
+- [x] Écran de fin comme YouTube (22 nov.) : éléments du créateur (vidéo, playlist, chaîne ; serveur /v1/endscreen,
+  lecteur ANDROID) à leur place sur les dernières secondes, sélectionnables une fois la vidéo finie (flèches, OK :
+  vidéo lue, playlist ouverte, chaîne ouverte) ; carte « À suivre dans N » (miniature, durée, titre, chaîne, ✕),
+  OK la lance, ✕ ou Retour annule, se déplacer arrête le compte à rebours. Vérifié sur la TV (capture) ; navigation
+  entre les éléments pas encore essayée. La carte peut chevaucher un élément du créateur (selon sa mise en page).
 - [ ] Langue préférée des sous-titres (déjà retenue) et activation automatique selon la langue de la vidéo.
 
 ### Personnalisation simple
