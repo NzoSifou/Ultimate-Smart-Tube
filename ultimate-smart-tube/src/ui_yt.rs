@@ -4026,7 +4026,7 @@ impl St {
         match self.sheet {
             1 => self.cc_tracks.len() + 1,
             3 => SLEEPS.len(),
-            4 => 2,
+            4 => 3,
             _ => SPEEDS.len(),
         }
     }
@@ -4054,6 +4054,12 @@ impl St {
             20 => self.sheet_i = (self.sheet_i + 1).min(n.saturating_sub(1)),
             23 | 66 | 96 => {
                 if self.sheet == 4 {
+                    if self.sheet_i == 2 {
+                        self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() };
+                        self.toast(if self.looping.is_some() { "Lecture en boucle activée" } else { "Lecture en boucle désactivée" });
+                        self.sheet = 0;
+                        return true;
+                    }
                     if self.sheet_i == 0 {
                         if self.playing.as_ref().is_some_and(|p| p.live) {
                             self.toast("Vitesse : indisponible en direct");
@@ -4126,7 +4132,11 @@ impl St {
                 .collect()
         } else if self.sheet == 4 {
             let sp = if self.speed == 1.0 { "normale".to_string() } else { format!("{}", self.speed).replace('.', ",") + "×" };
-            vec![(format!("Vitesse : {sp}"), false), (format!("Minuteur : {}", self.sleep_label()), false)]
+            vec![
+                (format!("Vitesse : {sp}"), false),
+                (format!("Minuteur : {}", self.sleep_label()), false),
+                (format!("Lecture en boucle : {}", if self.looping.is_some() { "activée" } else { "désactivée" }), self.looping.is_some()),
+            ]
         } else if self.sheet == 3 {
             SLEEPS.iter().map(|(l, m)| (l.to_string(), (*m == -1 && self.sleep_end) || (*m == 0 && !self.sleep_end && self.sleep_at.is_none()))).collect()
         } else {

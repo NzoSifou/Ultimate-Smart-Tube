@@ -609,6 +609,8 @@ struct St {
     /// minuteur de mise en veille : arrêt à cet instant, ou à la fin de la vidéo en cours
     sleep_at: Option<Instant>,
     sleep_end: bool,
+    /// lecture en boucle de la vidéo en cours (⚙ du lecteur)
+    looping: Option<String>,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -1959,6 +1961,7 @@ fn new_st(c: Cfg) -> St {
         hsearch: false,
         search_back: None,
         sleep_end: false,
+        looping: None,
         hist_id: None,
         hist_at: now,
         hist_paused: false,
@@ -2345,6 +2348,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Ended => {
                     st.note_pos(true);
                     st.save_pos();
+                    // lecture en boucle : la même vidéo depuis le début
+                    if st.looping.is_some() && st.looping == st.playing_id {
+                        if let Some(id) = st.playing_id.clone() {
+                            st.play_next(id);
+                            dirty = true;
+                            continue;
+                        }
+                    }
                     if st.qpos + 1 < st.queue.len() && st.playing_id.as_deref() == st.queue.get(st.qpos).map(|s| s.as_str()) {
                         st.qpos += 1;
                         let id = st.queue[st.qpos].clone();
