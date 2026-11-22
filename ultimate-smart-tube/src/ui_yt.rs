@@ -563,6 +563,31 @@ fn fetch_sheet(c: &super::Cfg, key: &str, url: &str) {
     });
 }
 
+/// Plus → Commentaires : avis sur l'appli, gardés par le serveur (data/feedback.txt) pour le développement.
+const FEEDBACK: [&str; 5] = ["Problème de lecture", "Problème d'image", "Problème de son", "Problème d'affichage de l'appli", "Autre remarque"];
+
+/// Motifs de signalement (API YouTube), lus une fois.
+fn fetch_reasons(c: &super::Cfg) {
+    let c = c.clone();
+    thread::spawn(move || match q(&c, "/v1/report/reasons?l=fr") {
+        Ok(s) => {
+            let mut v: Vec<(String, String, Vec<(String, String)>)> = Vec::new();
+            for l in s.lines() {
+                let f: Vec<&str> = l.get(2..).unwrap_or("").split('\t').collect();
+                if l.starts_with("r ") && f.len() >= 2 {
+                    v.push((f[0].to_owned(), f[1].to_owned(), vec![]));
+                } else if l.starts_with("s ") && f.len() >= 3 {
+                    if let Some(r) = v.iter_mut().find(|r| r.0 == f[0]) {
+                        r.2.push((f[1].to_owned(), f[2].to_owned()));
+                    }
+                }
+            }
+            send(Ev::Reasons(v));
+        }
+        Err(e) => send(Ev::Msg(format!("Signaler : {e}"))),
+    });
+}
+
 /// Qualités proposées (⚙ → Qualité) quand le serveur ne donne pas celles de la vidéo (0 = automatique).
 const QUALS: [i32; 8] = [0, 2160, 1440, 1080, 720, 480, 360, 240];
 
@@ -1068,22 +1093,31 @@ impl St {
     pub(super) fn key_confirm(&mut self, k: i32) -> bool {
         if let Some((ch, _)) = self.confirm.take() {
             if matches!(k, 23 | 66 | 96) {
-                self.do_toggle_sub(&ch);
+                if let Some(r) = ch.strip_prefix("report:") {
+                    let f: Vec<&str> = r.split(':').collect();
+                    if f.len() == 3 {
+                        menu_act(&self.c, format!("/v1/report?id={}&r={}&s={}", f[0], f[1], f[2]), Some("Vidéo signalée à YouTube".into()));
+                    }
+                } else {
+                    self.do_toggle_sub(&ch);
+                }
             }
         }
         true
     }
 
     pub(super) fn draw_confirm(&self, gl: &mut Gl) {
-        let Some((_, name)) = &self.confirm else { return };
+        let Some((key, name)) = &self.confirm else { return };
+        let report = key.starts_with("report:");
+        let (q, btn) = if report { (format!("Signaler cette vidéo à YouTube pour « {name} » ?"), "Signaler") } else { (format!("Se désabonner de {name} ?"), "Se désabonner") };
         gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
         let (w, h) = (760.0, 300.0);
         let (x, y) = ((gl.w - w) / 2.0, (gl.h - h) / 2.0);
         gl.rrect(x, y, w, h, 28.0, [0.13, 0.13, 0.13, 1.0]);
-        gl.text_wrap(&format!("Se désabonner de {name} ?"), x + 48.0, y + 84.0, 44.0, 34, 1, WHITE, w - 96.0, 2);
-        let bw = gl.measure("Se désabonner", 26, 1) + 56.0;
+        gl.text_wrap(&q, x + 48.0, y + 84.0, 44.0, 34, 1, WHITE, w - 96.0, 2);
+        let bw = gl.measure(btn, 26, 1) + 56.0;
         gl.rrect(x + w - bw - 48.0, y + h - 104.0, bw, 60.0, 30.0, WHITE);
-        gl.text("Se désabonner", x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
+        gl.text(btn, x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
         gl.text("OK : confirmer  •  Retour : annuler", x + 48.0, y + h - 64.0, 22, 0, [0.7, 0.7, 0.7, 1.0], w - bw - 120.0);
     }
 
@@ -2551,6 +2585,71 @@ impl St {
         }
     }
 
+    /// ⚙ du lecteur : action de l'entrée `sheet_i` (ordre de base, sans « Piste audio ») ; `real` : position
+    /// affichée (rétablie si la liste reste ouverte, mémorisée pour le retour d'un sous-menu).
+    fn sheet_gear(&mut self, real: usize) {
+                    match self.sheet_i {
+                        0 => {
+                            self.sheet_back = Some(0);
+                            self.sheet = 5;
+                            let cur = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
+                            self.sheet_i = self.qual_opts().iter().position(|q| *q == cur).unwrap_or(0);
+                        }
+                        1 => {
+                            self.sheet_back = Some(1);
+                            self.sheet = 1;
+                            self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
+                        }
+                        2 => {
+                            self.sheet_back = Some(2);
+                            self.sheet = 6;
+                            self.sheet_i = VOLS.iter().position(|v| v.1 == self.pref("drc")).unwrap_or(0);
+                        }
+                        3 if self.playing.as_ref().is_some_and(|p| p.live) => self.toast("Vitesse : indisponible en direct"),
+                        3 => {
+                            self.sheet_back = Some(3);
+                            self.sheet = 2;
+                            self.sheet_i = SPEEDS.iter().position(|s| *s == self.speed).unwrap_or(3);
+                        }
+                        4 => {
+                            self.sheet_back = Some(4);
+                            self.sheet = 3;
+                            self.sheet_i = if self.sleep_end { 1 } else if self.sleep_at.is_some() { 99 } else { 0 }.min(SLEEPS.len() - 1);
+                        }
+                        // cases à cocher : le menu reste ouvert, la case change
+                        5 => self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() },
+                        6 => {
+                            // format de l'image : d'origine (bandes noires) ou remplir l'écran (bords coupés)
+                            let z = if self.pref("zoom") == "1" { "0" } else { "1" };
+                            self.set_pref("zoom", z);
+                        }
+                        _ => self.geek = !self.geek,
+                    }
+        if self.sheet == 4 {
+            self.sheet_i = real;
+        }
+        if let Some(b) = self.sheet_back.as_mut() {
+            if real > 3 && *b + 1 == real {
+                *b = real;
+            }
+        }
+    }
+
+    /// Pistes audio de la vidéo en cours (doublages).
+    fn cur_tracks(&self) -> Vec<(String, String, bool)> {
+        self.playing_id.as_ref().and_then(|id| self.res.get(id)).map(|r| r.0.tracks.clone()).unwrap_or_default()
+    }
+
+    /// Piste jouée : celle choisie par le serveur, sinon celle par défaut.
+    fn cur_track(&self) -> String {
+        let r = self.playing_id.as_ref().and_then(|id| self.res.get(id));
+        match r {
+            Some(r) if !r.0.atrack.is_empty() => r.0.atrack.clone(),
+            Some(r) => r.0.tracks.iter().find(|t| t.2).map(|t| t.0.clone()).unwrap_or_default(),
+            None => String::new(),
+        }
+    }
+
     /// ⚙ → Qualité : « Auto » puis les qualités de la vidéo en cours (comme YouTube : rien au-dessus de la source).
     fn qual_opts(&self) -> Vec<i32> {
         let q = self.playing_id.as_ref().and_then(|id| self.res.get(id)).map(|r| r.0.quals.clone()).unwrap_or_default();
@@ -3756,6 +3855,14 @@ impl St {
 
     /// Capacités envoyées au serveur : celles imposées au lancement (tests), sinon d'après les réglages.
     pub(super) fn caps(&self) -> String {
+        let at = match &self.a_force {
+            Some((id, t)) if self.playing_id.as_deref() == Some(id.as_str()) || self.pending_play.as_ref().is_some_and(|p| p.0 == *id) => format!("&at={}", enc(t)),
+            _ => String::new(),
+        };
+        self.caps_base() + &at
+    }
+
+    fn caps_base(&self) -> String {
         const DEF: &str = "c=av01,vp9,avc1&h=2160&fps=60&hdr=0&ac=opus,mp4a";
         if self.c.caps != DEF {
             return self.c.caps.clone();
@@ -4965,10 +5072,14 @@ impl St {
         match self.sheet {
             1 => self.cc_tracks.len() + 1,
             3 => SLEEPS.len(),
-            4 => 8,
+            4 => 8 + (self.cur_tracks().len() > 1) as usize,
             5 => self.qual_opts().len(),
             6 => VOLS.len(),
             7 => 6,
+            8 => self.cur_tracks().len(),
+            9 => self.reasons.len().max(1),
+            10 => self.reasons.get(self.reason_i).map_or(1, |r| r.2.len()),
+            11 => FEEDBACK.len(),
             _ => SPEEDS.len(),
         }
     }
@@ -4992,6 +5103,10 @@ impl St {
         let n = self.sheet_len();
         match k {
             // Retour dans un sous-menu ouvert depuis « Paramètres » : on y revient (comme YouTube)
+            4 | 111 | 21 if self.sheet == 10 => {
+                self.sheet = 9;
+                self.sheet_i = self.reason_i;
+            }
             4 | 111 | 21 if self.sheet != 4 && self.sheet != 7 && self.sheet_back.is_some() => {
                 self.sheet_i = self.sheet_back.take().unwrap_or(0);
                 self.sheet = if self.reel { 7 } else { 4 };
@@ -5016,53 +5131,92 @@ impl St {
                             self.sheet = 1;
                             self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
                         }
-                        2 => self.toast("Une seule piste audio pour ce Short"),
-                        3 => self.toast("Signaler : pas encore disponible"),
-                        4 => self.toast("Commentaires à YouTube : pas encore disponible"),
-                        _ => self.geek = !self.geek,
-                    }
-                    return true;
-                }
-                if self.sheet == 4 {
-                    match self.sheet_i {
-                        0 => {
-                            self.sheet_back = Some(0);
-                            self.sheet = 5;
-                            let cur = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
-                            self.sheet_i = self.qual_opts().iter().position(|q| *q == cur).unwrap_or(0);
-                        }
-                        1 => {
-                            self.sheet_back = Some(1);
-                            self.sheet = 1;
-                            self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
-                        }
                         2 => {
-                            self.sheet_back = Some(2);
-                            self.sheet = 6;
-                            self.sheet_i = VOLS.iter().position(|v| v.1 == self.pref("drc")).unwrap_or(0);
+                            let t = self.cur_tracks();
+                            if t.len() < 2 {
+                                self.toast("Une seule piste audio pour cette vidéo");
+                            } else {
+                                let cur = self.cur_track();
+                                self.sheet_back = Some(2);
+                                self.sheet = 8;
+                                self.sheet_i = t.iter().position(|x| x.0 == cur).unwrap_or(0);
+                            }
                         }
-                        3 if self.playing.as_ref().is_some_and(|p| p.live) => self.toast("Vitesse : indisponible en direct"),
                         3 => {
+                            if self.reasons.is_empty() {
+                                fetch_reasons(&self.c);
+                            }
                             self.sheet_back = Some(3);
-                            self.sheet = 2;
-                            self.sheet_i = SPEEDS.iter().position(|s| *s == self.speed).unwrap_or(3);
+                            self.sheet = 9;
+                            self.sheet_i = 0;
                         }
                         4 => {
                             self.sheet_back = Some(4);
-                            self.sheet = 3;
-                            self.sheet_i = if self.sleep_end { 1 } else if self.sleep_at.is_some() { 99 } else { 0 }.min(SLEEPS.len() - 1);
-                        }
-                        // cases à cocher : le menu reste ouvert, la case change
-                        5 => self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() },
-                        6 => {
-                            // format de l'image : d'origine (bandes noires) ou remplir l'écran (bords coupés)
-                            let z = if self.pref("zoom") == "1" { "0" } else { "1" };
-                            self.set_pref("zoom", z);
+                            self.sheet = 11;
+                            self.sheet_i = 0;
                         }
                         _ => self.geek = !self.geek,
                     }
                     return true;
                 }
+                if self.sheet == 8 {
+                    // piste audio : on relit à la même position avec la piste choisie
+                    if let (Some(t), Some(id)) = (self.cur_tracks().get(self.sheet_i).cloned(), self.playing_id.clone()) {
+                        self.a_force = Some((id.clone(), t.0));
+                        let pos = crate::play_pos_ms().unwrap_or(0);
+                        self.res.remove(&id);
+                        self.cast_at = Some((id.clone(), pos.max(1001)));
+                        let at = self.playing.as_ref().and_then(|p| p.at);
+                        self.play(id, at);
+                        self.toast(format!("Piste audio : {}", t.1));
+                    }
+                    self.sheet = 0;
+                    return true;
+                }
+                if self.sheet == 9 || self.sheet == 10 {
+                    // Signaler : motif (puis motif secondaire), confirmation avant l'envoi
+                    let Some(r) = self.reasons.get(if self.sheet == 9 { self.sheet_i } else { self.reason_i }).cloned() else { return true };
+                    if self.sheet == 9 && !r.2.is_empty() {
+                        self.reason_i = self.sheet_i;
+                        self.sheet = 10;
+                        self.sheet_i = 0;
+                        return true;
+                    }
+                    let (sid, label) = match self.sheet {
+                        10 => r.2.get(self.sheet_i).map(|s| (s.0.clone(), format!("{} : {}", r.1, s.1))).unwrap_or_default(),
+                        _ => (String::new(), r.1.clone()),
+                    };
+                    let id = self.playing_id.clone().unwrap_or_default();
+                    self.confirm = Some((format!("report:{id}:{}:{sid}", r.0), label));
+                    self.sheet = 0;
+                    return true;
+                }
+                if self.sheet == 11 {
+                    let id = self.playing_id.clone().unwrap_or_default();
+                    let k = FEEDBACK[self.sheet_i];
+                    menu_act(&self.c, format!("/v1/feedback?id={id}&v={}&k={}", enc(env!("CARGO_PKG_VERSION")), enc(k)), Some("Merci ! Avis envoyé".into()));
+                    self.sheet = 0;
+                    return true;
+                }
+                if self.sheet == 4 {
+                    // vidéo doublée : « Piste audio » après « Audio » (les entrées suivantes descendent d'un cran)
+                    let tr = self.cur_tracks().len() > 1;
+                    if tr && self.sheet_i == 3 {
+                        let cur = self.cur_track();
+                        let i = self.cur_tracks().iter().position(|x| x.0 == cur).unwrap_or(0);
+                        self.sheet_back = Some(3);
+                        self.sheet = 8;
+                        self.sheet_i = i;
+                        return true;
+                    }
+                    let real = self.sheet_i;
+                    if tr && real > 3 {
+                        self.sheet_i -= 1;
+                    }
+                    self.sheet_gear(real);
+                    return true;
+                }
+
                 if self.sheet == 6 {
                     // volume : appliqué tout de suite à la vidéo en cours
                     let v = VOLS[self.sheet_i].1;
@@ -5177,11 +5331,41 @@ impl St {
                 }
                 "Minuteur de mise en veille"
             }
+            8 => {
+                let cur = self.cur_track();
+                for t in self.cur_tracks() {
+                    items.push((None, t.1.clone(), String::new(), if t.0 == cur { 4 } else { 0 }));
+                }
+                "Piste audio"
+            }
+            9 => {
+                if self.reasons.is_empty() {
+                    items.push((None, "Chargement…".into(), String::new(), 0));
+                }
+                for r in &self.reasons {
+                    items.push((None, r.1.clone(), String::new(), if r.2.is_empty() { 0 } else { 1 }));
+                }
+                "Signaler la vidéo"
+            }
+            10 => {
+                for s in self.reasons.get(self.reason_i).map(|r| r.2.clone()).unwrap_or_default() {
+                    items.push((None, s.1, String::new(), 0));
+                }
+                "Signaler la vidéo"
+            }
+            11 => {
+                for k in FEEDBACK {
+                    items.push((None, k.to_string(), String::new(), 0));
+                }
+                "Envoyer un avis sur l'appli"
+            }
             7 => {
                 let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|t| t.0 == s)).map_or("Désactivés".to_string(), |t| t.2.clone());
                 items.push((Some(ic::BOOKMARK), "Enregistrer dans une playlist".into(), String::new(), 1));
                 items.push((Some(ic::CLOSED_CAPTION), "Sous-titres".into(), cc, 1));
-                items.push((Some(ic::RECORD_VOICE_OVER), "Piste audio".into(), "Originale".into(), 1));
+                let cur = self.cur_track();
+                let tn = self.cur_tracks().into_iter().find(|t| t.0 == cur).map_or("Originale".to_string(), |t| t.1);
+                items.push((Some(ic::RECORD_VOICE_OVER), "Piste audio".into(), tn, 1));
                 items.push((Some(ic::FLAG), "Signaler".into(), String::new(), 1));
                 items.push((Some(ic::FEEDBACK), "Commentaires".into(), String::new(), 1));
                 items.push((Some(ic::BUG_REPORT), "Stats pour les nerds".into(), String::new(), if self.geek { 3 } else { 2 }));
@@ -5200,6 +5384,11 @@ impl St {
                 items.push((Some(ic::CLOSED_CAPTION), "Sous-titres".into(), cc, 1));
                 let vol = VOLS.iter().find(|v| v.1 == self.pref("drc")).map_or("Normalisé", |v| v.0);
                 items.push((Some(ic::VOLUME_UP), "Audio".into(), vol.to_string(), 1));
+                if self.cur_tracks().len() > 1 {
+                    let cur = self.cur_track();
+                    let tn = self.cur_tracks().into_iter().find(|t| t.0 == cur).map_or(String::new(), |t| t.1);
+                    items.push((Some(ic::RECORD_VOICE_OVER), "Piste audio".into(), tn, 1));
+                }
                 items.push((Some(ic::SPEED), "Vitesse".into(), sp, 1));
                 items.push((Some(ic::BEDTIME), "Minuteur de mise en veille".into(), sl, 1));
                 items.push((Some(ic::REPEAT), "Lire en boucle".into(), String::new(), if self.looping.is_some() { 3 } else { 2 }));

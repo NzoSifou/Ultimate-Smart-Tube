@@ -238,10 +238,61 @@ pub fn atracks(p: &Player) -> Vec<(String, String, bool)> {
     let mut v: Vec<(String, String, bool)> = Vec::new();
     for f in p.fmts.iter().filter(|f| f.mime.starts_with("audio/") && !f.atrack.is_empty()) {
         if !v.iter().any(|x| x.0 == f.atrack) {
-            v.push((f.atrack.clone(), f.aname.clone(), f.def_audio));
+            // le client du serveur répond en anglais : nom français d'après le code de langue (« fr-FR.4 »)
+            let code = f.atrack.split('.').next().unwrap_or("");
+            let (lang, region) = code.split_once('-').unwrap_or((code, ""));
+            let name = match lang_fr(lang) {
+                Some(n) if region.is_empty() => n.to_owned(),
+                Some(n) => format!("{n} ({region})"),
+                None => f.aname.split(" original").next().unwrap_or(&f.aname).to_owned(),
+            };
+            let orig = f.aname.contains("original");
+            v.push((f.atrack.clone(), if orig { format!("{name} original") } else { name }, f.def_audio));
         }
     }
     v
+}
+
+/// Nom français d'une langue (code ISO 639-1), pour les pistes audio.
+fn lang_fr(l: &str) -> Option<&'static str> {
+    Some(match l {
+        "fr" => "Français",
+        "en" => "Anglais",
+        "es" => "Espagnol",
+        "de" => "Allemand",
+        "it" => "Italien",
+        "pt" => "Portugais",
+        "nl" => "Néerlandais",
+        "pl" => "Polonais",
+        "ru" => "Russe",
+        "uk" => "Ukrainien",
+        "tr" => "Turc",
+        "ar" => "Arabe",
+        "hi" => "Hindi",
+        "bn" => "Bengali",
+        "ta" => "Tamoul",
+        "te" => "Télougou",
+        "ml" => "Malayalam",
+        "mr" => "Marathi",
+        "ja" => "Japonais",
+        "ko" => "Coréen",
+        "zh" => "Chinois",
+        "th" => "Thaï",
+        "vi" => "Vietnamien",
+        "id" => "Indonésien",
+        "ms" => "Malais",
+        "fil" => "Filipino",
+        "he" => "Hébreu",
+        "el" => "Grec",
+        "sv" => "Suédois",
+        "da" => "Danois",
+        "no" | "nb" => "Norvégien",
+        "fi" => "Finnois",
+        "cs" => "Tchèque",
+        "ro" => "Roumain",
+        "hu" => "Hongrois",
+        _ => return None,
+    })
 }
 
 fn fam(codec: &str) -> &'static str {

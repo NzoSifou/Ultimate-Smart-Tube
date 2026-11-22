@@ -188,6 +188,9 @@ pub struct Res {
     pub vclen: u64,
     /// qualités disponibles (petit côté, de la meilleure à la moins bonne)
     pub quals: Vec<i32>,
+    /// pistes audio (doublages) : (identifiant, nom, par défaut) ; piste choisie (vide : par défaut)
+    pub tracks: Vec<(String, String, bool)>,
+    pub atrack: String,
 }
 
 pub struct Resp {
@@ -413,6 +416,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
     let mut loud = 0f32;
     let (mut vcodec, mut acodec, mut fps, mut vclen) = (String::new(), String::new(), 0i32, 0u64);
     let mut quals = Vec::new();
+    let (mut tracks, mut atrack) = (Vec::new(), String::new());
     for l in body.lines() {
         match l.split_once(' ') {
             Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
@@ -435,6 +439,13 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
             }
             Some(("g", x)) => loud = x.trim().parse().unwrap_or(0.0),
             Some(("q", x)) => quals = x.trim().split(',').filter_map(|s| s.parse().ok()).collect(),
+            Some(("A", x)) => {
+                let f: Vec<&str> = x.split('\t').collect();
+                if f.len() >= 3 {
+                    tracks.push((f[0].to_owned(), f[1].to_owned(), f[2].trim() == "1"));
+                }
+            }
+            Some(("k", x)) => atrack = x.trim().to_owned(),
             Some(("x", x)) => color = if x.trim() == "hlg" { 2 } else { 1 },
             // L durée_segment_s dvr fenêtre_s
             Some(("L", x)) => {
@@ -447,5 +458,5 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
             _ => {}
         }
     }
-    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen, quals })
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen, quals, tracks, atrack })
 }

@@ -173,13 +173,36 @@ pub fn abuse_reasons(a: &Acct) -> Result<String, String> {
         }
     }
     let tok = acct::token(a)?;
-    let v = api_get(&format!("{API}/videoAbuseReportReasons?part=snippet&hl=fr_FR"), &tok)?;
+    let v = api_get(&format!("{API}/videoAbuseReportReasons?part=snippet&hl=fr"), &tok)?;
+    // l'API répond en anglais malgré hl : libellés français pour les motifs connus
+    let fr = |id: &str, en: &str| -> String {
+        match id {
+            "N" => "Contenu à caractère sexuel",
+            "V" => "Contenu violent, haineux ou dangereux",
+            "35" => "Incitation à la violence ou à la haine",
+            "38" => "Suicide ou automutilation",
+            "39" => "Médicaments ou consommation de drogues",
+            "41" => "Violence explicite",
+            "43" => "Armes",
+            "44" => "Sécurité numérique",
+            "40" => "Autres actes violents, haineux ou dangereux",
+            "C" => "Maltraitance d'enfants",
+            "M" => "Désinformation médicale",
+            "E" => "Extrémisme violent",
+            "H" => "Harcèlement ou intimidation",
+            "S" => "Spam ou contenu trompeur",
+            "L" => "Problème juridique",
+            _ => en,
+        }
+        .to_owned()
+    };
     let mut o = String::new();
     for it in v["items"].as_array().into_iter().flatten() {
         let id = it["id"].as_str().unwrap_or("");
-        o.push_str(&format!("r {id}\t{}\n", clean(it["snippet"]["label"].as_str().unwrap_or(""))));
+        o.push_str(&format!("r {id}\t{}\n", clean(&fr(id, it["snippet"]["label"].as_str().unwrap_or("")))));
         for s in it["snippet"]["secondaryReasons"].as_array().into_iter().flatten() {
-            o.push_str(&format!("s {id}\t{}\t{}\n", s["id"].as_str().unwrap_or(""), clean(s["label"].as_str().unwrap_or(""))));
+            let sid = s["id"].as_str().unwrap_or("");
+            o.push_str(&format!("s {id}\t{sid}\t{}\n", clean(&fr(sid, s["label"].as_str().unwrap_or("")))));
         }
     }
     *C.lock().unwrap() = Some((std::time::Instant::now(), o.clone()));

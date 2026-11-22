@@ -61,6 +61,8 @@ pub enum Ev {
     /// menu d'options d'une vidéo, playlists où l'enregistrer, message à afficher
     Menu(String, Vec<(usize, String, String, String)>),
     Pls(String, Vec<(String, String, bool)>),
+    /// motifs de signalement : (id, libellé, motifs secondaires (id, libellé))
+    Reasons(Vec<(String, String, Vec<(String, String)>)>),
     Msg(String),
     /// planches de miniatures : (vidéo, largeur, hauteur, nombre, colonnes, lignes, intervalle ms, adresse)
     Sb(String, yt::Sb),
@@ -771,6 +773,11 @@ struct St {
     rfoc_at: Instant,
     /// Short où l'on s'est abonné : la ligne « Abonné » reste affichée
     rsub: Option<String>,
+    /// piste audio choisie pour la vidéo en cours (Plus → Piste audio) : (vidéo, piste)
+    a_force: Option<(String, String)>,
+    /// Signaler : motifs de YouTube, motif principal choisi
+    reasons: Vec<(String, String, Vec<(String, String)>)>,
+    reason_i: usize,
     tcol: HashMap<String, Rgba>,
     /// dernier arrêt de lecture (pas de décodeur préparé juste après : la mémoire 4K n'est pas encore libre)
     stopped_at: Instant,
@@ -2499,6 +2506,9 @@ fn new_st(c: Cfg) -> St {
         rfoc: 0,
         rfoc_at: Instant::now(),
         rsub: None,
+        a_force: None,
+        reasons: vec![],
+        reason_i: 0,
         tcol: HashMap::new(),
         stopped_at: Instant::now(),
         replay: None,
@@ -2651,6 +2661,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         m.loading = false;
                         dirty = true;
                     }
+                }
+                Ev::Reasons(v) => {
+                    st.reasons = v;
+                    dirty = true;
                 }
                 Ev::Pls(id, pls) => {
                     if let Some(m) = st.menu.as_mut().filter(|m| m.id == id) {
