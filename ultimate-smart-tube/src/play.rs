@@ -97,6 +97,8 @@ static TUN: AtomicBool = AtomicBool::new(false);
 /// débit du dernier bloc vidéo Mo/s, mode tunneled)
 #[derive(Clone, Default)]
 pub struct Stats {
+    /// images affichées depuis le début (« dropped of N »)
+    pub frames: u64,
     pub mime: String,
     pub w: i32,
     pub h: i32,
@@ -107,6 +109,8 @@ pub struct Stats {
     pub tun: bool,
 }
 pub static STATS: std::sync::Mutex<Option<Stats>> = std::sync::Mutex::new(None);
+/// octets téléchargés (vidéo + son), pour « Network Activity »
+pub static DL_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Gain du son (normalisation du volume, f32 en bits) : 1 = inchangé.
 pub static GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
@@ -398,6 +402,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
             }
         }
         let n = end + 1 - off;
+        DL_BYTES.fetch_add(n, Relaxed);
         if n >= 1 << 20 {
             if tag.starts_with('v') {
                 let r = n as f32 * 1e3 / (now_ns() - t0).max(1) as f32;
@@ -1174,10 +1179,12 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
         if now - last >= 2_000_000_000 {
             tot_drop += drop_;
             let (fps, buf) = (rend as f32 * 1e9 / (now - last) as f32, p.len() >> 10);
+            let shown = rend as u64;
             stats(|x| {
                 x.fps = fps;
                 x.drop = tot_drop;
                 x.buf_kb = buf;
+                x.frames += shown;
             });
             if !UPAUSE.load(Relaxed) {
                 l!("v stat: {:.1} img/s, perdues {drop_} (total {tot_drop}), tampon {} Ko, t={:.1}s", rend as f64 * 1e9 / (now - last) as f64, p.len() >> 10, media_now().unwrap_or(0) as f64 / 1e6);

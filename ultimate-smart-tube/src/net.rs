@@ -166,7 +166,7 @@ pub fn pool_put(c: Conn) {
 }
 
 /// Résultat d'une résolution : URL des flux + codec et taille de la vidéo (pour préparer le décodeur).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Res {
     pub dur: i64,
     pub v: String,
@@ -181,6 +181,11 @@ pub struct Res {
     pub dvr: i64,
     /// écart de volume avec la cible de YouTube (dB, positif = trop fort)
     pub loud: f32,
+    /// codecs complets (« av01.0.08M.08 », « opus »), images/s, taille du flux vidéo (octets)
+    pub vcodec: String,
+    pub acodec: String,
+    pub fps: i32,
+    pub vclen: u64,
 }
 
 pub struct Resp {
@@ -404,6 +409,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
     let body = String::from_utf8_lossy(&b);
     let (mut d, mut v, mut a, mut mime, mut w, mut h, mut color, mut seg, mut dvr) = (0i64, None, None, String::new(), 0, 0, 0, 5000i64, 0i64);
     let mut loud = 0f32;
+    let (mut vcodec, mut acodec, mut fps, mut vclen) = (String::new(), String::new(), 0i32, 0u64);
     for l in body.lines() {
         match l.split_once(' ') {
             Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
@@ -415,8 +421,15 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
                 mime = if c.starts_with("av01") { "video/av01" } else if c.starts_with("vp9") || c.starts_with("vp09") { "video/x-vnd.on2.vp9" } else { "video/avc" }.into();
                 w = f.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
                 h = f.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
+                vcodec = c.to_owned();
+                fps = f.get(5).and_then(|s| s.parse().ok()).unwrap_or(0);
+                vclen = f.get(6).and_then(|s| s.parse().ok()).unwrap_or(0);
             }
-            Some(("a", x)) => a = x.rsplit(' ').next().map(str::to_owned),
+            Some(("a", x)) => {
+                // a itag mime codec clen url
+                a = x.rsplit(' ').next().map(str::to_owned);
+                acodec = x.split(' ').nth(2).unwrap_or("").to_owned();
+            }
             Some(("g", x)) => loud = x.trim().parse().unwrap_or(0.0),
             Some(("x", x)) => color = if x.trim() == "hlg" { 2 } else { 1 },
             // L durée_segment_s dvr fenêtre_s
@@ -430,5 +443,5 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
             _ => {}
         }
     }
-    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud })
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen })
 }

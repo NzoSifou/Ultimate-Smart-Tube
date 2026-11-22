@@ -207,7 +207,8 @@ fn age(ts: i64) -> String {
         2_592_000..31_536_000 => format!("il y a {} mois", d / 2_592_000),
         _ => {
             let y = d / 31_536_000;
-            format!("il y a {y} an{}", if y > 1 { "s" } else { "" })
+            // l'appli TV abrège les années : « il y a 1 a »
+            format!("il y a {y} a")
         }
     }
 }
@@ -568,6 +569,10 @@ struct St {
     chapters: Vec<(i64, String)>,
     /// dernière recherche lancée (cible ms, instant) : l'horloge du son met un instant à s'y recaler
     seek_last: Option<(i64, Instant)>,
+    /// avance rapide aux flèches, comme l'appli YouTube : rien n'est appliqué avant OK (Retour annule)
+    seek_wait: bool,
+    /// vidéo mise en pause le temps de choisir l'endroit (relancée à la validation ou à l'annulation)
+    seek_pause: bool,
     /// premier appui sur Retour (réglages « deux appuis »)
     back_at: Option<Instant>,
     /// section de départ à ouvrir dès que l'écran est prêt
@@ -634,6 +639,15 @@ struct St {
     /// « Statistiques pour les geeks » affichées (⚙ du lecteur), dernier redessin
     geek: bool,
     geek_t: Instant,
+    /// sous-menu ouvert depuis « Paramètres » : ligne à resélectionner au retour
+    sheet_back: Option<usize>,
+    /// historique des graphes (vitesse de connexion Kbit/s, activité réseau Ko, tampon s), octets déjà comptés,
+    /// identifiant de lecture affiché (sCPN)
+    geek_hist: std::collections::VecDeque<(f32, f32, f32)>,
+    geek_dl: u64,
+    /// nombre de points mesurés (position d'écriture du graphe circulaire)
+    geek_n: u64,
+    geek_cpn: String,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -849,6 +863,16 @@ impl St {
         self.ahdr.set(if self.hdr { 1.0 } else { 0.0 });
         self.agr.set(self.sg.map_or(0.0, |(r, _)| r as f32));
         self.aov.set(if self.playing.is_some() && self.ov_visible() && self.panel == 0 { 1.0 } else { 0.0 });
+        // menu Paramètres du lecteur : la vidéo se réduit à gauche comme dans l'appli YouTube, et revient en
+        // plein écran à la fermeture
+        if self.playing.is_some() && self.panel == 0 && !self.reel {
+            if self.sheet != 0 && self.vb.1 < 0.5 {
+                self.vid_to(1.0);
+            } else if self.sheet == 0 && self.vb.1 > 0.5 {
+                self.sheet_back = None;
+                self.vid_to(0.0);
+            }
+        }
     }
     fn step(&mut self, dt: f32) -> bool {
         let mut any = self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
@@ -991,6 +1015,8 @@ impl St {
         self.paused = false;
         self.seek = None;
         self.seek_last = None;
+        self.seek_wait = false;
+        self.seek_pause = false;
         self.panel = 0;
         self.ov_focus = yt::PLAY;
         self.info_for(id);
@@ -1163,6 +1189,46 @@ impl St {
         let base = self.seek.map(|s| s.0).or_else(|| self.recent_seek()).or_else(crate::play_pos_ms).unwrap_or(0);
         let dur = self.playing.as_ref().map_or(i64::MAX, |p| p.dur.max(2000));
         self.seek = Some(((base + d).clamp(0, dur - 1000), Instant::now()));
+    }
+
+    /// Applique la position choisie (avance rapide, chapitre, moment fort).
+    fn do_seek(&mut self) {
+        let Some((t, _)) = self.seek.take() else { return };
+        self.seek_wait = false;
+        self.seek_pause = false;
+        let edge = crate::live_edge_ms().unwrap_or(0);
+        self.seek_last = Some((if t == i64::MAX { edge - self.playing.as_ref().map_or(0, |p| p.seg) } else { t }, Instant::now()));
+        if let Some(seg) = self.playing.as_ref().filter(|p| p.live).map(|p| p.seg) {
+            // retour au direct alors qu'on y est déjà : rien à recharger
+            let at_live = self.live_lag().1;
+            if t != i64::MAX || !at_live {
+                crate::play_live_seek(if t == i64::MAX { None } else { Some(t) }, seg);
+            }
+        } else if !crate::play_seek(t) {
+            self.toast("Recherche impossible sur cette vidéo");
+        }
+        self.paused = false;
+    }
+
+    /// Avance rapide aux flèches annulée (Retour) : la vidéo reprend là où elle était.
+    fn cancel_seek(&mut self) {
+        self.seek = None;
+        self.seek_wait = false;
+        if std::mem::take(&mut self.seek_pause) && self.paused {
+            self.paused = crate::play_pause();
+        }
+    }
+
+    /// Position affichée : celle qu'on vient de choisir tant que la vidéo ne l'a pas rejointe (chargement), pour
+    /// que la barre ne revienne pas un instant à l'ancienne position.
+    fn shown_pos(&self) -> Option<i64> {
+        let real = crate::play_pos_ms();
+        if let Some((t, at)) = self.seek_last {
+            if at.elapsed() < Duration::from_secs(15) && real.is_none_or(|r| (r - t).abs() > 2500) {
+                return Some(t);
+            }
+        }
+        real
     }
 
     /// Position d'une recherche lancée il y a moins de 2 s (l'horloge peut encore donner l'ancienne position).
@@ -1832,6 +1898,10 @@ impl St {
         let vp = self.vid_p();
         if self.panel != 0 || vp > 0.001 || self.vid_cover() > 0.001 {
             self.draw_panel(gl, vp);
+            if self.panel == 0 {
+                self.draw_sheet(gl);
+                self.draw_geek(gl);
+            }
             self.draw_toast(gl, 980.0);
             self.draw_confirm(gl);
             gl.present([0.0; 4]);
@@ -1888,9 +1958,12 @@ impl St {
         if tg > 0.0 {
             gl.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55 * tg]);
         }
-        let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
-        gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
-        if matches!(self.pref("clock"), "2" | "3" | "4") {
+        let scrubbing = self.seek_wait && self.seek.is_some();
+        if !scrubbing {
+            let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
+            gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
+        }
+        if matches!(self.pref("clock"), "2" | "3" | "4") && (!scrubbing || matches!(self.pref("clock"), "3" | "4")) {
             self.draw_clock(gl, 1824.0, 138.0, false);
         }
         gl.alpha = a * (1.0 - tg);
@@ -1918,20 +1991,42 @@ impl St {
             gl.rrect(96.0, 668.0, bw, 40.0, 8.0, RED);
             gl.text("EN DIRECT", 110.0, 697.0, 24, 1, WHITE, bw);
         } else {
-            let pos = self.seek.map(|s| s.0).or_else(crate::play_pos_ms).unwrap_or(0);
+            let pos = self.seek.map(|s| s.0).or_else(|| self.shown_pos()).unwrap_or(0);
             let f = (pos as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
-            const TC: [f32; 4] = [0.72, 0.72, 0.72, 1.0];
-            let tw = gl.text(&hms(pos), 96.0, 685.0, 22, 1, TC, 300.0);
-            // chapitre en cours (ou visé pendant l'avance rapide)
-            if let Some((_, ct)) = self.chapters.iter().rev().find(|c| c.0 <= pos) {
-                gl.text(&format!("•  {ct}"), 96.0 + tw + 14.0, 685.0, 22, 1, [0.93, 0.93, 0.93, 1.0], 1100.0);
+            // temps et chapitre (« 0:11 • The goal of the video ») en gris clair, durée plus sombre, comme l'appli TV
+            const TC: [f32; 4] = [0.82, 0.82, 0.82, 1.0];
+            const DC: [f32; 4] = [0.667, 0.667, 0.667, 1.0];
+            // avance rapide aux flèches : seulement la barre et l'aperçu (comme l'appli YouTube)
+            let scrub = self.seek_wait && self.seek.is_some();
+            if !scrub {
+                let lbl = match self.chapters.iter().rev().find(|c| c.0 <= pos) {
+                    Some((_, ct)) => format!("{} • {ct}", hms(pos)),
+                    None => hms(pos),
+                };
+                gl.text(&lbl, 96.0, 685.0, 22, 1, TC, 1400.0);
+                let d = hms(p.dur);
+                let dw = gl.measure(&d, 22, 1);
+                gl.text(&d, 1824.0 - dw, 685.0, 22, 1, DC, 300.0);
             }
-            let d = hms(p.dur);
-            let dw = gl.measure(&d, 22, 1);
-            gl.text(&d, 1824.0 - dw, 685.0, 22, 1, TC, 300.0);
-            // barre de 8 px ; sélectionnée (avance rapide) : partie lue rouge + curseur blanc
-            gl.rrect(96.0, 710.0, 1728.0, 8.0, 4.0, [1.0, 1.0, 1.0, 0.35]);
-            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, self.bar_color(fbar));
+            // barre de 8 px coupée aux chapitres (6 px de vide juste avant chaque chapitre, comme YouTube) ;
+            // sélectionnée (avance rapide) : partie lue en couleur + curseur blanc
+            let fx = 96.0 + 1728.0 * f;
+            let dur_f = p.dur.max(1) as f32;
+            let mut cuts: Vec<f32> = self.chapters.iter().skip(1).map(|c| 96.0 + 1728.0 * (c.0 as f32 / dur_f).clamp(0.0, 1.0)).collect();
+            cuts.push(1830.0);
+            let mut x0 = 96.0f32;
+            let bc = self.bar_color(fbar);
+            for (i, c) in cuts.iter().enumerate() {
+                let last = i + 1 == cuts.len();
+                let x1 = if last { 1824.0 } else { c - 6.0 };
+                if x1 > x0 {
+                    gl.rrect(x0, 710.0, x1 - x0, 8.0, 3.0, [1.0, 1.0, 1.0, 0.35]);
+                    if fx > x0 {
+                        gl.rrect(x0, 710.0, (fx.min(x1) - x0).max(6.0), 8.0, 3.0, bc);
+                    }
+                }
+                x0 = *c;
+            }
             for (a, b, cat) in self.skips.iter().filter(|g| self.skip_on(&g.2)) {
                 let (x0, x1) = (96.0 + 1728.0 * (*a as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0), 96.0 + 1728.0 * (*b as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0));
                 // passage arrondi, détaché du reste de la barre par deux fines coupures (comme les chapitres de YouTube) :
@@ -1954,11 +2049,6 @@ impl St {
                     }
                 }
             }
-            // limites des chapitres : petites coupures dans la barre, comme YouTube
-            for (t, _) in self.chapters.iter().skip(1) {
-                let x = 96.0 + 1728.0 * (*t as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
-                gl.rect(x - 2.0, 708.0, 4.0, 12.0, [0.0, 0.0, 0.0, 0.9]);
-            }
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
@@ -1968,9 +2058,11 @@ impl St {
             }
         }
         // boutons : chaîne, description, abonnement, précédente / lecture / suivante, j'aime, je n'aime pas, commentaires
-        self.draw_buttons(gl);
-        gl.alpha = a;
-        self.draw_sugg(gl);
+        if !scrubbing {
+            self.draw_buttons(gl);
+            gl.alpha = a;
+            self.draw_sugg(gl);
+        }
         gl.alpha = 1.0;
         if self.sg.is_none() && self.seek.is_none() {
             self.draw_cc(gl, true);
@@ -2054,6 +2146,8 @@ fn new_st(c: Cfg) -> St {
         chapters: vec![],
         clock_min: 99,
         seek_last: None,
+        seek_wait: false,
+        seek_pause: false,
         back_at: None,
         start_pending: true,
         sec: (0, 0, false),
@@ -2097,6 +2191,11 @@ fn new_st(c: Cfg) -> St {
         es_paused: false,
         geek: false,
         geek_t: Instant::now(),
+        sheet_back: None,
+        geek_hist: std::collections::VecDeque::new(),
+        geek_dl: 0,
+        geek_n: 0,
+        geek_cpn: String::new(),
         hist_id: None,
         hist_at: now,
         hist_paused: false,
@@ -2840,6 +2939,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         // statistiques pour les geeks : mises à jour chaque seconde
         if st.geek && st.playing.is_some() && st.geek_t.elapsed() >= Duration::from_secs(1) {
             st.geek_t = Instant::now();
+            st.geek_sample();
             dirty = true;
         }
         // horloge : redessin quand la minute change
@@ -2865,21 +2965,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         // recherche différée : on regroupe les appuis successifs
-        if let Some((t, at)) = st.seek {
-            if at.elapsed() >= Duration::from_millis(600) {
-                st.seek = None;
-                let edge = crate::live_edge_ms().unwrap_or(0);
-                st.seek_last = Some((if t == i64::MAX { edge - st.playing.as_ref().map_or(0, |p| p.seg) } else { t }, Instant::now()));
-                if let Some(seg) = st.playing.as_ref().filter(|p| p.live).map(|p| p.seg) {
-                    // retour au direct alors qu'on y est déjà : rien à recharger
-                    let at_live = st.live_lag().1;
-                    if t != i64::MAX || !at_live {
-                        crate::play_live_seek(if t == i64::MAX { None } else { Some(t) }, seg);
-                    }
-                } else if !crate::play_seek(t) {
-                    st.toast("Recherche impossible sur cette vidéo");
-                }
-                st.paused = false;
+        // (touches média, chapitres, moment fort : appliquée 600 ms après le dernier appui ; flèches : attend OK)
+        if let Some((_, at)) = st.seek {
+            if !st.seek_wait && at.elapsed() >= Duration::from_millis(600) {
+                st.do_seek();
                 st.show_ov();
                 dirty = true;
             }

@@ -278,3 +278,31 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - Paramètres : « Volume des vidéos » (à l'oreille : une vidéo très forte doit être baissée), « Sous-titres
   automatiques » (Langue étrangère), « Délai de l'aperçu vidéo », et en Personnalisation : durée, badges, vues et
   date sur les cartes.
+
+### Comparaison avec l'appli YouTube officielle (22 nov., soir)
+
+- [x] Avance rapide comme YouTube : les flèches ouvrent l'avance rapide (vidéo en pause, seulement la barre et
+  l'aperçu), rien n'est appliqué avant OK ; OK applique et masque les commandes ; Retour annule (la vidéo reprend
+  là où elle était, commandes affichées sur la barre). Touches média ⏪⏩ : toujours appliquées d'elles-mêmes.
+  Vérifié sur la TV (3 s sans OK : rien ne bouge).
+- [x] Après OK, la barre reste sur l'endroit choisi pendant le chargement (plus de retour à l'ancienne position).
+  Vérifié sur la TV.
+- [x] Aperçu de l'avance rapide mesuré sur YouTube : miniature 335×188 sans bordure, bas à 575, chapitre visé
+  (gras 24 px) et temps (24 px) centrés dessous. Vérifié.
+- [x] Barre de lecture : chapitres en coupures de 6 px (plus de traits noirs), coins arrondis ; « 0:11 • Chapitre »
+  d'une seule couleur (210), durée plus sombre (170) ; « S’abonner » avec l’apostrophe de YouTube ; âge de la
+  vidéo abrégé « il y a 1 a » comme l'appli TV.
+- [x] Menu ⚙ du lecteur refait comme YouTube : la vidéo se réduit à gauche, cartes 612×96 à droite (icône, titre,
+  valeur, chevron ou case à cocher), sous-menus (Retour revient à « Paramètres »), cases qui laissent le menu
+  ouvert. Positions vérifiées à 1–2 px près sur une capture de YouTube.
+- [x] « Stats pour les nerds » comme YouTube : mêmes lignes en anglais (Video ID / sCPN, Viewport / Frames, Current /
+  Optimal Res, Volume / Normalized, Codecs, Color, Connection Speed, Network Activity, Buffer Health, Mystery
+  Text, Date), cadre noir à 80 %, calé à droite (à gauche quand le menu ⚙ est ouvert), graphes circulaires.
+- [ ] Menu ⚙ : entrées de YouTube encore absentes : Qualité (choix pour la vidéo en cours), Audio (volume stable),
+  Piste audio (doublages), Signaler, Commentaires (avis).
+- [ ] Avance rapide : courbe « les plus regardés » au-dessus de la barre, et rangée des chapitres en miniatures
+  (« Appuyez sur la flèche vers le haut pour afficher les chapitres ») qui apparaît après un instant.
+- [ ] Aperçu sur les cartes : pas pu comparer avec celui de YouTube (l'appli reprend directement la dernière vidéo).
+- Sans équivalent chez YouTube (gardés en plus) : Remplir l'écran, réglage du volume des vidéos (YouTube normalise
+  toujours, comme notre « Comme YouTube » par défaut), affichage des cartes, délai de l'aperçu, horloge.
+

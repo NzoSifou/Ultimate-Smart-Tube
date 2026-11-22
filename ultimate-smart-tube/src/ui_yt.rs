@@ -1112,7 +1112,7 @@ impl St {
         if u < 0.25 { u / 0.25 } else if u < 0.75 { 1.0 } else { (1.0 - u) / 0.25 }
     }
 
-    fn vid_to(&mut self, to: f32) {
+    pub(super) fn vid_to(&mut self, to: f32) {
         let cur = self.vid_p();
         self.vb = (cur, to, Instant::now());
         let (x, y, w, h) = if to > 0.5 { VBOX } else { self.play_rect() };
@@ -1299,6 +1299,23 @@ impl St {
             self.ov_hide = false;
             return true;
         }
+        // avance rapide aux flèches : OK applique (commandes masquées, comme YouTube), Retour annule, Haut / Bas
+        // annulent aussi ; gauche / droite continuent
+        if self.seek_wait && self.seek.is_some() && !matches!(k, 21 | 22) {
+            match k {
+                23 | 66 | 96 => {
+                    self.do_seek();
+                    self.ov_until = Instant::now();
+                    self.ov_hide = true;
+                }
+                _ => {
+                    self.cancel_seek();
+                    self.ov_focus = 0;
+                    self.show_ov();
+                }
+            }
+            return true;
+        }
         match k {
             4 | 111 => {
                 if vis {
@@ -1330,6 +1347,10 @@ impl St {
                 self.paused = crate::play_pause();
                 self.ov_focus = PLAY;
             }
+            21 | 22 if !vis && self.playing.as_ref().is_some_and(|p| !p.live || p.dvr > 0) => {
+                self.ov_focus = 0;
+                self.scrub(if k == 21 { -1 } else { 1 });
+            }
             _ if !vis => self.ov_focus = PLAY,
             // barre sélectionnée : Haut va au moment fort de la vidéo (SponsorBlock)
             19 if self.ov_focus == 0 && self.pref("sponsorblock") != "off" => {
@@ -1345,8 +1366,8 @@ impl St {
                 self.ov_until = Instant::now() + Duration::from_secs(30);
                 return true;
             }
-            21 if self.ov_focus == 0 => self.seek_key(-1),
-            22 if self.ov_focus == 0 => self.seek_key(1),
+            21 if self.ov_focus == 0 => self.scrub(-1),
+            22 if self.ov_focus == 0 => self.scrub(1),
             21 => self.ov_focus = (self.ov_focus - 1).max(1),
             22 => self.ov_focus = (self.ov_focus + 1).min(B_SET),
             23 | 66 | 96 => match self.ov_focus {
@@ -1401,6 +1422,23 @@ impl St {
         }
         self.show_ov();
         true
+    }
+
+    /// Avance rapide aux flèches (barre sélectionnée) : la vidéo se met en pause le temps de choisir, rien n'est
+    /// appliqué avant OK (comme l'appli YouTube).
+    fn scrub(&mut self, dir: i64) {
+        if self.seek.is_none() {
+            self.seek_wait = true;
+            if !self.paused {
+                self.paused = crate::play_pause();
+                self.seek_pause = self.paused;
+            }
+        }
+        self.seek_key(dir);
+        // rien à chercher (direct sans retour en arrière…) : la vidéo reprend
+        if self.seek.is_none() {
+            self.cancel_seek();
+        }
     }
 
     /// Lit une vidéo suggérée ; la vidéo en cours rejoint l'historique (bouton Précédente).
@@ -1531,7 +1569,7 @@ impl St {
         if subbed {
             Self::pill(gl, 180.0 + w + 12.0, cy, "Abonné", Some(ic::NOTIFICATIONS), f == B_SUB);
         } else {
-            Self::pill(gl, 180.0 + w + 12.0, cy, "S'abonner", None, f == B_SUB);
+            Self::pill(gl, 180.0 + w + 12.0, cy, "S’abonner", None, f == B_SUB);
         }
         // précédente, lecture/pause, suivante
         let cx = 960.0;
@@ -3843,41 +3881,143 @@ impl St {
     }
 
     /// Horloge (Paramètres → Horloge) : « 14:05 », alignée à droite sur `xr`.
-    /// « Statistiques pour les geeks » (⚙ du lecteur) : cadre en haut à gauche, comme YouTube.
+    /// Un point des graphes de « Stats pour les nerds » (chaque seconde).
+    pub(super) fn geek_sample(&mut self) {
+        let st = crate::play::STATS.lock().unwrap().clone().unwrap_or_default();
+        let dl = crate::play::DL_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+        let net = if self.geek_dl == 0 { 0.0 } else { dl.saturating_sub(self.geek_dl) as f32 / 1024.0 };
+        self.geek_dl = dl;
+        let buf = self.geek_buf_s(&st);
+        self.geek_hist.push_back((st.dl * 8000.0, net, buf));
+        self.geek_n += 1;
+        while self.geek_hist.len() > 18 {
+            self.geek_hist.pop_front();
+        }
+        if self.geek_cpn.is_empty() {
+            // identifiant de lecture façon YouTube (20 caractères en groupes de 4)
+            const A: &[u8] = b"0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+            let mut x = (crate::now_ns() as u64) ^ 0x9E37_79B9_7F4A_7C15;
+            self.geek_cpn = (0..20)
+                .map(|i| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    let c = A[(x % A.len() as u64) as usize] as char;
+                    if i % 4 == 3 && i < 19 { format!("{c} ") } else { c.to_string() }
+                })
+                .collect();
+        }
+    }
+
+    /// Secondes de vidéo d'avance dans le tampon (octets en attente / débit moyen du flux).
+    fn geek_buf_s(&self, st: &crate::play::Stats) -> f32 {
+        let id = self.playing_id.clone().unwrap_or_default();
+        let (clen, dur) = self.res.get(&id).map_or((0, 0), |r| (r.0.vclen, r.0.dur));
+        if clen == 0 || dur <= 0 {
+            return 0.0;
+        }
+        st.buf_kb as f32 * 1024.0 / (clen as f32 / (dur as f32 / 1000.0))
+    }
+
+    /// « Stats pour les nerds » (⚙ du lecteur), comme l'appli YouTube : cadre noir à 80 % calé à droite (x 1825,
+    /// haut 96), libellés anglais en gras 24 px alignés à droite sur 1080, valeurs à 1101, une ligne toutes les
+    /// 28 px, graphes 80 + 208 px (bleu sur vert d'eau ; activité réseau sur noir).
     pub(super) fn draw_geek(&self, gl: &mut Gl) {
         if !self.geek || self.playing.is_none() {
             return;
         }
         let st = crate::play::STATS.lock().unwrap().clone().unwrap_or_default();
         let id = self.playing_id.clone().unwrap_or_default();
-        let res = self.res.get(&id).map(|r| r.0.clone());
-        let (vurl, aurl) = res.as_ref().map_or((String::new(), String::new()), |r| (r.v.clone(), r.a.clone()));
+        let r = self.res.get(&id).map(|r| r.0.clone()).unwrap_or_default();
         let itag = |u: &str| crate::net::param(u, "itag").unwrap_or("?").to_owned();
-        let amime = crate::net::param(&aurl, "mime").unwrap_or("").replace("%2F", "/");
-        let host = if vurl.is_empty() { String::new() } else { crate::net::split(&vurl).0 };
-        let hdr = match res.as_ref().map_or(0, |r| r.color) {
-            1 => "HDR10 (PQ)",
-            2 => "HLG",
-            _ => "SDR",
+        let fps = if r.fps > 0 { r.fps } else { st.fps.round() as i32 };
+        let res = format!("{}x{}@{fps}", st.w, st.h);
+        let gain = f32::from_bits(crate::play::GAIN.load(std::sync::atomic::Ordering::Relaxed));
+        let color = match r.color {
+            1 => "bt2020 / smpte2084",
+            2 => "bt2020 / arib-std-b67",
+            _ => "bt709 / bt709",
         };
-        let pos = crate::play_pos_ms().unwrap_or(0);
-        let dur = self.playing.as_ref().map_or(0, |p| p.dur);
-        let f1 = |v: f32| format!("{v:.1}").replace('.', ",");
-        let lines = [
-            format!("Vidéo : {id}   lecteur {}", if st.tun { "tunneled" } else { "synchronisé par l'appli" }),
-            format!("Image : {} {}×{} @ {} img/s, {hdr}", st.mime.trim_start_matches("video/"), st.w, st.h, f1(st.fps)),
-            format!("Flux vidéo itag {}, son itag {} ({})", itag(&vurl), itag(&aurl), if amime.contains("webm") { "opus" } else if amime.contains("mp4") { "aac" } else { amime.as_str() }),
-            format!("Images perdues : {}", st.drop),
-            format!("Tampon vidéo : {} Mo", f1(st.buf_kb as f32 / 1024.0)),
-            format!("Débit (dernier bloc) : {} Mo/s ({} Mbit/s)", f1(st.dl), f1(st.dl * 8.0)),
-            format!("Vitesse : {}×   position {} / {}", f1(self.speed), super::hms(pos), super::hms(dur)),
-            format!("Serveur : {host}"),
+        let date = date_str();
+        let buf = self.geek_buf_s(&st);
+        let host = if r.v.is_empty() { String::new() } else { crate::net::split(&r.v).0 };
+        let pos = crate::play_pos_ms().unwrap_or(0) as f32 / 1000.0;
+        let rows: Vec<(&str, String)> = vec![
+            ("Video ID / sCPN", format!("{id} / {}", self.geek_cpn)),
+            ("Viewport / Frames", format!("1920x1080*1.00 / {} dropped of {}", st.drop, st.frames)),
+            ("Current / Optimal Res", format!("{res} / {res}")),
+            (
+                "Volume / Normalized",
+                format!("100%/{}%{} (cont.{:.1}dB tgt.-14.0dB)", (gain * 100.0).round() as i32, if self.pref("drc") == "1" { " DRC" } else { "" }, -14.0 + r.loud),
+            ),
+            ("Codecs", format!("{} ({}) / {} ({})", if r.vcodec.is_empty() { st.mime.trim_start_matches("video/") } else { r.vcodec.as_str() }, itag(&r.v), r.acodec, itag(&r.a))),
+            ("Color", color.to_owned()),
+            ("Connection Speed", format!("{:.0} Kbps", st.dl * 8000.0)),
+            ("Network Activity", format!("{:.0} KB", self.geek_hist.back().map_or(0.0, |h| h.1))),
+            ("Buffer Health", format!("{buf:.2} s")),
+            ("Mystery Text", format!("UST, {}, t:{pos:.2} b:{:.2}-{:.2}, srv:{host}", if st.tun { "tunneled" } else { "sync" }, pos, pos + buf)),
+            ("Date", date),
         ];
+        const GW: f32 = 4.0 + 288.0 + 12.0;
+        let lw = rows.iter().map(|(l, _)| gl.measure(l, 24, 2)).fold(0.0f32, f32::max);
+        let vw = rows
+            .iter()
+            .enumerate()
+            .map(|(i, (_, v))| if (6..=8).contains(&i) { GW + gl.measure(v, 24, 0) } else { gl.measure(v, 24, 0) })
+            .fold(0.0f32, f32::max)
+            .min(1100.0);
+        // calé à droite ; menu Paramètres ouvert : à gauche (x 96), comme YouTube
+        let width = 4.0 + vw + 21.0 + lw + 20.0;
+        let (left, top) = if self.sheet != 0 { (96.0, 96.0) } else { (1825.0 - width, 96.0) };
+        let right = left + width;
+        let lx = left + 20.0 + lw;
+        let vx = lx + 21.0;
         let a = gl.alpha;
         gl.alpha = 1.0;
-        gl.rrect(60.0, 60.0, 900.0, 34.0 * lines.len() as f32 + 36.0, 14.0, [0.0, 0.0, 0.0, 0.72]);
-        for (i, l) in lines.iter().enumerate() {
-            gl.text(l, 84.0, 100.0 + 34.0 * i as f32, 22, 0, [0.95, 0.95, 0.95, 1.0], 860.0);
+        gl.rect(left, top, right - left, 28.2 * rows.len() as f32 + 10.0, [0.0, 0.0, 0.0, 0.8]);
+        const TEAL: Rgba = [0.4, 0.761, 0.647, 1.0];
+        const BLUE: Rgba = [0.196, 0.533, 0.741, 1.0];
+        const PALE: Rgba = [0.671, 0.867, 0.643, 1.0];
+        for (i, (l, v)) in rows.iter().enumerate() {
+            let y = top + 22.0 + 28.2 * i as f32;
+            let w = gl.measure(l, 24, 2);
+            gl.text(l, lx - w, y, 24, 2, FOC, w + 4.0);
+            if (6..=8).contains(&i) {
+                // graphe de 288 px rempli par la droite, un point par seconde (18 points), comme YouTube : vitesse
+                // sur fond vert d'eau, activité réseau et tampon sur noir là où il n'y a pas encore de mesure
+                let k = i - 6;
+                let hist: Vec<f32> = self.geek_hist.iter().map(|h| [h.0, h.1, h.2][k]).collect();
+                let max = hist.iter().copied().fold(1.0f32, f32::max);
+                let (gx, gy, gw, gh) = (vx + 4.0, y - 19.0, 288.0, 24.0);
+                gl.rect(gx, gy, gw, gh, if k == 0 { TEAL } else { [0.0, 0.0, 0.0, 1.0] });
+                // graphe circulaire comme YouTube : le point n va dans la case n % 18, un vide de 8 px marque
+                // la position d'écriture (il avance d'une case par seconde)
+                let cw = gw / 18.0;
+                let n = self.geek_n as usize;
+                for (j, val) in hist.iter().rev().take(18).enumerate() {
+                    let slot = (n + 18 - 1 - j) % 18;
+                    let cx = gx + cw * slot as f32;
+                    match k {
+                        1 => {
+                            let hh = gh * (val / max).clamp(0.0, 1.0);
+                            gl.rect(cx, gy + gh - hh, cw, hh, TEAL);
+                            gl.rect(cx, gy + gh - hh, cw * 0.5, hh * 0.7, PALE);
+                        }
+                        _ => {
+                            if k == 2 {
+                                gl.rect(cx, gy, cw, gh, TEAL);
+                            }
+                            let hh = gh * (val / (max * 1.6)).clamp(0.0, 1.0);
+                            gl.rect(cx, gy + gh - hh, cw, hh, BLUE);
+                        }
+                    }
+                }
+                let gap = gx + cw * (n % 18) as f32;
+                gl.rect(gap, gy, 8.0f32.min(gx + gw - gap), gh, [0.0, 0.0, 0.0, 1.0]);
+                gl.text(v, vx + GW, y, 24, 0, FOC, 400.0);
+            } else {
+                gl.text(v, vx, y, 24, 0, FOC, vw + 10.0);
+            }
         }
         gl.alpha = a;
     }
@@ -4533,7 +4673,7 @@ impl St {
         match self.sheet {
             1 => self.cc_tracks.len() + 1,
             3 => SLEEPS.len(),
-            4 => 5,
+            4 => 6,
             _ => SPEEDS.len(),
         }
     }
@@ -4556,43 +4696,41 @@ impl St {
     fn key_sheet(&mut self, k: i32) -> bool {
         let n = self.sheet_len();
         match k {
+            // Retour dans un sous-menu ouvert depuis « Paramètres » : on y revient (comme YouTube)
+            4 | 111 | 21 if self.sheet != 4 && self.sheet_back.is_some() => {
+                self.sheet_i = self.sheet_back.take().unwrap_or(0);
+                self.sheet = 4;
+            }
             4 | 111 | 21 => self.sheet = 0,
             19 => self.sheet_i = self.sheet_i.saturating_sub(1),
             20 => self.sheet_i = (self.sheet_i + 1).min(n.saturating_sub(1)),
             23 | 66 | 96 => {
                 if self.sheet == 4 {
-                    if self.sheet_i == 3 {
-                        // format de l'image : d'origine (bandes noires) ou remplir l'écran (bords coupés)
-                        let z = if self.pref("zoom") == "1" { "0" } else { "1" };
-                        self.set_pref("zoom", z);
-                        let (x, y, w, h) = self.play_rect();
-                        crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
-                        self.toast(if z == "1" { "Image : remplir l'écran" } else { "Image : format d'origine" });
-                        self.sheet = 0;
-                        return true;
-                    }
-                    if self.sheet_i == 4 {
-                        self.geek = !self.geek;
-                        self.sheet = 0;
-                        return true;
-                    }
-                    if self.sheet_i == 2 {
-                        self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() };
-                        self.toast(if self.looping.is_some() { "Lecture en boucle activée" } else { "Lecture en boucle désactivée" });
-                        self.sheet = 0;
-                        return true;
-                    }
-                    if self.sheet_i == 0 {
-                        if self.playing.as_ref().is_some_and(|p| p.live) {
-                            self.toast("Vitesse : indisponible en direct");
-                            self.sheet = 0;
-                        } else {
+                    match self.sheet_i {
+                        0 => {
+                            self.sheet_back = Some(0);
+                            self.sheet = 1;
+                            self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
+                        }
+                        1 if self.playing.as_ref().is_some_and(|p| p.live) => self.toast("Vitesse : indisponible en direct"),
+                        1 => {
+                            self.sheet_back = Some(1);
                             self.sheet = 2;
                             self.sheet_i = SPEEDS.iter().position(|s| *s == self.speed).unwrap_or(3);
                         }
-                    } else {
-                        self.sheet = 3;
-                        self.sheet_i = if self.sleep_end { 1 } else if self.sleep_at.is_some() { 99 } else { 0 }.min(SLEEPS.len() - 1);
+                        2 => {
+                            self.sheet_back = Some(2);
+                            self.sheet = 3;
+                            self.sheet_i = if self.sleep_end { 1 } else if self.sleep_at.is_some() { 99 } else { 0 }.min(SLEEPS.len() - 1);
+                        }
+                        // cases à cocher : le menu reste ouvert, la case change
+                        3 => self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() },
+                        4 => {
+                            // format de l'image : d'origine (bandes noires) ou remplir l'écran (bords coupés)
+                            let z = if self.pref("zoom") == "1" { "0" } else { "1" };
+                            self.set_pref("zoom", z);
+                        }
+                        _ => self.geek = !self.geek,
                     }
                     return true;
                 }
@@ -4635,58 +4773,96 @@ impl St {
         true
     }
 
-    /// Panneau à droite par-dessus la vidéo : titre gras, choix en pastilles (coche sur le choix actuel).
+    /// Menu « Paramètres » du lecteur et ses sous-menus, comme l'appli YouTube : la vidéo se réduit à gauche
+    /// (cadre VBOX), à droite le titre en gras (36 px, ligne de base 71) et des cartes 612×96 (x 1254, 12 px
+    /// d'écart, arrondi 16) : blanche quand elle est sélectionnée, grise sinon ; icône, titre 30 px, valeur
+    /// 22 px en dessous, chevron ou case à cocher à droite. La liste défile sous le titre.
     pub(super) fn draw_sheet(&self, gl: &mut Gl) {
         if self.sheet == 0 {
             return;
         }
-        let a = gl.alpha;
-        gl.alpha = 1.0;
-        let (x0, w) = (1240.0, 640.0);
-        gl.rrect(x0, 40.0, w, 1000.0, 24.0, [0.09, 0.09, 0.09, 0.94]);
+        // (icône, titre, valeur, droite : 0 rien, 1 chevron, 2 case vide, 3 case cochée, 4 coche)
+        let mut items: Vec<(Option<u32>, String, String, u8)> = Vec::new();
         let title = match self.sheet {
-            1 => "Sous-titres",
-            3 => "Minuteur de mise en veille",
-            4 => "Paramètres",
-            _ => "Vitesse de lecture",
+            1 => {
+                items.push((None, "Désactivés".into(), String::new(), if self.cc_sel.is_none() { 4 } else { 0 }));
+                for t in &self.cc_tracks {
+                    items.push((None, t.2.clone(), String::new(), if self.cc_sel == Some(t.0) { 4 } else { 0 }));
+                }
+                "Sous-titres"
+            }
+            2 => {
+                for sp in SPEEDS {
+                    let l = if sp == 1.0 { "Normale".to_string() } else { format!("{sp}").replace('.', ",") + "×" };
+                    items.push((None, l, String::new(), if sp == self.speed { 4 } else { 0 }));
+                }
+                "Vitesse"
+            }
+            3 => {
+                for (l, m) in SLEEPS {
+                    let on = (m == -1 && self.sleep_end) || (m == 0 && !self.sleep_end && self.sleep_at.is_none());
+                    items.push((None, l.to_string(), String::new(), if on { 4 } else { 0 }));
+                }
+                "Minuteur de mise en veille"
+            }
+            _ => {
+                let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|t| t.0 == s)).map_or("Désactivés".to_string(), |t| t.2.clone());
+                let sp = if self.speed == 1.0 { "Normale".to_string() } else { format!("{}", self.speed).replace('.', ",") + "×" };
+                let sl = self.sleep_label();
+                let sl = sl[..1].to_uppercase() + &sl[1..];
+                items.push((Some(ic::CLOSED_CAPTION), "Sous-titres".into(), cc, 1));
+                items.push((Some(ic::SPEED), "Vitesse".into(), sp, 1));
+                items.push((Some(ic::BEDTIME), "Minuteur de mise en veille".into(), sl, 1));
+                items.push((Some(ic::REPEAT), "Lire en boucle".into(), String::new(), if self.looping.is_some() { 3 } else { 2 }));
+                items.push((Some(ic::ASPECT_RATIO), "Remplir l'écran".into(), String::new(), if self.pref("zoom") == "1" { 3 } else { 2 }));
+                items.push((Some(ic::BUG_REPORT), "Stats pour les nerds".into(), String::new(), if self.geek { 3 } else { 2 }));
+                "Paramètres"
+            }
         };
-        gl.text(title, x0 + 40.0, 116.0, 36, 2, FOC, w - 80.0);
-        let items: Vec<(String, bool)> = if self.sheet == 1 {
-            std::iter::once(("Désactivés".to_string(), self.cc_sel.is_none()))
-                .chain(self.cc_tracks.iter().map(|t| (t.2.clone(), self.cc_sel == Some(t.0))))
-                .collect()
-        } else if self.sheet == 4 {
-            let sp = if self.speed == 1.0 { "normale".to_string() } else { format!("{}", self.speed).replace('.', ",") + "×" };
-            vec![
-                (format!("Vitesse : {sp}"), false),
-                (format!("Minuteur : {}", self.sleep_label()), false),
-                (format!("Lecture en boucle : {}", if self.looping.is_some() { "activée" } else { "désactivée" }), self.looping.is_some()),
-                (format!("Image : {}", if self.pref("zoom") == "1" { "remplir l'écran" } else { "format d'origine" }), self.pref("zoom") == "1"),
-                ("Statistiques pour les geeks".to_string(), self.geek),
-            ]
-        } else if self.sheet == 3 {
-            SLEEPS.iter().map(|(l, m)| (l.to_string(), (*m == -1 && self.sleep_end) || (*m == 0 && !self.sleep_end && self.sleep_at.is_none()))).collect()
-        } else {
-            SPEEDS.iter().map(|s| (if *s == 1.0 { "Normale".to_string() } else { format!("{}", s).replace('.', ",") + "×" }, *s == self.speed)).collect()
-        };
-        if self.sheet == 1 && self.cc_tracks.is_empty() {
-            gl.text("Aucun sous-titre pour cette vidéo", x0 + 40.0, 180.0, 24, 0, TXT, w - 80.0);
-        }
-        let top = if self.sheet == 1 && self.cc_tracks.is_empty() { 220.0 } else { 160.0 };
-        let off = (self.sheet_i as f32 * 100.0 - 700.0).max(0.0);
-        for (i, (l, on)) in items.iter().enumerate() {
-            let y = top + 100.0 * i as f32 - off;
-            if !(120.0..1000.0).contains(&y) {
+        let a = gl.alpha;
+        gl.alpha = self.vid_p().clamp(0.0, 1.0);
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        const CARD: Rgba = [0.153, 0.153, 0.153, 1.0];
+        const SEL: Rgba = [0.945, 0.945, 0.945, 1.0];
+        const DARK: Rgba = [0.059, 0.059, 0.059, 1.0];
+        let (cx, cw, ch, step) = (1254.0, 612.0, 96.0, 108.0);
+        let sel = self.sheet_i.min(items.len().saturating_sub(1));
+        let scroll = (120.0 + step * sel as f32 + ch - 1043.0).max(0.0);
+        for (i, (icon, t, v, right)) in items.iter().enumerate() {
+            let y = 120.0 + step * i as f32 - scroll;
+            if y + ch < 120.0 || y > 1080.0 {
                 continue;
             }
-            let foc = i == self.sheet_i;
-            gl.rrect(x0 + 24.0, y, w - 48.0, 88.0, 44.0, if foc { FOC } else { [0.2, 0.2, 0.2, 1.0] });
-            let c = if foc { BLACK } else { FOC };
-            gl.text(l, x0 + 64.0, y + 55.0, 28, 1, c, w - 160.0);
-            if *on {
-                gl.icon(ic::CHECK, x0 + w - 84.0, y + 44.0, 40, false, c);
+            let foc = i == sel;
+            gl.rrect(cx, y, cw, ch, 16.0, if foc { SEL } else { CARD });
+            let fg = if foc { DARK } else { FOC };
+            let tx = if icon.is_some() { 1350.0 } else { 1290.0 };
+            if let Some(ic) = icon {
+                gl.icon(*ic, 1304.0, y + 48.0, 36, false, fg);
+            }
+            if v.is_empty() {
+                gl.text(t, tx, y + 58.0, 30, 1, fg, 1780.0 - tx);
+            } else {
+                gl.text(t, tx, y + 43.0, 30, 1, fg, 1780.0 - tx);
+                gl.text(v, tx, y + 76.0, 22, 0, if foc { [0.38, 0.38, 0.38, 1.0] } else { [0.745, 0.745, 0.745, 1.0] }, 1780.0 - tx);
+            }
+            match right {
+                1 => gl.icon(ic::CHEVRON_RIGHT, 1825.0, y + 48.0, 36, false, fg),
+                2 | 3 => {
+                    gl.rrect(1810.0, y + 33.0, 28.0, 29.0, 3.0, fg);
+                    if *right == 2 {
+                        gl.rrect(1813.0, y + 36.0, 22.0, 23.0, 1.0, if foc { SEL } else { CARD });
+                    } else {
+                        gl.icon(ic::CHECK, 1824.0, y + 47.5, 26, false, if foc { SEL } else { CARD });
+                    }
+                }
+                4 => gl.icon(ic::CHECK, 1824.0, y + 48.0, 36, false, fg),
+                _ => {}
             }
         }
+        // la liste passe sous le titre
+        gl.rect(1240.0, 0.0, 680.0, 120.0, BGC);
+        gl.text(title, 1255.0, 71.0, 36, 2, FOC, 620.0);
         gl.alpha = a;
     }
 
@@ -4787,20 +4963,39 @@ impl St {
 
     /// Aperçu pendant l'avance rapide : miniature de la position visée au-dessus de la barre.
     pub(super) fn draw_seek_preview(&mut self, gl: &mut Gl, t: i64, dur: i64) {
-        let Some((id, sb)) = self.sb.clone() else { return };
+        // comme l'appli YouTube : miniature 335×188 sans bordure, centrée sur le curseur, bas à 575 ; dessous, le
+        // chapitre visé (gras 24 px) puis le temps (24 px), centrés
+        let f = (t as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
+        let cx = 96.0 + 1728.0 * f;
+        let sbi = self.sb.clone();
+        let ratio = sbi.as_ref().map_or(16.0 / 9.0, |(_, sb)| sb.w.max(1.0) / sb.h.max(1.0));
+        let (pw, ph) = (335.0, (335.0 / ratio).round());
+        let px = (cx - pw / 2.0).clamp(76.0, 1844.0 - pw);
+        let py = 575.0 - ph;
+        let mid = px + pw / 2.0;
+        let chap = self.chapters.iter().rev().find(|c| c.0 <= t).map(|c| c.1.clone());
+        let tm = super::hms(t);
+        match &chap {
+            Some(c) => {
+                let w = gl.measure(c, 24, 2).min(600.0);
+                gl.text(c, mid - w / 2.0, 621.0, 24, 2, FOC, 600.0);
+                let w = gl.measure(&tm, 24, 0);
+                gl.text(&tm, mid - w / 2.0, 657.0, 24, 0, FOC, 300.0);
+            }
+            None => {
+                let w = gl.measure(&tm, 24, 0);
+                gl.text(&tm, mid - w / 2.0, 621.0, 24, 0, FOC, 300.0);
+            }
+        }
+        let Some((id, sb)) = sbi else { return };
         let idx = if sb.every > 0 { (t / sb.every) as usize } else { (t * sb.n as i64 / dur.max(1)) as usize }.min(sb.n.saturating_sub(1));
         let per = (sb.cols * sb.rows).max(1);
         let (sheet, cell) = (idx / per, idx % per);
         let key = format!("sb/{id}/{sheet}");
-        let f = (t as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
-        let (pw, ph) = (384.0, 384.0 * sb.h / sb.w.max(1.0));
-        let px = (96.0 + 1728.0 * f - pw / 2.0).clamp(96.0, 1824.0 - pw);
-        let py = 676.0 - 26.0 - ph;
         match self.avatars.get(&key) {
             Some(&tx) => {
                 let (c, r) = ((cell % sb.cols) as f32, (cell / sb.cols) as f32);
                 let (cw, rh) = (1.0 / sb.cols as f32, 1.0 / sb.rows as f32);
-                gl.rrect(px - 4.0, py - 4.0, pw + 8.0, ph + 8.0, 12.0, FOC);
                 gl.rimage_uv(tx, px, py, pw, ph, 8.0, [c * cw, r * rh, (c + 1.0) * cw, (r + 1.0) * rh]);
             }
             None => {
@@ -5070,6 +5265,35 @@ impl St {
 }
 
 /// Heure locale de la TV (fuseau d'Android) : (heures, minutes).
+/// Date façon JavaScript (« Sun Nov 22 2026 17:01:45 GMT+0100 (Europe/Paris) »), comme les stats de YouTube.
+pub fn date_str() -> String {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        const D: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let off = tm.tm_gmtoff / 60;
+        let mut zone = [0u8; 92];
+        let n = libc::__system_property_get(c"persist.sys.timezone".as_ptr(), zone.as_mut_ptr() as *mut _);
+        let z = String::from_utf8_lossy(&zone[..n.max(0) as usize]).into_owned();
+        format!(
+            "{} {} {:02} {} {:02}:{:02}:{:02} GMT{}{:02}{:02}{}",
+            D[tm.tm_wday.clamp(0, 6) as usize],
+            M[tm.tm_mon.clamp(0, 11) as usize],
+            tm.tm_mday,
+            tm.tm_year + 1900,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec,
+            if off < 0 { '-' } else { '+' },
+            off.abs() / 60,
+            off.abs() % 60,
+            if z.is_empty() { String::new() } else { format!(" ({z})") }
+        )
+    }
+}
+
 pub fn local_hm() -> (u32, u32) {
     unsafe {
         let t = libc::time(std::ptr::null_mut());

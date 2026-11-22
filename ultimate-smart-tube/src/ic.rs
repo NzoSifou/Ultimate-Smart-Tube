@@ -74,3 +74,7 @@ pub const PALETTE: u32 = 0xe40a;
 pub const DNS: u32 = 0xe875;
 pub const VIEW_LIST: u32 = 0xe8ef;
 pub const EXIT_TO_APP: u32 = 0xe879;
+pub const REPEAT: u32 = 0xe040;
+pub const BUG_REPORT: u32 = 0xe868;
+pub const ASPECT_RATIO: u32 = 0xe85b;
+pub const BEDTIME: u32 = 0xf159;
