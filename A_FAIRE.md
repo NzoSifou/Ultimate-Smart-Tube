@@ -20,7 +20,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
   liaison ni au redémarrage (évite le 429). Vérifié le 22 nov. à 3 h 02 : nouveau __Secure-1PSIDTS/3PSIDTS reçu,
   session toujours valide. (Avant : corps factice → seulement SIDCC → session morte au bout de ~5 h.)
 - [ ] Confirmer que la session tient plus de 24 h (liaison du 22 nov. à 4 h 16) : `docker logs` ne doit pas
-  contenir « SESSION WEB EXPIRÉE » (vérification chaque heure par le serveur).
+  contenir « SESSION WEB EXPIRÉE » (vérification chaque heure par le serveur). Le 22 nov. à 16 h (≈ 12 h) : toujours
+  valide, renouvelée toutes les 10 min (nouveaux PSIDTS). À revérifier après 4 h 16 le 23 nov.
 - [ ] Historique : vérifier une reprise en cours de vidéo de la TV vers le téléphone (arrêt vers le milieu).
 - [x] Ultimate Firefox Tube (22 nov.) : egg Pelican (ultimate-firefox/egg-ultimate-firefox-tube.json), image
   ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions, publique). Au repos : contrôleur + websockify ;
@@ -123,7 +124,7 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] DeArrow (22 nov.) : accueil des comptes concernés préchauffé toutes les 45 min (cache de 1 h) ; titre DeArrow
   aussi dans la fiche du lecteur (vérifié) ; page de chaîne : déjà fait.
 - [x] **Aperçu vidéo** : après 1,5 s sur une carte, la vidéo démarre sans le son à sa place (480p).
-- [ ] Aperçu : garder le son coupé mais montrer une barre de progression fine, comme l'appli YouTube.
+- [x] Aperçu : barre de progression fine (rouge) en bas de la carte, comme l'appli YouTube (22 nov.). Vérifié.
 
 ## Idées validées (19 nov. 2026) — toutes en attente
 
@@ -152,7 +153,12 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   avec la touche « suivant » envoyée par adb (0:35 → 1:10 « Making the core ») ; à essayer avec la télécommande.
 - [ ] **Chat en direct** pour les directs (lu via InnerTube), affiché sur le côté, réglable (taille, transparence).
 - [ ] **Pistes audio doublées** : choix de la langue audio quand YouTube en propose plusieurs (doublage auto).
-- [ ] **Volume stable** : préférer les pistes audio normalisées (« DRC ») déjà repérées par le serveur.
+- [x] **Volume des vidéos** (22 nov.) : Paramètres → « Volume des vidéos » : Comme YouTube (défaut : les vidéos plus
+  fortes que la cible de YouTube sont baissées), Volume stable (les trop faibles sont aussi remontées, jusqu'à
+  +4 dB), Sans normalisation. Le serveur transmet le « loudnessDb » de la piste son, la TV applique le gain aux
+  échantillons. Les pistes « DRC » ne sont pas servies aux clients utilisés (vérifié sur plusieurs vidéos) ; le
+  serveur les préfère quand même si elles existent et que « Volume stable » est choisi. Vérifié dans le journal
+  (« volume : -0.3 dB ») ; l'effet à l'oreille reste à juger.
 - [ ] **Paroles synchronisées** (API LRCLIB, libre) pour les clips musicaux, affichées comme des sous-titres.
 - [ ] **Traduction des sous-titres en local** : un LibreTranslate sur le home lab (Proxmox) au lieu de Google.
 - [ ] **Sous-titres générés** quand une vidéo n'en a aucun : whisper.cpp sur le home lab (lent sur le CPU, à mesurer).
@@ -182,8 +188,12 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [ ] Répétition A-B.
 - [ ] Image par image en pause (gauche/droite).
 - [ ] Mode audio seul (musique, podcasts : écran éteint ou pochette).
-- [ ] Zoom / format d'image (remplir l'écran pour les vidéos 21:9 ou 4:3).
-- [ ] « Statistiques pour les geeks » : codec, définition, débit, tampon, images perdues, serveur googlevideo.
+- [x] Format d'image (22 nov.) : ⚙ du lecteur → « Image : format d'origine / remplir l'écran » (gardé pour toutes
+  les vidéos). Remplir : la vidéo couvre l'écran, les bords qui dépassent sont coupés. Vérifié par la position du
+  plan vidéo (Short 720×1164 : décalé de -1012 px en remplissage, centré à x = 626 sinon).
+- [x] « Statistiques pour les geeks » (22 nov.) : ⚙ du lecteur → dernière entrée. Cadre en haut à gauche, mis à jour
+  chaque seconde : vidéo, mode du lecteur, codec, définition, images/s, HDR, itag vidéo et son, images perdues,
+  tampon, débit du dernier bloc, vitesse, position, serveur googlevideo. Vérifié sur la TV.
 - [x] Vitesse retenue par chaîne (22 nov.) : la vitesse choisie est gardée pour la chaîne (speeds.txt), les autres
   chaînes restent en vitesse normale. Ne fonctionnait pas : la chaîne était reconnue par le nom écrit sur la carte,
   vide pour une vidéo lancée par cast, écran de fin, lien… Corrigé : chaîne reconnue par son identifiant (fiche de
@@ -210,7 +220,10 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   carte « À suivre » n'arrête plus le décompte (seuls ✕ et Retour) ; réglage « Fin de la vidéo sans vidéo
   suivante » : revenir à l'écran précédent (défaut) ou rester sur la dernière image. Vérifié sur la TV, sauf le
   décompte qui continue après un déplacement (non testé pour ne pas ajouter de vidéo à l'historique).
-- [ ] Langue préférée des sous-titres (déjà retenue) et activation automatique selon la langue de la vidéo.
+- [x] Sous-titres automatiques (22 nov.) : Paramètres → « Sous-titres automatiques » : Dernier choix (comme avant),
+  Langue étrangère (sous-titres dans votre langue seulement si la langue parlée, donnée par la piste automatique
+  de YouTube, est différente ; langue = la dernière choisie, français sinon), Jamais. Pas testé sur la TV.
+- [ ] Sous-titres traduits automatiquement (YouTube sait traduire une piste) quand il n'y en a pas dans votre langue.
 
 ### Personnalisation simple
 
@@ -221,9 +234,11 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   choix : « Pages et lecteur en permanence » et « Lecteur en permanence seulement » (ombrée sur la vidéo quand les
   commandes sont masquées). Choix dans une liste plutôt que des cases à cocher (pas encore de cases dans les
   Paramètres) ; à transformer en cases si l'utilisateur le préfère.
-- [ ] Masquer la durée, les badges, le nombre de vues, la date sur les cartes.
+- [x] Cartes (22 nov.) : Paramètres → Personnalisation : durée affichée / masquée, badges affichés / masqués, vues et
+  date (les deux, vues seulement, date seulement, masquées). Par défaut comme avant. Pas testé sur la TV.
 - [ ] Qualité des miniatures (plus nettes ou plus légères).
-- [ ] Délai de l'aperçu vidéo (1 s, 1,5 s, 3 s) et son de l'aperçu (coupé / bas).
+- [x] Délai de l'aperçu vidéo (22 nov.) : Paramètres → « Délai de l'aperçu vidéo » : 1 s, 1,5 s (défaut), 3 s.
+- [ ] Son de l'aperçu (coupé / bas) : l'aperçu est lu sans piste son aujourd'hui (il faudrait la télécharger aussi).
 - [ ] Économiseur d'écran : miniatures des abonnements qui défilent.
 
 ## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui)
@@ -256,3 +271,10 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   peut garder l'ancien nom un moment.
 - Fin de vidéo : se déplacer sur la carte « À suivre » ne doit pas arrêter le décompte.
 - Vidéos ajoutées par erreur à l'historique pendant les tests : 3Q7WUu_hU08 (enchaînée par le compte à rebours).
+
+### Ajouts du 22 nov. (soir) — à faire vérifier
+
+- ⚙ du lecteur : « Statistiques pour les geeks » et « Image : remplir l'écran » (vérifiés ici).
+- Paramètres : « Volume des vidéos » (à l'oreille : une vidéo très forte doit être baissée), « Sous-titres
+  automatiques » (Langue étrangère), « Délai de l'aperçu vidéo », et en Personnalisation : durée, badges, vues et
+  date sur les cartes.

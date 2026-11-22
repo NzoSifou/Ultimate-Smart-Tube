@@ -631,6 +631,9 @@ struct St {
     es_shown: bool,
     /// vidéo mise en pause en entrant dans « Liens dans la vidéo » (relancée en sortant)
     es_paused: bool,
+    /// « Statistiques pour les geeks » affichées (⚙ du lecteur), dernier redessin
+    geek: bool,
+    geek_t: Instant,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -956,6 +959,17 @@ impl St {
         }
         let it = self.find_item(id).unwrap_or_default();
         crate::set_vcolor(self.res.get(id).map_or(0, |r| r.0.color));
+        // volume : normalisation de YouTube (vidéos trop fortes baissées ; « volume stable » : trop faibles remontées)
+        let loud = self.res.get(id).map_or(0.0, |r| r.0.loud);
+        let db = match self.pref("drc") {
+            "0" => 0.0,
+            "1" => (-loud).min(4.0),
+            _ => (-loud).min(0.0),
+        };
+        crate::set_gain(10f32.powf(db / 20.0));
+        if db != 0.0 {
+            crate::l!("volume : {db:+.1} dB (vidéo à {loud:+.1} dB de la cible)");
+        }
         crate::play_urls(v, a);
         // reprise : la position la plus avancée entre celle de YouTube et celle de cette TV
         let cast_t = self.cast_at.take().filter(|x| x.0 == id).map(|x| x.1);
@@ -1591,6 +1605,18 @@ impl St {
             }
         }
         let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id);
+        if pv {
+            // aperçu : fine barre de progression, comme l'appli YouTube
+            if let Some(p) = self.pv.as_ref() {
+                let dur = p.res.as_ref().map_or(0, |r| r.dur);
+                let pos = crate::play_pos_ms().filter(|t| *t > 0).unwrap_or_else(|| p.shown_at.map_or(0, |t| t.elapsed().as_millis() as i64));
+                if dur > 0 {
+                    let f = (pos as f32 / dur as f32).clamp(0.0, 1.0);
+                    gl.rect(x, y + h - 5.0, w, 5.0, [1.0, 1.0, 1.0, 0.3]);
+                    gl.rect(x, y + h - 5.0, w * f, 5.0, [1.0, 0.0, 0.2, 1.0]);
+                }
+            }
+        }
         if it.pct > 0 && !pl && !pv {
             // déjà regardée : barre rouge en bas de la miniature
             gl.rect(x + 2.0, y + h - 6.0, w - 4.0, 6.0, [1.0, 1.0, 1.0, 0.3]);
@@ -1599,7 +1625,7 @@ impl St {
         if foc && !pv {
             gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
         }
-        let (label, bg) = if it.live { ("EN DIRECT", RED) } else { (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65]) };
+        let (label, bg) = if it.live { ("EN DIRECT", RED) } else if self.pref("c_dur") == "0" { ("", [0.0; 4]) } else { (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65]) };
         if !label.is_empty() && !pv {
             let iw = if pl { 30.0 } else { 0.0 };
             let bw = gl.measure(label, 23, 2) + 14.0 + iw;
@@ -1615,13 +1641,24 @@ impl St {
         let b = y + h + 61.0 + 46.0 * (n - 1) as f32 + 40.0;
         gl.text(&it.ch, x, b, 24, 0, DIM, w);
         let mut mx = x;
-        for bd in it.badges.split(',').filter(|s| !s.is_empty()).take(2) {
+        let nb = if self.pref("c_badge") == "0" { 0 } else { 2 };
+        for bd in it.badges.split(',').filter(|s| !s.is_empty()).take(nb) {
             let bw = gl.measure(bd, 20, 2) + 16.0;
             gl.rrect(mx, b + 39.0 - 23.0, bw, 30.0, 4.0, [1.0, 1.0, 1.0, 0.12]);
             gl.text(bd, mx + 8.0, b + 39.0, 20, 2, DIM, bw);
             mx += bw + 8.0;
         }
-        gl.text(&it.meta, mx, b + 39.0, 24, 0, DIM, w - (mx - x));
+        // vues / date selon le réglage (« 1,2 M de vues • il y a 3 mois »)
+        let meta = match self.pref("c_meta") {
+            "none" => String::new(),
+            m @ ("views" | "date") => {
+                let parts: Vec<&str> = it.meta.split('•').map(str::trim).filter(|s| !s.is_empty()).collect();
+                let is_date = |s: &str| s.starts_with("il y a") || s.contains("Diffusé") || s.contains("Premi");
+                parts.into_iter().filter(|s| if m == "date" { is_date(s) } else { !is_date(s) }).collect::<Vec<_>>().join(" • ")
+            }
+            _ => it.meta.clone(),
+        };
+        gl.text(&meta, mx, b + 39.0, 24, 0, DIM, w - (mx - x));
     }
 
     fn draw_browse(&mut self, gl: &mut Gl) {
@@ -1837,6 +1874,7 @@ impl St {
             self.draw_sheet(gl);
             self.draw_endscreen(gl);
             self.draw_upnext(gl);
+            self.draw_geek(gl);
             self.draw_toast(gl, 900.0);
             gl.present([0.0; 4]);
             return;
@@ -1941,6 +1979,7 @@ impl St {
         self.draw_menu(gl);
         self.draw_endscreen(gl);
         self.draw_upnext(gl);
+        self.draw_geek(gl);
         self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
     }
@@ -2056,6 +2095,8 @@ fn new_st(c: Cfg) -> St {
         es_nav: false,
         es_shown: false,
         es_paused: false,
+        geek: false,
+        geek_t: Instant::now(),
         hist_id: None,
         hist_at: now,
         hist_paused: false,
@@ -2343,8 +2384,18 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::CcList(id, tr) => {
                     if st.cc_for.as_deref() == Some(id.as_str()) {
-                        // choix mémorisé : même langue, piste manuelle de préférence
-                        let want = st.pref("cc").to_owned();
+                        // choix mémorisé : même langue, piste manuelle de préférence ; « langue étrangère » : seulement
+                        // quand la langue parlée (piste automatique de YouTube) n'est pas la langue préférée
+                        let lang_of = |l: &str| l.split('-').next().unwrap_or("").to_owned();
+                        let want = match st.pref("cc_auto") {
+                            "never" => String::new(),
+                            "foreign" => {
+                                let mine = Some(st.pref("cc_lang")).filter(|l| !l.is_empty()).unwrap_or("fr").to_owned();
+                                let spoken = tr.iter().find(|t| t.3).map(|t| lang_of(&t.1));
+                                if spoken.is_some_and(|s| s != mine) { mine } else { String::new() }
+                            }
+                            _ => st.pref("cc").to_owned(),
+                        };
                         if !want.is_empty() && want != "off" {
                             let pick = tr.iter().filter(|t| t.1.split('-').next() == Some(want.as_str())).min_by_key(|t| t.3).map(|t| t.0);
                             if let Some(i) = pick {
@@ -2786,6 +2837,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         }
         // vidéo suivante : la carte « À suivre » apparaît N s avant la fin (réglage), et à 0 on enchaîne
         st.upnext_tick(&mut dirty);
+        // statistiques pour les geeks : mises à jour chaque seconde
+        if st.geek && st.playing.is_some() && st.geek_t.elapsed() >= Duration::from_secs(1) {
+            st.geek_t = Instant::now();
+            dirty = true;
+        }
         // horloge : redessin quand la minute change
         if st.pref("clock") != "0" {
             let m = yt::local_hm().1;

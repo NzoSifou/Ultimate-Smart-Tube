@@ -224,6 +224,11 @@ pub fn set_vcolor(c: i32) {
 }
 
 /// Vitesse de lecture (0,25 à 2).
+/// Gain du son (normalisation du volume de YouTube).
+pub fn set_gain(g: f32) {
+    play::GAIN.store(g.clamp(0.1, 2.0).to_bits(), Relaxed);
+}
+
 pub fn set_speed(s: f32) {
     play::SPEED.store(s.clamp(0.25, 2.0).to_bits(), Relaxed);
 }

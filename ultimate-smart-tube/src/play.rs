@@ -93,6 +93,39 @@ fn clock_set() -> bool {
 /// Mode tunneled (synchro par la puce) ou synchro par l'appli.
 static TUN: AtomicBool = AtomicBool::new(false);
 
+/// « Statistiques pour les geeks » : (codec, largeur, hauteur, images/s, images perdues, tampon vidéo Ko,
+/// débit du dernier bloc vidéo Mo/s, mode tunneled)
+#[derive(Clone, Default)]
+pub struct Stats {
+    pub mime: String,
+    pub w: i32,
+    pub h: i32,
+    pub fps: f32,
+    pub drop: u32,
+    pub buf_kb: usize,
+    pub dl: f32,
+    pub tun: bool,
+}
+pub static STATS: std::sync::Mutex<Option<Stats>> = std::sync::Mutex::new(None);
+
+/// Gain du son (normalisation du volume, f32 en bits) : 1 = inchangé.
+pub static GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+/// Applique le gain à des échantillons 16 bits, sur place (saturation aux bornes).
+fn apply_gain(b: *mut u8, bytes: i32) {
+    let g = f32::from_bits(GAIN.load(Relaxed));
+    if (g - 1.0).abs() < 0.01 || b.is_null() || bytes < 2 {
+        return;
+    }
+    let s = unsafe { std::slice::from_raw_parts_mut(b as *mut i16, (bytes / 2) as usize) };
+    let gi = (g * 4096.0) as i32;
+    for x in s {
+        *x = ((*x as i32 * gi) >> 12).clamp(-32768, 32767) as i16;
+    }
+}
+fn stats(f: impl FnOnce(&mut Stats)) {
+    f(STATS.lock().unwrap().get_or_insert_default());
+}
+
 /// Sauts pour reprendre à `t_us` : (fin d'en-tête, octet du fragment) par flux, None si pas d'index.
 /// Début du fragment vidéo (image clé) qui contient `t_us`.
 pub fn key_before(t_us: i64) -> Option<i64> {
@@ -366,6 +399,10 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
         }
         let n = end + 1 - off;
         if n >= 1 << 20 {
+            if tag.starts_with('v') {
+                let r = n as f32 * 1e3 / (now_ns() - t0).max(1) as f32;
+                stats(|x| x.dl = r);
+            }
             l!("{tag} bloc {} Ko à {:.1} Mo/s{}", n >> 10, n as f64 * 1e3 / (now_ns() - t0).max(1) as f64, if rd.is_some() { " (redirigé)" } else { "" });
         }
         if !b.finish(&sh, &p) {
@@ -990,6 +1027,7 @@ fn aopen(s: &mut Src, mp4: bool) -> Option<(*mut AMediaCodec, Dm, i32, i32)> {
 fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
     l!("v en-tête {mime} {w}x{h} {} ms", ms());
+    stats(|x| *x = Stats { mime: mime.to_owned(), w, h, ..Default::default() });
     let c = match take_warm(mime, w, h) {
         Some(c) => {
             l!("v décodeur préparé d'avance réutilisé {} ms", ms());
@@ -1135,6 +1173,12 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
         let now = now_ns();
         if now - last >= 2_000_000_000 {
             tot_drop += drop_;
+            let (fps, buf) = (rend as f32 * 1e9 / (now - last) as f32, p.len() >> 10);
+            stats(|x| {
+                x.fps = fps;
+                x.drop = tot_drop;
+                x.buf_kb = buf;
+            });
             if !UPAUSE.load(Relaxed) {
                 l!("v stat: {:.1} img/s, perdues {drop_} (total {tot_drop}), tampon {} Ko, t={:.1}s", rend as f64 * 1e9 / (now - last) as f64, p.len() >> 10, media_now().unwrap_or(0) as f64 / 1e6);
             }
@@ -1230,6 +1274,7 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
         unsafe {
             let mut cap = 0;
             let b = AMediaCodec_getOutputBuffer(c, o as usize, &mut cap).add(info.offset as usize);
+            apply_gain(b, info.size);
             let sp = speed();
             if sp != cur_sp {
                 cur_sp = sp;
@@ -1305,6 +1350,7 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
 fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
     let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
     l!("v en-tête {mime} {w}x{h} {} ms", ms());
+    stats(|x| *x = Stats { mime: mime.to_owned(), w, h, tun: true, ..Default::default() });
     while SID.load(Relaxed) == 0 && !STOP.load(Relaxed) {
         sleep(Duration::from_millis(1));
     }
@@ -1352,6 +1398,8 @@ fn video_t(p: Arc<Pipe>, win: usize, mp4: bool) -> Option<()> {
         let now = now_ns();
         if now - last >= 2_000_000_000 {
             let ap = jv::apos();
+            let buf = p.len() >> 10;
+            stats(|x| x.buf_kb = buf);
             l!("v stat tunneled: entrée {:.2} Mo/s, tampon {} Ko, position audio {:.2}s", (s.pos - s0) as f64 * 1e3 / (now - last) as f64, p.len() >> 10, ap as f64 / 48000.0);
             s0 = s.pos;
             last = now;
@@ -1435,6 +1483,7 @@ fn audio_t2(p: Arc<Pipe>, mp4: bool, sid: i32) -> Option<()> {
         }
         let mut cap = 0;
         let b = unsafe { AMediaCodec_getOutputBuffer(c, o as usize, &mut cap).add(info.offset as usize) };
+        apply_gain(b, info.size);
         let (n, ts) = (info.size, info.pts * 1000);
         if info.pts < SKIP_US.load(Relaxed) {
             unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };

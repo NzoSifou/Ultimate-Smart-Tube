@@ -637,6 +637,12 @@ const KB_BTN: [&str; 3] = ["ESPACE", "EFFACER", "RECHERCHER"];
 
 /// Valeurs par défaut des réglages.
 const PREF_DEF: &[(&str, &str)] = &[
+    ("pv_delay", "1500"),
+    ("cc_auto", "mem"),
+    ("drc", "yt"),
+    ("c_dur", "1"),
+    ("c_badge", "1"),
+    ("c_meta", "all"),
     ("next_cd", "8"),
     ("end_exit", "1"),
     ("clock", "0"),
@@ -674,6 +680,9 @@ pub struct Prev {
     pub started: bool,
     /// première image affichée : la miniature laisse place à la vidéo
     pub shown: bool,
+    /// instant de la première image (barre de progression de l'aperçu), dernier redessin de la barre
+    pub shown_at: Option<Instant>,
+    pub drawn: Option<Instant>,
 }
 
 /// État de la session web du compte (gardée et renouvelée par le serveur) : nom, aucune, ou expirée.
@@ -780,6 +789,9 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "autoplay", title: "Lecture automatique de la vidéo suivante", desc: "À la fin d'une vidéo, la vidéo suivante démarre automatiquement", icon: ic::PLAYLIST_PLAY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
     SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Choice { key: "drc", title: "Volume des vidéos", desc: "Comme YouTube : les vidéos trop fortes sont baissées. Volume stable : les vidéos trop faibles sont aussi remontées (jusqu'à +4 dB)", icon: ic::TUNE, opts: &[("Comme YouTube", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")] },
+    SetE::Choice { key: "cc_auto", title: "Sous-titres automatiques", desc: "Dernier choix : comme la vidéo précédente. Langue étrangère : sous-titres dans votre langue seulement quand la vidéo est dans une autre langue", icon: ic::SUBTITLES, opts: &[("Dernier choix", "mem"), ("Langue étrangère", "foreign"), ("Jamais", "never")] },
+    SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre sans le son à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "sponsorblock", title: "SponsorBlock", desc: "Passer automatiquement les passages signalés par la communauté SponsorBlock", icon: ic::SPEED, opts: &[("Sponsors, autopromo et rappels", "basic"), ("Sponsors uniquement", "sponsor"), ("Tout (intro, générique, aperçus…)", "all"), ("Désactivé", "off")] },
@@ -797,6 +809,9 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "end_exit", title: "Fin de la vidéo sans vidéo suivante", desc: "Lecture automatique désactivée ou vidéo suivante refusée (✕, Retour) : revenir à l'écran précédent, ou rester sur la dernière image", icon: ic::EXIT_TO_APP, opts: &[("Revenir à l'écran précédent", "1"), ("Rester sur la dernière image", "0")] },
     SetE::Choice { key: "next_cd", title: "Compte à rebours de la vidéo suivante", desc: "La carte « À suivre » apparaît autant de secondes avant la fin ; à zéro, la vidéo suivante démarre", icon: ic::SKIP_NEXT, opts: &[("3 secondes", "3"), ("5 secondes", "5"), ("8 secondes", "8"), ("10 secondes", "10"), ("15 secondes", "15"), ("20 secondes", "20")] },
     SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et commandes du lecteur", "2"), ("Pages et lecteur en permanence", "3"), ("Lecteur en permanence seulement", "4")] },
+    SetE::Choice { key: "c_dur", title: "Durée sur les cartes", desc: "Durée de la vidéo en bas à droite de la miniature", icon: ic::SCHEDULE, opts: &[("Affichée", "1"), ("Masquée", "0")] },
+    SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
+    SetE::Choice { key: "c_meta", title: "Vues et date sur les cartes", desc: "Ligne sous le nom de la chaîne", icon: ic::HISTORY, opts: &[("Vues et date", "all"), ("Vues seulement", "views"), ("Date seulement", "date"), ("Masquées", "none")] },
     SetE::Hdr("FILTRES"),
     SetE::Choice { key: "f_shorts", title: "Masquer les Shorts", desc: "Plus de Shorts dans l'accueil, les abonnements et la recherche (la section Shorts reste)", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
     SetE::Choice { key: "f_seen", title: "Masquer les vidéos déjà vues", desc: "Les vidéos regardées en entier (barre rouge pleine) disparaissent des listes", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
@@ -2636,12 +2651,22 @@ impl St {
         }
     }
 
-    /// Plein écran sans étirer : la vidéo garde son format (bandes noires sur les côtés ou en haut et en bas).
+    /// Plein écran sans étirer : la vidéo garde son format (bandes noires sur les côtés ou en haut et en bas) ;
+    /// réglage « remplir l'écran » : agrandie jusqu'à couvrir l'écran, les bords qui dépassent sont coupés.
     pub(super) fn full_rect_for(&self, id: &str) -> (f32, f32, f32, f32) {
         let Some((r, _)) = self.res.get(id).filter(|r| r.0.w > 0 && r.0.h > 0) else { return (0.0, 0.0, 1920.0, 1080.0) };
         let ratio = r.w as f32 / r.h as f32;
         if (ratio - 16.0 / 9.0).abs() < 0.03 {
             return (0.0, 0.0, 1920.0, 1080.0);
+        }
+        if self.pref("zoom") == "1" {
+            return if ratio < 16.0 / 9.0 {
+                let h = (1920.0 / ratio).round();
+                (0.0, (1080.0 - h) / 2.0, 1920.0, h)
+            } else {
+                let w = (1080.0 * ratio).round();
+                ((1920.0 - w) / 2.0, 0.0, w, 1080.0)
+            };
         }
         if ratio < 16.0 / 9.0 {
             let w = (1080.0 * ratio).round();
@@ -3092,7 +3117,14 @@ impl St {
                 return true;
             }
             if p.started && !p.shown && crate::video_ready() {
-                self.pv.as_mut().unwrap().shown = true;
+                let p = self.pv.as_mut().unwrap();
+                p.shown = true;
+                p.shown_at = Some(Instant::now());
+                return true;
+            }
+            // barre de progression de l'aperçu : redessin deux fois par seconde
+            if p.shown && p.drawn.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+                self.pv.as_mut().unwrap().drawn = Some(Instant::now());
                 return true;
             }
             if !p.started {
@@ -3107,10 +3139,11 @@ impl St {
             return false;
         }
         let Some((id, x, y, w, h)) = target else { return false };
-        if animating || self.focus_at.elapsed() < Duration::from_millis(1500) {
+        let delay = self.pref("pv_delay").parse::<u64>().unwrap_or(1500).clamp(300, 10_000);
+        if animating || self.focus_at.elapsed() < Duration::from_millis(delay) {
             return false;
         }
-        self.pv = Some(Prev { id: id.clone(), rect: (x, y, w, h), res: None, started: false, shown: false });
+        self.pv = Some(Prev { id: id.clone(), rect: (x, y, w, h), res: None, started: false, shown: false, shown_at: None, drawn: None });
         let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.preview_caps());
         thread::spawn(move || {
             if let Ok(r) = net::resolve(&srv, &id, &dev, &caps) {
@@ -3406,7 +3439,7 @@ impl St {
             "avc1" => "avc1",
             _ => "av01,vp9,avc1",
         };
-        format!("c={c}&h={}&fps=60&hdr={}&ac=opus,mp4a", self.pref("quality"), (self.pref("hdr") != "0") as u8)
+        format!("c={c}&h={}&fps=60&hdr={}&ac=opus,mp4a&drc={}", self.pref("quality"), (self.pref("hdr") != "0") as u8, (self.pref("drc") == "1") as u8)
     }
 
     /// Vitesse retenue pour une chaîne (1 si aucune).
@@ -3810,6 +3843,45 @@ impl St {
     }
 
     /// Horloge (Paramètres → Horloge) : « 14:05 », alignée à droite sur `xr`.
+    /// « Statistiques pour les geeks » (⚙ du lecteur) : cadre en haut à gauche, comme YouTube.
+    pub(super) fn draw_geek(&self, gl: &mut Gl) {
+        if !self.geek || self.playing.is_none() {
+            return;
+        }
+        let st = crate::play::STATS.lock().unwrap().clone().unwrap_or_default();
+        let id = self.playing_id.clone().unwrap_or_default();
+        let res = self.res.get(&id).map(|r| r.0.clone());
+        let (vurl, aurl) = res.as_ref().map_or((String::new(), String::new()), |r| (r.v.clone(), r.a.clone()));
+        let itag = |u: &str| crate::net::param(u, "itag").unwrap_or("?").to_owned();
+        let amime = crate::net::param(&aurl, "mime").unwrap_or("").replace("%2F", "/");
+        let host = if vurl.is_empty() { String::new() } else { crate::net::split(&vurl).0 };
+        let hdr = match res.as_ref().map_or(0, |r| r.color) {
+            1 => "HDR10 (PQ)",
+            2 => "HLG",
+            _ => "SDR",
+        };
+        let pos = crate::play_pos_ms().unwrap_or(0);
+        let dur = self.playing.as_ref().map_or(0, |p| p.dur);
+        let f1 = |v: f32| format!("{v:.1}").replace('.', ",");
+        let lines = [
+            format!("Vidéo : {id}   lecteur {}", if st.tun { "tunneled" } else { "synchronisé par l'appli" }),
+            format!("Image : {} {}×{} @ {} img/s, {hdr}", st.mime.trim_start_matches("video/"), st.w, st.h, f1(st.fps)),
+            format!("Flux vidéo itag {}, son itag {} ({})", itag(&vurl), itag(&aurl), if amime.contains("webm") { "opus" } else if amime.contains("mp4") { "aac" } else { amime.as_str() }),
+            format!("Images perdues : {}", st.drop),
+            format!("Tampon vidéo : {} Mo", f1(st.buf_kb as f32 / 1024.0)),
+            format!("Débit (dernier bloc) : {} Mo/s ({} Mbit/s)", f1(st.dl), f1(st.dl * 8.0)),
+            format!("Vitesse : {}×   position {} / {}", f1(self.speed), super::hms(pos), super::hms(dur)),
+            format!("Serveur : {host}"),
+        ];
+        let a = gl.alpha;
+        gl.alpha = 1.0;
+        gl.rrect(60.0, 60.0, 900.0, 34.0 * lines.len() as f32 + 36.0, 14.0, [0.0, 0.0, 0.0, 0.72]);
+        for (i, l) in lines.iter().enumerate() {
+            gl.text(l, 84.0, 100.0 + 34.0 * i as f32, 22, 0, [0.95, 0.95, 0.95, 1.0], 860.0);
+        }
+        gl.alpha = a;
+    }
+
     /// Heure en haut à droite (calée à droite sur xr) ; ombrée quand elle est posée sur la vidéo.
     pub(super) fn draw_clock(&self, gl: &mut Gl, xr: f32, y: f32, shadow: bool) {
         let (h, m) = local_hm();
@@ -4461,7 +4533,7 @@ impl St {
         match self.sheet {
             1 => self.cc_tracks.len() + 1,
             3 => SLEEPS.len(),
-            4 => 3,
+            4 => 5,
             _ => SPEEDS.len(),
         }
     }
@@ -4489,6 +4561,21 @@ impl St {
             20 => self.sheet_i = (self.sheet_i + 1).min(n.saturating_sub(1)),
             23 | 66 | 96 => {
                 if self.sheet == 4 {
+                    if self.sheet_i == 3 {
+                        // format de l'image : d'origine (bandes noires) ou remplir l'écran (bords coupés)
+                        let z = if self.pref("zoom") == "1" { "0" } else { "1" };
+                        self.set_pref("zoom", z);
+                        let (x, y, w, h) = self.play_rect();
+                        crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
+                        self.toast(if z == "1" { "Image : remplir l'écran" } else { "Image : format d'origine" });
+                        self.sheet = 0;
+                        return true;
+                    }
+                    if self.sheet_i == 4 {
+                        self.geek = !self.geek;
+                        self.sheet = 0;
+                        return true;
+                    }
                     if self.sheet_i == 2 {
                         self.looping = if self.looping.is_some() { None } else { self.playing_id.clone() };
                         self.toast(if self.looping.is_some() { "Lecture en boucle activée" } else { "Lecture en boucle désactivée" });
@@ -4529,7 +4616,10 @@ impl St {
                         self.cues.clear();
                         let id = self.cc_for.clone().unwrap_or_default();
                         fetch_cc(&self.c, &id, i);
-                        self.set_pref("cc", lang.split('-').next().unwrap_or(&lang));
+                        let l = lang.split('-').next().unwrap_or(&lang).to_owned();
+                        self.set_pref("cc", &l);
+                        // langue préférée, gardée même si on coupe les sous-titres d'une vidéo
+                        self.set_pref("cc_lang", &l);
                     }
                 } else {
                     self.speed = SPEEDS[self.sheet_i];
@@ -4571,6 +4661,8 @@ impl St {
                 (format!("Vitesse : {sp}"), false),
                 (format!("Minuteur : {}", self.sleep_label()), false),
                 (format!("Lecture en boucle : {}", if self.looping.is_some() { "activée" } else { "désactivée" }), self.looping.is_some()),
+                (format!("Image : {}", if self.pref("zoom") == "1" { "remplir l'écran" } else { "format d'origine" }), self.pref("zoom") == "1"),
+                ("Statistiques pour les geeks".to_string(), self.geek),
             ]
         } else if self.sheet == 3 {
             SLEEPS.iter().map(|(l, m)| (l.to_string(), (*m == -1 && self.sleep_end) || (*m == 0 && !self.sleep_end && self.sleep_at.is_none()))).collect()

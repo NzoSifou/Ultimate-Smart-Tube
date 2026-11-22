@@ -179,6 +179,8 @@ pub struct Res {
     /// direct : durée d'un segment (ms), fenêtre de retour en arrière (ms, 0 = pas de DVR)
     pub seg: i64,
     pub dvr: i64,
+    /// écart de volume avec la cible de YouTube (dB, positif = trop fort)
+    pub loud: f32,
 }
 
 pub struct Resp {
@@ -401,6 +403,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
     let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&{caps}"))?;
     let body = String::from_utf8_lossy(&b);
     let (mut d, mut v, mut a, mut mime, mut w, mut h, mut color, mut seg, mut dvr) = (0i64, None, None, String::new(), 0, 0, 0, 5000i64, 0i64);
+    let mut loud = 0f32;
     for l in body.lines() {
         match l.split_once(' ') {
             Some(("d", x)) => d = x.trim().parse().unwrap_or(0),
@@ -414,6 +417,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
                 h = f.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
             }
             Some(("a", x)) => a = x.rsplit(' ').next().map(str::to_owned),
+            Some(("g", x)) => loud = x.trim().parse().unwrap_or(0.0),
             Some(("x", x)) => color = if x.trim() == "hlg" { 2 } else { 1 },
             // L durée_segment_s dvr fenêtre_s
             Some(("L", x)) => {
@@ -426,5 +430,5 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
             _ => {}
         }
     }
-    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr })
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud })
 }
