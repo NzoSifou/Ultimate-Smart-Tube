@@ -151,7 +151,7 @@ pub fn ff_start(body: &str) -> Result<String, String> {
     let (tok, pw) = (rnd(20), rnd(8));
     m.insert(tok.clone(), FfSess { code: code.clone(), pw: pw.clone(), at: Instant::now(), sent: false, done: false });
     println!("liaison web : connexion Firefox demandée (code {code})");
-    let u = format!("{view}/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=websockify%3Ftoken%3D{tok}&password={pw}");
+    let u = format!("{view}/ut.html?path=websockify%3Ftoken%3D{tok}&password={pw}");
     Ok(format!("wait\nu {u}\n"))
 }
 

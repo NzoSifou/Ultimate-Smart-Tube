@@ -39,7 +39,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Liaison de la session web sur la page du serveur (22 nov.) : http://192.168.1.124:47820 ; la TV affiche un code
   (6 caractères, 10 min, usage unique), la page le demande avec cookies.txt ; session gardée par compte
   (data/web_<compte>.txt), partagée par toutes les TV du compte. Plus de page web ni de cookies sur la TV.
-- [ ] Nom local http://ultimate-smart-tube.local (22 nov.) : fichiers prêts dans deploy/ (avahi-publish en service
+- [x] .local installé par l'utilisateur le 22 nov. (avahi + ut-mdns + nginx) : publié et résolu sur NzoServer.
+  Le PC de l'utilisateur ne résout aucun .local à cause de Tailscale (règle NRPT « . » -> 100.100.100.100) :
+  désactiver « Use Tailscale DNS » sur ce PC, ou passer par l'IP.
+- [ ] (ancienne note) Nom local http://ultimate-smart-tube.local (22 nov.) : fichiers prêts dans deploy/ (avahi-publish en service
   ut-mdns + site nginx limité à 192.168.0.0/16, proxy vers :47820). À installer sur NzoServer par l'utilisateur
   (installation refusée par l'outil de Claude). La TV affiche le nom et l'IP en secours.
 - [ ] Renouvellement de la session (22 nov.) : la session liée le 21 à 20 h 40 est morte le 22 à 1 h 01 malgré

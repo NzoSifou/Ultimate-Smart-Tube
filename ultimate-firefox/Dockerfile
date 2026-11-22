@@ -6,13 +6,14 @@ FROM debian:bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive LANG=fr_FR.UTF-8 LC_ALL=fr_FR.UTF-8
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      firefox-esr firefox-esr-l10n-fr xvfb x11vnc novnc websockify python3 \
+      firefox-esr firefox-esr-l10n-fr xvfb x11vnc numlockx novnc websockify python3 \
       fonts-dejavu-core fonts-noto-color-emoji ca-certificates locales procps \
  && sed -i 's/^# *fr_FR.UTF-8/fr_FR.UTF-8/' /etc/locale.gen && locale-gen \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -d /home/container -s /bin/bash container
 
 COPY start.sh controller.py user.js /opt/ut/
+COPY ut.html /usr/share/novnc/ut.html
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 755 /opt/ut/start.sh /entrypoint.sh
 

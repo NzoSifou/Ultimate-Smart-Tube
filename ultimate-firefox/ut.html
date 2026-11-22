@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connexion Google</title>
+<style>
+html,body{margin:0;height:100%;background:#0f0f0f;overflow:hidden}
+#s{width:100%;height:100%}
+#m{position:fixed;inset:0;display:grid;place-items:center;color:#aaa;font:16px system-ui,"Segoe UI",sans-serif;pointer-events:none}
+</style></head>
+<body><div id="s"></div><div id="m">Ouverture de Firefox…</div>
+<script type="module">
+// Vue minimale (sans la barre d'outils de noVNC) : seulement l'écran du Firefox de cette connexion.
+import RFB from './core/rfb.js';
+const q = new URLSearchParams(location.search);
+const url = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/' + (q.get('path') || 'websockify');
+const m = document.getElementById('m');
+let seen = false, tries = 0;
+function go() {
+  const rfb = new RFB(document.getElementById('s'), url, { credentials: { password: q.get('password') || '' } });
+  rfb.scaleViewport = true;
+  rfb.resizeSession = false;
+  rfb.focusOnClick = true;
+  rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; rfb.focus(); });
+  rfb.addEventListener('disconnect', () => {
+    m.style.display = 'grid';
+    if (seen) {
+      // Firefox fermé après la connexion : la page de liaison affiche le résultat
+      m.textContent = 'Connexion terminée : vous pouvez fermer cet onglet.';
+      setTimeout(() => window.close(), 1500);
+    } else if (++tries < 30) {
+      setTimeout(go, 1000); // Firefox démarre encore
+    } else {
+      m.textContent = 'Firefox ne répond pas : relancez la connexion depuis la page de liaison.';
+    }
+  });
+}
+go();
+</script></body></html>

@@ -48,10 +48,12 @@ def start(tok, pw):
     env = dict(os.environ, DISPLAY=disp, TMPDIR=WORK)
     procs = [subprocess.Popen(["Xvfb", disp, "-screen", "0", f"{SCREEN}x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
     time.sleep(1)
+    # pavé numérique : Verr. Num. activé sur l'écran virtuel
+    subprocess.run(["numlockx", "on"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pwf = os.path.join(prof, "vncpass")
     subprocess.run(["x11vnc", "-storepasswd", pw, pwf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    procs.append(subprocess.Popen(["x11vnc", "-display", disp, "-rfbport", str(port), "-localhost", "-forever", "-shared", "-rfbauth", pwf, "-quiet"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    procs.append(subprocess.Popen(["firefox-esr", "--profile", prof, "--no-remote", "--width", w, "--height", h, START], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    procs.append(subprocess.Popen(["x11vnc", "-display", disp, "-rfbport", str(port), "-localhost", "-forever", "-shared", "-rfbauth", pwf, "-xkb", "-quiet"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    procs.append(subprocess.Popen(["firefox-esr", "--kiosk", "--profile", prof, "--no-remote", "--width", w, "--height", h, START], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     with open(os.path.join(TOKENS, tok), "w") as f:
         f.write(f"{tok}: localhost:{port}\n")
     sessions[tok] = {"n": n, "procs": procs, "profile": prof, "at": time.time(), "last": ""}
