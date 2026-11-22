@@ -21,6 +21,7 @@ mod feed;
 mod home;
 mod cast;
 mod dearrow;
+mod endscreen;
 mod history;
 mod link;
 mod ryd;
@@ -344,6 +345,7 @@ fn handle(mut s: TcpStream) {
         "/v1/web/push" => link::push(&tok, &view, &sess, &body_in),
         "/v1/web/ff/poll" => link::ff_poll(&tok, &view),
         "/v1/web/ff/cancel" => link::ff_cancel(q.get("t").copied().unwrap_or("")),
+        "/v1/endscreen" => vid(&q).and_then(endscreen::get),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
