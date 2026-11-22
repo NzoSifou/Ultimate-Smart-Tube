@@ -1400,9 +1400,7 @@ impl St {
                 return true;
             }
             21 | 22 if self.ov_focus == 0 => {
-                if self.seek.is_none() {
-                    self.scrub_min = false;
-                }
+                self.scrub_min = true;
                 self.scrub(if k == 21 { -1 } else { 1 });
             }
             21 => self.ov_focus = (self.ov_focus - 1).max(1),
@@ -5031,6 +5029,13 @@ impl St {
             let h = "Appuyez sur la flèche vers le haut pour afficher les chapitres";
             let w = gl.measure(h, 24, 0);
             gl.text(h, 960.0 - w / 2.0, 348.0, 24, 0, FOC, 1200.0);
+        } else {
+            // « ‹ Passez d'un chapitre à un autre › » (chevrons à 29 px du texte)
+            let h = "Passez d'un chapitre à un autre";
+            let w = gl.measure(h, 24, 0);
+            gl.text(h, 960.0 - w / 2.0, 348.0, 24, 0, FOC, 1200.0);
+            gl.icon(ic::CHEVRON_LEFT, 960.0 - w / 2.0 - 24.0, 340.0, 26, false, FOC);
+            gl.icon(ic::CHEVRON_RIGHT, 960.0 + w / 2.0 + 24.0, 340.0, 26, false, FOC);
         }
         let id = self.playing_id.clone().unwrap_or_default();
         for i in 0..self.chapters.len() {
@@ -5058,7 +5063,7 @@ impl St {
                 }
             }
             if self.chap_nav == Some(i) {
-                gl.ring(x - 8.0, y - 8.0, w + 16.0, h + 16.0, 14.0, 5.0, FOC);
+                gl.ring(x - 9.0, y - 9.0, w + 18.0, h + 18.0, 17.0, 9.0, FOC);
             }
             let title = self.chapters[i].1.clone();
             let col = if i == ci { FOC } else { [0.667, 0.667, 0.667, 1.0] };

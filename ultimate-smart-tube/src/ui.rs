@@ -579,6 +579,8 @@ struct St {
     aseek_on: bool,
     /// barre de lecture sélectionnée : plus épaisse (8 → 12 px), en douceur
     abar: Anim,
+    /// épaisseur du morceau de barre où se trouve le curseur (avance rapide : lui seul s'épaissit)
+    acur: Anim,
     /// rangée des chapitres de l'avance rapide : chapitre sélectionné (après Haut), dernier redessin demandé
     chap_nav: Option<usize>,
     /// avance rapide commencée commandes masquées : seulement la barre (fine) et l'aperçu, comme YouTube ;
@@ -898,8 +900,12 @@ impl St {
             }
             _ => self.aseek_on = false,
         }
-        let thin = self.seek_wait && self.seek.is_some() && self.scrub_min;
-        self.abar.set(if self.playing.is_some() && self.ov_focus == 0 && !thin { 1.0 } else { 0.0 });
+        // épaisseurs de la barre, comme YouTube : 8 px sur les boutons ; 12 px quand elle est sélectionnée ;
+        // pendant l'avance rapide, seul le chapitre du curseur reste à 12 px ; parcours des chapitres : tout à 8 px
+        let fb = self.playing.is_some() && self.ov_focus == 0;
+        let scrubbing = self.seek_wait && self.seek.is_some();
+        self.abar.set(if fb && !scrubbing { 1.0 } else { 0.0 });
+        self.acur.set(if fb && self.chap_nav.is_none() { 1.0 } else { 0.0 });
         // menu Paramètres du lecteur : la vidéo se réduit à gauche comme dans l'appli YouTube, et revient en
         // plein écran à la fermeture
         if self.playing.is_some() && self.panel == 0 && !self.reel {
@@ -912,7 +918,7 @@ impl St {
         }
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230)) | self.abar.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+        let mut any = (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -1273,7 +1279,7 @@ impl St {
 
     /// Rangée des chapitres affichée : avance rapide arrêtée depuis 1 s (sans OK), ou chapitres parcourus (Haut).
     pub(super) fn strip_shown(&self) -> bool {
-        self.seek_wait && self.scrub_min && !self.chapters.is_empty() && (self.chap_nav.is_some() || self.seek.is_some_and(|s| s.1.elapsed() >= Duration::from_secs(1)))
+        self.seek_wait && self.scrub_min && !self.chapters.is_empty() && (self.chap_nav.is_some() || self.seek.is_some_and(|s| s.1.elapsed() >= Duration::from_millis(500)))
     }
 
     /// Applique la position choisie (avance rapide, chapitre, moment fort).
@@ -2103,9 +2109,10 @@ impl St {
             let fx = 96.0 + 1728.0 * f;
             let dur_f = p.dur.max(1) as f32;
             let xof = |ms: i64| 96.0 + 1728.0 * (ms as f32 / dur_f).clamp(0.0, 1.0);
-            // épaisseur : 8 px, 12 px quand la barre est sélectionnée (comme YouTube), centrée sur 714
-            let bh = 8.0 + 4.0 * self.abar.v;
-            let by = 714.0 - bh / 2.0;
+            // épaisseur de chaque morceau (8 à 12 px, centré sur 714) ; coins arrondis recalculés sur l'épaisseur
+            // (demi-hauteur : plus arrondi que YouTube, choix de l'utilisateur)
+            let rr = |w: f32, h: f32| (h / 2.0).min(w / 2.0);
+            let navc = self.chap_nav.and_then(|i| self.chapters.get(i).map(|c| (xof(c.0), self.chapters.get(i + 1).map_or(1830.0, |n| xof(n.0)))));
             // passages SponsorBlock : morceaux de barre à part, de leur couleur, comme des chapitres
             let sbs: Vec<(f32, f32, crate::gl::Rgba)> = self.skips.iter().filter(|g| self.skip_on(&g.2) && g.1 > g.0).map(|g| (xof(g.0), xof(g.1), yt::skip_color(&g.2))).collect();
             let mut cuts: Vec<f32> = self.chapters.iter().skip(1).map(|c| xof(c.0)).collect();
@@ -2126,12 +2133,19 @@ impl St {
                 let x1 = if last { 1824.0 } else { c - 6.0 };
                 if x1 > x0 {
                     let mid = (x0 + x1) / 2.0;
+                    let cur = fx >= x0 - 3.0 && fx <= x1 + 3.0;
+                    let bh = 8.0 + 4.0 * if cur { self.acur.v } else { self.abar.v };
+                    let by = 714.0 - bh / 2.0;
                     if let Some((_, _, col)) = sbs.iter().find(|s| mid >= s.0 && mid <= s.1) {
-                        gl.rrect(x0, by, x1 - x0, bh, 3.0, *col);
+                        gl.rrect(x0, by, x1 - x0, bh, rr(x1 - x0, bh), *col);
+                    } else if navc.is_some_and(|(a, b)| mid >= a && mid < b) {
+                        // chapitre sélectionné dans la rangée des chapitres : morceau blanc
+                        gl.rrect(x0, by, x1 - x0, bh, rr(x1 - x0, bh), WHITE);
                     } else {
-                        gl.rrect(x0, by, x1 - x0, bh, 3.0, [1.0, 1.0, 1.0, 0.35]);
+                        gl.rrect(x0, by, x1 - x0, bh, rr(x1 - x0, bh), [1.0, 1.0, 1.0, 0.35]);
                         if fx > x0 {
-                            gl.rrect(x0, by, (fx.min(x1) - x0).max(6.0), bh, 3.0, bc);
+                            let w = (fx.min(x1) - x0).max(6.0);
+                            gl.rrect(x0, by, w, bh, rr(w, bh), bc);
                         }
                     }
                 }
@@ -2150,8 +2164,8 @@ impl St {
                     }
                 }
             }
-            if fbar {
-                gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
+            if fbar && self.chap_nav.is_none() {
+                gl.circle(96.0 + 1728.0 * f, 714.0, 14.5, WHITE);
             }
             // aperçu et rangée des chapitres : avance rapide commandes masquées seulement (comme YouTube)
             if self.seek.is_some() && (self.scrub_min || !self.seek_wait) {
@@ -2259,6 +2273,7 @@ fn new_st(c: Cfg) -> St {
         aseek_t0: Instant::now(),
         aseek_on: false,
         abar: Anim::default(),
+        acur: Anim::default(),
         chap_nav: None,
         scrub_min: false,
         strip_at: None,
@@ -3084,7 +3099,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         // recherche différée : on regroupe les appuis successifs
         // rangée des chapitres : apparaît 1 s après le dernier appui de l'avance rapide
         if let Some((_, at)) = st.seek.filter(|_| st.seek_wait && st.scrub_min && !st.chapters.is_empty()) {
-            if at.elapsed() >= Duration::from_secs(1) && st.strip_at != Some(at) {
+            if at.elapsed() >= Duration::from_millis(500) && st.strip_at != Some(at) {
                 st.strip_at = Some(at);
                 dirty = true;
             }

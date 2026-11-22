@@ -334,3 +334,17 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Passages SponsorBlock : morceaux de barre à part comme des chapitres (coupures de 6 px), de leur couleur,
   même épaisseur que la barre. Vérifié sur la TV.
 
+### Avance rapide et barre, mesurées sur l'appli YouTube (22 nov., soir, enregistrement écran rapide)
+
+- [x] Avance rapide depuis la barre affichée : les commandes disparaissent dès le premier appui (comme YouTube),
+  aperçu puis rangée des chapitres 0,5 s après le dernier appui.
+- [x] Parcours des chapitres comme YouTube : « ‹ Passez d'un chapitre à un autre › », cadre blanc de 9 px autour de
+  la miniature sélectionnée, miniature centrée sur le début du chapitre dans la barre, curseur masqué, morceau du
+  chapitre en blanc dans la barre ; Bas revient à l'avance rapide (même position), Retour annule.
+- [x] Trois épaisseurs de barre (mesurées) : 8 px sur les boutons, 12 px barre sélectionnée, avance rapide : seul le
+  chapitre du curseur à 12 px, le reste à 8 px ; parcours des chapitres : tout à 8 px. Passages animés.
+- [x] Curseur rond de 29 px (YouTube) au lieu de 24.
+- [x] Arrondis de la barre et des chapitres : demi-hauteur, recalculés avec l'épaisseur (plus arrondi que YouTube,
+  qui n'arrondit que les deux bouts : choix de l'utilisateur).
+- [ ] Courbe « les plus regardés » au-dessus de la barre pendant l'avance rapide (visible sur YouTube).
+
