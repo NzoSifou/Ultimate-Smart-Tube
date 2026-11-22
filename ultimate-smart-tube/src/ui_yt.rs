@@ -1212,11 +1212,15 @@ impl St {
     /// Touches du lecteur : barre de progression + boutons (chaîne, description, abonnement,
     /// précédente / lecture / suivante, j'aime, je n'aime pas, commentaires).
     pub(super) fn key_play(&mut self, k: i32) -> bool {
-        // vidéo terminée : écran de fin (éléments du créateur, carte « À suivre », ✕)
-        if self.ended || self.upnext.is_some() {
+        // écran de fin : navigation (Haut sur « Liens dans la vidéo », ou vidéo terminée), carte « À suivre », ✕
+        if self.es_nav || self.ended || self.upnext.is_some() {
             if let Some(r) = self.key_end(k) {
                 return r;
             }
+        } else if k == 19 && !self.ov_visible() && self.es_visible() {
+            self.es_nav = true;
+            self.es_foc = self.end_targets().first().map_or(ES_CARD, |t| t.0);
+            return true;
         }
         if self.panel != 0 {
             return self.key_panel(k);
@@ -3385,17 +3389,33 @@ impl St {
         let _ = std::fs::write(format!("{}/speeds.txt", self.c.files), s);
     }
 
-    /// Cibles de l'écran de fin : (indice, centre x, centre y) des éléments, de la carte « À suivre » et du ✕.
+    /// Éléments de l'écran de fin affichés (dernières secondes, ou vidéo terminée).
+    pub(super) fn es_visible(&self) -> bool {
+        if self.es.is_empty() {
+            return false;
+        }
+        if self.ended {
+            return true;
+        }
+        let pos = crate::play_pos_ms().unwrap_or(0);
+        self.es.iter().any(|e| pos >= e.a && pos <= e.b)
+    }
+
+    /// Cibles de l'écran de fin : (indice, centre x, centre y) des éléments affichés, de la carte « À suivre »
+    /// et du ✕ ; triées de haut en bas puis de gauche à droite.
     fn end_targets(&self) -> Vec<(usize, f32, f32)> {
+        let pos = crate::play_pos_ms().unwrap_or(0);
         let mut v: Vec<(usize, f32, f32)> = self
             .es
             .iter()
             .enumerate()
+            .filter(|(_, e)| self.ended || (pos >= e.a && pos <= e.b))
             .map(|(i, e)| {
                 let (x, y, w) = (e.l * 1920.0, e.t * 1080.0, e.w * 1920.0);
                 (i, x + w / 2.0, y + w / e.ar / 2.0)
             })
             .collect();
+        v.sort_by(|a, b| (a.2 / 200.0).floor().total_cmp(&(b.2 / 200.0).floor()).then(a.1.total_cmp(&b.1)));
         if self.upnext.is_some() {
             v.push((ES_CARD, 1631.0, 679.0));
             v.push((ES_X, 1631.0, 938.0));
@@ -3403,11 +3423,15 @@ impl St {
         v
     }
 
-    /// Touches de l'écran de fin : flèches entre les éléments, OK ouvre, Retour annule le compte à rebours.
-    /// None : touche laissée au lecteur.
+    /// Touches de l'écran de fin : flèches entre les éléments, OK ouvre (vidéo, playlist) ou abonne (chaîne),
+    /// Bas sans rien dessous ou Retour : « Reprendre la vidéo ». None : touche laissée au lecteur.
     fn key_end(&mut self, k: i32) -> Option<bool> {
         let t = self.end_targets();
         if t.is_empty() {
+            self.es_nav = false;
+            return None;
+        }
+        if !self.es_nav && !self.ended && self.upnext.is_none() {
             return None;
         }
         if !t.iter().any(|x| x.0 == self.es_foc) {
@@ -3437,9 +3461,14 @@ impl St {
                         ok.then_some((i, d))
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((i, _)) = best {
-                    self.es_foc = i;
-                    stop(self);
+                match best {
+                    Some((i, _)) => {
+                        self.es_foc = i;
+                        stop(self);
+                    }
+                    // rien plus bas : « Reprendre la vidéo »
+                    None if k == 20 && !self.ended => self.es_nav = false,
+                    None => {}
                 }
                 Some(true)
             }
@@ -3452,19 +3481,16 @@ impl St {
                     }
                     ES_X => {
                         self.upnext = None;
-                        self.es_foc = 0;
+                        self.es_foc = t.first().map_or(0, |x| x.0);
                     }
                     i => {
                         let Some(e) = self.es.get(i).cloned() else { return Some(true) };
-                        self.upnext = None;
                         if e.kind == 2 {
-                            self.stop_playing();
-                            self.open_channel(&e.id);
-                        } else if e.kind == 1 && !e.list.is_empty() {
-                            // playlist : sa page (lecture dans l'ordre depuis là)
-                            self.stop_playing();
-                            self.open_topic(&format!("VL{}", e.list));
+                            // chaîne : comme YouTube, seulement l'abonnement
+                            self.toggle_sub(&e.id);
                         } else {
+                            self.upnext = None;
+                            self.es_nav = false;
                             self.play_next(e.id);
                         }
                     }
@@ -3473,65 +3499,118 @@ impl St {
             }
             4 | 111 if self.upnext.is_some() => {
                 self.upnext = None;
-                self.es_foc = 0;
+                self.es_foc = t.first().map_or(0, |x| x.0);
+                Some(true)
+            }
+            4 | 111 if self.es_nav && !self.ended => {
+                self.es_nav = false;
                 Some(true)
             }
             _ => None,
         }
     }
 
-    /// Éléments de l'écran de fin, à leur place dans l'image (dernières secondes, puis une fois la vidéo finie) :
-    /// vidéo et playlist en miniature (titre en haut, durée ou nombre de vidéos), chaîne en rond.
+    /// Chaîne abonnée ? (connu pour la chaîne de la vidéo en cours)
+    fn es_subbed(&self, ch: &str) -> bool {
+        self.info.as_ref().is_some_and(|i| i.ch == ch && i.subbed)
+    }
+
+    /// Texte avec une ombre (lisible sur l'image de la vidéo), comme l'appli YouTube.
+    fn text_sh(gl: &mut Gl, s: &str, x: f32, y: f32, px: u16, f: u8, c: Rgba, w: f32) -> f32 {
+        gl.text(s, x + 2.0, y + 2.0, px, f, [0.0, 0.0, 0.0, 0.55], w);
+        gl.text(s, x, y, px, f, c, w)
+    }
+
+    /// Éléments de l'écran de fin, à leur place dans l'image, comme l'appli YouTube : vidéo et playlist en
+    /// miniature bordée de gris (blanc si sélectionnée), titre en haut, durée ou bandeau « N vidéos » ; chaîne en
+    /// rond, et sélectionnée : panneau sombre à gauche avec son nom et « S'ABONNER ». En bas : « Liens dans la
+    /// vidéo » (Haut pour y aller) ou « Reprendre la vidéo ».
     pub(super) fn draw_endscreen(&mut self, gl: &mut Gl) {
-        if self.es.is_empty() {
+        if !self.es_visible() {
             return;
         }
-        let act = self.ended;
+        let act = self.ended || self.es_nav || self.upnext.is_some();
         if self.aov.v > 0.01 && !act {
             return;
         }
         let pos = crate::play_pos_ms().unwrap_or(0);
         let a = gl.alpha;
         gl.alpha = 1.0;
+        const GRAY: Rgba = [0.55, 0.55, 0.55, 1.0];
         for (i, e) in self.es.clone().iter().enumerate() {
-            if !act && !(pos >= e.a && pos <= e.b) {
+            if !self.ended && !(pos >= e.a && pos <= e.b) {
                 continue;
             }
             let (x, y, w) = (e.l * 1920.0, e.t * 1080.0, e.w * 1920.0);
             let h = w / e.ar;
-            let foc = act && self.es_foc == i;
-            let ring: Rgba = if foc { FOC } else { [1.0, 1.0, 1.0, 0.35] };
+            let foc = act && self.es_foc == i && (self.es_nav || self.ended);
             if e.kind == 2 {
                 self.want_avatar(&e.id);
                 let r = w / 2.0;
+                if foc {
+                    // panneau sombre qui part de l'avatar vers la gauche : nom + bouton d'abonnement
+                    let (px, py, pw, ph) = (x - w * 1.12, y - w * 0.09, w * 2.17, w * 1.1);
+                    gl.rect(px, py, pw, ph, [0.12, 0.12, 0.12, 0.92]);
+                    gl.text(&e.title, px + 56.0, py + ph * 0.36, 32, 2, WHITE, w * 1.0);
+                    let sub = self.es_subbed(&e.id);
+                    let label = if sub { "ABONNÉ" } else { "S'ABONNER" };
+                    let bw = gl.measure(label, 22, 2) + 66.0;
+                    let (bx, by) = (px + 96.0, py + ph * 0.5);
+                    gl.rrect(bx, by, bw, 70.0, 35.0, if sub { [0.3, 0.3, 0.3, 1.0] } else { FOC });
+                    gl.text(label, bx + 33.0, by + 44.0, 22, 2, if sub { WHITE } else { BLACK }, bw);
+                }
                 match self.avatars.get(&e.id) {
                     Some(&t) => gl.rimage(t, x, y, w, w, r, 1.0),
                     None => gl.circle(x + r, y + r, r, [0.2, 0.2, 0.2, 1.0]),
                 }
-                gl.ring(x - 6.0, y - 6.0, w + 12.0, w + 12.0, r + 6.0, if foc { 8.0 } else { 3.0 }, ring);
-                if foc {
-                    let tw = gl.measure(&e.title, 24, 1).min(420.0);
-                    gl.text(&e.title, x + r - tw / 2.0, y + w + 44.0, 24, 1, WHITE, 420.0);
-                }
+                gl.ring(x - 2.0, y - 2.0, w + 4.0, w + 4.0, r + 2.0, 9.0, if foc { [0.25, 0.25, 0.25, 1.0] } else { GRAY });
                 continue;
             }
-            let r = 12.0;
+            let r = 18.0;
             match self.tex.get(&e.id) {
                 Some(&t) => gl.rimage(t, x, y, w, h, r, 1.0),
                 None => gl.rrect(x, y, w, h, r, [0.15, 0.15, 0.15, 1.0]),
             }
-            gl.grad(x, y, w, h * 0.5, [0.0, 0.0, 0.0, 0.75], [0.0, 0.0, 0.0, 0.0]);
-            gl.text_wrap(&e.title, x + 16.0, y + 36.0, 30.0, 22, 0, WHITE, w - 32.0, 2);
-            if e.kind == 0 && !e.meta.is_empty() {
-                let bw = gl.measure(&e.meta, 18, 1) + 14.0;
-                gl.rrect(x + w - bw - 10.0, y + h - 36.0, bw, 26.0, 4.0, [0.0, 0.0, 0.0, 0.8]);
-                gl.text(&e.meta, x + w - bw - 3.0, y + h - 17.0, 18, 1, WHITE, bw);
-            } else if e.kind == 1 {
-                gl.rect(x, y + h - 46.0, w, 46.0, [0.0, 0.0, 0.0, 0.65]);
-                gl.icon(ic::PLAYLIST_PLAY, x + 28.0, y + h - 23.0, 26, false, WHITE);
-                gl.text(&e.meta, x + 50.0, y + h - 14.0, 20, 0, WHITE, w - 60.0);
+            if e.kind == 1 {
+                gl.rect(x + 8.0, y + h - 62.0, w - 16.0, 54.0, [0.0, 0.0, 0.0, 0.6]);
+                gl.icon(ic::PLAYLIST_PLAY, x + 34.0, y + h - 35.0, 28, false, WHITE);
+                gl.text(&e.meta, x + 58.0, y + h - 22.0, 28, 0, WHITE, w - 70.0);
             }
-            gl.ring(x - 6.0, y - 6.0, w + 12.0, h + 12.0, r + 6.0, if foc { 8.0 } else { 3.0 }, ring);
+            // titre : blanc, ombré, deux lignes au plus, en haut à gauche
+            let lines = wrap(gl, &e.title, 27, 0, w - 44.0, 2);
+            for (k, l) in lines.iter().enumerate() {
+                Self::text_sh(gl, l, x + 20.0, y + 46.0 + 42.0 * k as f32, 27, 0, WHITE, w - 40.0);
+            }
+            if e.kind == 0 && !e.meta.is_empty() {
+                let bw = gl.measure(&e.meta, 22, 2) + 14.0;
+                gl.rrect(x + w - bw - 16.0, y + h - 48.0, bw, 32.0, 5.0, [0.0, 0.0, 0.0, 0.8]);
+                gl.text(&e.meta, x + w - bw - 9.0, y + h - 24.0, 22, 2, WHITE, bw);
+            }
+            gl.ring(x - 2.0, y - 2.0, w + 4.0, h + 4.0, r + 2.0, 9.0, if foc { FOC } else { GRAY });
+        }
+        // aide en bas (pas une fois la vidéo terminée : la carte « À suivre » prend le relais)
+        if !self.ended {
+            if self.es_nav {
+                let t = "Reprendre la vidéo";
+                let tw = gl.measure(t, 26, 0);
+                Self::text_sh(gl, t, 960.0 - tw / 2.0, 990.0, 26, 0, WHITE, 600.0);
+                // chevron vers le bas
+                for k in 0..6 {
+                    let k = k as f32;
+                    gl.rect(950.0 + k * 2.0, 1012.0 + k * 2.0, 3.0, 3.0, WHITE);
+                    gl.rect(968.0 - k * 2.0, 1012.0 + k * 2.0, 3.0, 3.0, WHITE);
+                }
+            } else {
+                // croix directionnelle, haut en évidence, puis « Liens dans la vidéo »
+                let (cx, cy) = (126.0, 977.0);
+                gl.circle(cx, cy, 30.0, [0.82, 0.82, 0.82, 1.0]);
+                gl.circle(cx, cy, 11.0, [0.45, 0.45, 0.45, 1.0]);
+                gl.circle(cx, cy - 20.0, 7.0, [0.3, 0.3, 0.3, 1.0]);
+                gl.circle(cx, cy + 20.0, 4.0, [0.6, 0.6, 0.6, 1.0]);
+                gl.circle(cx - 20.0, cy, 4.0, [0.6, 0.6, 0.6, 1.0]);
+                gl.circle(cx + 20.0, cy, 4.0, [0.6, 0.6, 0.6, 1.0]);
+                Self::text_sh(gl, "Liens dans la vidéo", 173.0, 988.0, 28, 0, WHITE, 600.0);
+            }
         }
         gl.alpha = a;
     }
@@ -4790,6 +4869,8 @@ pub struct Es {
     pub a: i64,
     pub b: i64,
     pub id: String,
+    /// playlist de l'élément (OK lance sa première vidéo, comme YouTube ; gardée pour une file de lecture)
+    #[allow(dead_code)]
     pub list: String,
     pub title: String,
     pub meta: String,

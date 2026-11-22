@@ -620,6 +620,8 @@ struct St {
     es: Vec<yt::Es>,
     es_foc: usize,
     ended: bool,
+    /// « Liens dans la vidéo » : navigation entre les éléments ouverte par Haut (la vidéo continue)
+    es_nav: bool,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -997,6 +999,7 @@ impl St {
         // écran de fin : éléments demandés au serveur (affichés sur les dernières secondes)
         self.es.clear();
         self.ended = false;
+        self.es_nav = false;
         self.upnext = None;
         if !it.live && !self.reel {
             yt::fetch_endscreen(&self.c, id);
@@ -1275,6 +1278,7 @@ impl St {
         self.panel = 0;
         self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
         self.chapters.clear();
+        self.es_nav = false;
         self.es.clear();
         self.ended = false;
         self.upnext = None;
@@ -2000,6 +2004,7 @@ fn new_st(c: Cfg) -> St {
         es: vec![],
         es_foc: yt::ES_CARD,
         ended: false,
+        es_nav: false,
         hist_id: None,
         hist_at: now,
         hist_paused: false,
