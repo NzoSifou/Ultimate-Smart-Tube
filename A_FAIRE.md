@@ -27,8 +27,9 @@ faits ; une fois faits, on les retire au bout d'un moment.
   par liaison : Firefox temporaire en kiosque sur un profil neuf (TigerVNC + matchbox, écran à la taille de
   l'onglet), vue sans barre noVNC, pavé numérique, collage tapé, touches répétées ; fermé dès l'envoi de la session.
 - [ ] Ultimate Firefox Tube : deux liaisons en même temps (deux codes, deux onglets) à vérifier.
-- [ ] Ultimate Firefox Tube : fermeture manuelle de l'onglet Firefox non détectée (signaux du navigateur
-  — fermeture de fenêtre, sendBeacon — inopérants). Le chemin serveur marche (« s cancel », Firefox fermé).
+- [x] Ultimate Firefox Tube : fermeture manuelle de l'onglet détectée (22 nov.) par le journal de connexions de
+  TigerVNC (plus aucune vue connectée depuis 6 s avant l'envoi de la session → annulée, Firefox fermé, la page
+  affiche « non aboutie »). Testé en simulant la vue ; à confirmer avec un vrai onglet.
 - [x] Nom local (22 nov.) : avahi + service ut-mdns + site nginx (deploy/), réseau local seulement. Sur le PC de
   l'utilisateur, Tailscale capte tout le DNS (règle « . » → 100.100.100.100) : désactiver « Use Tailscale DNS »
   sur ce PC, ou passer par l'IP.
