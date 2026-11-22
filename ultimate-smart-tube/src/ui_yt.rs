@@ -1212,20 +1212,10 @@ impl St {
     /// Touches du lecteur : barre de progression + boutons (chaîne, description, abonnement,
     /// précédente / lecture / suivante, j'aime, je n'aime pas, commentaires).
     pub(super) fn key_play(&mut self, k: i32) -> bool {
-        // compte à rebours de la vidéo suivante : OK la lance tout de suite, Retour annule
-        if let Some((id, _, _)) = self.upnext.clone() {
-            match k {
-                23 | 66 | 96 => {
-                    self.upnext = None;
-                    self.play_next(id);
-                    return true;
-                }
-                4 | 111 => {
-                    self.upnext = None;
-                    self.toast("Lecture automatique annulée");
-                    return true;
-                }
-                _ => self.upnext = None,
+        // vidéo terminée : écran de fin (éléments du créateur, carte « À suivre », ✕)
+        if self.ended || self.upnext.is_some() {
+            if let Some(r) = self.key_end(k) {
+                return r;
             }
         }
         if self.panel != 0 {
@@ -3395,20 +3385,188 @@ impl St {
         let _ = std::fs::write(format!("{}/speeds.txt", self.c.files), s);
     }
 
-    /// Compte à rebours de la vidéo suivante : carte en bas à droite (titre, secondes restantes, aide).
-    pub(super) fn draw_upnext(&self, gl: &mut Gl) {
-        let Some((_, title, t0)) = &self.upnext else { return };
-        let left = 8u64.saturating_sub(t0.elapsed().as_secs());
+    /// Cibles de l'écran de fin : (indice, centre x, centre y) des éléments, de la carte « À suivre » et du ✕.
+    fn end_targets(&self) -> Vec<(usize, f32, f32)> {
+        let mut v: Vec<(usize, f32, f32)> = self
+            .es
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let (x, y, w) = (e.l * 1920.0, e.t * 1080.0, e.w * 1920.0);
+                (i, x + w / 2.0, y + w / e.ar / 2.0)
+            })
+            .collect();
+        if self.upnext.is_some() {
+            v.push((ES_CARD, 1631.0, 679.0));
+            v.push((ES_X, 1631.0, 938.0));
+        }
+        v
+    }
+
+    /// Touches de l'écran de fin : flèches entre les éléments, OK ouvre, Retour annule le compte à rebours.
+    /// None : touche laissée au lecteur.
+    fn key_end(&mut self, k: i32) -> Option<bool> {
+        let t = self.end_targets();
+        if t.is_empty() {
+            return None;
+        }
+        if !t.iter().any(|x| x.0 == self.es_foc) {
+            self.es_foc = t[0].0;
+        }
+        let (_, cx, cy) = *t.iter().find(|x| x.0 == self.es_foc)?;
+        let stop = |s: &mut Self| {
+            if let Some(u) = s.upnext.as_mut() {
+                u.2 = true;
+            }
+        };
+        match k {
+            19..=22 => {
+                // élément le plus proche dans la direction (axe principal + 2 × axe secondaire)
+                let best = t
+                    .iter()
+                    .filter(|x| x.0 != self.es_foc)
+                    .filter_map(|&(i, x, y)| {
+                        let (dx, dy) = (x - cx, y - cy);
+                        let ok = match k {
+                            19 => dy < -10.0,
+                            20 => dy > 10.0,
+                            21 => dx < -10.0,
+                            _ => dx > 10.0,
+                        };
+                        let d = if matches!(k, 19 | 20) { dy.abs() + 2.0 * dx.abs() } else { dx.abs() + 2.0 * dy.abs() };
+                        ok.then_some((i, d))
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((i, _)) = best {
+                    self.es_foc = i;
+                    stop(self);
+                }
+                Some(true)
+            }
+            23 | 66 | 96 => {
+                match self.es_foc {
+                    ES_CARD => {
+                        if let Some((it, ..)) = self.upnext.take() {
+                            self.play_next(it.id);
+                        }
+                    }
+                    ES_X => {
+                        self.upnext = None;
+                        self.es_foc = 0;
+                    }
+                    i => {
+                        let Some(e) = self.es.get(i).cloned() else { return Some(true) };
+                        self.upnext = None;
+                        if e.kind == 2 {
+                            self.stop_playing();
+                            self.open_channel(&e.id);
+                        } else if e.kind == 1 && !e.list.is_empty() {
+                            // playlist : sa page (lecture dans l'ordre depuis là)
+                            self.stop_playing();
+                            self.open_topic(&format!("VL{}", e.list));
+                        } else {
+                            self.play_next(e.id);
+                        }
+                    }
+                }
+                Some(true)
+            }
+            4 | 111 if self.upnext.is_some() => {
+                self.upnext = None;
+                self.es_foc = 0;
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    /// Éléments de l'écran de fin, à leur place dans l'image (dernières secondes, puis une fois la vidéo finie) :
+    /// vidéo et playlist en miniature (titre en haut, durée ou nombre de vidéos), chaîne en rond.
+    pub(super) fn draw_endscreen(&mut self, gl: &mut Gl) {
+        if self.es.is_empty() {
+            return;
+        }
+        let act = self.ended;
+        if self.aov.v > 0.01 && !act {
+            return;
+        }
+        let pos = crate::play_pos_ms().unwrap_or(0);
         let a = gl.alpha;
         gl.alpha = 1.0;
-        let (x, y, w, h) = (1180.0, 760.0, 660.0, 220.0);
-        gl.rrect(x, y, w, h, 20.0, [0.09, 0.09, 0.09, 0.94]);
-        gl.text(&format!("Vidéo suivante dans {left} s"), x + 32.0, y + 56.0, 26, 1, [0.75, 0.75, 0.75, 1.0], w - 64.0);
-        gl.text_wrap(title, x + 32.0, y + 106.0, 42.0, 32, 2, FOC, w - 64.0, 2);
-        gl.text("OK : lire maintenant   ·   Retour : annuler", x + 32.0, y + h - 28.0, 22, 0, [0.75, 0.75, 0.75, 1.0], w - 64.0);
-        // barre du compte à rebours
-        let f = (t0.elapsed().as_secs_f32() / 8.0).clamp(0.0, 1.0);
-        gl.rect(x + 20.0, y + h - 6.0, (w - 40.0) * f, 4.0, [1.0, 0.0, 0.2, 1.0]);
+        for (i, e) in self.es.clone().iter().enumerate() {
+            if !act && !(pos >= e.a && pos <= e.b) {
+                continue;
+            }
+            let (x, y, w) = (e.l * 1920.0, e.t * 1080.0, e.w * 1920.0);
+            let h = w / e.ar;
+            let foc = act && self.es_foc == i;
+            let ring: Rgba = if foc { FOC } else { [1.0, 1.0, 1.0, 0.35] };
+            if e.kind == 2 {
+                self.want_avatar(&e.id);
+                let r = w / 2.0;
+                match self.avatars.get(&e.id) {
+                    Some(&t) => gl.rimage(t, x, y, w, w, r, 1.0),
+                    None => gl.circle(x + r, y + r, r, [0.2, 0.2, 0.2, 1.0]),
+                }
+                gl.ring(x - 6.0, y - 6.0, w + 12.0, w + 12.0, r + 6.0, if foc { 8.0 } else { 3.0 }, ring);
+                if foc {
+                    let tw = gl.measure(&e.title, 24, 1).min(420.0);
+                    gl.text(&e.title, x + r - tw / 2.0, y + w + 44.0, 24, 1, WHITE, 420.0);
+                }
+                continue;
+            }
+            let r = 12.0;
+            match self.tex.get(&e.id) {
+                Some(&t) => gl.rimage(t, x, y, w, h, r, 1.0),
+                None => gl.rrect(x, y, w, h, r, [0.15, 0.15, 0.15, 1.0]),
+            }
+            gl.grad(x, y, w, h * 0.5, [0.0, 0.0, 0.0, 0.75], [0.0, 0.0, 0.0, 0.0]);
+            gl.text_wrap(&e.title, x + 16.0, y + 36.0, 30.0, 22, 0, WHITE, w - 32.0, 2);
+            if e.kind == 0 && !e.meta.is_empty() {
+                let bw = gl.measure(&e.meta, 18, 1) + 14.0;
+                gl.rrect(x + w - bw - 10.0, y + h - 36.0, bw, 26.0, 4.0, [0.0, 0.0, 0.0, 0.8]);
+                gl.text(&e.meta, x + w - bw - 3.0, y + h - 17.0, 18, 1, WHITE, bw);
+            } else if e.kind == 1 {
+                gl.rect(x, y + h - 46.0, w, 46.0, [0.0, 0.0, 0.0, 0.65]);
+                gl.icon(ic::PLAYLIST_PLAY, x + 28.0, y + h - 23.0, 26, false, WHITE);
+                gl.text(&e.meta, x + 50.0, y + h - 14.0, 20, 0, WHITE, w - 60.0);
+            }
+            gl.ring(x - 6.0, y - 6.0, w + 12.0, h + 12.0, r + 6.0, if foc { 8.0 } else { 3.0 }, ring);
+        }
+        gl.alpha = a;
+    }
+
+    /// Compte à rebours de la vidéo suivante, comme l'appli YouTube : « À suivre dans N » au-dessus d'une carte
+    /// (miniature, durée), titre et chaîne dessous, bouton ✕ ; la carte est sélectionnée d'office.
+    pub(super) fn draw_upnext(&self, gl: &mut Gl) {
+        let Some((it, t0, stop)) = &self.upnext else { return };
+        let left = 8u64.saturating_sub(t0.elapsed().as_secs()).max(1);
+        let a = gl.alpha;
+        gl.alpha = 1.0;
+        let (x, y, w, h) = (1428.0, 565.0, 406.0, 228.0);
+        let cx = x + w / 2.0;
+        let label = if *stop { "À suivre".to_owned() } else { format!("À suivre dans  {left}") };
+        let lw = gl.measure(&label, 22, 0);
+        gl.text(&label, cx - lw / 2.0, y - 22.0, 22, 0, WHITE, w);
+        match self.tex.get(&it.id) {
+            Some(&t) => gl.rimage(t, x, y, w, h, 14.0, 1.0),
+            None => gl.rrect(x, y, w, h, 14.0, [0.15, 0.15, 0.15, 1.0]),
+        }
+        if !it.dur.is_empty() {
+            let bw = gl.measure(&it.dur, 20, 1) + 14.0;
+            gl.rrect(x + w - bw - 12.0, y + h - 40.0, bw, 28.0, 4.0, [0.0, 0.0, 0.0, 0.8]);
+            gl.text(&it.dur, x + w - bw - 5.0, y + h - 19.0, 20, 1, WHITE, bw);
+        }
+        if self.es_foc == ES_CARD {
+            gl.ring(x - 8.0, y - 8.0, w + 16.0, h + 16.0, 22.0, 8.0, FOC);
+        }
+        gl.text(&it.title, x + 6.0, y + h + 52.0, 24, 2, WHITE, w - 12.0);
+        let chw = gl.measure(&it.ch, 22, 0).min(w);
+        gl.text(&it.ch, cx - chw / 2.0, y + h + 88.0, 22, 0, [0.75, 0.75, 0.75, 1.0], w);
+        // ✕ : annule le compte à rebours
+        let xf = self.es_foc == ES_X;
+        gl.circle(cx, y + h + 145.0, 34.0, if xf { FOC } else { [0.2, 0.2, 0.2, 0.9] });
+        gl.icon(ic::CLOSE, cx, y + h + 145.0, 32, false, if xf { BLACK } else { WHITE });
         gl.alpha = a;
     }
 
@@ -4619,4 +4777,59 @@ pub fn chapters(desc: &[String]) -> Vec<(i64, String)> {
     }
     let ok = out.len() >= 3 && out[0].0 == 0 && out.windows(2).all(|w| w[1].0 - w[0].0 >= 10_000);
     if ok { out } else { vec![] }
+}
+
+/// Élément d'écran de fin (vidéo 0, playlist 1, chaîne 2) : position en fraction de l'image, apparition (ms).
+#[derive(Clone, Default)]
+pub struct Es {
+    pub kind: u8,
+    pub l: f32,
+    pub t: f32,
+    pub w: f32,
+    pub ar: f32,
+    pub a: i64,
+    pub b: i64,
+    pub id: String,
+    pub list: String,
+    pub title: String,
+    pub meta: String,
+}
+pub const ES_CARD: usize = 1000;
+pub const ES_X: usize = 1001;
+
+pub fn fetch_endscreen(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = q(&c, &format!("/v1/endscreen?id={id}")) else { return };
+        let v: Vec<Es> = s
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                if f.len() < 12 || f[0] != "e" {
+                    return None;
+                }
+                let kind = match f[1] {
+                    "VIDEO" => 0,
+                    "PLAYLIST" => 1,
+                    "CHANNEL" => 2,
+                    _ => return None,
+                };
+                let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+                Some(Es {
+                    kind,
+                    l: n(2),
+                    t: n(3),
+                    w: n(4),
+                    ar: n(5).max(0.1),
+                    a: f[6].parse().unwrap_or(0),
+                    b: f[7].parse().unwrap_or(0),
+                    id: f[8].into(),
+                    list: f[9].into(),
+                    title: f[10].into(),
+                    meta: f[11].into(),
+                })
+            })
+            .collect();
+        send(Ev::Endscreen(id, v));
+    });
 }

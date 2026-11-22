@@ -69,6 +69,8 @@ pub enum Ev {
     CcText(String, usize, Vec<(i64, i64, String)>),
     /// segments SponsorBlock d'une vidéo : (début ms, fin ms, catégorie)
     Skip(String, Vec<(i64, i64, String)>),
+    /// éléments de l'écran de fin d'une vidéo
+    Endscreen(String, Vec<yt::Es>),
     /// recherche vocale (état, texte, niveau sonore)
     Voice(i32, String, f32),
     /// mise à jour téléchargée, prête à installer (chemin, nom de version)
@@ -613,7 +615,11 @@ struct St {
     looping: Option<String>,
     /// lecture automatique : vidéo suivante (id, titre) lancée à la fin du compte à rebours (OK : tout de suite,
     /// Retour : annuler)
-    upnext: Option<(String, String, Instant)>,
+    upnext: Option<(Item, Instant, bool)>,
+    /// écran de fin : éléments du créateur, élément sélectionné (ou carte « À suivre » / ✕), vidéo terminée
+    es: Vec<yt::Es>,
+    es_foc: usize,
+    ended: bool,
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
@@ -988,6 +994,13 @@ impl St {
         // vitesse : celle retenue pour cette chaîne (podcast en 1,5×…), sinon normale
         self.speed = self.chan_speed(&it_ch);
         self.cur_ch = it_ch;
+        // écran de fin : éléments demandés au serveur (affichés sur les dernières secondes)
+        self.es.clear();
+        self.ended = false;
+        self.upnext = None;
+        if !it.live && !self.reel {
+            yt::fetch_endscreen(&self.c, id);
+        }
         if it.live || dur == 0 {
             crate::set_speed(1.0);
         } else {
@@ -1262,6 +1275,9 @@ impl St {
         self.panel = 0;
         self.prepared = None; // le décodeur préparé a servi : à refaire pour la carte sélectionnée
         self.chapters.clear();
+        self.es.clear();
+        self.ended = false;
+        self.upnext = None;
     }
 
     fn key(&mut self, k: i32) -> bool {
@@ -1456,6 +1472,17 @@ impl St {
                 } else {
                     need.push(it.id.clone());
                 }
+            }
+        }
+        if self.playing.is_some() {
+            // écran de fin : miniatures des éléments et de la vidéo suivante
+            for e in self.es.iter().filter(|e| e.kind != 2) {
+                keep.insert(e.id.clone());
+                need.insert(0, e.id.clone());
+            }
+            if let Some((it, ..)) = &self.upnext {
+                keep.insert(it.id.clone());
+                need.insert(0, it.id.clone());
             }
         }
         need.retain(|id| !(id.len() == 24 && id.starts_with("UC")));
@@ -1760,6 +1787,7 @@ impl St {
         if a <= 0.0 {
             self.draw_cc(gl, false);
             self.draw_sheet(gl);
+            self.draw_endscreen(gl);
             self.draw_upnext(gl);
             self.draw_toast(gl, 900.0);
             gl.present([0.0; 4]);
@@ -1860,6 +1888,7 @@ impl St {
         }
         self.draw_sheet(gl);
         self.draw_menu(gl);
+        self.draw_endscreen(gl);
         self.draw_upnext(gl);
         self.draw_toast(gl, 900.0);
         gl.present([0.0; 4]);
@@ -1968,6 +1997,9 @@ fn new_st(c: Cfg) -> St {
         sleep_end: false,
         looping: None,
         upnext: None,
+        es: vec![],
+        es_foc: yt::ES_CARD,
+        ended: false,
         hist_id: None,
         hist_at: now,
         hist_paused: false,
@@ -2186,6 +2218,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         dirty = true;
                     }
                 }
+                Ev::Endscreen(id, v) => {
+                    if st.playing_id.as_deref() == Some(id.as_str()) {
+                        st.es = v;
+                        dirty = true;
+                    }
+                }
                 Ev::Skip(id, v) => {
                     if st.skips_for.as_deref() == Some(id.as_str()) {
                         st.skips = v;
@@ -2354,6 +2392,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Ended => {
                     st.note_pos(true);
                     st.save_pos();
+                    st.ended = true;
+                    st.es_foc = if st.es.is_empty() { yt::ES_CARD } else { 0 };
+                    dirty = true;
                     // lecture en boucle : la même vidéo depuis le début
                     if st.looping.is_some() && st.looping == st.playing_id {
                         if let Some(id) = st.playing_id.clone() {
@@ -2373,8 +2414,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if st.playing.as_ref().is_some_and(|p| !p.live) && st.pref("autoplay") == "1" {
                         if let Some(id) = st.sugg_auto.clone().or_else(|| st.sugg.first().map(|x| x.id.clone())) {
                             // compte à rebours de 8 s, comme l'appli YouTube
-                            let title = st.sugg.iter().find(|x| x.id == id).map(|x| x.title.clone()).unwrap_or_default();
-                            st.upnext = Some((id, title, Instant::now()));
+                            let it = st.sugg.iter().find(|x| x.id == id).cloned().unwrap_or_else(|| Item { id: id.clone(), ..Default::default() });
+                            st.upnext = Some((it, Instant::now(), false));
+                            st.es_foc = yt::ES_CARD;
                             dirty = true;
                         }
                     }
@@ -2659,14 +2701,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         }
         // suggestions : demandées 250 ms après la dernière touche
         // vidéo suivante : compte à rebours (redessin chaque seconde, lancement à 0)
-        if let Some((id, _, t0)) = st.upnext.clone() {
+        if let Some((it, t0, stop)) = st.upnext.clone() {
             if st.playing.is_none() {
                 st.upnext = None;
-            } else if t0.elapsed() >= Duration::from_secs(8) {
+            } else if !stop && t0.elapsed() >= Duration::from_secs(8) {
                 st.upnext = None;
-                st.play_next(id);
+                st.play_next(it.id);
                 dirty = true;
-            } else {
+            } else if !stop {
                 dirty = true;
             }
         }
