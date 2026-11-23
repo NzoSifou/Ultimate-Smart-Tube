@@ -4,7 +4,6 @@ Liste tenue à jour au fil du travail : rien de ce qui est prévu ne doit se per
 faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Important
-
 ### Lecteur de Shorts comme l'appli TV (23 nov., captures de l'utilisateur)
 
 - [x] Cadre : 1062 px de haut, bord droit à x 1200, largeur au format de la vidéo (666 au plus). Contour de 9 px

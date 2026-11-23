@@ -16,13 +16,18 @@ const WEB_VER0: &str = "2.20261118.01.00";
 struct Track {
     v: String,
     cpn: String,
-    watch: String,
     /// dernière position déclarée (s)
     last: f64,
-    /// début de la lecture : « rt » (temps réel écoulé) des envois, que YouTube compare au temps regardé
-    t0: Instant,
-    /// envois de temps regardé (« rti »)
-    n: u32,
+    /// paramètres de suivi de cette lecture (réponse « player ») : ei, vm, of
+    ids: String,
+    /// vidéo déjà déclarée « vue en entier » (final=1)
+    done: bool,
+}
+
+/// Paramètres « ei », « vm », « of » d'une adresse de suivi (les seuls que YouTube exige avec docid et cpn).
+fn track_ids(url: &str) -> String {
+    let q = url.split_once('?').map_or("", |x| x.1);
+    q.split('&').filter(|kv| matches!(kv.split('=').next(), Some("ei" | "vm" | "of"))).map(|kv| format!("&{kv}")).collect()
 }
 
 /// TV -> suivi de la vidéo en cours (sans cookies)
@@ -638,19 +643,21 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Op
             return Err("session web non connectée (cookies expirés)".into());
         }
         let pt = &p["playbackTracking"];
-        let (pb, wt) = (pt["videostatsPlaybackUrl"]["baseUrl"].as_str(), pt["videostatsWatchtimeUrl"]["baseUrl"].as_str());
-        let (Some(pb), Some(wt)) = (pb, wt) else {
+        // format de SmartTube (client Android TV libre dont l'historique fonctionne) : adresses minimales sur
+        // www.youtube.com, avec seulement docid, len, cmt (st/et), cpn et les ei / vm / of de la réponse « player »
+        let Some(pb) = pt["videostatsPlaybackUrl"]["baseUrl"].as_str() else {
             return Err(format!("pas d'adresse de suivi ({})", p["playabilityStatus"]["status"].as_str().unwrap_or("?")));
         };
+        let ids = track_ids(pb);
         let cpn = cpn();
-        ping(&format!("{pb}&ns=yt&el=detailpage&cpn={cpn}&ver=2&cmt={t:.3}&fs=0&rt=0.9&lact=900&state=playing&volume=100&c=WEB&cver={}&hl=fr_FR&cr=FR&len={d:.3}&rtn=1&muted=0", web_ver()), &c)?;
+        ping(&format!("https://www.youtube.com/api/stats/playback?ns=yt&ver=2&docid={v}&len={d:.3}&cmt={t:.3}&cpn={cpn}{ids}"), &c)?;
         println!("historique {dev} : {v} ajoutée à l'historique");
         let mut g = TRACKS.lock().unwrap();
         let m = g.get_or_insert_default();
         if m.len() > 200 {
             m.clear();
         }
-        m.insert(dev.to_owned(), Track { v: v.to_owned(), cpn, watch: wt.to_owned(), last: t, t0: Instant::now() - Duration::from_millis(900), n: 0 });
+        m.insert(dev.to_owned(), Track { v: v.to_owned(), cpn, ids, last: t, done: false });
     }
     let (url, st) = {
         let mut g = TRACKS.lock().unwrap();
@@ -658,24 +665,21 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Op
         // morceau regardé depuis le dernier envoi ; après un saut, il commence à la nouvelle position
         let st = seg.map_or(tr.last, |s| s).min(t);
         tr.last = t;
-        tr.n += 1;
-        // mêmes paramètres que le lecteur web : sans « rt », YouTube ne retient presque rien du temps regardé
-        let rt = tr.t0.elapsed().as_secs_f64();
-        (
-            format!(
-                "{}&ns=yt&el=detailpage&cpn={}&ver=2&cmt={t:.3}&fs=0&rt={rt:.3}&lact={}&state={}&volume=100&c=WEB&cver={}&hl=fr_FR&cr=FR&len={d:.3}&rti={}&rtn={}&st={st:.3}&et={t:.3}&muted=0",
-                tr.watch,
-                tr.cpn,
-                (rt * 1000.0) as u64 % 60000,
-                if paused { "paused" } else { "playing" },
-                web_ver(),
-                rt as u64,
-                rt as u64 + 10,
-            ),
-            st,
-        )
+        // fin de vidéo (5 % restants) : vue en entier (final=1), une seule fois
+        let full = d > 0.0 && d - t < d * 0.05 && !tr.done;
+        tr.done |= full;
+        let (st, et) = if full { (d, d) } else { (st, t) };
+        let base = format!("ns=yt&ver=2&docid={v}&len={d:.3}&cpn={}{}", tr.cpn, tr.ids);
+        let mut u = vec![format!("https://www.youtube.com/api/stats/watchtime?{base}&st={st:.3}&et={et:.3}&cmt={et:.3}{}", if full { "&final=1" } else { "" })];
+        if full {
+            u.insert(0, format!("https://www.youtube.com/api/stats/playback?{base}&final=1"));
+        }
+        (u, st)
     };
-    ping(&url, &c)?;
+    let _ = paused;
+    for x in &url {
+        ping(x, &c)?;
+    }
     println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}", if paused { " (pause)" } else { "" });
     Ok("ok\n".into())
 }
