@@ -499,7 +499,8 @@ fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 /// puis « o all|perso|none TAB jeton » pour chaque choix. Rien si on n'est pas abonné.
 pub fn notif_get(dev: &str, c: &str, v: &str) -> Result<String, String> {
     let c = session(dev, c)?;
-    let r = innertube("next", &c, json!({"videoId": v}))?;
+    // vidéo : réponse « next » ; chaîne (UC…) : sa page (« browse »), bouton Abonné de l'en-tête
+    let r = if v.len() == 24 && v.starts_with("UC") { innertube("browse", &c, json!({"browseId": v}))? } else { innertube("next", &c, json!({"videoId": v}))? };
     let Some(t) = find_key(&r, "subscriptionNotificationToggleButtonRenderer") else { return Ok(String::new()) };
     let kind = |icon: &str| match icon {
         "NOTIFICATIONS_ACTIVE" => "all",

@@ -586,7 +586,8 @@ const FEEDBACK: [&str; 5] = ["Problème de lecture", "Problème d'image", "Probl
 fn fetch_notif(c: &super::Cfg, id: &str, ck: Option<String>) {
     let (c, id) = (c.clone(), id.to_owned());
     thread::spawn(move || {
-        let Ok(s) = net::http_post(&c.srv, &format!("/v1/notif?id={id}&dev={}", c.dev), ck.as_deref().unwrap_or("")) else { return };
+        let k = if id.len() == 24 && id.starts_with("UC") { "ch" } else { "id" };
+        let Ok(s) = net::http_post(&c.srv, &format!("/v1/notif?{k}={id}&dev={}", c.dev), ck.as_deref().unwrap_or("")) else { return };
         let cur = s.lines().find_map(|l| l.strip_prefix("N ")).unwrap_or("").to_owned();
         let opts = s.lines().filter_map(|l| l.strip_prefix("o ")).filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_owned(), b.to_owned())).collect();
         send(Ev::Notif(id, cur, opts));
@@ -1068,6 +1069,10 @@ impl St {
         self.hdr = true;
         self.chan = Some(Chan { id: ch.into(), ..Default::default() });
         self.hb = 0;
+        self.rdrop = None;
+        // cloche du bouton « Abonné » : état des notifications de la chaîne
+        self.rnotif_asked = ch.to_owned();
+        fetch_notif(&self.c, ch, self.web_cookie.clone());
         self.chan_rows.clear();
         self.reset_focus();
         self.want_avatar(ch);
@@ -3086,8 +3091,17 @@ impl St {
 
     /// État de la cloche de la chaîne du Short (« all », « perso », « none » ; vide : inconnu).
     fn reel_notif(&self) -> String {
-        let id = self.reel_id();
+        let id = self.notif_key();
         self.rnotif.as_ref().filter(|n| n.0 == id).map(|n| n.1.clone()).unwrap_or_default()
+    }
+
+    /// Clé de la cloche affichée : le Short en cours, sinon la chaîne de la page ouverte.
+    fn notif_key(&self) -> String {
+        if self.reel {
+            self.reel_id()
+        } else {
+            self.chan.as_ref().map(|c| c.id.clone()).unwrap_or_default()
+        }
     }
 
     /// Menu du bouton « Abonné » : notifications ou désabonnement (sans confirmation : le menu en tient lieu).
@@ -3099,12 +3113,16 @@ impl St {
             4 | 111 | 21 | 22 => self.rdrop = None,
             23 | 66 | 96 => {
                 self.rdrop = None;
-                let id = self.reel_id();
-                let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
+                let id = self.notif_key();
+                let (ch, subbed) = if self.reel {
+                    (self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default(), self.info.as_ref().is_some_and(|x| x.subbed))
+                } else {
+                    (self.chan.as_ref().map(|c| c.id.clone()).unwrap_or_default(), self.chan.as_ref().is_some_and(|c| c.subbed))
+                };
                 if i == 3 {
                     self.rnotif = None;
                     self.rnotif_asked.clear();
-                    if self.info.as_ref().is_some_and(|x| x.subbed) {
+                    if subbed {
                         self.do_toggle_sub(&ch);
                     }
                     return;
@@ -3128,12 +3146,15 @@ impl St {
 
     /// Menu déroulant du bouton « Abonné », au-dessus de la ligne (comme le menu de l'appli web).
     fn draw_drop(&self, gl: &mut Gl, row_top: f32) {
+        self.draw_drop_at(gl, PX0, row_top - (72.0 * 4.0 + 16.0) - 12.0);
+    }
+
+    fn draw_drop_at(&self, gl: &mut Gl, x: f32, y: f32) {
         let Some(sel) = self.rdrop else { return };
         let cur = self.reel_notif();
         let items = [(ic::NOTIFICATIONS_ACTIVE, "Toutes", "all"), (ic::NOTIFICATIONS, "Personnalisées", "perso"), (ic::NOTIFICATIONS_OFF, "Aucune", "none"), (ic::PERSON_REMOVE, "Se désabonner", "")];
         let (w, ih) = (430.0, 72.0);
         let h = ih * 4.0 + 16.0;
-        let (x, y) = (PX0, row_top - h - 12.0);
         gl.rrect(x, y, w, h, 18.0, [0.13, 0.13, 0.13, 0.98]);
         for (k, (icon, label, kind)) in items.iter().enumerate() {
             let iy = y + 8.0 + ih * k as f32;
@@ -6086,6 +6107,11 @@ impl St {
 
     /// Page de chaîne : touches (pas de menu : Retour revient à l'écran précédent).
     pub(super) fn key_channel(&mut self, k: i32) -> bool {
+        // menu du bouton « Abonné » ouvert : il a la main (Retour le ferme)
+        if self.rdrop.is_some() {
+            self.key_drop(k);
+            return true;
+        }
         if matches!(k, 4 | 111) {
             self.close_channel();
             return true;
@@ -6093,6 +6119,10 @@ impl St {
         let n = self.chan_rows.len();
         let ok = matches!(k, 23 | 66 | 96);
         let mix = self.chan.as_ref().and_then(|c| c.mix.clone());
+        if self.rdrop.is_some() {
+            self.key_drop(k);
+            return true;
+        }
         if self.hdr || n == 0 {
             match k {
                 21 if mix.is_some() => self.hb = 0,
@@ -6102,7 +6132,18 @@ impl St {
                     (0, Some(id)) => self.play(id, None),
                     _ => {
                         let ch = self.chan.as_ref().map(|c| c.id.clone()).unwrap_or_default();
-                        self.toggle_sub(&ch);
+                        if self.chan.as_ref().is_some_and(|c| c.subbed) {
+                            // abonné : menu des notifications / désabonnement (comme l'appli TV)
+                            self.rdrop = Some(match self.reel_notif().as_str() {
+                                "all" => 0,
+                                "none" => 2,
+                                _ => 1,
+                            });
+                        } else {
+                            self.toggle_sub(&ch);
+                            // nouvel abonnement : état des notifications redemandé
+                            fetch_notif(&self.c, &ch, self.web_cookie.clone());
+                        }
                     }
                 },
                 _ => {}
@@ -6243,7 +6284,12 @@ impl St {
                     btn(gl, "Lire le mix", Some(ic::SENSORS), hf && self.hb == 0);
                 }
                 if k.subbed {
-                    btn(gl, "Abonné", Some(ic::NOTIFICATIONS), hf && self.hb == 1);
+                    let bell = match self.reel_notif().as_str() {
+                        "all" => ic::NOTIFICATIONS_ACTIVE,
+                        "none" => ic::NOTIFICATIONS_OFF,
+                        _ => ic::NOTIFICATIONS,
+                    };
+                    btn(gl, "Abonné", Some(bell), (hf && self.hb == 1) || self.rdrop.is_some());
                 } else {
                     btn(gl, "S'abonner", None, hf && self.hb == 1);
                 }
@@ -6259,6 +6305,11 @@ impl St {
         gl.icon(ic::MIC, 132.0, 101.0, 42, false, FOC);
         gl.rrect(186.0, 66.0, 630.0, 72.0, 36.0, SB);
         gl.text("Rechercher", 218.0, 114.0, 36, 2, TXT, 560.0);
+        // menu du bouton « Abonné », sous le bouton (après « Lire le mix » s'il y en a un)
+        if let Some(k) = self.chan.as_ref().filter(|_| self.rdrop.is_some()) {
+            let x = if k.mix.is_some() { 96.0 + 73.0 + gl.measure("Lire le mix", 25, 1) + 36.0 + 24.0 } else { 96.0 };
+            self.draw_drop_at(gl, x, 762.0 + 36.0 + 12.0);
+        }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
         gl.present(BGC);

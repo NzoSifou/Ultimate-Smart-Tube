@@ -334,7 +334,13 @@ fn handle(mut s: TcpStream) {
         "/v1/cast/stop" => dev(&q).and_then(cast::stop),
         // historique YouTube : session web du compte dans le corps de la requête (jamais enregistrée ici)
         // cloche du bouton « Abonné » (Shorts) : état des notifications de la chaîne, puis changement
-        "/v1/notif" => dev(&q).and_then(|d| history::notif_get(d, &body_in, vid(&q)?)),
+        "/v1/notif" => dev(&q).and_then(|d| {
+            let id = match q.get("ch") {
+                Some(_) => chan(&q)?,
+                None => vid(&q)?,
+            };
+            history::notif_get(d, &body_in, id)
+        }),
         "/v1/notif_set" => dev(&q).and_then(|d| {
             let p = pct(q.get("p").copied().unwrap_or(""));
             if p.is_empty() || p.len() > 600 || p.contains(['\n', '\r', '\t']) { Err("choix invalide".into()) } else { history::notif_set(d, &body_in, &p) }
