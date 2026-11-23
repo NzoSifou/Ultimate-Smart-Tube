@@ -100,6 +100,10 @@ fn tile(t: &Value) -> Option<Tile> {
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
     let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
     let chan = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.len() == 24 && b.starts_with("UC"));
+    if chan.is_some() && !oc["browseEndpoint"]["params"].is_null() {
+        let js = t.to_string();
+        println!("DEBUG tuile onglet : {}", &js[..js.len().min(2500)]);
+    }
     let id = oc["watchEndpoint"]["videoId"].as_str().or(oc["reelWatchEndpoint"]["videoId"].as_str()).or(chan)?.to_owned();
     let md = &t["metadata"]["tileMetadataRenderer"];
     let mut lines: Vec<String> = md["lines"]
