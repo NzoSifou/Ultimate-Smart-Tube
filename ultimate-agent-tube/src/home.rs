@@ -299,7 +299,46 @@ pub fn playlists(a: &Acct, id: &str) -> Result<String, String> {
     if o.is_empty() {
         return Err("aucune playlist".into());
     }
+    // vignettes : la liste « enregistrer dans » n'en donne pas ; l'API officielle donne celles des playlists du compte
+    let th = pl_thumbs(&tok);
+    let o = o
+        .lines()
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let id = f[0].trim_start_matches("p ");
+            let t = if f.len() >= 4 && !f[3].is_empty() { f[3].to_owned() } else { th.get(id).cloned().unwrap_or_default() };
+            format!("{}\t{}\t{}\t{t}\n", f[0], f.get(1).unwrap_or(&""), f.get(2).unwrap_or(&"0"))
+        })
+        .collect();
     Ok(o)
+}
+
+/// Vignette 16:9 (320×180) de chaque playlist du compte, gardée 10 min.
+fn pl_thumbs(tok: &str) -> HashMap<String, String> {
+    static C: Mutex<Option<(Instant, String, HashMap<String, String>)>> = Mutex::new(None);
+    if let Some((t, k, m)) = C.lock().unwrap().as_ref() {
+        if k == tok && t.elapsed() < Duration::from_secs(600) {
+            return m.clone();
+        }
+    }
+    let mut m = HashMap::new();
+    let mut page = String::new();
+    for _ in 0..4 {
+        let url = format!("https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50{page}");
+        let Ok(v) = acct::api_get(&url, tok) else { break };
+        for it in v["items"].as_array().into_iter().flatten() {
+            let th = &it["snippet"]["thumbnails"];
+            if let (Some(id), Some(u)) = (it["id"].as_str(), th["medium"]["url"].as_str().or(th["default"]["url"].as_str())) {
+                m.insert(id.to_owned(), u.to_owned());
+            }
+        }
+        match v["nextPageToken"].as_str() {
+            Some(n) => page = format!("&pageToken={n}"),
+            None => break,
+        }
+    }
+    *C.lock().unwrap() = Some((Instant::now(), tok.to_owned(), m.clone()));
+    m
 }
 
 /// Ajoute (on) ou retire une vidéo d'une playlist.
