@@ -72,6 +72,10 @@ pub struct Chan {
     pub banner: String,
     pub mix: Option<String>,
     pub rows: Vec<Row>,
+    /// « À propos » : date d'inscription (« 30 sept. 2017 »), nombre de vidéos, de vues
+    pub joined: String,
+    pub videos: u64,
+    pub views: u64,
 }
 
 /// Comme YouTube (tronqué, jamais arrondi) : 7512 -> « 7,5 k », 280040 -> « 280 k », 16900000 -> « 16 M ».
@@ -997,6 +1001,9 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
                     "d" => k.desc = x.into(),
                     "B" => k.banner = x.into(),
                     "m" => k.mix = Some(x.into()),
+                    "J" => k.joined = x.into(),
+                    "V" => k.videos = x.trim().parse().unwrap_or(0),
+                    "W" => k.views = x.trim().parse().unwrap_or(0),
                     _ => {}
                 }
             }
@@ -1070,6 +1077,7 @@ impl St {
         self.chan = Some(Chan { id: ch.into(), ..Default::default() });
         self.hb = 0;
         self.rdrop = None;
+        self.chan_about = false;
         // cloche du bouton « Abonné » : état des notifications de la chaîne
         self.rnotif_asked = ch.to_owned();
         fetch_notif(&self.c, ch, self.web_cookie.clone());
@@ -2733,6 +2741,27 @@ impl St {
         }
     }
 
+    /// Onglet d'une chaîne (« Vidéos », « Playlists ») : petite carte 300×166, icône en haut, libellé gras en bas
+    /// (mesuré sur l'appli TV).
+    fn draw_tab_tile(gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
+        gl.rrect(x, y, 300.0, 166.0, 16.0, [0.13, 0.13, 0.13, 1.0]);
+        if foc {
+            gl.ring(x - 8.5, y - 8.5, 317.0, 183.0, 24.5, 9.0, FOC);
+        }
+        let icon = if it.badges.contains("PLAYLIST") { ic::PLAYLIST_PLAY } else { ic::SMART_DISPLAY };
+        gl.icon(icon, x + 42.0, y + 40.0, 36, false, FOC);
+        gl.text(&it.title, x + 24.0, y + 135.0, 30, 2, FOC, 260.0);
+    }
+
+    /// Ouvre un onglet de chaîne ou une playlist comme une page de la Bibliothèque ; Retour revient à la chaîne.
+    fn open_from_chan(&mut self, b: String) {
+        self.chan_tab_ret = Some((self.r, self.cols.clone()));
+        self.tab = 4;
+        self.lstack = vec![LPage { b: b.clone(), loading: true, ..Default::default() }];
+        fetch_page(&self.c, &b, self.web_cookie.clone());
+        self.reset_focus();
+    }
+
     /// Titre de rangée ; la rangée « Shorts » a le logo devant, comme l'appli TV.
     pub(super) fn row_title(gl: &mut Gl, row: &Row, x: f32, ty: f32, foc: bool) {
         let c = if foc { FOC } else { [0.87, 0.87, 0.87, 1.0] };
@@ -2750,7 +2779,7 @@ impl St {
         let cf = self.ax.get(r).map_or(0.0, |x| x.v);
         let c = self.cols.get(r).copied().unwrap_or(0);
         // positions cumulées : la largeur dépend du type de carte
-        let wof = |it: &Item| if it.id.len() == 24 && it.id.starts_with("UC") { 332.0 } else if it.short { 342.0 } else { 564.0 };
+        let wof = |it: &Item| if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() { 336.0 } else if it.id.len() == 24 && it.id.starts_with("UC") { 332.0 } else if it.short { 342.0 } else { 564.0 };
         let mut xs = Vec::with_capacity(row.items.len());
         let mut acc = 0.0;
         for it in &row.items {
@@ -2771,7 +2800,9 @@ impl St {
                 break;
             }
             let foc = foc_row && j == c;
-            if it.id.len() == 24 && it.id.starts_with("UC") {
+            if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() {
+                Self::draw_tab_tile(gl, it, x, ty + 36.0, foc);
+            } else if it.id.len() == 24 && it.id.starts_with("UC") {
                 self.draw_chan_tile(gl, it, x, ty + 36.0, foc);
             } else if it.short {
                 self.draw_short(gl, it, x, ty + 36.0, foc);
@@ -3147,6 +3178,71 @@ impl St {
     /// Menu déroulant du bouton « Abonné », au-dessus de la ligne (comme le menu de l'appli web).
     fn draw_drop(&self, gl: &mut Gl, row_top: f32) {
         self.draw_drop_at(gl, PX0, row_top - (72.0 * 4.0 + 16.0) - 12.0);
+    }
+
+    /// Panneau « Notifications » de la page de chaîne (appli TV, mesuré) : cadre 680×1005 à droite sur la page
+    /// assombrie, titre, texte d'explication, cartes 610×89 (blanche sous la sélection), coche sur le choix actuel.
+    fn draw_notif_panel(&self, gl: &mut Gl) {
+        let Some(sel) = self.rdrop else { return };
+        gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.0, 0.0, 0.0, 0.88]);
+        gl.rrect(1201.0, 37.0, 680.0, 1005.0, 32.0, [0.094, 0.094, 0.094, 1.0]);
+        gl.text("Notifications", 1237.0, 107.0, 36, 2, FOC, 610.0);
+        let expl = "Vous recevrez une notification dans l'application mobile ou sur YouTube.com selon vos paramètres de compte";
+        for (i, l) in wrap(gl, expl, 28, 0, 610.0, 3).iter().enumerate() {
+            gl.text(l, 1237.0, 150.0 + 42.0 * i as f32, 28, 0, TXT, 610.0);
+        }
+        let cur = self.reel_notif();
+        let items = [(ic::NOTIFICATIONS_ACTIVE, "Toutes", "all"), (ic::NOTIFICATIONS, "Personnalisées", "perso"), (ic::NOTIFICATIONS_OFF, "Aucune", "none"), (ic::PERSON_REMOVE, "Se désabonner", "")];
+        for (k, (icon, label, kind)) in items.iter().enumerate() {
+            let y = 282.0 + 102.5 * k as f32;
+            let foc = k == sel;
+            gl.rrect(1237.0, y, 610.0, 89.0, 16.0, if foc { FOC } else { [0.184, 0.184, 0.184, 1.0] });
+            let c = if foc { INK } else { FOC };
+            gl.icon(*icon, 1287.0, y + 44.5, 36, false, c);
+            gl.text(label, 1332.0, y + 55.0, 30, 1, c, 420.0);
+            if !kind.is_empty() && *kind == cur {
+                gl.icon(ic::CHECK, 1806.0, y + 44.5, 36, false, c);
+            }
+        }
+    }
+
+    /// Panneau « À propos » de la chaîne (appli TV, mesuré) : Description, puis « Plus d'infos » (date
+    /// d'inscription, abonnés, vidéos, vues), dans le même cadre que les notifications.
+    fn draw_chan_about(&self, gl: &mut Gl, k: &Chan) {
+        gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.0, 0.0, 0.0, 0.88]);
+        gl.rrect(1201.0, 37.0, 680.0, 1005.0, 32.0, [0.094, 0.094, 0.094, 1.0]);
+        gl.text("Description", 1237.0, 107.0, 36, 2, FOC, 610.0);
+        let mut y = 186.0;
+        for para in k.desc.split('⏎') {
+            for l in wrap(gl, para.trim(), 28, 0, 610.0, 12) {
+                if y > 700.0 {
+                    break;
+                }
+                gl.text(&l, 1237.0, y, 28, 0, FOC, 610.0);
+                y += 40.0;
+            }
+        }
+        y += 43.0;
+        gl.text("Plus d'infos", 1237.0, y, 36, 2, FOC, 610.0);
+        y += 80.0;
+        let mut info: Vec<(u32, String)> = vec![];
+        if !k.joined.is_empty() {
+            info.push((ic::INFO, format!("Actif depuis le {}", k.joined)));
+        }
+        if !k.subs_txt.is_empty() {
+            info.push((ic::RECORD_VOICE_OVER, k.subs_txt.clone()));
+        }
+        if k.videos > 0 {
+            info.push((ic::SMART_DISPLAY, format!("{} vidéos", grouped(k.videos))));
+        }
+        if k.views > 0 {
+            info.push((ic::TRENDING_UP, format!("{} vues", grouped(k.views))));
+        }
+        for (icon, t) in info {
+            gl.icon(icon, 1254.0, y - 11.0, 36, false, FOC);
+            gl.text(&t, 1296.0, y, 30, 0, FOC, 560.0);
+            y += 67.0;
+        }
     }
 
     fn draw_drop_at(&self, gl: &mut Gl, x: f32, y: f32) {
@@ -3634,6 +3730,16 @@ impl St {
                 }
                 _ => {}
             }
+            return true;
+        }
+        if matches!(k, 4 | 111) && self.lstack.len() <= 1 && self.chan_tab_ret.is_some() {
+            let (r, cols) = self.chan_tab_ret.take().unwrap_or_default();
+            self.tab = 2;
+            self.lstack.clear();
+            self.r = r;
+            self.cols = cols;
+            self.ax.clear();
+            self.ay.snap(r as f32);
             return true;
         }
         if matches!(k, 4 | 111) {
@@ -6112,6 +6218,13 @@ impl St {
             self.key_drop(k);
             return true;
         }
+        // panneau « À propos » : Retour / gauche le ferme
+        if self.chan_about {
+            if matches!(k, 4 | 111 | 21 | 23 | 66 | 96) {
+                self.chan_about = false;
+            }
+            return true;
+        }
         if matches!(k, 4 | 111) {
             self.close_channel();
             return true;
@@ -6124,10 +6237,29 @@ impl St {
             return true;
         }
         if self.hdr || n == 0 {
-            match k {
-                21 if mix.is_some() => self.hb = 0,
-                22 => self.hb = 1,
-                20 if n > 0 => self.hdr = false,
+            // en-tête (appli TV) : 0 Lire le mix, 1 Abonné, 2 description, 3 micro, 4 recherche
+            let first = if mix.is_some() { 0 } else { 1 };
+            match (k, self.hb) {
+                (19, 0 | 1) => self.hb = 2,
+                (19, 2) => self.hb = 3,
+                (20, 3 | 4) => self.hb = 2,
+                (20, 2) => self.hb = first,
+                (21, 4) => self.hb = 3,
+                (22, 3) => self.hb = 4,
+                (21, 1) if mix.is_some() => self.hb = 0,
+                (22, 0) => self.hb = 1,
+                (20, _) if n > 0 => self.hdr = false,
+                _ if ok && self.hb == 2 => self.chan_about = true,
+                _ if ok && self.hb >= 3 => {
+                    // micro / recherche, comme depuis l'accueil ; Retour revient à la chaîne
+                    let mic = self.hb == 3;
+                    self.hb = first;
+                    self.search_back = Some((self.tab, self.r, self.cols.clone()));
+                    self.open_search();
+                    if mic {
+                        self.start_voice();
+                    }
+                }
                 _ if ok => match (self.hb, mix) {
                     (0, Some(id)) => self.play(id, None),
                     _ => {
@@ -6159,10 +6291,18 @@ impl St {
             21 if c > 0 => self.cols[self.r] = c - 1,
             22 if c + 1 < len => self.cols[self.r] = c + 1,
             _ if ok => {
-                if self.cur().is_some_and(|x| x.short) {
-                    self.open_reel_from_row();
-                } else if let Some(id) = self.chan_rows.get(self.r).and_then(|r| r.items.get(c)).map(|x| x.id.clone()) {
-                    self.play(id, Some((self.r, c)));
+                let it = self.chan_rows.get(self.r).and_then(|r| r.items.get(c)).cloned();
+                match it {
+                    Some(x) if x.short => self.open_reel_from_row(),
+                    // onglet « Vidéos » / « Playlists » : page en grille (Retour revient à la chaîne)
+                    Some(x) if x.id.starts_with("UC") && !x.th.is_empty() => {
+                        let b = format!("{}~{}~{}", x.id, x.th, enc(&x.title));
+                        self.open_from_chan(b);
+                    }
+                    Some(x) if x.id.len() == 24 && x.id.starts_with("UC") => self.open_channel(&x.id),
+                    Some(x) if x.id.starts_with("VL") => self.open_from_chan(x.id),
+                    Some(x) => self.play(x.id, Some((self.r, c))),
+                    None => {}
                 }
             }
             _ => {}
@@ -6187,7 +6327,7 @@ impl St {
     /// Page de chaîne de l'appli TV : bannière plein écran (fondue à gauche et en bas), avatar 72, nom gras 36,
     /// « @identifiant • abonnés », description sur 3 lignes, boutons Lire le mix / Abonné, puis les rangées
     /// (cartes 528 px, Shorts verticaux). En descendant, l'en-tête remonte et laisse la place aux rangées.
-    pub(super) fn draw_channel(&self, gl: &mut Gl) {
+    pub(super) fn draw_channel(&mut self, gl: &mut Gl) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         const CLEAR: Rgba = [0.059, 0.059, 0.059, 0.0];
         let Some(k) = self.chan.clone() else { return };
@@ -6203,9 +6343,20 @@ impl St {
                 gl.alpha = 1.0;
             }
         }
-        // rangées
-        let rows = &self.chan_rows;
-        let pitch = |i: usize| if rows[i].items.iter().all(|x| x.short) { 740.0 } else { 618.0 };
+        // rangées (chaînes rondes, onglets en petites cartes, Shorts verticaux, vidéos et playlists)
+        let rows = self.chan_rows.clone();
+        let pitch = |i: usize| {
+            let it = &rows[i].items;
+            if it.iter().all(|x| x.short) {
+                740.0
+            } else if it.iter().all(|x| x.id.starts_with("UC") && !x.th.is_empty()) {
+                300.0
+            } else if it.iter().any(|x| x.id.starts_with("UC")) {
+                656.0
+            } else {
+                618.0
+            }
+        };
         let ry = self.ay.v.max(0.0);
         let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
         let cum = |i: usize| (0..i).map(|j| pitch(j)).sum::<f32>();
@@ -6219,43 +6370,33 @@ impl St {
                 continue;
             }
             let foc_row = !self.hdr && r == self.r;
-            gl.text(&row.title, 96.0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1700.0);
-            let cf = self.ax.get(r).map_or(0.0, |x| x.v);
-            let c = self.cols.get(r).copied().unwrap_or(0);
-            for (j, it) in row.items.iter().enumerate() {
-                let step = if it.short { 342.0 } else { 564.0 };
-                let x = 96.0 + (j as f32 - cf) * step;
-                if x < -600.0 {
-                    continue;
-                }
-                if x > 1920.0 {
-                    break;
-                }
-                let foc = foc_row && j == c;
-                if it.short {
-                    self.draw_short(gl, it, x, ty + 38.0, foc);
-                } else {
-                    self.draw_card(gl, it, x, ty + 38.0, foc, 528.0 / 720.0);
-                }
-            }
+            Self::row_title(gl, row, 96.0, ty, foc_row);
+            self.draw_row_items(gl, r, 96.0, ty, foc_row);
         }
         // en-tête (remonte quand on descend dans les rangées)
         if a > 0.01 {
             gl.alpha = a;
             match self.avatars.get(&k.id) {
-                Some(&t) => gl.rimage(t, 96.0, 450.0 + dyh, 72.0, 72.0, 36.0, 1.0),
-                None => gl.circle(132.0, 486.0 + dyh, 36.0, [0.2, 0.2, 0.2, 1.0]),
+                Some(&t) => gl.rimage(t, 96.0, 527.0 + dyh, 72.0, 72.0, 36.0, 1.0),
+                None => gl.circle(132.0, 563.0 + dyh, 36.0, [0.2, 0.2, 0.2, 1.0]),
             }
             let name = if k.name.is_empty() { "Chargement…" } else { k.name.as_str() };
-            gl.text(name, 187.0, 480.0 + dyh, 36, 2, FOC, 1500.0);
-            let hw = gl.text(&k.handle, 187.0, 519.0 + dyh, 24, 0, FOC, 700.0);
+            gl.text(name, 187.0, 557.0 + dyh, 36, 2, FOC, 1500.0);
+            let hw = gl.text(&k.handle, 187.0, 597.0 + dyh, 24, 0, TXT, 700.0);
             if !k.subs_txt.is_empty() {
                 let sep = if k.handle.is_empty() { k.subs_txt.clone() } else { format!(" • {}", k.subs_txt) };
-                gl.text(&sep, 187.0 + hw, 519.0 + dyh, 24, 0, TXT, 700.0);
+                gl.text(&sep, 187.0 + hw, 597.0 + dyh, 24, 0, TXT, 700.0);
             }
+            // description : une ligne terminée par « ...plus », pastille blanche quand elle est sélectionnée (422 px)
             let flat = k.desc.replace(" ⏎ ", " ").replace('⏎', " ");
-            for (i, l) in wrap(gl, &flat, 27, 0, 1000.0, 3).iter().enumerate() {
-                gl.text(l, 96.0, 591.0 + 38.0 * i as f32 + dyh, 27, 0, FOC, 1000.0);
+            if !flat.trim().is_empty() {
+                let dfoc = self.hdr && !self.rail && self.hb == 2;
+                if dfoc {
+                    gl.rrect(80.0, 628.0 + dyh, 422.0, 60.0, 30.0, FOC);
+                }
+                let first = wrap(gl, &flat, 27, 0, 300.0, 1).into_iter().next().unwrap_or_default();
+                let first = first.trim_end_matches('…').trim_end().to_owned();
+                gl.text(&format!("{first} ...plus"), 98.0, 667.0 + dyh, 27, 0, if dfoc { BLACK } else { FOC }, 390.0);
             }
             if !k.name.is_empty() {
                 let mut x = 96.0;
@@ -6301,14 +6442,16 @@ impl St {
         gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
         gl.alpha = 1.0;
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
-        gl.circle(132.0, 102.0, 36.0, SB);
-        gl.icon(ic::MIC, 132.0, 101.0, 42, false, FOC);
-        gl.rrect(186.0, 66.0, 630.0, 72.0, 36.0, SB);
-        gl.text("Rechercher", 218.0, 114.0, 36, 2, TXT, 560.0);
-        // menu du bouton « Abonné », sous le bouton (après « Lire le mix » s'il y en a un)
-        if let Some(k) = self.chan.as_ref().filter(|_| self.rdrop.is_some()) {
-            let x = if k.mix.is_some() { 96.0 + 73.0 + gl.measure("Lire le mix", 25, 1) + 36.0 + 24.0 } else { 96.0 };
-            self.draw_drop_at(gl, x, 762.0 + 36.0 + 12.0);
+        let top = if self.hdr && !self.rail { self.hb } else { 0 };
+        gl.circle(132.0, 102.0, 36.0, if top == 3 { FOC } else { SB });
+        gl.icon(ic::MIC, 132.0, 101.0, 42, false, if top == 3 { BLACK } else { FOC });
+        gl.rrect(186.0, 66.0, 630.0, 72.0, 36.0, if top == 4 { FOC } else { SB });
+        gl.text("Rechercher", 218.0, 114.0, 36, 2, if top == 4 { BLACK } else { TXT }, 560.0);
+        // panneaux de droite : notifications (bouton « Abonné ») ou « À propos » (description)
+        if self.rdrop.is_some() {
+            self.draw_notif_panel(gl);
+        } else if self.chan_about {
+            self.draw_chan_about(gl, &k);
         }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);

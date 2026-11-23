@@ -71,7 +71,7 @@ fn subscription_id(tok: &str, ch: &str) -> Result<Option<String>, String> {
     Ok(v["items"][0]["id"].as_str().map(str::to_owned))
 }
 
-fn channel_info(tok: &str, ch: &str, parts: &str) -> Result<Value, String> {
+pub(crate) fn channel_info(tok: &str, ch: &str, parts: &str) -> Result<Value, String> {
     let v = api_get(&format!("{API}/channels?part={parts}&id={ch}&hl=fr"), tok)?;
     let c = v["items"][0].clone();
     if let Some(u) = c["snippet"]["thumbnails"]["medium"]["url"].as_str().or(c["snippet"]["thumbnails"]["default"]["url"].as_str()) {

@@ -100,9 +100,14 @@ fn tile(t: &Value) -> Option<Tile> {
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
     let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
     let chan = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.len() == 24 && b.starts_with("UC"));
-    if chan.is_some() && !oc["browseEndpoint"]["params"].is_null() {
-        let js = t.to_string();
-        println!("DEBUG tuile onglet : {}", &js[..js.len().min(2500)]);
+    if let (Some(ch), Some(p)) = (chan, oc["browseEndpoint"]["params"].as_str()) {
+        if t["style"].as_str() == Some("TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR") {
+            // onglet de la chaîne (petite carte « Vidéos » / « Playlists ») : th = params, badges = icône
+            let ov = find(&t["header"], "tileMetadataRenderer");
+            let title = ov.map(|m| text(&m["title"])).unwrap_or_default();
+            let icon = ov.and_then(|m| find(m, "iconType")).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+            return Some(Tile { id: ch.to_owned(), title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: p.to_owned(), start: 0, badges: icon });
+        }
     }
     let id = oc["watchEndpoint"]["videoId"].as_str().or(oc["reelWatchEndpoint"]["videoId"].as_str()).or(chan)?.to_owned();
     let md = &t["metadata"]["tileMetadataRenderer"];
@@ -624,6 +629,17 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
             o.push_str(&format!("S {}\n", s as u8));
         }
     }
+    if let Ok(c) = crate::api::channel_info(&tok, ch, "snippet,statistics") {
+        let pubd = c["snippet"]["publishedAt"].as_str().unwrap_or("");
+        let mois = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+        let n = |a: usize, b: usize| pubd.get(a..b).and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
+        if n(5, 7) >= 1 {
+            o.push_str(&format!("J {} {} {}\n", n(8, 10), mois[(n(5, 7) - 1).min(11)], n(0, 4)));
+        }
+        let st = &c["statistics"];
+        let num = |k: &str| st[k].as_str().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
+        o.push_str(&format!("V {}\nW {}\n", num("videoCount"), num("viewCount")));
+    }
     let (rows, _) = shelves(&v);
     let n = rows_txt(&rows, &mut o);
     save_menus(a);
@@ -804,11 +820,21 @@ pub fn page_more(a: &Acct, b: &str, c: &str) -> Result<String, String> {
 pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
-    let v = browse(&tok, json!({"context": ctx(), "browseId": b}))?;
+    // onglet d'une chaîne (« Vidéos », « Playlists ») : id~params~libellé
+    let (b, params, label) = match b.split('~').collect::<Vec<_>>()[..] {
+        [id, p, l] => (id, Some(crate::pct(p)), crate::pct(l)),
+        _ => (b, None, String::new()),
+    };
+    let body = match &params {
+        Some(p) => json!({"context": ctx(), "browseId": b, "params": p}),
+        None => json!({"context": ctx(), "browseId": b}),
+    };
+    let v = browse(&tok, body)?;
     let mut rest = None;
     let mut o = String::with_capacity(64 << 10);
     let em = find(&v, "entityMetadataRenderer");
     let title = em.map(|e| text(&e["title"])).unwrap_or_default();
+    let title = if title.is_empty() { label } else { title };
     if !title.is_empty() {
         o.push_str(&format!("T {}\n", clean(&title)));
     }

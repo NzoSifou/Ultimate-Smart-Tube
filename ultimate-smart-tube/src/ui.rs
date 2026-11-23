@@ -797,6 +797,9 @@ struct St {
     /// début du chargement du Short affiché, et état « prêt » au dernier dessin (redessin au changement)
     rload_at: Instant,
     rready_seen: bool,
+    /// page de chaîne : panneau « À propos » ouvert ; onglet ouvert depuis la chaîne (Retour y revient : r, cols)
+    chan_about: bool,
+    chan_tab_ret: Option<(usize, Vec<usize>)>,
     /// « Enregistrer la vidéo » : vidéo, playlists (id, nom, contient), vignettes
     spls_for: String,
     spls: Vec<(String, String, bool)>,
@@ -2568,6 +2571,8 @@ fn new_st(c: Cfg) -> St {
         reel_keep: false,
         rload_at: Instant::now(),
         rready_seen: false,
+        chan_about: false,
+        chan_tab_ret: None,
         spls_for: String::new(),
         spls: vec![],
         spls_th: vec![],
