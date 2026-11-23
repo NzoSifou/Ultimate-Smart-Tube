@@ -486,6 +486,67 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
     serde_json::from_str(&s).map_err(|e| e.to_string())
 }
 
+/// Premier objet `key` trouvé dans l'arbre JSON.
+fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|x| find_key(x, key))),
+        Value::Array(a) => a.iter().find_map(|x| find_key(x, key)),
+        _ => None,
+    }
+}
+
+/// Notifications de la chaîne d'une vidéo (bouton « Abonné » de l'appli web) : « N all|perso|none » (état actuel),
+/// puis « o all|perso|none TAB jeton » pour chaque choix. Rien si on n'est pas abonné.
+pub fn notif_get(dev: &str, c: &str, v: &str) -> Result<String, String> {
+    let c = session(dev, c)?;
+    let r = innertube("next", &c, json!({"videoId": v}))?;
+    let Some(t) = find_key(&r, "subscriptionNotificationToggleButtonRenderer") else { return Ok(String::new()) };
+    let kind = |icon: &str| match icon {
+        "NOTIFICATIONS_ACTIVE" => "all",
+        "NOTIFICATIONS_NONE" => "perso",
+        "NOTIFICATIONS_OFF" => "none",
+        _ => "",
+    };
+    let cur = t["currentStateId"].as_i64().unwrap_or(-1);
+    let mut o = String::new();
+    for s in t["states"].as_array().into_iter().flatten() {
+        if s["stateId"].as_i64() == Some(cur) {
+            let k = kind(find_key(&s["state"], "iconType").and_then(|x| x.as_str()).unwrap_or(""));
+            o.push_str(&format!("N {k}\n"));
+        }
+    }
+    let mut items = Vec::new();
+    fn walk<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(x) = m.get("menuServiceItemRenderer") {
+                    out.push(x);
+                    return;
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    walk(&t["command"], &mut items);
+    for it in items {
+        let k = kind(it["icon"]["iconType"].as_str().unwrap_or(""));
+        if let (false, Some(p)) = (k.is_empty(), find_key(&it["serviceEndpoint"], "params").and_then(|x| x.as_str())) {
+            o.push_str(&format!("o {k}\t{p}\n"));
+        }
+    }
+    Ok(o)
+}
+
+/// Change les notifications d'une chaîne (jeton d'un choix donné par `notif_get`).
+pub fn notif_set(dev: &str, c: &str, params: &str) -> Result<String, String> {
+    let c = session(dev, c)?;
+    innertube("notification/modify_channel_preference", &c, json!({"params": params}))?;
+    println!("notifications de chaîne modifiées ({dev})");
+    Ok("ok\n".into())
+}
+
 pub(crate) fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
 }
