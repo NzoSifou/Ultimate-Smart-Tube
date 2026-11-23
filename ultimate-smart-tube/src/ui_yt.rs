@@ -6299,7 +6299,8 @@ impl St {
             gl.rrect(x, y0, w, y1 - y0, 16.0, if foc { FOC } else { CARD });
             if y >= top - 10.0 && y + 70.0 <= 1043.0 {
                 let c = if foc { INK } else { FOC };
-                gl.text(l, x + 24.0, y + 59.0, 30, 1, c, w - 100.0);
+                // libellé entier comme l'appli TV (« Enregistrer dans "À regarder plus tard" » tient sur la carte)
+                gl.text(l, x + 24.0, y + 58.0, 28, 1, c, if chk.is_some() { w - 100.0 } else { w - 40.0 });
                 if let Some(on) = chk {
                     gl.icon(ic::BOOKMARK, x + w - 42.0, y + 47.0, 36, *on, c);
                 }

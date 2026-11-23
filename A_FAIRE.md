@@ -29,7 +29,13 @@ faits ; une fois faits, on les retire au bout d'un moment.
   et à reproduire sur tous nos boutons blancs sélectionnés.
 
 **Menu d'options** (appui long sur OK sur une carte ; demande du 24 nov., captures de l'utilisateur)
-- [ ] Le refaire comme l'appli TV, au pixel : panneau à droite (même cadre que Notifications : ~1201..1881 ×
+- [x] Fait le 24 nov. : panneau de l'appli TV (les entrées viennent maintenant du « panneau » de YouTube —
+  get_panel, nouveau format de l'appui long — avec leurs actions : Lire, À regarder plus tard, playlist, chaîne,
+  Pas intéressé, Ne pas recommander la chaîne avec sa confirmation Confirmer / Retour). Vérifié sur la TV.
+  Le menu de la page Abonnements (ancien format, « Masquer ») ne remplace plus celui de l'accueil.
+- [ ] Pas intéressé / Ne pas recommander : l'appli TV retire la carte de la rangée (« hideEnclosingContainer ») et
+  propose « Annuler » ; chez nous, seulement un message. Annulation prête côté serveur (/v1/menu_undo).
+- (ancienne description) Le refaire comme l'appli TV, au pixel : panneau à droite (même cadre que Notifications : ~1201..1881 ×
   37..1042, gris 0,094, arrondi ~32) sur la page assombrie ; en haut, la miniature 16:9 (~1237..1848 × 72..414,
   arrondie), le titre en gras sur 3 lignes, « Chaîne • @identifiant » en gris ; puis 6 cartes 610×95 (blanche sous
   la sélection) qui défilent : Lire, Enregistrer dans "À regarder plus tard", Enregistrer dans une playlist,
