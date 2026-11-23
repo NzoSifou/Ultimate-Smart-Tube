@@ -3083,7 +3083,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         p.rows = rows;
                         p.more = more;
                         p.busy = false;
-                        p.chips = title
+                        let chips: Vec<(String, String, bool)> = title
                             .split('\u{1}')
                             .nth(2)
                             .unwrap_or("")
@@ -3093,6 +3093,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                                 (f.len() == 3).then(|| (f[0].to_owned(), f[1].to_owned(), f[2] == "1"))
                             })
                             .collect();
+                        // page triée : la réponse ne redonne pas les boutons, on garde ceux de la page
+                        if !chips.is_empty() {
+                            p.chips = chips;
+                        }
                         let title = if b.starts_with("VL") { title.split('\u{1}').take(2).collect::<Vec<_>>().join("\u{1}") } else { title };
                         p.title = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
                         p.loading = false;

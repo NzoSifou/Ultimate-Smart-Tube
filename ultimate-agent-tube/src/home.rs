@@ -826,6 +826,8 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         _ => (b, None, String::new()),
     };
     let body = match &params {
+        // bouton de tri : rechargement par continuation
+        Some(p) if p.starts_with("c:") => json!({"context": ctx(), "continuation": &p[2..]}),
         Some(p) => json!({"context": ctx(), "browseId": b, "params": p}),
         None => json!({"context": ctx(), "browseId": b}),
     };
@@ -851,8 +853,9 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
             let mut ts = Vec::new();
             tabs(nav, &mut ts);
             for t in ts {
-                if let (Some(title), Some(p)) = (t["title"].as_str(), t["endpoint"]["browseEndpoint"]["params"].as_str()) {
-                    o.push_str(&format!("K {}\t{p}\t{}\n", clean(title), (t["selected"].as_bool() == Some(true)) as u8));
+                let tok = find(&t["content"], "reloadContinuationData").and_then(|r| r["continuation"].as_str());
+                if let (Some(title), Some(c)) = (t["title"].as_str(), tok) {
+                    o.push_str(&format!("K {}\tc:{c}\t{}\n", clean(title), (t["selected"].as_bool() == Some(true)) as u8));
                 }
             }
         }
@@ -877,10 +880,14 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     let (mut rows, _) = shelves(&v);
     if rows.iter().all(|r| r.0.items.is_empty()) {
         let mut items = Vec::new();
-        if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")) {
+        if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")).or_else(|| find(&v, "gridContinuation")) {
             tiles(g, &mut items);
             // suite de la liste (playlists, historique) : 10 pages tout de suite, le reste en descendant (« C »)
             rest = list_more(&tok, next_cont(g), 10, &mut items);
+        }
+        // onglet trié (réponse de continuation) : cartes où qu'elles soient
+        if items.is_empty() && params.as_deref().is_some_and(|p| p.starts_with("c:")) {
+            tiles(&v, &mut items);
         }
         // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; ailleurs, grille de 3
         let per = if b.starts_with("VL") { 1 } else { 3 };

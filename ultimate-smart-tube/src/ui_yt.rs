@@ -3871,24 +3871,32 @@ impl St {
     /// Bibliothèque (appli TV) : tuiles colorées, puis Historique, À regarder plus tard, Playlists… en cartes
     /// de 528 px ; les pages ouvertes depuis ici (Historique, playlist) ont un titre et une grille de 3.
     pub(super) fn draw_lib(&mut self, gl: &mut Gl, sx: f32) {
+        self.draw_lib_page(gl, sx);
+        // boutons de tri (onglet de chaîne) par-dessus le bandeau du titre, alignés à droite (fin à 1772, mesuré)
+        let Some(page) = self.lstack.last() else { return };
+        if page.chips.is_empty() {
+            return;
+        }
+        let chips = page.chips.clone();
+        let mut x = 1772.0;
+        let ws: Vec<f32> = chips.iter().map(|c| gl.measure(&c.0, 26, 0) + 72.0).collect();
+        for (i, c) in chips.iter().enumerate().rev() {
+            x -= ws[i];
+            let foc = self.lchip == Some(i) && !self.rail;
+            let bg = if foc { FOC } else if c.2 { [0.34, 0.34, 0.34, 1.0] } else { [0.15, 0.15, 0.15, 1.0] };
+            gl.rrect(x, 84.0, ws[i], 72.0, 16.0, bg);
+            gl.text(&c.0, x + 36.0, 129.0, 26, 0, if foc { INK } else { FOC }, ws[i]);
+            x -= 24.0;
+        }
+    }
+
+    fn draw_lib_page(&mut self, gl: &mut Gl, sx: f32) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         let Some(page) = self.lstack.last().cloned() else { return };
         if page.b.starts_with("VL") {
             return self.draw_playlist(gl, sx, &page);
         }
         let x0 = 156.0 + sx;
-        if !page.chips.is_empty() {
-            let mut x = 1772.0;
-            let ws: Vec<f32> = page.chips.iter().map(|c| gl.measure(&c.0, 26, 0) + 72.0).collect();
-            for (i, c) in page.chips.iter().enumerate().rev() {
-                x -= ws[i];
-                let foc = self.lchip == Some(i) && !self.rail;
-                let bg = if foc { FOC } else if c.2 { [0.34, 0.34, 0.34, 1.0] } else { [0.15, 0.15, 0.15, 1.0] };
-                gl.rrect(x, 84.0, ws[i], 72.0, 16.0, bg);
-                gl.text(&c.0, x + 36.0, 129.0, 26, 0, if foc { INK } else { FOC }, ws[i]);
-                x -= 24.0;
-            }
-        }
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let head = if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') { 100.0 } else { 0.0 };
         let rows = page.rows;
