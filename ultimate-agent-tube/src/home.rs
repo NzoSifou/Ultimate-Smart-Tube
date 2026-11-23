@@ -233,7 +233,14 @@ fn save_menus(a: &Acct) {
     if !v.is_empty() {
         println!("menus « {} » : {} cartes", a.name, v.len());
     }
-    m.extend(v);
+    // le menu de l'appli TV (panneau) passe avant l'ancien menu d'une autre page (abonnements…) pour la même vidéo
+    let new_fmt = |x: &Vec<(String, Value)>| x.first().is_some_and(|i| i.0 == "__panel__") || x.iter().any(|i| i.1.get("watch").is_some());
+    for (id, items) in v {
+        if !new_fmt(&items) && m.get(&id).is_some_and(|old| new_fmt(old)) {
+            continue;
+        }
+        m.insert(id, items);
+    }
 }
 
 /// Menu d'une vidéo : « m indice TAB genre TAB libellé » (genre : fb avis, pe playlist, pl choix de playlist,
@@ -310,6 +317,20 @@ pub fn menu(a: &Acct, id: &str) -> Result<String, String> {
         o.push_str(&format!("m {i}\t{kind}\t{}\t{extra}\n", clean(label)));
     }
     Ok(o)
+}
+
+/// Annule un avis donné par l'entrée `i` (« Masquer », « Pas intéressé »…) : jeton « undo » de son action, comme le
+/// bouton « Annuler » de l'appli TV.
+pub fn menu_undo(a: &Acct, id: &str, i: usize) -> Result<String, String> {
+    let ep = {
+        let g = MENUS.lock().unwrap();
+        g.as_ref().and_then(|m| m.get(&a.id)).and_then(|m| m.get(id)).and_then(|v| v.get(i)).map(|x| x.1.clone()).ok_or("menu inconnu")?
+    };
+    let tok = acct::token(a)?;
+    let undo = find(&ep, "undoToken").and_then(|x| x.as_str()).ok_or_else(|| format!("pas de jeton d'annulation ({})", ep.to_string().chars().take(300).collect::<String>()))?;
+    call("feedback", &tok, json!({"context": ctx(), "feedbackTokens": [undo], "isFeedbackTokenUnencrypted": false, "shouldMerge": false}))?;
+    println!("menu {id} « {} » : avis {i} annulé", a.name);
+    Ok("ok Annulé\n".into())
 }
 
 /// Exécute l'entrée `i` du menu (avis ou playlist) ; renvoie le message à afficher.

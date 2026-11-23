@@ -451,6 +451,7 @@ fn handle(mut s: TcpStream) {
             .ok_or_else(|| "commentaire inconnu".to_owned())
             .and_then(|id| api::replies(id, q.get("page").copied().unwrap_or(""))),
         // publication d'un commentaire (texte dicté sur la TV), par la session web du compte
+        "/v1/menu_undo" => acct_of(&q).and_then(|a| home::menu_undo(&a, vid(&q)?, q.get("i").and_then(|x| x.parse().ok()).unwrap_or(usize::MAX))),
         "/v1/comment_post" => dev(&q).and_then(|d| {
             let t = pct(q.get("t").copied().unwrap_or("")).replace(['\r'], "");
             if t.trim().is_empty() || t.len() > 9000 { Err("texte vide".into()) } else { history::comment_post(d, &body_in, vid(&q)?, t.trim()) }
