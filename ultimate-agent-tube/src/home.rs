@@ -830,6 +830,16 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         None => json!({"context": ctx(), "browseId": b}),
     };
     let v = browse(&tok, body)?;
+    if params.is_some() {
+        // DEBUG temporaire : boutons de tri de l'onglet
+        let js = v.to_string();
+        for key in ["chipCloud", "Chip", "sortFilter", "Les plus", "Populaires"] {
+            if let Some(k) = js.find(key) {
+                let from = js[..k].char_indices().rev().nth(300).map_or(0, |x| x.0);
+                println!("DEBUG tri {key} : {}", &js[from..(k + 1500).min(js.len())]);
+            }
+        }
+    }
     let mut rest = None;
     let mut o = String::with_capacity(64 << 10);
     let em = find(&v, "entityMetadataRenderer");
