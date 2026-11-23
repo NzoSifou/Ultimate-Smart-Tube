@@ -6,6 +6,21 @@ faits ; une fois faits, on les retire au bout d'un moment.
 ## Important
 ### Lecteur de Shorts comme l'appli TV (23 nov., captures de l'utilisateur)
 
+- [x] (23 nov. au soir) Short qui recommence : saut à 0 sur place ; l'image n'est plus noire (le cadre de chargement
+  n'est plus dessiné pour une reprise, et l'écran est redessiné quand la première image arrive). Vérifié sur la TV,
+  commentaires ouverts.
+- [x] Défilement automatique avec commentaires / Plus / Enregistrer ouverts : Short suivant, on reste dans le
+  panneau, mis à jour (commentaires de la nouvelle vidéo). Vérifié (441 → 742 commentaires).
+- [x] Différence voulue avec l'appli TV : ligne toujours là — « S'abonner » (+) ou « Abonné » avec une cloche qui
+  montre les notifications (toutes : cloche à ondes ; personnalisées : cloche ; aucune : cloche barrée). OK sur
+  « Abonné » : menu déroulant Toutes / Personnalisées / Aucune / Se désabonner (sans confirmation). État lu et
+  changé par la session web (InnerTube « next » → subscriptionNotificationToggleButtonRenderer, puis
+  notification/modify_channel_preference). Menu vérifié ; changement non essayé (écrit sur le compte).
+- [x] Chargement d'un Short : sa miniature (première image) dans le cadre au lieu du noir ; roue seulement au-delà
+  de 0,7 s.
+- [x] Shorts très hauts (1790×2896) : rien ne s'affichait (décodeur). Hauteur limitée à 2160 côté serveur.
+- [ ] Bouton « Abonné » + cloche : aussi dans le lecteur classique ?
+
 - [x] Cadre : 1062 px de haut, bord droit à x 1200, largeur au format de la vidéo (666 au plus). Contour de 9 px
   quand la vidéo est sélectionnée : blanc 3 s, puis gris (blanc à 28 %, mesuré sur ref/youtube/13b).
 - [x] Fond de la couleur du Short, bords assombris ; uni et sombre dès que la colonne de droite, un panneau ou le
