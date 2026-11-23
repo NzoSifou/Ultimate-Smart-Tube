@@ -582,6 +582,17 @@ const NO_DESC: &str = "Pas de description disponible pour cette vidéo";
 /// Plus → Commentaires : avis sur l'appli, gardés par le serveur (data/feedback.txt) pour le développement.
 const FEEDBACK: [&str; 5] = ["Problème de lecture", "Problème d'image", "Problème de son", "Problème d'affichage de l'appli", "Autre remarque"];
 
+/// Notifications de la chaîne d'une vidéo (session web du compte, côté serveur).
+fn fetch_notif(c: &super::Cfg, id: &str, ck: Option<String>) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = net::http_post(&c.srv, &format!("/v1/notif?id={id}&dev={}", c.dev), ck.as_deref().unwrap_or("")) else { return };
+        let cur = s.lines().find_map(|l| l.strip_prefix("N ")).unwrap_or("").to_owned();
+        let opts = s.lines().filter_map(|l| l.strip_prefix("o ")).filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_owned(), b.to_owned())).collect();
+        send(Ev::Notif(id, cur, opts));
+    });
+}
+
 /// Motifs de signalement (API YouTube), lus une fois.
 fn fetch_reasons(c: &super::Cfg) {
     let c = c.clone();
@@ -2924,6 +2935,9 @@ impl St {
         self.ridx = i;
         self.reel = true;
         self.rfoc_at = Instant::now();
+        self.rload_at = Instant::now();
+        self.rloop = false;
+        self.rdrop = None;
         self.play(id, None);
         // la suite se résout d'avance ; on recharge le fil en approchant de la fin
         if let Some(n) = self.rlist.get(i + 1).cloned() {
@@ -2981,7 +2995,34 @@ impl St {
 
     /// Short chargé et sa première image affichée.
     pub(super) fn reel_ready(&self) -> bool {
-        self.playing.is_some() && self.playing_id.as_deref() == Some(self.reel_id().as_str()) && crate::video_ready()
+        self.playing.is_some() && self.playing_id.as_deref() == Some(self.reel_id().as_str()) && (crate::video_ready() || self.rloop)
+    }
+
+    /// Short suivant (défilement automatique) avec un panneau ouvert : son contenu suit la nouvelle vidéo.
+    pub(super) fn reel_refresh(&mut self, id: &str) {
+        self.menu = None;
+        if self.panel == 2 {
+            self.comments.clear();
+            self.cwrap.clear();
+            self.cnext = None;
+            self.comments_for = Some(id.to_owned());
+            self.cload = true;
+            self.pfocus = 0;
+            self.apan.snap(0.0);
+            fetch_comments(&self.c, id, None);
+        }
+        if matches!(self.panel, 3 | 5) {
+            self.desc_wrap.clear();
+            self.pscroll = 0;
+        }
+        if self.sheet == 12 {
+            let b = self.sheet_back;
+            self.open_save(b);
+            self.spls_for = id.to_owned();
+        }
+        if matches!(self.sheet, 1 | 7) {
+            fetch_cc_list(&self.c, id);
+        }
     }
 
     /// Cadre d'un Short (appli TV) : 1062 px de haut, bord droit à x 1200, largeur au format de la vidéo
@@ -3009,14 +3050,15 @@ impl St {
     /// Fin d'un Short : défilement automatique → Short suivant ; sinon il reprend au début, sur place
     /// (l'interface — commentaires, menu Plus, fenêtre ouverte — reste comme elle est).
     pub(super) fn reel_ended(&mut self) {
-        if self.pref("reel_auto") == "1" && self.ridx + 1 < self.rlist.len() && self.panel == 0 && self.sheet == 0 && self.menu.is_none() {
-            self.rfoc = 0;
+        if self.pref("reel_auto") == "1" && self.ridx + 1 < self.rlist.len() && self.rdrop.is_none() {
+            self.reel_keep = self.panel != 0 || self.sheet != 0;
             self.play_reel(self.ridx + 1);
             return;
         }
         if crate::play_seek(0) {
             self.paused = false;
             self.ended = false;
+            self.rloop = true;
         } else if let Some(id) = self.rlist.get(self.ridx).cloned() {
             self.play(id, None);
         }
@@ -3039,7 +3081,73 @@ impl St {
     /// Ligne « S'abonner » : chaîne pas encore suivie (ou suivie depuis ce Short : « Abonné »).
     fn reel_sub_shown(&self) -> bool {
         let id = self.reel_id();
-        self.info.as_ref().filter(|i| i.id == id).is_some_and(|i| !i.subbed || self.rsub.as_deref() == Some(id.as_str()))
+        self.info.as_ref().is_some_and(|i| i.id == id)
+    }
+
+    /// État de la cloche de la chaîne du Short (« all », « perso », « none » ; vide : inconnu).
+    fn reel_notif(&self) -> String {
+        let id = self.reel_id();
+        self.rnotif.as_ref().filter(|n| n.0 == id).map(|n| n.1.clone()).unwrap_or_default()
+    }
+
+    /// Menu du bouton « Abonné » : notifications ou désabonnement (sans confirmation : le menu en tient lieu).
+    fn key_drop(&mut self, k: i32) {
+        let Some(i) = self.rdrop else { return };
+        match k {
+            19 => self.rdrop = Some(i.saturating_sub(1)),
+            20 => self.rdrop = Some((i + 1).min(3)),
+            4 | 111 | 21 | 22 => self.rdrop = None,
+            23 | 66 | 96 => {
+                self.rdrop = None;
+                let id = self.reel_id();
+                let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
+                if i == 3 {
+                    self.rnotif = None;
+                    self.rnotif_asked.clear();
+                    if self.info.as_ref().is_some_and(|x| x.subbed) {
+                        self.do_toggle_sub(&ch);
+                    }
+                    return;
+                }
+                let kind = ["all", "perso", "none"][i];
+                let tok = self.rnotif.as_ref().filter(|n| n.0 == id).and_then(|n| n.2.iter().find(|o| o.0 == kind).map(|o| o.1.clone()));
+                match tok {
+                    Some(t) => {
+                        if let Some(n) = self.rnotif.as_mut() {
+                            n.1 = kind.to_owned();
+                        }
+                        let msg = ["Notifications : toutes", "Notifications : personnalisées", "Notifications : aucune"][i];
+                        menu_act(&self.c, format!("/v1/notif_set?p={}", enc(&t)), Some(msg.into()));
+                    }
+                    None => self.toast("Notifications : indisponibles (session web)"),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Menu déroulant du bouton « Abonné », au-dessus de la ligne (comme le menu de l'appli web).
+    fn draw_drop(&self, gl: &mut Gl, row_top: f32) {
+        let Some(sel) = self.rdrop else { return };
+        let cur = self.reel_notif();
+        let items = [(ic::NOTIFICATIONS_ACTIVE, "Toutes", "all"), (ic::NOTIFICATIONS, "Personnalisées", "perso"), (ic::NOTIFICATIONS_OFF, "Aucune", "none"), (ic::PERSON_REMOVE, "Se désabonner", "")];
+        let (w, ih) = (430.0, 72.0);
+        let h = ih * 4.0 + 16.0;
+        let (x, y) = (PX0, row_top - h - 12.0);
+        gl.rrect(x, y, w, h, 18.0, [0.13, 0.13, 0.13, 0.98]);
+        for (k, (icon, label, kind)) in items.iter().enumerate() {
+            let iy = y + 8.0 + ih * k as f32;
+            let foc = k == sel;
+            if foc {
+                gl.rrect(x + 8.0, iy, w - 16.0, ih, 12.0, FOC);
+            }
+            let c = if foc { INK } else { FOC };
+            gl.icon(*icon, x + 48.0, iy + ih / 2.0, 36, false, c);
+            gl.text(label, x + 88.0, iy + ih / 2.0 + 10.0, 28, 1, c, w - 150.0);
+            if !kind.is_empty() && *kind == cur {
+                gl.icon(ic::CHECK, x + w - 44.0, iy + ih / 2.0, 34, false, c);
+            }
+        }
     }
 
     /// Touches des Shorts (appli TV) : vidéo sélectionnée (contour) : haut/bas = Short précédent/suivant,
@@ -3080,6 +3188,10 @@ impl St {
                 }
                 _ => {}
             }
+            return true;
+        }
+        if self.rdrop.is_some() {
+            self.key_drop(k);
             return true;
         }
         let sub = self.reel_sub_shown();
@@ -3146,8 +3258,19 @@ impl St {
                 }
                 5 => {
                     let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
-                    self.rsub = Some(self.reel_id());
-                    self.toggle_sub(&ch);
+                    if self.info.as_ref().is_some_and(|i| i.subbed) {
+                        // abonné : menu des notifications (état actuel sélectionné)
+                        let cur = self.reel_notif();
+                        self.rdrop = Some(match cur.as_str() {
+                            "all" => 0,
+                            "none" => 2,
+                            _ => 1,
+                        });
+                    } else {
+                        self.rsub = Some(self.reel_id());
+                        self.toggle_sub(&ch);
+                        self.rnotif_asked.clear();
+                    }
                 }
                 6 => {
                     // page de la chaîne ; Retour revient sur ce Short (pas à l'accueil)
@@ -3187,6 +3310,9 @@ impl St {
             self.paused = crate::play_pause();
         }
         let id = self.reel_id();
+        if self.rloop && crate::video_ready() {
+            self.rloop = false;
+        }
         let ready = self.reel_ready();
         let acts = !self.rail && (self.rfoc > 0 || self.panel != 0 || self.sheet != 0 || self.menu.is_some());
         let (col, dark) = self.reel_cols();
@@ -3214,9 +3340,18 @@ impl St {
             gl.rect(fx, fy, fw, (vy - fy).max(0.0), BLACK);
             gl.rect(fx, vy + vh, fw, (fy + fh - vy - vh).max(0.0), BLACK);
         } else {
-            // chargement : cadre noir (cache l'image du Short précédent) et roue au milieu
+            // chargement : première image du Short (sa miniature, comme l'appli TV) recadrée au format du cadre ;
+            // sinon cadre noir ; la roue n'apparaît que si le chargement dure
             gl.rect(fx, fy, fw, fh, BLACK);
-            Self::spinner(gl, fx + fw / 2.0, fy + fh / 2.0, 34.0);
+            if let Some(&t) = self.tex.get(&format!("s/{id}")) {
+                // miniature 2:3 (340×510) → cadre plus étroit : on coupe les côtés
+                let r = (fw / fh) / (340.0 / 510.0);
+                let (u0, u1) = if r < 1.0 { ((1.0 - r) / 2.0, (1.0 + r) / 2.0) } else { (0.0, 1.0) };
+                gl.rimage_uv(t, fx, fy, fw, fh, fr, [u0, 0.0, u1, 1.0]);
+            }
+            if self.rload_at.elapsed() > Duration::from_millis(700) {
+                Self::spinner(gl, fx + fw / 2.0, fy + fh / 2.0, 34.0);
+            }
         }
         // contour : blanc les 3 premières secondes, puis gris (blanc à 28 %)
         if self.rfoc == 0 && !self.rail && self.panel == 0 && self.sheet == 0 {
@@ -3287,12 +3422,24 @@ impl St {
         let k = 0.5 + 0.5 * (super::now_ms() as f32 / 1000.0 * std::f32::consts::TAU / 1.4).sin();
         let sk: Rgba = [1.0, 1.0, 1.0, 0.10 + 0.06 * k];
         let mut top = 810.0;
+        let mut drop_at = None;
         if sub {
             let i = info.as_ref().unwrap();
-            let c = row(gl, top, 88.0, self.rfoc == 5);
             let subbed = i.subbed;
-            gl.icon(if subbed { ic::CHECK } else { ic::ADD }, 1304.0, top + 44.0, 36, false, c);
+            // état des notifications demandé une fois par Short (abonné seulement)
+            if subbed && self.rnotif_asked != id {
+                self.rnotif_asked = id.to_owned();
+                fetch_notif(&self.c, id, self.web_cookie.clone());
+            }
+            let c = row(gl, top, 88.0, self.rfoc == 5 || self.rdrop.is_some());
+            let bell = match self.reel_notif().as_str() {
+                "all" => ic::NOTIFICATIONS_ACTIVE,
+                "none" => ic::NOTIFICATIONS_OFF,
+                _ => ic::NOTIFICATIONS,
+            };
+            gl.icon(if subbed { bell } else { ic::ADD }, 1304.0, top + 44.0, 36, false, c);
             gl.text(if subbed { "Abonné" } else { "S'abonner" }, 1350.0, top + 54.0, 28, 1, c, 480.0);
+            drop_at = Some(top);
             top -= 102.0;
         }
         match &info {
@@ -3356,6 +3503,9 @@ impl St {
                 let lx = (x - w / 2.0).max(1262.0);
                 gl.text(&l, lx, 1021.0, 22, 1, FOC, 400.0);
             }
+        }
+        if let Some(t) = drop_at {
+            self.draw_drop(gl, t);
         }
     }
 

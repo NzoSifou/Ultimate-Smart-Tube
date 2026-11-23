@@ -312,12 +312,17 @@ pub fn qual(f: &Fmt) -> i64 {
     if f.w > 0 { f.w.min(f.h) } else { f.h }
 }
 
+/// Hauteur d'image que le décodeur de la TV sait lire : 2160 (un Short de 1790×2896 n'affiche rien).
+fn fits(f: &Fmt) -> bool {
+    f.h <= 2160
+}
+
 /// Qualités lisibles par cette TV (codec, images/s, HDR), de la meilleure à la moins bonne (⚙ → Qualité).
 pub fn quals(p: &Player, c: &Caps) -> Vec<i64> {
     let mut v: Vec<i64> = p
         .fmts
         .iter()
-        .filter(|f| f.mime.starts_with("video/") && f.fps <= c.max_fps && (c.hdr || !f.hdr) && c.codecs.iter().any(|x| x == fam(&f.codec)))
+        .filter(|f| f.mime.starts_with("video/") && fits(f) && f.fps <= c.max_fps && (c.hdr || !f.hdr) && c.codecs.iter().any(|x| x == fam(&f.codec)))
         .map(qual)
         .collect();
     v.sort_unstable_by(|a, b| b.cmp(a));
@@ -331,7 +336,7 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
     let v = p
         .fmts
         .iter()
-        .filter(|f| f.mime.starts_with("video/") && qual(f) <= c.max_h && f.fps <= c.max_fps && (c.hdr || !f.hdr) && rank(f).is_some())
+        .filter(|f| f.mime.starts_with("video/") && fits(f) && qual(f) <= c.max_h && f.fps <= c.max_fps && (c.hdr || !f.hdr) && rank(f).is_some())
         // HDR accepté : à hauteur égale, la version HDR passe devant
         .max_by_key(|f| (qual(f), c.hdr && f.hdr, rank(f).unwrap(), f.fps, f.br));
     let a = p

@@ -61,6 +61,8 @@ pub enum Ev {
     /// menu d'options d'une vidéo, playlists où l'enregistrer, message à afficher
     Menu(String, Vec<(usize, String, String, String)>),
     Pls(String, Vec<(String, String, bool)>, Vec<String>),
+    /// notifications de la chaîne d'une vidéo : (vidéo, état « all|perso|none », choix (état, jeton))
+    Notif(String, String, Vec<(String, String)>),
     /// motifs de signalement : (id, libellé, motifs secondaires (id, libellé))
     Reasons(Vec<(String, String, Vec<(String, String)>)>),
     Msg(String),
@@ -782,6 +784,19 @@ struct St {
     rsub: Option<String>,
     /// chaîne ouverte depuis un Short : Retour revient sur le Short
     chan_reel: bool,
+    /// cloche du bouton « Abonné » (Shorts) : (vidéo, état, choix (état, jeton)) ; vidéo déjà demandée
+    rnotif: Option<(String, String, Vec<(String, String)>)>,
+    rnotif_asked: String,
+    /// menu déroulant du bouton « Abonné » ouvert : entrée sélectionnée (0 toutes, 1 personnalisées, 2 aucune,
+    /// 3 se désabonner)
+    rdrop: Option<usize>,
+    /// Short qui recommence (saut à 0) : l'image reste affichée, pas de cadre noir
+    rloop: bool,
+    /// Short suivant par le défilement automatique : panneau / menu ouvert gardé
+    reel_keep: bool,
+    /// début du chargement du Short affiché, et état « prêt » au dernier dessin (redessin au changement)
+    rload_at: Instant,
+    rready_seen: bool,
     /// « Enregistrer la vidéo » : vidéo, playlists (id, nom, contient), vignettes
     spls_for: String,
     spls: Vec<(String, String, bool)>,
@@ -974,6 +989,14 @@ impl St {
         }
         // message (bulle) : apparition et disparition en fondu, même sur une vidéo sans commandes affichées
         any |= self.toast.as_ref().is_some_and(|t| t.1.elapsed() < Duration::from_millis(3050));
+        // Short prêt (première image) : un dessin de plus pour retirer le cadre de chargement
+        if self.reel {
+            let r = self.reel_ready();
+            if r != self.rready_seen {
+                self.rready_seen = r;
+                any = true;
+            }
+        }
         // Short qui se charge : la roue tourne
         any |= self.reel && (self.playing.is_some() || self.pending_play.is_some() || self.replay.is_some()) && !self.reel_ready();
         any
@@ -1111,7 +1134,9 @@ impl St {
         self.seek_last = None;
         self.seek_wait = false;
         self.seek_pause = false;
-        self.panel = 0;
+        if !(self.reel && self.reel_keep) {
+            self.panel = 0;
+        }
         self.ov_focus = yt::PLAY;
         self.info_for(id);
         // fiche déjà là (pas de nouvel événement) : chapitres pris tout de suite
@@ -1126,8 +1151,13 @@ impl St {
             }
         }
         self.full_video();
-        self.sheet = 0;
-        self.menu = None;
+        // défilement automatique des Shorts : on reste dans les commentaires / le menu Plus, mis à jour
+        if self.reel && std::mem::take(&mut self.reel_keep) {
+            self.reel_refresh(id);
+        } else {
+            self.sheet = 0;
+            self.menu = None;
+        }
         if self.skips_for.as_deref() != Some(id) {
             self.skips.clear();
             self.skipped.clear();
@@ -2531,6 +2561,13 @@ fn new_st(c: Cfg) -> St {
         rfoc_at: Instant::now(),
         rsub: None,
         chan_reel: false,
+        rnotif: None,
+        rnotif_asked: String::new(),
+        rdrop: None,
+        rloop: false,
+        reel_keep: false,
+        rload_at: Instant::now(),
+        rready_seen: false,
         spls_for: String::new(),
         spls: vec![],
         spls_th: vec![],
@@ -2692,6 +2729,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Reasons(v) => {
                     st.reasons = v;
+                    dirty = true;
+                }
+                Ev::Notif(id, cur, opts) => {
+                    st.rnotif = Some((id, cur, opts));
                     dirty = true;
                 }
                 Ev::Pls(id, pls, ths) => {
