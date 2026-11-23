@@ -19,7 +19,11 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Chargement d'un Short : sa miniature (première image) dans le cadre au lieu du noir ; roue seulement au-delà
   de 0,7 s.
 - [x] Shorts très hauts (1790×2896) : rien ne s'affichait (décodeur). Hauteur limitée à 2160 côté serveur.
-- [ ] Bouton « Abonné » + cloche : aussi dans le lecteur classique ?
+- [x] Bouton « Abonné » + cloche aussi sur la page de chaîne (demande de l'utilisateur, comme l'appli TV ; pas dans
+  le lecteur classique). État lu dans la page de chaîne (nouveau format : subscribeButtonViewModel → listItemViewModel,
+  isSelected), menu sous le bouton. Serveur vérifié (Amixem : personnalisées) ; affichage du menu sur la page de
+  chaîne non vu sur la TV (l'utilisateur s'en servait). Changement de notifications vérifié par l'utilisateur
+  (5 changements dans les Shorts le 23 nov. à 21 h 36).
 
 - [x] Cadre : 1062 px de haut, bord droit à x 1200, largeur au format de la vidéo (666 au plus). Contour de 9 px
   quand la vidéo est sélectionnée : blanc 3 s, puis gris (blanc à 28 %, mesuré sur ref/youtube/13b).
