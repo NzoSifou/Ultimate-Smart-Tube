@@ -4,6 +4,19 @@ Liste tenue à jour au fil du travail : rien de ce qui est prévu ne doit se per
 faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Important
+### Pages de chaîne (23 nov. au soir, captures ref/youtube/16d à 16h)
+
+- [x] Panneau « Notifications » (bouton Abonné) comme l'appli TV : cadre à droite sur la page assombrie, titre,
+  explication, 4 cartes, coche sur le choix actuel. Vérifié sur la TV (Feodori).
+- [x] En-tête placé comme l'appli TV ; description sur une ligne « … ...plus », sélectionnable (pastille blanche) →
+  panneau « À propos » : Description, Plus d'infos (actif depuis, abonnés, vidéos, vues — API officielle).
+  Haut depuis la description : micro puis barre de recherche. Vérifié sur la TV.
+- [x] Rangées : chaînes en rond (ouvrent la chaîne), playlists (ouvrent la playlist), petites cartes « Vidéos » /
+  « Playlists » (onglets de la chaîne, page en grille ; Retour revient à la chaîne). Vérifié sur la TV.
+- [ ] Page « Vidéos » d'une chaîne : boutons de tri « Les plus récentes / Populaires / Les plus anciennes » (appli
+  TV) pas encore repris ; page sans menu de gauche dans l'appli TV.
+- [ ] Chaîne ouverte depuis une chaîne (« main channel ») : Retour revient à l'écran d'avant la première chaîne.
+
 ### Lecteur de Shorts comme l'appli TV (23 nov., captures de l'utilisateur)
 
 - [x] (23 nov. au soir) Short qui recommence : saut à 0 sur place ; l'image n'est plus noire (le cadre de chargement

@@ -3840,7 +3840,7 @@ impl St {
         }
         let x0 = 156.0 + sx;
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
-        let head = if self.lstack.len() > 1 || page.b == "FEhistory" { 100.0 } else { 0.0 };
+        let head = if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') { 100.0 } else { 0.0 };
         let rows = page.rows;
         let pitch = |r: &Row| {
             if r.items.iter().all(|x| x.id.starts_with("FE")) {
