@@ -284,6 +284,8 @@ pub struct LPage {
     /// jeton des jours suivants (historique) ; demande en cours
     pub more: String,
     pub busy: bool,
+    /// onglet de chaîne : boutons de tri (titre, params, choisi)
+    pub chips: Vec<(String, String, bool)>,
 }
 
 pub fn fetch_shorts(c: &super::Cfg, cont: Option<String>) {
@@ -322,7 +324,9 @@ pub fn fetch_page(c: &super::Cfg, b: &str, ck: Option<String>) {
                 let by = s.lines().find_map(|l| l.strip_prefix("B ")).unwrap_or("").to_owned();
                 // longue playlist : la suite se charge en descendant (« C »)
                 let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
-                send(Ev::Page(b, format!("{title}\u{1}{by}"), parse_rows(&s), more));
+                // boutons de tri : 3e partie du titre (« titre \u{4} params \u{4} choisi », séparés par \u{3})
+                let chips: Vec<String> = s.lines().filter_map(|l| l.strip_prefix("K ")).map(|l| l.replace('\t', "\u{4}")).collect();
+                send(Ev::Page(b, format!("{title}\u{1}{by}\u{1}{}", chips.join("\u{3}")), parse_rows(&s), more));
             }
             Err(e) => send(Ev::Err(format!("Bibliothèque : {e}"))),
         }
@@ -3759,10 +3763,43 @@ impl St {
             }
             return true;
         }
+        // onglet de chaîne : boutons de tri en haut à droite (Les plus récentes / Populaires / Les plus anciennes)
+        let chips = self.lstack.last().map(|p| p.chips.clone()).unwrap_or_default();
+        if let Some(i) = self.lchip {
+            match k {
+                21 => self.lchip = Some(i.saturating_sub(1)),
+                22 => self.lchip = Some((i + 1).min(chips.len().saturating_sub(1))),
+                20 | 4 | 111 => self.lchip = None,
+                23 | 66 | 96 => {
+                    // page rechargée avec ce tri (même onglet, même libellé)
+                    if let (Some(c), Some(p)) = (chips.get(i), self.lstack.last()) {
+                        let mut f = p.b.splitn(3, '~');
+                        let (id, label) = (f.next().unwrap_or("").to_owned(), f.nth(1).unwrap_or("").to_owned());
+                        let b = format!("{id}~{}~{label}", enc(&c.1));
+                        let mut np = LPage { b: b.clone(), loading: true, chips: chips.clone(), ..Default::default() };
+                        for (j, x) in np.chips.iter_mut().enumerate() {
+                            x.2 = j == i;
+                        }
+                        np.title = p.title.clone();
+                        if let Some(last) = self.lstack.last_mut() {
+                            *last = np;
+                        }
+                        fetch_page(&self.c, &b, self.web_cookie.clone());
+                        self.reset_focus();
+                    }
+                    self.lchip = None;
+                }
+                _ => {}
+            }
+            return true;
+        }
         let n = self.rows().len();
         if n == 0 {
             if hist && k == 19 {
                 self.hbar = 1;
+            }
+            if k == 19 && !chips.is_empty() {
+                self.lchip = Some(chips.iter().position(|c| c.2).unwrap_or(0));
             }
             return true;
         }
@@ -3771,6 +3808,7 @@ impl St {
         match k {
             19 if self.r > 0 => self.r -= 1,
             19 if hist => self.hbar = 1,
+            19 if !chips.is_empty() => self.lchip = Some(chips.iter().position(|c| c.2).unwrap_or(0)),
             20 if self.r + 1 < n => {
                 self.r += 1;
                 self.hist_more();
@@ -3839,6 +3877,18 @@ impl St {
             return self.draw_playlist(gl, sx, &page);
         }
         let x0 = 156.0 + sx;
+        if !page.chips.is_empty() {
+            let mut x = 1772.0;
+            let ws: Vec<f32> = page.chips.iter().map(|c| gl.measure(&c.0, 26, 0) + 72.0).collect();
+            for (i, c) in page.chips.iter().enumerate().rev() {
+                x -= ws[i];
+                let foc = self.lchip == Some(i) && !self.rail;
+                let bg = if foc { FOC } else if c.2 { [0.34, 0.34, 0.34, 1.0] } else { [0.15, 0.15, 0.15, 1.0] };
+                gl.rrect(x, 84.0, ws[i], 72.0, 16.0, bg);
+                gl.text(&c.0, x + 36.0, 129.0, 26, 0, if foc { INK } else { FOC }, ws[i]);
+                x -= 24.0;
+            }
+        }
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let head = if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') { 100.0 } else { 0.0 };
         let rows = page.rows;

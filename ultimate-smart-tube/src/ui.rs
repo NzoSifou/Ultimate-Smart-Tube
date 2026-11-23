@@ -800,6 +800,8 @@ struct St {
     /// page de chaîne : panneau « À propos » ouvert ; onglet ouvert depuis la chaîne (Retour y revient : r, cols)
     chan_about: bool,
     chan_tab_ret: Option<(usize, Vec<usize>)>,
+    /// bouton de tri sélectionné (page d'onglet de chaîne), None : la grille a la main
+    lchip: Option<usize>,
     /// « Enregistrer la vidéo » : vidéo, playlists (id, nom, contient), vignettes
     spls_for: String,
     spls: Vec<(String, String, bool)>,
@@ -2573,6 +2575,7 @@ fn new_st(c: Cfg) -> St {
         rready_seen: false,
         chan_about: false,
         chan_tab_ret: None,
+        lchip: None,
         spls_for: String::new(),
         spls: vec![],
         spls_th: vec![],
@@ -3080,6 +3083,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         p.rows = rows;
                         p.more = more;
                         p.busy = false;
+                        p.chips = title
+                            .split('\u{1}')
+                            .nth(2)
+                            .unwrap_or("")
+                            .split('\u{3}')
+                            .filter_map(|c| {
+                                let f: Vec<&str> = c.split('\u{4}').collect();
+                                (f.len() == 3).then(|| (f[0].to_owned(), f[1].to_owned(), f[2] == "1"))
+                            })
+                            .collect();
+                        let title = if b.starts_with("VL") { title.split('\u{1}').take(2).collect::<Vec<_>>().join("\u{1}") } else { title };
                         p.title = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
                         p.loading = false;
                         if b.starts_with("FE") {

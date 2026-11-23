@@ -830,18 +830,33 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         None => json!({"context": ctx(), "browseId": b}),
     };
     let v = browse(&tok, body)?;
+    let mut rest = None;
+    let mut o = String::with_capacity(64 << 10);
+    // onglet de chaîne : boutons de tri (« Les plus récentes », « Populaires »…) : « K titre TAB params TAB choisi »
     if params.is_some() {
-        // DEBUG temporaire : boutons de tri de l'onglet
-        let js = v.to_string();
-        for key in ["chipCloud", "Chip", "sortFilter", "Les plus", "Populaires"] {
-            if let Some(k) = js.find(key) {
-                let from = js[..k].char_indices().rev().nth(300).map_or(0, |x| x.0);
-                println!("DEBUG tri {key} : {}", &js[from..(k + 1500).min(js.len())]);
+        if let Some(nav) = find(&v, "tvSecondaryNavRenderer") {
+            fn tabs<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+                match v {
+                    Value::Object(m) => {
+                        if let Some(t) = m.get("tabRenderer") {
+                            out.push(t);
+                            return;
+                        }
+                        m.values().for_each(|x| tabs(x, out));
+                    }
+                    Value::Array(a) => a.iter().for_each(|x| tabs(x, out)),
+                    _ => {}
+                }
+            }
+            let mut ts = Vec::new();
+            tabs(nav, &mut ts);
+            for t in ts {
+                if let (Some(title), Some(p)) = (t["title"].as_str(), t["endpoint"]["browseEndpoint"]["params"].as_str()) {
+                    o.push_str(&format!("K {}\t{p}\t{}\n", clean(title), (t["selected"].as_bool() == Some(true)) as u8));
+                }
             }
         }
     }
-    let mut rest = None;
-    let mut o = String::with_capacity(64 << 10);
     let em = find(&v, "entityMetadataRenderer");
     let title = em.map(|e| text(&e["title"])).unwrap_or_default();
     let title = if title.is_empty() { label } else { title };
