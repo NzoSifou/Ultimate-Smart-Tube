@@ -195,6 +195,10 @@ static MENUS: Mutex<Option<HashMap<String, HashMap<String, Vec<(String, Value)>>
 
 /// Menu d'une carte (sans « Lire »), mis de côté jusqu'à `save_menus`.
 fn note_menu(id: &str, t: &Value) {
+    if id == "W63yk5yq670" {
+        let js = t["onLongPressCommand"].to_string();
+        println!("DEBUG menu : {}", &js[..js.len().min(6000)]);
+    }
     let items: Vec<(String, Value)> = t["onLongPressCommand"]["showMenuCommand"]["menu"]["menuRenderer"]["items"]
         .as_array()
         .into_iter()
