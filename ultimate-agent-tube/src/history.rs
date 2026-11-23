@@ -502,24 +502,43 @@ pub fn notif_get(dev: &str, c: &str, v: &str) -> Result<String, String> {
     // vidéo : réponse « next » ; chaîne (UC…) : sa page (« browse »), bouton Abonné de l'en-tête
     let r = if v.len() == 24 && v.starts_with("UC") { innertube("browse", &c, json!({"browseId": v}))? } else { innertube("next", &c, json!({"videoId": v}))? };
     let Some(t) = find_key(&r, "subscriptionNotificationToggleButtonRenderer") else {
-        // DEBUG temporaire : forme du bouton sur la page de chaîne
-        let js = r.to_string();
-        let mut i = 0;
-        let mut n = 0;
-        while let Some(k) = js[i..].find("modifyChannelNotificationPreferenceEndpoint") {
-            let at = i + k;
-            let from = js[..at].char_indices().rev().nth(900).map_or(0, |x| x.0);
-            println!("DEBUG notif {n} : {}", &js[from..(at + 200).min(js.len())]);
-            i = at + 10;
-            n += 1;
-            if n >= 4 {
-                break;
+        // nouveau format (page de chaîne) : subscribeButtonViewModel → liste des choix (listItemViewModel),
+        // icône NOTIFICATIONS_*, isSelected pour l'état actuel, jeton modifyChannelNotificationPreferenceEndpoint
+        let Some(sb) = find_key(&r, "subscribeButtonViewModel") else { return Ok(String::new()) };
+        fn items<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(x) = m.get("listItemViewModel") {
+                        out.push(x);
+                        return;
+                    }
+                    m.values().for_each(|x| items(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| items(x, out)),
+                _ => {}
             }
         }
-        if let Some(k) = js.find("subscribeButtonViewModel") {
-            println!("DEBUG sub : {}", &js[k..(k + 1500).min(js.len())]);
+        let mut v = Vec::new();
+        items(&sb["onShowSubscriptionOptions"], &mut v);
+        let kind = |icon: &str| match icon {
+            "NOTIFICATIONS_ACTIVE" => "all",
+            "NOTIFICATIONS_NONE" => "perso",
+            "NOTIFICATIONS_OFF" => "none",
+            _ => "",
+        };
+        let mut o = String::new();
+        for it in v {
+            let k = kind(find_key(&it["leadingImage"], "imageName").and_then(|x| x.as_str()).unwrap_or(""));
+            let Some(p) = find_key(it, "modifyChannelNotificationPreferenceEndpoint").and_then(|e| e["params"].as_str()) else { continue };
+            if k.is_empty() {
+                continue;
+            }
+            if it["isSelected"].as_bool() == Some(true) {
+                o.insert_str(0, &format!("N {k}\n"));
+            }
+            o.push_str(&format!("o {k}\t{p}\n"));
         }
-        return Ok(String::new());
+        return Ok(o);
     };
     let kind = |icon: &str| match icon {
         "NOTIFICATIONS_ACTIVE" => "all",
