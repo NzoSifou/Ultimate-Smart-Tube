@@ -578,6 +578,39 @@ pub fn notif_get(dev: &str, c: &str, v: &str) -> Result<String, String> {
     Ok(o)
 }
 
+/// Publie un commentaire sous une vidéo avec la session web du compte (comme le lecteur web : jeton
+/// « createCommentParams » de la section des commentaires, puis comment/create_comment).
+pub fn comment_post(dev: &str, c: &str, v: &str, text: &str) -> Result<String, String> {
+    let c = session(dev, c)?;
+    let r = innertube("next", &c, json!({"videoId": v}))?;
+    // section des commentaires : sa suite (continuation) donne l'en-tête avec le champ « Ajouter un commentaire »
+    fn sections<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(s) = m.get("itemSectionRenderer") {
+                    out.push(s);
+                }
+                m.values().for_each(|x| sections(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| sections(x, out)),
+            _ => {}
+        }
+    }
+    let mut ss = Vec::new();
+    sections(&r, &mut ss);
+    let sec = ss.into_iter().find(|s| s["sectionIdentifier"].as_str() == Some("comment-item-section")).ok_or("section des commentaires introuvable")?;
+    let tok = find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).ok_or("commentaires fermés")?;
+    let r2 = innertube("next", &c, json!({"continuation": tok}))?;
+    let params = find_key(&r2, "createCommentParams").and_then(|x| x.as_str()).ok_or("publication impossible (commentaires fermés ?)")?;
+    let res = innertube("comment/create_comment", &c, json!({"createCommentParams": params, "commentText": text}))?;
+    let ok = res["actionResult"]["status"].as_str() == Some("STATUS_SUCCEEDED") || res.to_string().contains("STATUS_SUCCEEDED");
+    if !ok {
+        return Err("YouTube a refusé le commentaire".into());
+    }
+    println!("commentaire publié sous {v} ({dev})");
+    Ok("ok Commentaire publié\n".into())
+}
+
 /// Change les notifications d'une chaîne (jeton d'un choix donné par `notif_get`).
 pub fn notif_set(dev: &str, c: &str, params: &str) -> Result<String, String> {
     let c = session(dev, c)?;

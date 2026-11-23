@@ -55,6 +55,8 @@ pub struct Cmt {
     pub replies: u64,
     pub text: String,
     pub img: String,
+    /// identifiant du commentaire (fil) : ses réponses
+    pub id: String,
 }
 
 #[derive(Clone, Default)]
@@ -957,12 +959,45 @@ pub fn fetch_comments(c: &super::Cfg, id: &str, page: Option<String>) {
                     }
                     let f: Vec<&str> = l.split('\t').collect();
                     if f.len() >= 6 && f[0] == "m" {
-                        v.push(Cmt { author: f[1].into(), likes: f[2].parse().unwrap_or(0), ts: f[3].parse().unwrap_or(0), replies: f[4].parse().unwrap_or(0), text: f[5].replace(" ⏎ ", " "), img: f.get(6).unwrap_or(&"").to_string() });
+                        v.push(Cmt { author: f[1].into(), likes: f[2].parse().unwrap_or(0), ts: f[3].parse().unwrap_or(0), replies: f[4].parse().unwrap_or(0), text: f[5].replace(" ⏎ ", " "), img: f.get(6).unwrap_or(&"").to_string(), id: f.get(7).unwrap_or(&"").to_string() });
                     }
                 }
                 send(Ev::Comments(id, v, next, page.is_some()));
             }
             Err(e) => send(Ev::Err(e)),
+        }
+    });
+}
+
+/// Réponses à un commentaire (API officielle, côté serveur).
+pub fn fetch_replies(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/replies?id={id}")) {
+        Ok(s) => {
+            let v = s
+                .lines()
+                .filter_map(|l| {
+                    let f: Vec<&str> = l.split('\t').collect();
+                    (f.len() >= 6 && f[0] == "m").then(|| Cmt { author: f[1].into(), likes: f[2].parse().unwrap_or(0), ts: f[3].parse().unwrap_or(0), replies: 0, text: f[5].replace(" ⏎ ", " "), img: f.get(6).unwrap_or(&"").to_string(), id: f.get(7).unwrap_or(&"").to_string() })
+                })
+                .collect();
+            send(Ev::Replies(id, v));
+        }
+        Err(e) => send(Ev::Err(format!("Réponses : {e}"))),
+    });
+}
+
+/// Publication d'un commentaire dicté (session web du compte, côté serveur), puis commentaires rechargés.
+fn post_comment(c: &super::Cfg, vid: &str, text: &str, ck: Option<String>) {
+    let (c, vid, text) = (c.clone(), vid.to_owned(), text.to_owned());
+    thread::spawn(move || {
+        let path = format!("/v1/comment_post?dev={}&id={vid}&t={}", c.dev, enc(&text));
+        match net::http_post(&c.srv, &path, ck.as_deref().unwrap_or("")) {
+            Ok(_) => {
+                send(Ev::Msg("Commentaire publié".into()));
+                fetch_comments(&c, &vid, None);
+            }
+            Err(e) => send(Ev::Msg(format!("Commentaire non publié : {e}"))),
         }
     });
 }
@@ -1141,9 +1176,13 @@ impl St {
 
     /// Fenêtre de confirmation : OK confirme, toute autre touche annule.
     pub(super) fn key_confirm(&mut self, k: i32) -> bool {
-        if let Some((ch, _)) = self.confirm.take() {
+        if let Some((ch, name)) = self.confirm.take() {
+            self.confirm_text = Some(name);
             if matches!(k, 23 | 66 | 96) {
-                if let Some(r) = ch.strip_prefix("report:") {
+                if let Some(vid) = ch.strip_prefix("comment:") {
+                    let text = self.confirm_text.take().unwrap_or_default();
+                    post_comment(&self.c, vid, &text, self.web_cookie.clone());
+                } else if let Some(r) = ch.strip_prefix("report:") {
                     let f: Vec<&str> = r.split(':').collect();
                     if f.len() == 3 {
                         menu_act(&self.c, format!("/v1/report?id={}&r={}&s={}", f[0], f[1], f[2]), Some("Vidéo signalée à YouTube".into()));
@@ -1159,7 +1198,13 @@ impl St {
     pub(super) fn draw_confirm(&self, gl: &mut Gl) {
         let Some((key, name)) = &self.confirm else { return };
         let report = key.starts_with("report:");
-        let (q, btn) = if report { (format!("Signaler cette vidéo à YouTube pour « {name} » ?"), "Signaler") } else { (format!("Se désabonner de {name} ?"), "Se désabonner") };
+        let (q, btn) = if key.starts_with("comment:") {
+            (format!("Publier ce commentaire ? « {name} »"), "Publier")
+        } else if report {
+            (format!("Signaler cette vidéo à YouTube pour « {name} » ?"), "Signaler")
+        } else {
+            (format!("Se désabonner de {name} ?"), "Se désabonner")
+        };
         gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
         let (w, h) = (760.0, 300.0);
         let (x, y) = ((gl.w - w) / 2.0, (gl.h - h) / 2.0);
@@ -1296,6 +1341,10 @@ impl St {
     /// Touches dans les panneaux : 1 fiche (chaîne, description, commentaires), 2 commentaires,
     /// 3 description complète, 4 chaîne (abonnement, accéder à la chaîne).
     fn key_panel(&mut self, k: i32) -> bool {
+        if self.panel == 7 && k == 21 && matches!(self.pfocus, 2 | 3) {
+            self.pfocus -= 1;
+            return true;
+        }
         if matches!(k, 4 | 111 | 21) {
             match self.pstack.pop() {
                 Some((p, f)) => {
@@ -1326,9 +1375,29 @@ impl St {
             }
             2 => match k {
                 19 => self.pfocus = self.pfocus.saturating_sub(1),
-                _ if ok && self.reel && self.pfocus == 0 => self.toast("Écrire un commentaire : pas encore disponible"),
+                // « Commenter en tant que … » : dictée (comme « Utiliser la voix » de l'appli TV), puis confirmation
+                _ if ok && self.pfocus == 0 => {
+                    self.vfor = 1;
+                    self.start_voice();
+                }
+                _ if ok => {
+                    let k = self.pfocus - 1;
+                    if let Some(c) = self.comments.get(k).cloned() {
+                        self.copen = k;
+                        self.push_panel(7);
+                        self.cowrap.clear();
+                        if self.creplies_for != c.id {
+                            self.creplies_for = c.id.clone();
+                            self.creplies.clear();
+                            self.crwrap.clear();
+                            if c.replies > 0 && !c.id.is_empty() {
+                                fetch_replies(&self.c, &c.id);
+                            }
+                        }
+                    }
+                }
                 20 => {
-                    let n = self.comments.len() + self.reel as usize;
+                    let n = self.comments.len() + 1;
                     self.pfocus = (self.pfocus + 1).min(n.saturating_sub(1));
                     // on charge la suite en approchant de la fin
                     if !self.cload && self.pfocus + 4 >= self.comments.len() {
@@ -1345,6 +1414,25 @@ impl St {
                 20 => self.pscroll = (self.pscroll + 1).min(self.desc_wrap.len().saturating_sub(24)),
                 _ => {}
             },
+            // commentaire ouvert : 0 texte (défile), 1-3 J'aime / Je n'aime pas / Signaler, 4 Répondre, 5+ réponses
+            7 => {
+                let total = self.cowrap.len();
+                let nr = self.creplies.len();
+                match (k, self.pfocus) {
+                    (20, 0) if self.pscroll + 12 < total => self.pscroll = (self.pscroll + 4).min(total - 12),
+                    (20, 0) => self.pfocus = 1,
+                    (20, 1..=3) => self.pfocus = 4,
+                    (20, f) if f >= 4 && f < 4 + nr => self.pfocus = f + 1,
+                    (19, 0) => self.pscroll = self.pscroll.saturating_sub(4),
+                    (19, 1..=3) => self.pfocus = 0,
+                    (19, 4) => self.pfocus = 1,
+                    (19, f) if f > 4 => self.pfocus = f - 1,
+                    (22, 1 | 2) => self.pfocus += 1,
+                    _ if ok && (1..=3).contains(&self.pfocus) => self.toast("J'aime / Je n'aime pas / Signaler un commentaire : pas encore disponible"),
+                    _ if ok && self.pfocus == 4 => self.toast("Répondre à un commentaire : pas encore disponible"),
+                    _ => {}
+                }
+            }
             _ => match k {
                 19 => self.pfocus = 0,
                 20 => self.pfocus = 1,
@@ -1665,6 +1753,7 @@ impl St {
     /// Bouton rond : verre, ou blanc avec icône noire quand il est sélectionné. Renvoie la couleur de l'icône.
     fn round_btn(gl: &mut Gl, x: f32, y: f32, r: f32, foc: bool) -> Rgba {
         if foc {
+            gl.halo(x - r, y - r, 2.0 * r, 2.0 * r, r);
             gl.circle(x, y, r, WHITE);
             BLACK
         } else {
@@ -1678,6 +1767,7 @@ impl St {
         let iw = if icon.is_some() { 40.0 } else { 0.0 };
         let w = gl.measure(s, 26, 1) + 72.0 + iw;
         if foc {
+            gl.halo(x, y - 36.0, w, 72.0, 36.0);
             gl.rrect(x, y - 36.0, w, 72.0, 36.0, WHITE);
         } else {
             Self::glass(gl, x, y - 36.0, w, 72.0, 36.0);
@@ -1700,6 +1790,7 @@ impl St {
         // chaîne (avatar)
         let x = 132.0;
         if f == B_CHAN {
+            gl.halo(x - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
             gl.circle(x, cy, 36.0, WHITE);
         } else {
             Self::glass(gl, x - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
@@ -1740,6 +1831,7 @@ impl St {
             for (k, &(b, icon, on)) in g.iter().enumerate() {
                 let bx = x0 + 36.0 + 72.0 * k as f32;
                 let c = if f == b {
+                    gl.halo(bx - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
                     gl.circle(bx, cy, 36.0, WHITE);
                     BLACK
                 } else {
@@ -1911,10 +2003,10 @@ impl St {
                 }
                 // hauteur d'une carte : auteur +58, texte +114 (33 px/ligne), actions +52, bas +27
                 let hgt = |n: usize| 193.0 + 33.0 * (n.max(1) - 1) as f32;
-                let off = reel as usize;
-                let first = if reel { 228.0 } else { 120.0 };
+                let off = 1;
+                let first = 228.0;
                 let mut top = first;
-                let (mut ftop, mut fbot) = if reel && self.pfocus == 0 { (120.0, 215.0) } else { (0.0, 0.0) };
+                let (mut ftop, mut fbot) = if self.pfocus == 0 { (120.0, 215.0) } else { (0.0, 0.0) };
                 for (k, l) in self.cwrap.iter().enumerate() {
                     if k + off == self.pfocus {
                         (ftop, fbot) = (top, top + hgt(l.len()));
@@ -1925,14 +2017,21 @@ impl St {
                 let cur = self.apan.to;
                 let to = if fbot - cur > 1060.0 { fbot - 1060.0 } else if ftop - cur < 120.0 { (ftop - 120.0).max(0.0) } else { cur };
                 self.apan.set(to);
-                if reel {
+                {
                     let (a, _) = Self::pcard(gl, 120.0 + sh, 95.0, self.pfocus == 0);
                     if let Some(me) = self.me.clone() {
                         self.want_avatar(&me.0);
                         self.avatar(gl, &me.0, &me.1, PTX, 120.0 + sh + 20.0, 54.0);
-                        gl.text(&format!("Commenter en tant que {}", me.1), 1350.0, 120.0 + sh + 57.0, 26, 0, a, 420.0);
+                        // dictée en cours : ce qui est entendu, sinon l'invitation
+                        let t = if self.vlisten && self.vfor == 1 {
+                            if self.vtext.is_empty() { "Parlez, je vous écoute…".to_owned() } else { self.vtext.clone() }
+                        } else {
+                            format!("Commenter en tant que {}", me.1)
+                        };
+                        gl.text(&t, 1350.0, 120.0 + sh + 57.0, 26, 0, a, 420.0);
                     }
-                    gl.icon(ic::ADD_COMMENT, 1823.0, 120.0 + sh + 47.0, 36, false, a);
+                    let mic = self.vlisten && self.vfor == 1;
+                    gl.icon(if mic { ic::MIC } else { ic::ADD_COMMENT }, 1823.0, 120.0 + sh + 47.0, 36, mic, a);
                 }
                 let mut top = first + sh;
                 for k in 0..self.comments.len() {
@@ -1970,6 +2069,93 @@ impl St {
                         gl.text(&count(i.comments), PX0 + hw + 14.0, 72.0, 36, 0, FOC, 300.0);
                     }
                 }
+            }
+            7 => {
+                let Some(c) = self.comments.get(self.copen).cloned() else {
+                    gl.alpha = 1.0;
+                    return;
+                };
+                if self.cowrap.is_empty() {
+                    self.cowrap = wrap(gl, &c.text, 23, 0, 512.0, usize::MAX);
+                }
+                if self.crwrap.len() != self.creplies.len() {
+                    self.crwrap = self.creplies.clone().iter().map(|x| wrap(gl, &x.text, 23, 0, PTW, 4)).collect();
+                }
+                let hgt = |n: usize| 193.0 + 33.0 * (n.max(1) - 1) as f32;
+                // défilement : la case « Répondre » ou la réponse sélectionnée reste à l'écran
+                let (ftop, fbot) = match self.pfocus {
+                    0..=3 => (0.0, 700.0),
+                    4 => (738.0, 833.0),
+                    f => {
+                        let mut t = 846.0;
+                        for l in self.crwrap.iter().take(f - 5) {
+                            t += hgt(l.len()) + 14.0;
+                        }
+                        (t, t + self.crwrap.get(f - 5).map_or(193.0, |l| hgt(l.len())))
+                    }
+                };
+                let cur = self.apan.to;
+                let to = if fbot - cur > 1060.0 { fbot - 1060.0 } else if ftop - cur < 120.0 { (ftop - 120.0).max(0.0) } else { cur };
+                self.apan.set(if self.pfocus <= 3 { 0.0 } else { to });
+                // auteur
+                self.want_img(&c.img);
+                self.avatar(gl, &c.img, &c.author, PTX, 145.0 + sh, 54.0);
+                let aw = gl.text(&c.author, 1356.0, 180.0 + sh, 24, 1, TXT, 300.0);
+                gl.text(&format!(" • {}", super::age(c.ts)), 1356.0 + aw, 180.0 + sh, 24, 0, TXT, 260.0);
+                // texte : 12 lignes visibles, barre de défilement s'il est plus long
+                let total = self.cowrap.len();
+                for (j, l) in self.cowrap.iter().skip(self.pscroll).take(12).enumerate() {
+                    gl.text(l, PTX, 234.0 + 33.0 * j as f32 + sh, 23, 0, FOC, 540.0);
+                }
+                if total > 12 {
+                    let (ty, th) = (210.0 + sh, 395.0);
+                    gl.rrect(1825.0, ty, 13.0, th, 6.5, [1.0, 1.0, 1.0, 0.15]);
+                    let kh = (th * 12.0 / total as f32).max(40.0);
+                    let ky = ty + (th - kh) * self.pscroll as f32 / (total - 12) as f32;
+                    gl.rrect(1825.0, ky, 13.0, kh, 6.5, if self.pfocus == 0 { FOC } else { [0.75, 0.75, 0.75, 1.0] });
+                }
+                // J'aime, Je n'aime pas, Signaler
+                for (b, (x, icon)) in [(1296.0, ic::THUMB_UP), (1380.0, ic::THUMB_DOWN), (1464.0, ic::FLAG)].iter().enumerate() {
+                    let foc = self.pfocus == b + 1;
+                    gl.circle(*x, 666.0 + sh, 36.0, if foc { FOC } else { [1.0, 1.0, 1.0, 0.1] });
+                    gl.icon(*icon, *x, 666.0 + sh, 36, false, if foc { BLACK } else { FOC });
+                }
+                // Répondre en tant que …
+                let (a, _) = Self::pcard(gl, 738.0 + sh, 95.0, self.pfocus == 4);
+                if let Some(me) = self.me.clone() {
+                    self.want_avatar(&me.0);
+                    self.avatar(gl, &me.0, &me.1, PTX, 738.0 + sh + 20.0, 54.0);
+                    gl.text(&format!("Répondre en tant que {}", me.1), 1350.0, 738.0 + sh + 57.0, 26, 0, a, 420.0);
+                }
+                gl.icon(ic::ADD_COMMENT, 1823.0, 738.0 + sh + 47.0, 36, false, a);
+                // réponses
+                let mut top = 846.0 + sh;
+                if self.creplies.is_empty() && c.replies > 0 {
+                    gl.text("Chargement…", PTX, top + 40.0, 23, 0, TXT, PTW);
+                }
+                for (j, x) in self.creplies.clone().iter().enumerate() {
+                    let lines = self.crwrap.get(j).cloned().unwrap_or_default();
+                    let hh = hgt(lines.len());
+                    if top > 1080.0 {
+                        break;
+                    }
+                    if top + hh > 0.0 {
+                        let foc = self.pfocus == 5 + j;
+                        let (a, a2) = Self::pcard(gl, top, hh, foc);
+                        self.want_img(&x.img);
+                        self.avatar(gl, &x.img, &x.author, PTX, top + 24.0, 52.0);
+                        gl.text(&format!("{} • {}", x.author, super::age(x.ts)), 1356.0, top + 58.0, 24, 1, a2, 486.0);
+                        for (i, l) in lines.iter().enumerate() {
+                            gl.text(l, PTX, top + 114.0 + 33.0 * i as f32, 23, 0, a, PTW);
+                        }
+                        let ab = top + 114.0 + 33.0 * (lines.len().max(1) - 1) as f32 + 52.0;
+                        gl.icon(ic::THUMB_UP, 1290.0, ab - 8.0, 26, false, a2);
+                        gl.text(&count(x.likes), 1306.0, ab, 21, 0, a2, 120.0);
+                    }
+                    top += hh + 14.0;
+                }
+                gl.rect(PX0 - 24.0, 0.0, 1920.0 - PX0 + 24.0, 108.0, bgc);
+                gl.text("Réponses", PX0, 72.0, 36, 2, FOC, 600.0);
             }
             3 => {
                 gl.text("Description", PX0, 72.0, 36, 2, FOC, PW);
@@ -2307,6 +2493,17 @@ impl St {
             }
             3 if self.vlisten => self.vtext = t,
             6 if self.vlisten => self.vlvl.set(lvl),
+            4 if self.vlisten && self.vfor == 1 => {
+                self.vlisten = false;
+                self.vfor = 0;
+                if t.trim().is_empty() {
+                    self.toast("Je n'ai pas compris");
+                } else {
+                    // confirmation avant de publier (texte dicté affiché)
+                    let id = self.comments_for.clone().unwrap_or_default();
+                    self.confirm = Some((format!("comment:{id}"), t.trim().to_owned()));
+                }
+            }
             4 if self.vlisten => {
                 self.vlisten = false;
                 if t.trim().is_empty() {
@@ -2322,6 +2519,7 @@ impl St {
             }
             -1 if self.vlisten => {
                 self.vlisten = false;
+                self.vfor = 0;
                 // 7 : rien de reconnu, 6 : pas de parole, 9 : micro refusé
                 let m = match t.as_str() {
                     "6" | "7" => "Je n'ai pas compris",

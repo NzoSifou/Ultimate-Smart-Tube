@@ -145,6 +145,45 @@ pub fn comments(_a: &Acct, id: &str, page: &str) -> Result<String, String> {
             // avatar de l'auteur (servi par /v1/img)
             clean(c["authorProfileImageUrl"].as_str().unwrap_or("")),
         ));
+        // identifiant du fil (pour ses réponses)
+        o.pop();
+        o.push_str(&format!("\t{}\n", it["id"].as_str().unwrap_or("")));
+    }
+    if let Some(n) = v["nextPageToken"].as_str() {
+        o.push_str(&format!("n {n}\n"));
+    }
+    Ok(o)
+}
+
+/// Réponses à un commentaire (API officielle, clé du projet), plus anciennes d'abord comme l'appli TV.
+pub fn replies(id: &str, page: &str) -> Result<String, String> {
+    let key = std::fs::read_to_string("secrets/api_key.txt").map(|k| k.trim().to_owned()).unwrap_or_default();
+    if key.is_empty() {
+        return Err("réponses : clé d'API absente".into());
+    }
+    let pt = if page.is_empty() { String::new() } else { format!("&pageToken={page}") };
+    let mut r = agent()
+        .get(&format!("{API}/comments?part=snippet&parentId={id}&maxResults=100&textFormat=plainText&key={key}{pt}"))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let st = r.status().as_u16();
+    let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    if st >= 400 {
+        return Err(format!("réponses : {}", v["error"]["message"].as_str().unwrap_or("erreur")));
+    }
+    let mut o = String::new();
+    for it in v["items"].as_array().into_iter().flatten() {
+        let c = &it["snippet"];
+        o.push_str(&format!(
+            "m\t{}\t{}\t{}\t0\t{}\t{}\t{}\n",
+            clean(c["authorDisplayName"].as_str().unwrap_or("")).replace('\n', " "),
+            num(&c["likeCount"]),
+            ts(c["publishedAt"].as_str().unwrap_or("")),
+            clean(c["textDisplay"].as_str().unwrap_or("")).replace('\n', " ⏎ "),
+            clean(c["authorProfileImageUrl"].as_str().unwrap_or("")),
+            it["id"].as_str().unwrap_or(""),
+        ));
     }
     if let Some(n) = v["nextPageToken"].as_str() {
         o.push_str(&format!("n {n}\n"));

@@ -444,6 +444,17 @@ fn handle(mut s: TcpStream) {
             }
             Ok(s)
         }),
+        "/v1/replies" => q
+            .get("id")
+            .copied()
+            .filter(|s| !s.is_empty() && s.len() < 80 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b'.'))
+            .ok_or_else(|| "commentaire inconnu".to_owned())
+            .and_then(|id| api::replies(id, q.get("page").copied().unwrap_or(""))),
+        // publication d'un commentaire (texte dicté sur la TV), par la session web du compte
+        "/v1/comment_post" => dev(&q).and_then(|d| {
+            let t = pct(q.get("t").copied().unwrap_or("")).replace(['\r'], "");
+            if t.trim().is_empty() || t.len() > 9000 { Err("texte vide".into()) } else { history::comment_post(d, &body_in, vid(&q)?, t.trim()) }
+        }),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
         "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),
         "/v1/sub" => acct_of(&q).and_then(|a| api::subscribe(&a, chan(&q)?, q.get("on") == Some(&"1"))),

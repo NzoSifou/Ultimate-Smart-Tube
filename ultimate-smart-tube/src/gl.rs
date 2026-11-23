@@ -361,6 +361,17 @@ impl Gl {
     }
 
     /// Anneau (contour arrondi) d'épaisseur `t`, tracé à l'intérieur du rectangle donné.
+    /// Halo blanc léger autour d'un bouton blanc sélectionné (appli TV, mesuré sur le bouton lecture : +16 de
+    /// luminosité au bord, soit du blanc à ~7 %, qui s'éteint en ~35 px). Douze anneaux de 3 px.
+    pub fn halo(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32) {
+        for i in 0..12 {
+            let d = 3.0 * i as f32;
+            let a = 0.072 * (1.0 - (d + 1.5) / 36.0).powf(1.6);
+            let o = d + 3.0;
+            self.ring(x - o, y - o, w + 2.0 * o, h + 2.0 * o, rad + o, 3.0, [1.0, 1.0, 1.0, a]);
+        }
+    }
+
     pub fn ring(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, t: f32, c: Rgba) {
         self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, t);
     }

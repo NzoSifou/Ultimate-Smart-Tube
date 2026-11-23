@@ -89,6 +89,8 @@ pub enum Ev {
     DecFail,
     Avatar(String, i32, i32, Vec<u8>),
     Comments(String, Vec<yt::Cmt>, Option<String>, bool),
+    /// réponses à un commentaire : (id du commentaire, réponses)
+    Replies(String, Vec<yt::Cmt>),
     Chan(yt::Chan),
 }
 
@@ -802,6 +804,14 @@ struct St {
     chan_tab_ret: Option<(usize, Vec<usize>)>,
     /// bouton de tri sélectionné (page d'onglet de chaîne), None : la grille a la main
     lchip: Option<usize>,
+    /// dictée en cours pour : 0 la recherche, 1 un commentaire
+    vfor: u8,
+    /// commentaire ouvert (panneau « Réponses ») : indice, texte découpé, réponses et leur découpage
+    copen: usize,
+    cowrap: Vec<String>,
+    creplies_for: String,
+    creplies: Vec<yt::Cmt>,
+    crwrap: Vec<Vec<String>>,
     /// « Enregistrer la vidéo » : vidéo, playlists (id, nom, contient), vignettes
     spls_for: String,
     spls: Vec<(String, String, bool)>,
@@ -875,6 +885,8 @@ struct St {
     me: Option<(String, String)>,
     /// confirmation de désabonnement en attente : (chaîne, nom)
     confirm: Option<(String, String)>,
+    /// texte de la confirmation qui vient d'être validée (commentaire dicté)
+    confirm_text: Option<String>,
 }
 
 impl St {
@@ -2576,6 +2588,13 @@ fn new_st(c: Cfg) -> St {
         chan_about: false,
         chan_tab_ret: None,
         lchip: None,
+        vfor: 0,
+        confirm_text: None,
+        copen: 0,
+        cowrap: vec![],
+        creplies_for: String::new(),
+        creplies: vec![],
+        crwrap: vec![],
         spls_for: String::new(),
         spls: vec![],
         spls_th: vec![],
@@ -3158,6 +3177,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     } else {
                         // arrivée avant l'écran (compte en cache disque) : on la redemandera
                         st.avatar_asked.remove(&ch);
+                    }
+                }
+                Ev::Replies(id, v) => {
+                    if st.creplies_for == id {
+                        st.creplies = v;
+                        st.crwrap.clear();
+                        dirty = true;
                     }
                 }
                 Ev::Comments(id, v, next, append) => {
