@@ -338,7 +338,8 @@ fn handle(mut s: TcpStream) {
             let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             // s : début du morceau regardé quand il ne suit pas le précédent (après un saut)
             let s = q.get("s").and_then(|v| v.parse::<f64>().ok());
-            history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"), s)
+            // f=1 : la TV quitte la vidéo (envoi final du lecteur web)
+            history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"), s, q.get("f") == Some(&"1"))
         }),
         "/v1/history/page" => dev(&q).and_then(|d| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();

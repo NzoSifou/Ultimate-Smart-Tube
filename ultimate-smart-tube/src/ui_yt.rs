@@ -3820,6 +3820,7 @@ impl St {
         self.hist_paused = paused;
         self.hist_n += 1;
         let seg = self.hist_seg.take().map(|s| format!("&s={s:.1}")).unwrap_or_default();
+        let seg = if std::mem::take(&mut self.hist_final) { seg + "&f=1" } else { seg };
         let (srv, dev) = (self.c.srv.clone(), self.c.dev.clone());
         thread::spawn(move || {
             let p = format!("/v1/history/ping?dev={dev}&id={id}&t={t:.1}&d={d:.1}&p={}{seg}", paused as u8);

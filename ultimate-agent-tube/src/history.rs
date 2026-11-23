@@ -18,16 +18,92 @@ struct Track {
     cpn: String,
     /// dernière position déclarée (s)
     last: f64,
-    /// paramètres de suivi de cette lecture (réponse « player ») : ei, vm, of
+    /// paramètres de la réponse « player » repris tels quels : cl, docid, ei, plid, of, vm
     ids: String,
-    /// vidéo déjà déclarée « vue en entier » (final=1)
-    done: bool,
+    /// début de la lecture (« rt » : secondes écoulées depuis), et « rt » de l'envoi précédent
+    t0: Instant,
+    rti: f64,
+    /// envois de temps regardé faits (cadence 10, 20, 30 s puis 40 s pour « rtn »)
+    n: u32,
 }
 
-/// Paramètres « ei », « vm », « of » d'une adresse de suivi (les seuls que YouTube exige avec docid et cpn).
+/// Paramètres d'une adresse de suivi de la réponse « player » que le lecteur web renvoie tels quels.
 fn track_ids(url: &str) -> String {
     let q = url.split_once('?').map_or("", |x| x.1);
-    q.split('&').filter(|kv| matches!(kv.split('=').next(), Some("ei" | "vm" | "of"))).map(|kv| format!("&{kv}")).collect()
+    let get = |k: &str| q.split('&').find(|kv| kv.split('=').next() == Some(k)).map(|kv| format!("&{kv}")).unwrap_or_default();
+    ["cl", "docid", "ei", "plid", "of", "vm"].iter().map(|k| get(k)).collect()
+}
+
+/// Configuration de la page web pour le compte (ytcfg) : jeton anti-falsification (« session_token » des envois),
+/// jeton d'identité, visiteur, version du client. Gardée 30 min par session.
+#[derive(Clone)]
+struct WebCfg {
+    xsrf: String,
+    id_token: String,
+    visitor: String,
+    ver: String,
+}
+
+static WCFG: Mutex<Option<HashMap<String, (Instant, WebCfg)>>> = Mutex::new(None);
+
+fn web_cfg(c: &str) -> Result<WebCfg, String> {
+    let key = cookie_val(c, "SAPISID").unwrap_or("").to_owned();
+    if let Some((t, w)) = WCFG.lock().unwrap().get_or_insert_default().get(&key) {
+        if t.elapsed() < Duration::from_secs(1800) {
+            return Ok(w.clone());
+        }
+    }
+    let s = agent()
+        .get("https://www.youtube.com/")
+        .header("Cookie", c)
+        .header("User-Agent", UA)
+        .header("Accept-Language", "fr-FR,fr;q=0.9")
+        .call()
+        .map_err(|e| e.to_string())?
+        .body_mut()
+        .with_config()
+        .limit(8 << 20)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    let get = |k: &str| {
+        s.split(&format!("\"{k}\":\"")).nth(1).and_then(|x| x.split('"').next()).unwrap_or("").replace("\\u003d", "=").replace("\\u0026", "&")
+    };
+    let w = WebCfg { xsrf: get("XSRF_TOKEN"), id_token: get("ID_TOKEN"), visitor: get("VISITOR_DATA"), ver: get("INNERTUBE_CLIENT_VERSION") };
+    if w.xsrf.is_empty() {
+        return Err("jeton de la page web introuvable".into());
+    }
+    let w = if w.ver.is_empty() { WebCfg { ver: web_ver(), ..w } } else { w };
+    WCFG.lock().unwrap().get_or_insert_default().insert(key, (Instant::now(), w.clone()));
+    Ok(w)
+}
+
+/// Envoi de suivi comme le lecteur web : POST, « session_token » dans le corps, en-têtes du client web.
+fn post_ping(url: &str, c: &str, w: &WebCfg, v: &str) -> Result<(), String> {
+    let mut r = agent()
+        .post(url)
+        .header("Cookie", c)
+        .header("User-Agent", UA)
+        .header("Origin", "https://www.youtube.com")
+        .header("Referer", &format!("https://www.youtube.com/watch?v={v}"))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("X-Goog-AuthUser", "0")
+        .header("X-Goog-Visitor-Id", &w.visitor)
+        .header("X-Youtube-Client-Name", "1")
+        .header("X-Youtube-Client-Version", &w.ver);
+    if !w.id_token.is_empty() {
+        r = r.header("X-Youtube-Identity-Token", &w.id_token);
+    }
+    let body = format!("session_token={}", w.xsrf.replace('%', "%25").replace('=', "%3D").replace('+', "%2B").replace('/', "%2F").replace('&', "%26"));
+    let r = r.send(body).map_err(|e| e.to_string())?;
+    let st = r.status().as_u16();
+    if st >= 400 { Err(format!("suivi : HTTP {st}")) } else { Ok(()) }
+}
+
+/// Paramètres communs des envois (ordre et valeurs du lecteur web Chrome/Windows, relevés dans un export HAR).
+fn common(cpn: &str, cmt: f64, rt: f64, ver: &str) -> String {
+    let lact = ((rt * 1000.0) as u64 % 9000).max(40);
+    let _ = ver;
+    format!("ns=yt&el=detailpage&cpn={cpn}&ver=2&cmt={cmt:.3}&fmt=398&fs=0&rt={rt:.3}&euri=&lact={lact}")
 }
 
 /// TV -> suivi de la vidéo en cours (sans cookies)
@@ -622,15 +698,9 @@ fn cpn() -> String {
         .collect()
 }
 
-fn ping(url: &str, c: &str) -> Result<(), String> {
-    let r = agent().get(url).header("Cookie", c).header("User-Agent", UA).header("Origin", "https://www.youtube.com").call().map_err(|e| e.to_string())?;
-    let st = r.status().as_u16();
-    if st >= 400 { Err(format!("suivi : HTTP {st}")) } else { Ok(()) }
-}
-
 /// Lecture sur la TV : au premier appel pour une vidéo, déclaration du visionnage (historique) ;
 /// ensuite, temps regardé jusqu'à `t` (s) pour une vidéo de `d` s (reprise sur les autres appareils).
-pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Option<f64>) -> Result<String, String> {
+pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Option<f64>, last: bool) -> Result<String, String> {
     let c = session(dev, c)?;
     let known = TRACKS.lock().unwrap().get_or_insert_default().get(dev).is_some_and(|x| x.v == v);
     if !known {
@@ -650,37 +720,56 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Op
         };
         let ids = track_ids(pb);
         let cpn = cpn();
-        ping(&format!("https://www.youtube.com/api/stats/playback?ns=yt&ver=2&docid={v}&len={d:.3}&cmt={t:.3}&cpn={cpn}{ids}"), &c)?;
+        let w = web_cfg(&c)?;
+        // déclaration (rt ≈ 2 s : chargement de la page dans le lecteur web)
+        let rt = 2.0;
+        let u = format!(
+            "https://www.youtube.com/api/stats/playback?{}&mos=0&volume=100&cbr=Chrome&cbrver=157.0.0.0&c=WEB&cver={}&cplayer=UNIPLAYER&cos=Windows&cosver=10.0&cplatform=DESKTOP&hl=fr_FR&cr=FR&uga=m21&len={d:.3}&rtn=10&afmt=251&muted=0&conn=1{ids}",
+            common(&cpn, t, rt, &w.ver),
+            w.ver
+        );
+        post_ping(&u, &c, &w, v)?;
         println!("historique {dev} : {v} ajoutée à l'historique");
         let mut g = TRACKS.lock().unwrap();
         let m = g.get_or_insert_default();
         if m.len() > 200 {
             m.clear();
         }
-        m.insert(dev.to_owned(), Track { v: v.to_owned(), cpn, ids, last: t, done: false });
+        m.insert(dev.to_owned(), Track { v: v.to_owned(), cpn, ids, last: t, t0: Instant::now() - Duration::from_secs(2), rti: rt, n: 0 });
     }
+    let w = web_cfg(&c)?;
     let (url, st) = {
         let mut g = TRACKS.lock().unwrap();
         let tr = g.get_or_insert_default().get_mut(dev).ok_or("suivi perdu")?;
         // morceau regardé depuis le dernier envoi ; après un saut, il commence à la nouvelle position
         let st = seg.map_or(tr.last, |s| s).min(t);
         tr.last = t;
-        // fin de vidéo (5 % restants) : vue en entier (final=1), une seule fois
-        let full = d > 0.0 && d - t < d * 0.05 && !tr.done;
-        tr.done |= full;
-        let (st, et) = if full { (d, d) } else { (st, t) };
-        let base = format!("ns=yt&ver=2&docid={v}&len={d:.3}&cpn={}{}", tr.cpn, tr.ids);
-        let mut u = vec![format!("https://www.youtube.com/api/stats/watchtime?{base}&st={st:.3}&et={et:.3}&cmt={et:.3}{}", if full { "&final=1" } else { "" })];
-        if full {
-            u.insert(0, format!("https://www.youtube.com/api/stats/playback?{base}&final=1"));
-        }
-        (u, st)
+        let rt = tr.t0.elapsed().as_secs_f64();
+        // rti : « rt » de l'envoi précédent ; rtn : celui du prochain prévu (10, 20, 30 s, puis toutes les 40 s)
+        let rti = tr.rti.floor();
+        tr.n += 1;
+        let rtn = rt.floor() + if tr.n < 3 { 10.0 } else { 40.0 };
+        tr.rti = rt;
+        let state = if paused { "paused" } else { "playing" };
+        // fin de lecture (sortie de la vidéo) : envoi final, comme le lecteur web en quittant la page
+        let fin = if last { "&final=1" } else { "" };
+        let next = if last { String::new() } else { format!("&rtn={rtn}") };
+        (
+            format!(
+                "https://www.youtube.com/api/stats/watchtime?{}&state={state}&volume=100&cbr=Chrome&cbrver=157.0.0.0&c=WEB&cver={}&cplayer=UNIPLAYER&cos=Windows&cosver=10.0&cplatform=DESKTOP{fin}&hl=fr_FR&cr=FR&uga=m21&len={d:.3}{next}&afmt=251&idpj=-3&ldpj=-14&rti={rti}&st={st:.3}&et={t:.3}&muted=0&conn=1{}",
+                common(&tr.cpn, t, rt, &w.ver),
+                w.ver,
+                tr.ids
+            ),
+            st,
+        )
     };
-    let _ = paused;
-    for x in &url {
-        ping(x, &c)?;
+    post_ping(&url, &c, &w, v)?;
+    // vidéo quittée : la prochaine lecture (même vidéo) est une nouvelle séance, déclarée de nouveau
+    if last {
+        TRACKS.lock().unwrap().get_or_insert_default().remove(dev);
     }
-    println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}", if paused { " (pause)" } else { "" });
+    println!("historique {dev} : {v} temps regardé {st:.0} → {t:.0} s / {d:.0} s{}{}", if paused { " (pause)" } else { "" }, if last { " (fin)" } else { "" });
     Ok("ok\n".into())
 }
 

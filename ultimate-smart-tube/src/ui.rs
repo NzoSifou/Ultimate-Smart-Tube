@@ -696,6 +696,8 @@ struct St {
     hist_n: u32,
     /// début du prochain morceau regardé quand il ne suit pas le précédent (saut dans la vidéo)
     hist_seg: Option<f64>,
+    /// prochain envoi : la vidéo est quittée (envoi final, comme le lecteur web en quittant la page)
+    hist_final: bool,
     hist_paused: bool,
     pending_play: Option<(String, Option<(usize, usize)>)>,
     drawn_once: bool,
@@ -1528,6 +1530,7 @@ impl St {
     fn stop_playing(&mut self) {
         // historique : dernière position regardée
         if self.hist_id.is_some() {
+            self.hist_final = true;
             self.hist_send(true);
             self.hist_id = None;
         }
@@ -2469,6 +2472,7 @@ fn new_st(c: Cfg) -> St {
         hist_at: now,
         hist_n: 0,
         hist_seg: None,
+        hist_final: false,
         hist_paused: false,
         pending_play: None,
         drawn_once: false,
