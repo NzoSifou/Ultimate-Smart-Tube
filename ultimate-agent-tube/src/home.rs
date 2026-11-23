@@ -195,10 +195,10 @@ static MENUS: Mutex<Option<HashMap<String, HashMap<String, Vec<(String, Value)>>
 
 /// Menu d'une carte (sans « Lire »), mis de côté jusqu'à `save_menus`.
 fn note_menu(id: &str, t: &Value) {
-    if id == "W63yk5yq670" {
-        if let Some(p) = t["onLongPressCommand"]["showEngagementPanelEndpoint"]["globalConfiguration"]["params"].as_str() {
-            DBG_P.with(|d| *d.borrow_mut() = Some(p.to_owned()));
-        }
+    // nouveau format : l'appui long ouvre un panneau (get_panel) ; on garde ses params, lus à l'ouverture du menu
+    if let Some(p) = t["onLongPressCommand"]["showEngagementPanelEndpoint"]["globalConfiguration"]["params"].as_str() {
+        SCRATCH.with(|s| s.borrow_mut().push((id.to_owned(), vec![("__panel__".to_owned(), json!({"params": p}))])));
+        return;
     }
     let items: Vec<(String, Value)> = t["onLongPressCommand"]["showMenuCommand"]["menu"]["menuRenderer"]["items"]
         .as_array()
@@ -222,25 +222,8 @@ fn note_menu(id: &str, t: &Value) {
     }
 }
 
-thread_local! { static DBG_P: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
-
 /// Range les menus vus par ce fil pour le compte.
 fn save_menus(a: &Acct) {
-    if let Some(p) = DBG_P.with(|d| d.borrow_mut().take()) {
-        if let Ok(tok) = acct::token(a) {
-            let pp = p.replace("%3D", "=");
-            for ep in ["get_panel", "browse"] {
-                let body = if ep == "get_panel" { json!({"context": ctx(), "panelId": "PAcontext_menu", "params": pp}) } else { json!({"context": ctx(), "params": pp}) };
-                match call(ep, &tok, body) {
-                    Ok(v) => {
-                        let js = v.to_string();
-                        println!("DEBUG panel {ep} : {}", &js[..js.len().min(8000)]);
-                    }
-                    Err(e) => println!("DEBUG panel {ep} : erreur {e}"),
-                }
-            }
-        }
-    }
     let v: Vec<_> = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let mut g = MENUS.lock().unwrap();
     let m = g.get_or_insert_default().entry(a.id.clone()).or_default();
@@ -256,6 +239,46 @@ fn save_menus(a: &Acct) {
 /// Menu d'une vidéo : « m indice TAB genre TAB libellé » (genre : fb avis, pe playlist, pl choix de playlist,
 /// ch chaîne avec son id en 4e colonne). Sans menu connu : À regarder plus tard + Enregistrer dans une playlist.
 pub fn menu(a: &Acct, id: &str) -> Result<String, String> {
+    // panneau du nouveau format : demandé une fois, ses entrées remplacent la note
+    let panel = MENUS.lock().unwrap().get_or_insert_default().get(&a.id).and_then(|m| m.get(id)).and_then(|v| v.first()).filter(|x| x.0 == "__panel__").map(|x| x.1["params"].as_str().unwrap_or("").to_owned());
+    let mut head = String::new();
+    if let Some(p) = panel {
+        let tok = acct::token(a)?;
+        let v = call("get_panel", &tok, json!({"context": ctx(), "panelId": "PAcontext_menu", "params": p.replace("%3D", "=")}))?;
+        let h = find(&v, "overlayPanelHeaderRenderer");
+        if let Some(h) = h {
+            head = format!("H {}\n", clean(&text(&h["subtitle"])));
+        }
+        let mut items: Vec<(String, Value)> = Vec::new();
+        for it in find(&v, "listItems").and_then(|x| x.as_array()).into_iter().flatten() {
+            let r = &it["listItemViewModel"];
+            let label = r["title"]["content"].as_str().unwrap_or("").to_owned();
+            let cmd = &r["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"];
+            // action utile : lecture, playlist, chaîne, avis ; « Ne pas recommander » : confirmation avant l'avis
+            let ep = if let Some(pop) = cmd.get("openPopupAction") {
+                let fb = find(pop, "feedbackEndpoint").cloned().unwrap_or(Value::Null);
+                let t = find(pop, "overlayPanelHeaderRenderer").map(|h| (text(&h["title"]), text(&h["subtitle"]))).unwrap_or_default();
+                let t = if t.0.is_empty() { (label.clone(), find(pop, "subtitle").map(text).unwrap_or_default()) } else { t };
+                json!({"confirm": {"feedbackEndpoint": fb, "title": t.0, "text": t.1}})
+            } else if find(cmd, "watchEndpoint").is_some() {
+                json!({"watch": true})
+            } else if let Some(x) = find(cmd, "playlistEditEndpoint") {
+                json!({"playlistEditEndpoint": x})
+            } else if find(cmd, "openClientOverlayAction").is_some_and(|o| o["type"].as_str() == Some("CLIENT_OVERLAY_TYPE_ADD_TO_PLAYLIST")) {
+                json!({"addToPlaylistEndpoint": {"videoId": id}})
+            } else if let Some(x) = find(cmd, "browseEndpoint") {
+                json!({"browseEndpoint": x})
+            } else if let Some(x) = find(cmd, "feedbackEndpoint") {
+                json!({"feedbackEndpoint": x})
+            } else {
+                continue;
+            };
+            items.push((label, ep));
+        }
+        if !items.is_empty() {
+            MENUS.lock().unwrap().get_or_insert_default().entry(a.id.clone()).or_default().insert(id.to_owned(), items);
+        }
+    }
     let mut g = MENUS.lock().unwrap();
     let m = g.get_or_insert_default().entry(a.id.clone()).or_default();
     let items = m.entry(id.to_owned()).or_insert_with(|| {
@@ -264,9 +287,14 @@ pub fn menu(a: &Acct, id: &str) -> Result<String, String> {
             ("Enregistrer dans une playlist".to_owned(), json!({"addToPlaylistEndpoint": {"videoId": id}})),
         ]
     });
-    let mut o = String::new();
+    let mut o = head;
     for (i, (label, ep)) in items.iter().enumerate() {
-        let (kind, extra) = if ep.get("feedbackEndpoint").is_some() {
+        let (kind, extra) = if ep.get("watch").is_some() {
+            ("play", String::new())
+        } else if let Some(c) = ep.get("confirm") {
+            // confirmation : « titre \u{1} texte »
+            ("fbc", format!("{}\u{1}{}", clean(c["title"].as_str().unwrap_or("")), clean(c["text"].as_str().unwrap_or(""))))
+        } else if ep.get("feedbackEndpoint").is_some() {
             ("fb", String::new())
         } else if ep.get("playlistEditEndpoint").is_some() {
             ("pe", String::new())
@@ -287,6 +315,11 @@ pub fn menu_do(a: &Acct, id: &str, i: usize) -> Result<String, String> {
     let ep = {
         let g = MENUS.lock().unwrap();
         g.as_ref().and_then(|m| m.get(&a.id)).and_then(|m| m.get(id)).and_then(|v| v.get(i)).map(|x| x.1.clone()).ok_or("menu inconnu")?
+    };
+    // « Ne pas recommander la chaîne » : avis envoyé après la confirmation sur la TV
+    let ep = match ep.get("confirm") {
+        Some(c) => json!({"feedbackEndpoint": c["feedbackEndpoint"]}),
+        None => ep,
     };
     let tok = acct::token(a)?;
     let msg = if let Some(fb) = ep.get("feedbackEndpoint") {
