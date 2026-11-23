@@ -18,6 +18,15 @@ faits ; une fois faits, on les retire au bout d'un moment.
   ils sont sélectionnés (« ça fait vraiment la différence »). À mesurer sur les captures (taille, dégradé, opacité)
   et à reproduire sur tous nos boutons blancs sélectionnés.
 
+**Menu d'options** (appui long sur OK sur une carte ; demande du 24 nov., captures de l'utilisateur)
+- [ ] Le refaire comme l'appli TV, au pixel : panneau à droite (même cadre que Notifications : ~1201..1881 ×
+  37..1042, gris 0,094, arrondi ~32) sur la page assombrie ; en haut, la miniature 16:9 (~1237..1848 × 72..414,
+  arrondie), le titre en gras sur 3 lignes, « Chaîne • @identifiant » en gris ; puis 6 cartes 610×95 (blanche sous
+  la sélection) qui défilent : Lire, Enregistrer dans "À regarder plus tard", Enregistrer dans une playlist,
+  Accéder à la chaîne, Pas intéressé, Ne pas recommander la chaîne (cette dernière ouvre une confirmation
+  « Ne pas recommander la chaîne / Nous ne vous recommanderons plus les vidéos de cette chaîne » : Confirmer /
+  Retour). Aujourd'hui : notre ancienne fenêtre centrée, différente.
+
 **3. SponsorBlock, à revoir** (fonctionne déjà ; à faire après 1 et 2)
 - [ ] Pour chaque catégorie : l'afficher ou non sur la barre de lecture, et choisir son action, indépendamment
   (on peut l'afficher sur la barre sans rien faire).
