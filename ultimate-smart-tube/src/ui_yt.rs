@@ -3878,7 +3878,8 @@ impl St {
             return;
         }
         let chips = page.chips.clone();
-        let mut x = 1772.0;
+        // horloge affichée en haut à droite (réglage) : les boutons s'arrêtent avant elle
+        let mut x = if matches!(self.pref("clock"), "1" | "2" | "3") { 1700.0 } else { 1772.0 };
         let ws: Vec<f32> = chips.iter().map(|c| gl.measure(&c.0, 26, 0) + 72.0).collect();
         for (i, c) in chips.iter().enumerate().rev() {
             x -= ws[i];

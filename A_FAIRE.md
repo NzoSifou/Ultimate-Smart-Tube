@@ -13,8 +13,10 @@ faits ; une fois faits, on les retire au bout d'un moment.
   Haut depuis la description : micro puis barre de recherche. Vérifié sur la TV.
 - [x] Rangées : chaînes en rond (ouvrent la chaîne), playlists (ouvrent la playlist), petites cartes « Vidéos » /
   « Playlists » (onglets de la chaîne, page en grille ; Retour revient à la chaîne). Vérifié sur la TV.
-- [ ] Page « Vidéos » d'une chaîne : boutons de tri « Les plus récentes / Populaires / Les plus anciennes » (appli
-  TV) pas encore repris ; page sans menu de gauche dans l'appli TV.
+- [x] Page « Vidéos » d'une chaîne : boutons de tri « Les plus récentes / Populaires / Les plus anciennes » en haut à
+  droite (72 px, fin à 1772, mesuré ; avant l'horloge si elle est affichée). Haut depuis la première rangée, OK
+  recharge la page triée (continuation du bouton). Vérifié sur la TV (Populaires = même ordre que l'appli TV).
+- [ ] Page « Vidéos » d'une chaîne : sans menu de gauche dans l'appli TV (chez nous, le menu replié reste).
 - [ ] Chaîne ouverte depuis une chaîne (« main channel ») : Retour revient à l'écran d'avant la première chaîne.
 
 ### Lecteur de Shorts comme l'appli TV (23 nov., captures de l'utilisateur)
