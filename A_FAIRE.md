@@ -4,6 +4,38 @@ Liste tenue à jour au fil du travail : rien de ce qui est prévu ne doit se per
 faits ; une fois faits, on les retire au bout d'un moment.
 
 ## Important
+
+### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
+
+**1. Commentaires** (à commencer en premier)
+- [ ] Publier un commentaire (case « Commenter en tant que … » : aujourd'hui « pas encore disponible »).
+- [ ] Commentaire ouvert (OK sur un commentaire) : comme l'appli TV, le commentaire en entier (barre de défilement
+  s'il est trop long), ses boutons (J'aime, Je n'aime pas, etc.) et ses réponses. Exemple donné par l'utilisateur :
+  premier commentaire de la vidéo « Je ne m'attendais pas à ça avant de jouer, mais wow ce petit jeu... - FEED IT »
+  de Farod Live [REDIFF - VOD], très long ; à capturer sur l'appli officielle et copier au pixel.
+
+**2. Halo blanc** : sur l'appli officielle, un léger halo blanc entoure tous les boutons entièrement blancs quand
+  ils sont sélectionnés (« ça fait vraiment la différence »). À mesurer sur les captures (taille, dégradé, opacité)
+  et à reproduire sur tous nos boutons blancs sélectionnés.
+
+**3. SponsorBlock, à revoir** (fonctionne déjà ; à faire après 1 et 2)
+- [ ] Pour chaque catégorie : l'afficher ou non sur la barre de lecture, et choisir son action, indépendamment
+  (on peut l'afficher sur la barre sans rien faire).
+- [ ] 4 actions : Ne rien faire ; Couper le son (pendant le passage) ; Confirmer avec OK ; Passer automatiquement
+  (le comportement actuel).
+- [ ] « Confirmer avec OK » : en entrant dans le passage, une petite fenêtre flottante qui ne gêne pas la vidéo
+  (coins arrondis, gris de YouTube, peut-être translucide ; en haut à gauche plutôt qu'à droite où il y a
+  l'horloge), avec un texte selon la catégorie (« Appuyez sur OK pour passer : Message sponsorisé »). Pendant le
+  passage, OK passe la séquence au lieu d'afficher les commandes ou de mettre en pause. En haut ou en bas de la
+  fenêtre : un trait de la couleur de la partie lue de la barre, qui se vide de 100 % (début du passage) à 0 %
+  (fin) — on voit combien dure le passage sans afficher de secondes ; la fenêtre disparaît à 0 %. (L'utilisateur
+  appuie sur OK par habitude dans son client actuel sans savoir si le passage est long ; SmartTube Beta ne
+  montrait qu'un rectangle semi-transparent « appuyez sur OK », on veut mieux.)
+- [ ] Paramètres : même présentation que la page des sections (catégories) : par catégorie, une pastille de couleur
+  + le nom (« Message sponsorisé »…), un bouton œil (visible sur la barre ou non), puis une liste déroulante (OK →
+  menu : Ne rien faire / Couper le son / Confirmer avec OK / Passer automatiquement). La pastille est
+  sélectionnable : OK dessus permet de changer la couleur de la catégorie.
+
 ### Pages de chaîne (23 nov. au soir, captures ref/youtube/16d à 16h)
 
 - [x] Panneau « Notifications » (bouton Abonné) comme l'appli TV : cadre à droite sur la page assombrie, titre,
