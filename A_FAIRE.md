@@ -43,15 +43,21 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] « Émissions recommandées » (playlists) : couverture envoyée par le serveur (elle manquait → gris).
   Non revu à l'écran : la rangée n'était pas sur l'accueil au moment du test.
 - [x] Miniature de Short absente (sardefault/oardefault en 404) : repli sur oar2, puis 16:9 recadrée.
-- [ ] Historique (23 nov. au soir) : toujours faux chez l'utilisateur (vidéo de 24 min arrêtée au milieu → ~15 %).
+- [x] Historique (23 nov. au soir) : toujours faux chez l'utilisateur (vidéo de 24 min arrêtée au milieu → ~15 %).
   Constat : depuis l'ajout de « rt » etc. (22 nov.), YouTube ne retenait plus rien (toutes les vidéos à 10 %, le
   minimum). Nouveau format copié sur SmartTube (client Android TV libre dont l'historique fonctionne) : adresses
   minimales www.youtube.com/api/stats/playback|watchtime avec seulement ns, ver, docid, len, st, et, cmt, cpn et
   ei/vm/of de la réponse « player », final=1 dans les 5 derniers %. Essais simulés depuis le serveur, en temps réel :
   0 → 100 s (10 s entre envois) sur 3:19 → 25 % ; 0 → 240 s (20 s) sur 8:15 → 40 % et reprise à 3:20 ; séance
   commencée à 1:40 (2 envois) → rien. Mieux qu'avant, mais les ~40-50 dernières secondes ne comptent pas et une
-  séance commencée au milieu non plus. Piste suivante : copier exactement un vrai lecteur connecté — demander à
-  l'utilisateur un export HAR de youtube.com (Firefox connecté, F12 → Réseau) pendant une lecture avec un saut.
+  séance commencée au milieu non plus.
+- [x] Historique corrigé le 23 nov. au soir d'après un export HAR de l'utilisateur (ref/youtube.har, lecteur web
+  connecté) : les envois du lecteur web sont des POST avec « session_token » (XSRF_TOKEN de la page) dans le corps,
+  les en-têtes du client web (visiteur, jeton d'identité, version) et tous les paramètres (rt, rti, rtn, lact,
+  state…), plus un envoi « final=1 » en quittant la vidéo. Le serveur lit la configuration de la page youtube.com
+  avec la session du compte (gardée 30 min) et envoie exactement ces requêtes ; la TV signale la sortie (f=1).
+  Vérifié par simulation : 0 → 35 s, saut à 4:00, 4:10 → 4:20, sortie → YouTube affiche 52 % et reprise à 4:20.
+  À confirmer par l'utilisateur sur une vraie lecture.
 - [ ] Shorts : étiquette « Doublée automatiquement » au-dessus du titre (appli TV), à reprendre.
 - [ ] Assistant Google : « Chercher X sur Ultimate Smart Tube » part vers YouTube (l'Assistant ne connaît que les
   applis enregistrées chez Google). Remplacer YouTube pour « Cherche X sur YouTube » : pas d'interception possible
@@ -321,8 +327,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 Important :
 - Deux liaisons Ultimate Firefox Tube en même temps.
-- Historique : une vidéo regardée en continu depuis le début puis arrêtée au milieu (nouveau format d'envoi du
-  23 nov. au soir, voir « Historique YouTube » plus haut).
+- Historique : une vidéo arrêtée au milieu (avec ou sans saut) → même position sur le téléphone (format du
+  lecteur web relevé dans l'export HAR, vérifié par simulation : 52 % et reprise exacte).
 
 Lecteur :
 - Enregistrer (bouton du lecteur et Plus des Shorts) : un seul panneau « Enregistrer la vidéo » à droite, comme
