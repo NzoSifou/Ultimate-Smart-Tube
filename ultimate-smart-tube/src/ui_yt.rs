@@ -671,17 +671,36 @@ pub fn fetch_skip(c: &super::Cfg, id: &str) {
     });
 }
 
-/// Couleurs de SponsorBlock (comme SmartTube / l'extension).
-pub fn skip_color(cat: &str) -> Rgba {
-    match cat {
-        "sponsor" => [0.0, 0.83, 0.0, 1.0],
-        "selfpromo" => [1.0, 1.0, 0.0, 1.0],
-        "interaction" => [0.8, 0.0, 1.0, 1.0],
-        "intro" => [0.0, 1.0, 1.0, 1.0],
-        "outro" => [0.01, 0.05, 0.93, 1.0],
-        "preview" => [0.0, 0.56, 0.84, 1.0],
-        _ => [1.0, 0.6, 0.0, 1.0],
-    }
+/// Catégories SponsorBlock : (clé, libellé, couleur par défaut, comme l'extension).
+pub const SB_CATS: [(&str, &str, Rgba); 8] = [
+    ("sponsor", "Message sponsorisé", [0.0, 0.83, 0.0, 1.0]),
+    ("selfpromo", "Autopromotion", [1.0, 1.0, 0.0, 1.0]),
+    ("interaction", "Rappel d'abonnement", [0.8, 0.0, 1.0, 1.0]),
+    ("intro", "Introduction", [0.0, 1.0, 1.0, 1.0]),
+    ("outro", "Générique de fin", [0.01, 0.05, 0.93, 1.0]),
+    ("preview", "Aperçu, récapitulatif", [0.0, 0.56, 0.84, 1.0]),
+    ("music_offtopic", "Passage hors musique", [1.0, 0.6, 0.0, 1.0]),
+    ("poi_highlight", "Moment fort", [1.0, 0.85, 0.2, 1.0]),
+];
+const SB_ACTS: [&str; 4] = ["Ne rien faire", "Couper le son", "Confirmer avec OK", "Passer automatiquement"];
+/// Couleurs proposées (pastille de la catégorie).
+const SB_PALETTE: [Rgba; 12] = [
+    [0.0, 0.83, 0.0, 1.0],
+    [1.0, 1.0, 0.0, 1.0],
+    [0.8, 0.0, 1.0, 1.0],
+    [0.0, 1.0, 1.0, 1.0],
+    [0.01, 0.05, 0.93, 1.0],
+    [0.0, 0.56, 0.84, 1.0],
+    [1.0, 0.6, 0.0, 1.0],
+    [1.0, 0.85, 0.2, 1.0],
+    [1.0, 0.0, 0.2, 1.0],
+    [1.0, 0.4, 0.7, 1.0],
+    [0.55, 0.35, 0.2, 1.0],
+    [1.0, 1.0, 1.0, 1.0],
+];
+
+fn sb_label(cat: &str) -> &'static str {
+    SB_CATS.iter().find(|c| c.0 == cat).map_or("Passage", |c| c.1)
 }
 
 fn skip_label(cat: &str) -> &'static str {
@@ -876,6 +895,8 @@ enum SetE {
     Action { id: u8, title: &'static str, desc: &'static str, icon: u32, button: &'static str },
     /// ordre, affichage et section de départ du menu
     Sections,
+    /// SponsorBlock : par catégorie, affichage sur la barre, action et couleur
+    Sponsor,
 }
 
 const SETTINGS: &[SetE] = &[
@@ -890,7 +911,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre sans le son à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
-    SetE::Choice { key: "sponsorblock", title: "SponsorBlock", desc: "Passer automatiquement les passages signalés par la communauté SponsorBlock", icon: ic::SPEED, opts: &[("Sponsors, autopromo et rappels", "basic"), ("Sponsors uniquement", "sponsor"), ("Tout (intro, générique, aperçus…)", "all"), ("Désactivé", "off")] },
+    SetE::Sponsor,
     SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Hdr("COMMANDES"),
     SetE::Choice { key: "okbtn", title: "Touche OK pendant la lecture", desc: "Commandes masquées : OK les affiche, met en pause sans les afficher (une flèche les affiche), ou les deux", icon: ic::RADIO_BUTTON_CHECKED, opts: &[("Afficher les commandes", "ov"), ("Pause seulement", "pause"), ("Pause et commandes", "both")] },
@@ -1490,6 +1511,25 @@ impl St {
             }
             return true;
         }
+        // SponsorBlock « Confirmer avec OK » : OK passe le passage (sans afficher les commandes), Retour ferme la fenêtre
+        if let Some(p) = self.sb_prompt.clone() {
+            if !self.ov_visible() && self.panel == 0 && self.sheet == 0 && self.seek.is_none() && self.menu.is_none() {
+                if matches!(k, 23 | 66 | 96) {
+                    self.sb_prompt = None;
+                    self.skipped.insert(p.0);
+                    if self.paused {
+                        self.paused = crate::play_pause();
+                    }
+                    self.sb_skip_now(p.2, &p.3);
+                    return true;
+                }
+                if matches!(k, 4 | 111) {
+                    self.sb_prompt = None;
+                    self.skipped.insert(p.0);
+                    return true;
+                }
+            }
+        }
         if self.panel != 0 {
             return self.key_panel(k);
         }
@@ -1610,7 +1650,7 @@ impl St {
             }
             _ if !vis => self.ov_focus = PLAY,
             // barre sélectionnée : Haut va au moment fort de la vidéo (SponsorBlock)
-            19 if self.ov_focus == 0 && self.pref("sponsorblock") != "off" => {
+            19 if self.ov_focus == 0 && self.sb_cfg("poi_highlight").0 => {
                 if let Some(h) = self.skips.iter().find(|g| g.2 == "poi_highlight").map(|g| g.0) {
                     self.seek = Some((h, Instant::now()));
                     self.toast("Moment fort");
@@ -2438,33 +2478,124 @@ impl St {
         fetch_pls(&self.c, &id);
     }
 
+    /// Fenêtre « Appuyez sur OK pour passer » (SponsorBlock), en haut à gauche, discrète : gris de YouTube
+    /// translucide, pastille de la couleur de la catégorie, et en bas un trait de la couleur de la barre de lecture
+    /// qui se vide de 100 % (début du passage) à 0 % (fin) : on voit la durée du passage sans chiffres.
+    pub(super) fn draw_sb_prompt(&self, gl: &mut Gl) {
+        let Some((_, a, b, cat)) = self.sb_prompt.as_ref() else { return };
+        if self.ov_visible() {
+            return;
+        }
+        let t = crate::play_pos_ms().unwrap_or(*a);
+        let rem = (((*b - t) as f32) / ((*b - *a).max(1) as f32)).clamp(0.0, 1.0);
+        let txt = format!("Appuyez sur OK pour passer : {}", sb_label(cat));
+        let tw = gl.measure(&txt, 26, 1);
+        let (x, y, h) = (48.0, 48.0, 76.0);
+        let w = tw + 48.0 + 40.0;
+        let ga = gl.alpha;
+        gl.alpha = 1.0;
+        gl.rrect(x, y, w, h, 18.0, [0.13, 0.13, 0.13, 0.82]);
+        gl.circle(x + 34.0, y + h / 2.0 - 2.0, 9.0, self.sb_cfg(cat).2);
+        gl.text(&txt, x + 58.0, y + 46.0, 26, 1, WHITE, tw + 4.0);
+        // barre qui se vide (coins du bas suivis par un trait arrondi)
+        gl.rrect(x + 14.0, y + h - 9.0, (w - 28.0) * rem, 5.0, 2.5, self.bar_color(true));
+        gl.alpha = ga;
+    }
+
     fn want_small(&mut self, u: &str) {
         if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
             fetch_small_img(&self.c, u);
         }
     }
 
-    /// Catégorie sautée selon le réglage SponsorBlock.
-    pub(super) fn skip_on(&self, cat: &str) -> bool {
-        // moment fort : jamais sauté, c'est une destination (▲ sur la barre)
-        if cat == "poi_highlight" {
-            return false;
+    /// Réglage d'une catégorie SponsorBlock : (visible sur la barre, action 0 rien / 1 couper le son / 2 confirmer
+    /// avec OK / 3 passer, couleur). « sb_<cat> » = « v a rrggbb » ; sans réglage : d'après l'ancien réglage global.
+    pub(super) fn sb_cfg(&self, cat: &str) -> (bool, u8, Rgba) {
+        let def = SB_CATS.iter().find(|c| c.0 == cat).map_or([1.0, 0.6, 0.0, 1.0], |c| c.2);
+        let p = self.pref(&format!("sb_{cat}"));
+        let f: Vec<&str> = p.split(' ').collect();
+        if f.len() == 3 && f[2].len() == 6 {
+            let h = |i: usize| u8::from_str_radix(&f[2][i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
+            return (f[0] == "1", f[1].parse().unwrap_or(0).min(3), [h(0), h(2), h(4), 1.0]);
         }
-        match self.pref("sponsorblock") {
-            "off" => false,
-            "sponsor" => cat == "sponsor",
-            "all" => true,
-            _ => matches!(cat, "sponsor" | "selfpromo" | "interaction"),
+        let old = self.pref("sponsorblock");
+        let act = if cat == "poi_highlight" {
+            0
+        } else {
+            match old {
+                "off" => 0,
+                "sponsor" => 3 * (cat == "sponsor") as u8,
+                "all" => 3,
+                _ => 3 * matches!(cat, "sponsor" | "selfpromo" | "interaction") as u8,
+            }
+        };
+        (old != "off", act, def)
+    }
+
+    fn sb_set(&mut self, cat: &str, vis: bool, act: u8, c: Rgba) {
+        let hx = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.set_pref(&format!("sb_{cat}"), &format!("{} {} {:02x}{:02x}{:02x}", vis as u8, act, hx(c[0]), hx(c[1]), hx(c[2])));
+    }
+
+    /// SponsorBlock utile pour au moins une catégorie (sinon on ne demande pas les passages).
+    pub(super) fn sb_any(&self) -> bool {
+        SB_CATS.iter().any(|c| {
+            let (v, a, _) = self.sb_cfg(c.0);
+            v || a > 0
+        })
+    }
+
+    /// Passage affiché sur la barre de lecture.
+    pub(super) fn skip_on(&self, cat: &str) -> bool {
+        cat != "poi_highlight" && self.sb_cfg(cat).0
+    }
+
+    /// Passage SponsorBlock en cours, selon l'action de sa catégorie : son coupé le temps du passage, fenêtre
+    /// « OK pour passer » (OK passe, Retour la ferme), ou saut direct à sa fin (une fois par passage).
+    pub(super) fn check_skip(&mut self) -> bool {
+        let Some(t) = crate::play_pos_ms() else { return false };
+        let cur = self.skips.iter().enumerate().find(|(_, g)| g.2 != "poi_highlight" && g.1 > g.0 && t >= g.0 && t < g.1 - 300).map(|(i, g)| (i, g.0, g.1, g.2.clone()));
+        let mut changed = false;
+        // couper le son
+        let mute = cur.as_ref().is_some_and(|c| self.sb_cfg(&c.3).1 == 1);
+        if mute != self.sb_muted {
+            self.sb_muted = mute;
+            crate::set_mute(mute);
+            if mute {
+                self.toast(format!("Son coupé : {}", sb_label(&cur.as_ref().unwrap().3)));
+            }
+            changed = true;
+        }
+        // fenêtre fermée en sortant du passage (fin atteinte : la barre est à 0 %)
+        if self.sb_prompt.as_ref().is_some_and(|p| cur.as_ref().map(|c| c.0) != Some(p.0)) {
+            self.sb_prompt = None;
+            changed = true;
+        }
+        let Some((i, a, end, cat)) = cur else { return changed };
+        if self.skipped.contains(&i) {
+            return changed;
+        }
+        match self.sb_cfg(&cat).1 {
+            3 => {
+                self.skipped.insert(i);
+                self.sb_skip_now(end, &cat)
+            }
+            2 => {
+                if self.sb_prompt.is_none() {
+                    self.sb_prompt = Some((i, a, end, cat));
+                    changed = true;
+                }
+                changed
+            }
+            _ => changed,
         }
     }
 
-    /// Position dans un segment à sauter (une seule fois par segment) : saut à sa fin.
-    pub(super) fn check_skip(&mut self) -> bool {
+    /// Saut à la fin d'un passage SponsorBlock (jusqu'à la fin de la vidéo : vidéo suivante).
+    pub(super) fn sb_skip_now(&mut self, end: i64, cat: &str) -> bool {
         let Some(t) = crate::play_pos_ms() else { return false };
         let dur = self.playing.as_ref().map_or(0, |p| p.dur);
-        let hit = self.skips.iter().enumerate().find(|(i, g)| !self.skipped.contains(i) && self.skip_on(&g.2) && t >= g.0 && t < g.1 - 500).map(|(i, g)| (i, g.1, g.2.clone()));
-        let Some((i, end, cat)) = hit else { return false };
-        self.skipped.insert(i);
+        let cat = cat.to_owned();
         // segment jusqu'à la fin : vidéo suivante (comme la fin naturelle)
         if dur > 0 && end >= dur - 1500 {
             crate::l!("SponsorBlock : {cat} jusqu'à la fin");
@@ -4549,6 +4680,152 @@ impl St {
         }
     }
 
+    /// Page SponsorBlock : haut/bas choisit la catégorie, gauche/droite passe de la pastille à l'œil puis à l'action.
+    /// OK sur la pastille : choix de la couleur ; sur l'œil : affichée ou non sur la barre ; sur l'action : menu des
+    /// 4 actions.
+    fn key_sponsor(&mut self, k: i32) -> bool {
+        let (mut r, mut c, mut pop, mut ps) = self.sbp;
+        let n = SB_CATS.len();
+        r = r.min(n - 1);
+        let cat = SB_CATS[r].0;
+        let poi = cat == "poi_highlight";
+        let (vis, act, col) = self.sb_cfg(cat);
+        match pop {
+            // menu des actions
+            1 => match k {
+                19 => ps = ps.saturating_sub(1),
+                20 => ps = (ps + 1).min(SB_ACTS.len() - 1),
+                4 | 111 | 21 => pop = 0,
+                23 | 66 | 96 => {
+                    self.sb_set(cat, vis, ps as u8, col);
+                    pop = 0;
+                }
+                _ => {}
+            },
+            // couleurs (6 × 2)
+            2 => match k {
+                21 if ps % 6 > 0 => ps -= 1,
+                22 if ps % 6 < 5 => ps += 1,
+                19 if ps >= 6 => ps -= 6,
+                20 if ps < 6 => ps += 6,
+                4 | 111 => pop = 0,
+                23 | 66 | 96 => {
+                    self.sb_set(cat, vis, act, SB_PALETTE[ps]);
+                    pop = 0;
+                }
+                _ => {}
+            },
+            _ => match k {
+                19 => r = r.saturating_sub(1),
+                20 => r = (r + 1).min(n - 1),
+                21 if c > 0 => c -= 1,
+                21 | 4 | 111 => self.set_in = false,
+                22 => c = (c + 1).min(if poi { 1 } else { 2 }),
+                23 | 66 | 96 => match c {
+                    0 => {
+                        pop = 2;
+                        ps = SB_PALETTE.iter().position(|p| (0..3).all(|i| (p[i] - col[i]).abs() < 0.01)).unwrap_or(0);
+                    }
+                    1 => self.sb_set(cat, !vis, act, col),
+                    _ => {
+                        pop = 1;
+                        ps = act as usize;
+                    }
+                },
+                _ => {}
+            },
+        }
+        if SB_CATS[r].0 == "poi_highlight" {
+            c = c.min(1);
+        }
+        self.sbp = (r, c, pop, ps);
+        true
+    }
+
+    /// Page SponsorBlock (colonne de droite des Paramètres), sur le modèle de la page Sections : pastille de couleur
+    /// et nom, œil (passage affiché sur la barre de lecture), puis l'action en menu déroulant.
+    fn draw_sponsor(&self, gl: &mut Gl, cx: f32) {
+        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
+        const OFF: Rgba = [0.5, 0.5, 0.5, 1.0];
+        const POP: Rgba = [0.16, 0.16, 0.16, 1.0];
+        let t = "SponsorBlock";
+        let tw = gl.measure(t, 40, 2);
+        gl.text(t, cx - tw / 2.0, 252.0, 40, 2, FOC, 1200.0);
+        let (r, c, pop, ps) = self.sbp;
+        let h = match (self.set_in, pop) {
+            (false, _) => "Passages signalés par la communauté : affichage sur la barre et action pour chaque catégorie",
+            (true, 0) => "OK sur la pastille : couleur  •  sur l'œil : affiché sur la barre  •  sur l'action : la choisir",
+            (true, 1) => "Haut / bas : action  •  OK : choisir",
+            _ => "Flèches : couleur  •  OK : choisir",
+        };
+        let hw = gl.measure(h, 22, 0);
+        gl.text(h, cx - hw / 2.0, 292.0, 22, 0, TXT, 1200.0);
+        let (rx, rw) = (cx - 560.0, 560.0);
+        let (ex, px, pw) = (cx + 44.0, cx + 90.0, 384.0);
+        for (i, (cat, label, _)) in SB_CATS.iter().enumerate() {
+            let y = 322.0 + 64.0 * i as f32;
+            let (vis, act, col) = self.sb_cfg(cat);
+            let here = self.set_in && r == i;
+            let f0 = here && c == 0 && pop == 0;
+            gl.rrect(rx, y, rw, 56.0, 28.0, if f0 { FOC } else { OPT });
+            if f0 {
+                gl.circle(rx + 42.0, y + 28.0, 15.0, BLACK);
+            }
+            gl.circle(rx + 42.0, y + 28.0, 12.0, col);
+            gl.text(label, rx + 76.0, y + 37.0, 26, 1, if f0 { BLACK } else if vis || act > 0 { FOC } else { OFF }, rw - 110.0);
+            // œil
+            let f1 = here && c == 1 && pop == 0;
+            gl.circle(ex, y + 28.0, 28.0, if f1 { FOC } else { OPT });
+            gl.icon(if vis { ic::VISIBILITY } else { ic::VISIBILITY_OFF }, ex, y + 28.0, 30, false, if f1 { BLACK } else if vis { FOC } else { OFF });
+            // action
+            let f2 = here && c == 2 && pop == 0;
+            if *cat == "poi_highlight" {
+                gl.text("Repère sur la barre (▲ : y aller)", px + 26.0, y + 37.0, 22, 0, OFF, pw);
+                continue;
+            }
+            gl.rrect(px, y, pw, 56.0, 28.0, if f2 || (here && pop == 1) { FOC } else { OPT });
+            let tc = if f2 || (here && pop == 1) { BLACK } else if act > 0 { FOC } else { OFF };
+            gl.text(SB_ACTS[act as usize], px + 26.0, y + 37.0, 24, 1, tc, pw - 80.0);
+            gl.icon(ic::EXPAND_MORE, px + pw - 34.0, y + 28.0, 30, false, tc);
+        }
+        if !self.set_in || pop == 0 {
+            return;
+        }
+        let y = 322.0 + 64.0 * r as f32;
+        if pop == 1 {
+            // menu déroulant sous l'action (au-dessus pour les dernières rangées)
+            let mh = 16.0 + 60.0 * SB_ACTS.len() as f32;
+            let my = if y + 62.0 + mh > 1060.0 { y - 6.0 - mh } else { y + 62.0 };
+            gl.rrect(px - 4.0, my, pw + 8.0, mh, 24.0, POP);
+            let cur = self.sb_cfg(SB_CATS[r].0).1 as usize;
+            for (k, a) in SB_ACTS.iter().enumerate() {
+                let iy = my + 8.0 + 60.0 * k as f32;
+                let f = k == ps;
+                if f {
+                    gl.rrect(px + 4.0, iy, pw - 8.0, 56.0, 28.0, FOC);
+                }
+                let tc = if f { BLACK } else { FOC };
+                gl.text(a, px + 26.0, iy + 37.0, 24, 1, tc, pw - 80.0);
+                if k == cur {
+                    gl.icon(ic::CHECK, px + pw - 34.0, iy + 28.0, 28, false, tc);
+                }
+            }
+        } else {
+            // couleurs sous la pastille
+            let (bw, bh) = (6.0 * 64.0 + 24.0, 2.0 * 64.0 + 24.0);
+            let by = if y + 62.0 + bh > 1060.0 { y - 6.0 - bh } else { y + 62.0 };
+            gl.rrect(rx, by, bw, bh, 24.0, POP);
+            for (k, col) in SB_PALETTE.iter().enumerate() {
+                let (sx, sy) = (rx + 12.0 + 32.0 + 64.0 * (k % 6) as f32, by + 12.0 + 32.0 + 64.0 * (k / 6) as f32);
+                if k == ps {
+                    gl.circle(sx, sy, 29.0, FOC);
+                    gl.circle(sx, sy, 25.0, POP);
+                }
+                gl.circle(sx, sy, 21.0, *col);
+            }
+        }
+    }
+
     pub(super) fn pref(&self, k: &str) -> &str {
         self.prefs.get(k).map(|s| s.as_str()).unwrap_or("")
     }
@@ -5218,23 +5495,45 @@ impl St {
     fn set_opts(&self) -> usize {
         match &SETTINGS[self.set_i] {
             SetE::Choice { opts, .. } => opts.len(),
-            SetE::Action { .. } | SetE::Sections => 1,
+            SetE::Action { .. } | SetE::Sections | SetE::Sponsor => 1,
             _ => 0,
         }
+    }
+
+    /// Oublie la session web (serveur et TV), après confirmation.
+    fn web_forget(&mut self) {
+        let c = self.c.clone();
+        thread::spawn(move || {
+            let _ = q(&c, "/v1/web/forget?x=1");
+        });
+        let _ = std::fs::remove_file(format!("{}/webname.txt", self.c.files));
+        self.web_cookie = None;
+        self.web_name = None;
+        self.web_link = None;
+        self.toast("Session web oubliée");
+        self.set_in = false;
     }
 
     /// Touches des Paramètres : liste à gauche, choix à droite (OK applique).
     pub(super) fn key_settings(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
+        // confirmation : déconnexion ou oubli de la session web (selon l'entrée choisie)
         if self.set_confirm {
             self.set_confirm = false;
             if ok {
-                self.logout();
+                if matches!(SETTINGS[self.set_i], SetE::Action { id: 7, .. }) {
+                    self.web_forget();
+                } else {
+                    self.logout();
+                }
             }
             return true;
         }
         if self.set_in && matches!(SETTINGS[self.set_i], SetE::Sections) {
             return self.key_sections(k);
+        }
+        if self.set_in && matches!(SETTINGS[self.set_i], SetE::Sponsor) {
+            return self.key_sponsor(k);
         }
         if self.set_in {
             let n = self.set_opts();
@@ -5252,18 +5551,7 @@ impl St {
                         self.web_link = None;
                         web_code(&self.c);
                     }
-                    SetE::Action { id: 7, .. } => {
-                        let c = self.c.clone();
-                        thread::spawn(move || {
-                            let _ = q(&c, "/v1/web/forget?x=1");
-                        });
-                        let _ = std::fs::remove_file(format!("{}/webname.txt", self.c.files));
-                        self.web_cookie = None;
-                        self.web_name = None;
-                        self.web_link = None;
-                        self.toast("Session web oubliée");
-                        self.set_in = false;
-                    }
+                    SetE::Action { id: 7, .. } => self.set_confirm = true,
                     SetE::Action { id: 4, .. } => {
                         if self.pref("cast") != "1" {
                             self.toast("Activez d'abord le cast");
@@ -5603,6 +5891,7 @@ impl St {
                 _ => {
                     let title = match e {
                         SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
+                        SetE::Sponsor => "SponsorBlock",
                         _ => "Sections du menu",
                     };
                     let foc = i == self.set_i && !self.set_in && !self.rail;
@@ -5624,9 +5913,12 @@ impl St {
         if let SetE::Sections = SETTINGS[self.set_i] {
             return self.draw_sections(gl, cx);
         }
+        if let SetE::Sponsor = SETTINGS[self.set_i] {
+            return self.draw_sponsor(gl, cx);
+        }
         let (title, desc, icon) = match &SETTINGS[self.set_i] {
             SetE::Choice { title, desc, icon, .. } | SetE::Info { title, desc, icon, .. } | SetE::Action { title, desc, icon, .. } => (*title, *desc, *icon),
-            SetE::Hdr(_) | SetE::Sections => return,
+            SetE::Hdr(_) | SetE::Sections | SetE::Sponsor => return,
         };
         gl.circle(cx, 290.0, 96.0, [0.16, 0.16, 0.16, 1.0]);
         gl.icon(icon, cx, 290.0, 110, true, FOC);
@@ -5722,17 +6014,22 @@ impl St {
                 gl.rrect(cx - 313.0, oy, 626.0, 96.0, 48.0, OPT);
                 gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, 600.0);
             }
-            SetE::Hdr(_) | SetE::Sections => {}
+            SetE::Hdr(_) | SetE::Sections | SetE::Sponsor => {}
         }
         if self.set_confirm {
+            let (q, b) = if matches!(SETTINGS[self.set_i], SetE::Action { id: 7, .. }) {
+                ("Oublier la session web ? Il faudra la lier à nouveau", "Oublier")
+            } else {
+                ("Se déconnecter de cette TV ?", "Se déconnecter")
+            };
             gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
-            let (w, h) = (760.0, 300.0);
+            let (w, h) = (860.0, 300.0);
             let (x, y) = ((gl.w - w) / 2.0, (gl.h - h) / 2.0);
             gl.rrect(x, y, w, h, 28.0, [0.13, 0.13, 0.13, 1.0]);
-            gl.text("Se déconnecter de cette TV ?", x + 48.0, y + 84.0, 34, 1, WHITE, w - 96.0);
-            let bw = gl.measure("Se déconnecter", 26, 1) + 56.0;
+            gl.text(q, x + 48.0, y + 84.0, 34, 1, WHITE, w - 96.0);
+            let bw = gl.measure(b, 26, 1) + 56.0;
             gl.rrect(x + w - bw - 48.0, y + h - 104.0, bw, 60.0, 30.0, WHITE);
-            gl.text("Se déconnecter", x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
+            gl.text(b, x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
             gl.text("OK : confirmer  •  Retour : annuler", x + 48.0, y + h - 64.0, 22, 0, [0.7, 0.7, 0.7, 1.0], w - bw - 120.0);
         }
     }

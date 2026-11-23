@@ -804,6 +804,11 @@ struct St {
     chan_tab_ret: Option<(usize, Vec<usize>)>,
     /// bouton de tri sélectionné (page d'onglet de chaîne), None : la grille a la main
     lchip: Option<usize>,
+    /// SponsorBlock : fenêtre « OK pour passer » (segment, début, fin, catégorie), son coupé, page de réglages
+    /// (rangée, colonne, menu ouvert : 0 aucun / 1 actions / 2 couleurs, choix dans le menu)
+    sb_prompt: Option<(usize, i64, i64, String)>,
+    sb_muted: bool,
+    sbp: (usize, usize, u8, usize),
     /// dictée en cours pour : 0 la recherche, 1 un commentaire
     vfor: u8,
     /// commentaire ouvert (panneau « Réponses ») : indice, texte découpé, réponses et leur découpage
@@ -1014,6 +1019,8 @@ impl St {
                 any = true;
             }
         }
+        // SponsorBlock : la barre de la fenêtre « OK pour passer » se vide
+        any |= self.sb_prompt.is_some();
         // Short qui se charge : la roue tourne
         any |= self.reel && (self.playing.is_some() || self.pending_play.is_some() || self.replay.is_some()) && !self.reel_ready();
         any
@@ -1179,7 +1186,7 @@ impl St {
             self.skips.clear();
             self.skipped.clear();
             self.skips_for = Some(id.to_owned());
-            if !it.live && !self.reel && self.pref("sponsorblock") != "off" {
+            if !it.live && !self.reel && self.sb_any() {
                 yt::fetch_skip(&self.c, id);
             }
         }
@@ -1575,6 +1582,12 @@ impl St {
     }
 
     fn stop_playing(&mut self) {
+        // SponsorBlock : son rétabli, fenêtre fermée
+        if self.sb_muted {
+            self.sb_muted = false;
+            crate::set_mute(false);
+        }
+        self.sb_prompt = None;
         // historique : dernière position regardée
         if self.hist_id.is_some() {
             self.hist_final = true;
@@ -2187,6 +2200,7 @@ impl St {
             self.draw_endscreen(gl);
             self.draw_upnext(gl);
             self.draw_geek(gl);
+            self.draw_sb_prompt(gl);
             self.draw_toast(gl, 900.0);
             gl.present([0.0; 4]);
             return;
@@ -2272,7 +2286,7 @@ impl St {
             let rr = |w: f32, h: f32| (h / 2.0).min(w / 2.0);
             let navc = self.chap_nav.and_then(|i| self.chapters.get(i).map(|c| (xof(c.0), self.chapters.get(i + 1).map_or(1830.0, |n| xof(n.0)))));
             // passages SponsorBlock : morceaux de barre à part, de leur couleur, comme des chapitres
-            let sbs: Vec<(f32, f32, crate::gl::Rgba)> = self.skips.iter().filter(|g| self.skip_on(&g.2) && g.1 > g.0).map(|g| (xof(g.0), xof(g.1), yt::skip_color(&g.2))).collect();
+            let sbs: Vec<(f32, f32, crate::gl::Rgba)> = self.skips.iter().filter(|g| self.skip_on(&g.2) && g.1 > g.0).map(|g| (xof(g.0), xof(g.1), self.sb_cfg(&g.2).2)).collect();
             let mut cuts: Vec<f32> = self.chapters.iter().skip(1).map(|c| xof(c.0)).collect();
             for (a, b, _) in &sbs {
                 if *a > 104.0 {
@@ -2329,7 +2343,7 @@ impl St {
                 x0 = *c;
             }
             // moment fort (SponsorBlock) : losange blanc sur la barre ; barre sélectionnée : « ▲ Moment fort »
-            if self.pref("sponsorblock") != "off" {
+            if self.sb_cfg("poi_highlight").0 {
                 if let Some(h) = self.skips.iter().find(|g| g.2 == "poi_highlight").map(|g| g.0) {
                     let x = 96.0 + 1728.0 * (h as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
                     gl.rect(x - 5.0, 709.0, 10.0, 10.0, [1.0, 0.85, 0.2, 1.0]);
@@ -2588,6 +2602,9 @@ fn new_st(c: Cfg) -> St {
         chan_about: false,
         chan_tab_ret: None,
         lchip: None,
+        sb_prompt: None,
+        sb_muted: false,
+        sbp: (0, 0, 0, 0),
         vfor: 0,
         confirm_text: None,
         copen: 0,
@@ -3381,7 +3398,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             st.toast = None;
             dirty = true;
         }
-        if st.playing.is_some() && !st.skips.is_empty() && st.seek.is_none() && !st.paused {
+        if st.playing.is_some() && !st.skips.is_empty() && st.seek.is_none() && (!st.paused || st.sb_prompt.is_some()) {
             if st.check_skip() {
                 dirty = true;
             }

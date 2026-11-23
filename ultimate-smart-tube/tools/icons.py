@@ -11,7 +11,7 @@ newspaper trophy emoji_events skip_previous skip_next pause play_arrow chevron_r
 schedule playlist_play account_circle add logout check more_vert replay forward_10 replay_10 speed volume_up close keyboard
 space_bar arrow_back favorite share playlist_add music_note live_tv smart_display explore whatshot watch_later
 playlist_add_check lightbulb person tune hd high_quality subtitles queue_music radio_button_checked
-visibility visibility_off swap_vert palette dns view_list exit_to_app repeat bug_report aspect_ratio bedtime record_voice_over flag feedback add_comment arrow_upward person_remove info trending_up""".split()
+visibility visibility_off swap_vert palette dns view_list exit_to_app repeat bug_report aspect_ratio bedtime record_voice_over flag feedback add_comment arrow_upward person_remove info trending_up expand_more volume_off""".split()
 cp = {}
 for l in open(os.path.join(dl, 'rounded.codepoints'), encoding='utf8'):
     n, c = l.split()

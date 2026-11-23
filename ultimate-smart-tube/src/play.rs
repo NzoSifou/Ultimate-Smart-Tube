@@ -115,7 +115,14 @@ pub static DL_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// Gain du son (normalisation du volume, f32 en bits) : 1 = inchangé.
 pub static GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
 /// Applique le gain à des échantillons 16 bits, sur place (saturation aux bornes).
+/// Son coupé (passage SponsorBlock réglé sur « Couper le son »).
+pub static MUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn apply_gain(b: *mut u8, bytes: i32) {
+    if MUTE.load(Relaxed) && !b.is_null() && bytes > 0 {
+        unsafe { std::ptr::write_bytes(b, 0, bytes as usize) };
+        return;
+    }
     let g = f32::from_bits(GAIN.load(Relaxed));
     if (g - 1.0).abs() < 0.01 || b.is_null() || bytes < 2 {
         return;

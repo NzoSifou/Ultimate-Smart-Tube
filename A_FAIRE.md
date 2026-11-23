@@ -43,23 +43,20 @@ faits ; une fois faits, on les retire au bout d'un moment.
   « Ne pas recommander la chaîne / Nous ne vous recommanderons plus les vidéos de cette chaîne » : Confirmer /
   Retour). Aujourd'hui : notre ancienne fenêtre centrée, différente.
 
-**3. SponsorBlock, à revoir** (fonctionne déjà ; à faire après 1 et 2)
-- [ ] Pour chaque catégorie : l'afficher ou non sur la barre de lecture, et choisir son action, indépendamment
-  (on peut l'afficher sur la barre sans rien faire).
-- [ ] 4 actions : Ne rien faire ; Couper le son (pendant le passage) ; Confirmer avec OK ; Passer automatiquement
-  (le comportement actuel).
-- [ ] « Confirmer avec OK » : en entrant dans le passage, une petite fenêtre flottante qui ne gêne pas la vidéo
-  (coins arrondis, gris de YouTube, peut-être translucide ; en haut à gauche plutôt qu'à droite où il y a
-  l'horloge), avec un texte selon la catégorie (« Appuyez sur OK pour passer : Message sponsorisé »). Pendant le
-  passage, OK passe la séquence au lieu d'afficher les commandes ou de mettre en pause. En haut ou en bas de la
-  fenêtre : un trait de la couleur de la partie lue de la barre, qui se vide de 100 % (début du passage) à 0 %
-  (fin) — on voit combien dure le passage sans afficher de secondes ; la fenêtre disparaît à 0 %. (L'utilisateur
-  appuie sur OK par habitude dans son client actuel sans savoir si le passage est long ; SmartTube Beta ne
-  montrait qu'un rectangle semi-transparent « appuyez sur OK », on veut mieux.)
-- [ ] Paramètres : même présentation que la page des sections (catégories) : par catégorie, une pastille de couleur
-  + le nom (« Message sponsorisé »…), un bouton œil (visible sur la barre ou non), puis une liste déroulante (OK →
-  menu : Ne rien faire / Couper le son / Confirmer avec OK / Passer automatiquement). La pastille est
-  sélectionnable : OK dessus permet de changer la couleur de la catégorie.
+**3. SponsorBlock, à revoir** (fait le 24 nov.)
+- [x] Pour chaque catégorie : affichée ou non sur la barre de lecture (œil), et son action, indépendamment.
+  Réglages « sb_<catégorie> » ; sans réglage, repris de l'ancien choix global (Sponsors, autopromo et rappels…).
+- [x] 4 actions : Ne rien faire ; Couper le son (pendant le passage, message « Son coupé : … ») ; Confirmer avec
+  OK ; Passer automatiquement.
+- [x] « Confirmer avec OK » : fenêtre en haut à gauche (gris de YouTube translucide, coins arrondis, pastille de la
+  catégorie, « Appuyez sur OK pour passer : Autopromotion »), trait de la couleur de la barre lue qui se vide de
+  100 % à 0 % pendant le passage ; disparaît à la fin. Vérifié sur la TV (MrBeast 0e3GPea1Tyg, autopromo à 13:11).
+  Commandes masquées : OK passe le passage, Retour ferme la fenêtre.
+- [ ] À vérifier sur la TV : l'appui sur OK pendant la fenêtre (le saut), Retour, et le son réellement coupé.
+- [x] Paramètres : page « SponsorBlock » comme la page Sections : pastille + nom, œil, action en liste déroulante
+  (menu des 4 actions) ; OK sur la pastille : 12 couleurs. « Moment fort » : œil et couleur seulement (repère).
+- [x] « Oublier la session web » demande maintenant une confirmation (24 nov. : oubliée par erreur pendant les
+  tests ; à lier à nouveau par l'utilisateur).
 
 ### Pages de chaîne (23 nov. au soir, captures ref/youtube/16d à 16h)
 

@@ -86,3 +86,5 @@ pub const ARROW_UPWARD: u32 = 0xe5d8;
 pub const PERSON_REMOVE: u32 = 0xef66;
 pub const INFO: u32 = 0xe88e;
 pub const TRENDING_UP: u32 = 0xe8e5;
+pub const EXPAND_MORE: u32 = 0xe5cf;
+pub const VOLUME_OFF: u32 = 0xe04f;
