@@ -60,7 +60,7 @@ pub enum Ev {
     PageMore(String, Vec<Row>, String),
     /// menu d'options d'une vidéo, playlists où l'enregistrer, message à afficher
     Menu(String, Vec<(usize, String, String, String)>),
-    Pls(String, Vec<(String, String, bool)>),
+    Pls(String, Vec<(String, String, bool)>, Vec<String>),
     /// motifs de signalement : (id, libellé, motifs secondaires (id, libellé))
     Reasons(Vec<(String, String, Vec<(String, String)>)>),
     Msg(String),
@@ -194,6 +194,11 @@ pub fn start(c: Cfg) {
     thread::Builder::new().name("ui".into()).spawn(move || run(c, rx)).unwrap();
     spawn_boot(c2, 0);
     crate::cast::start();
+}
+
+/// Horloge en millisecondes (animations sans état : roue de chargement, squelettes).
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn now_unix() -> i64 {
@@ -773,6 +778,12 @@ struct St {
     rfoc_at: Instant,
     /// Short où l'on s'est abonné : la ligne « Abonné » reste affichée
     rsub: Option<String>,
+    /// chaîne ouverte depuis un Short : Retour revient sur le Short
+    chan_reel: bool,
+    /// « Enregistrer la vidéo » : vidéo, playlists (id, nom, contient), vignettes
+    spls_for: String,
+    spls: Vec<(String, String, bool)>,
+    spls_th: Vec<String>,
     /// piste audio choisie pour la vidéo en cours (Plus → Piste audio) : (vidéo, piste)
     a_force: Option<(String, String)>,
     /// Signaler : motifs de YouTube, motif principal choisi
@@ -959,6 +970,10 @@ impl St {
             any |= self.rfoc == 0 && t > Duration::from_millis(2900) && t < Duration::from_millis(4300);
             any |= self.rail && !self.paused;
         }
+        // message (bulle) : apparition et disparition en fondu, même sur une vidéo sans commandes affichées
+        any |= self.toast.as_ref().is_some_and(|t| t.1.elapsed() < Duration::from_millis(3050));
+        // Short qui se charge : la roue tourne
+        any |= self.reel && (self.playing.is_some() || self.pending_play.is_some() || self.replay.is_some()) && !self.reel_ready();
         any
     }
 
@@ -1506,7 +1521,8 @@ impl St {
     }
 
     fn big_video(&self) -> bool {
-        self.playing_id.as_ref().and_then(|id| self.res.get(id)).is_some_and(|r| r.0.h > 1080)
+        // 4K : petit côté au-delà de 1080 (un Short vertical 1080×1920 n'en est pas un)
+        self.playing_id.as_ref().and_then(|id| self.res.get(id)).is_some_and(|r| r.0.h.min(r.0.w) > 1080)
     }
 
     fn stop_playing(&mut self) {
@@ -1563,7 +1579,7 @@ impl St {
         if self.menu.is_some() {
             return self.key_menu(k);
         }
-        if self.playing.is_some() {
+        if self.playing.is_some() || (self.reel && (self.replay.is_some() || self.pending_play.is_some())) {
             return self.key_play(k);
         }
         let n = self.rows().len();
@@ -2316,6 +2332,10 @@ impl St {
         if self.picker.is_some() || (self.rail && self.rail_acct && self.playing.is_none()) {
             return self.draw_picker_panel(gl);
         }
+        // Short en cours de chargement : le lecteur de Shorts reste affiché (cadre noir + roue)
+        if self.reel && (self.playing.is_some() || self.replay.is_some() || self.pending_play.is_some()) {
+            return self.draw_reel(gl);
+        }
         if self.playing.is_none() && self.replay.is_some() {
             let s = "Chargement…";
             let w = gl.measure(s, 32, 0);
@@ -2506,6 +2526,10 @@ fn new_st(c: Cfg) -> St {
         rfoc: 0,
         rfoc_at: Instant::now(),
         rsub: None,
+        chan_reel: false,
+        spls_for: String::new(),
+        spls: vec![],
+        spls_th: vec![],
         a_force: None,
         reasons: vec![],
         reason_i: 0,
@@ -2666,7 +2690,16 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.reasons = v;
                     dirty = true;
                 }
-                Ev::Pls(id, pls) => {
+                Ev::Pls(id, pls, ths) => {
+                    // « Enregistrer la vidéo » (panneau du lecteur) : liste et vignettes
+                    if st.sheet == 12 && st.spls_for == id {
+                        for u in &ths {
+                            st.want_pl_thumb(u);
+                        }
+                        st.spls = pls.clone();
+                        st.spls_th = ths;
+                        dirty = true;
+                    }
                     if let Some(m) = st.menu.as_mut().filter(|m| m.id == id) {
                         m.pls = pls;
                         m.mode = 1;
@@ -2777,10 +2810,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Ended if st.reel => {
-                    // les Shorts tournent en boucle
-                    if let Some(id) = st.rlist.get(st.ridx).cloned() {
-                        st.play(id, None);
-                    }
+                    // les Shorts tournent en boucle, sur place (ou défilement automatique)
+                    st.reel_ended();
+                    dirty = true;
                 }
                 // fin d'un aperçu (aucune lecture en cours) : rien à enchaîner
                 Ev::Ended if st.playing.is_none() => {}

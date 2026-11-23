@@ -282,7 +282,10 @@ pub fn playlists(a: &Acct, id: &str) -> Result<String, String> {
             Value::Object(m) => {
                 if let Some(p) = m.get("playlistAddToOptionRenderer") {
                     if let Some(pid) = p["playlistId"].as_str() {
-                        o.push_str(&format!("p {pid}\t{}\t{}\n", clean(&text(&p["title"])), (p["containsSelectedVideos"].as_str() == Some("ALL")) as u8));
+                        // miniature de la playlist (appli TV : petite vignette 16:9 devant le nom)
+                        let th = find(&p["thumbnail"], "url").and_then(|u| u.as_str()).unwrap_or("");
+                        let th = if th.starts_with("//") { format!("https:{th}") } else { th.to_owned() };
+                        o.push_str(&format!("p {pid}\t{}\t{}\t{}\n", clean(&text(&p["title"])), (p["containsSelectedVideos"].as_str() == Some("ALL")) as u8, clean(&th)));
                     }
                     return;
                 }

@@ -12,6 +12,8 @@ pub struct Brand {
     pub title: Option<String>,
     /// instant (s) de l'image choisie par la communauté
     pub time: Option<f64>,
+    /// sinon, image à un instant tiré au hasard par DeArrow (comportement par défaut de l'extension)
+    pub rand: Option<f64>,
 }
 
 type Map = Arc<HashMap<String, Brand>>;
@@ -50,11 +52,13 @@ fn brand(v: &Value) -> Brand {
     let pick = |k: &str| v[k].as_array().and_then(|a| a.iter().find(ok)).filter(|x| x["original"].as_bool() != Some(true));
     let title = pick("titles")
         .and_then(|x| x["title"].as_str())
-        // « > » en tête : ne pas reformater ; on garde le texte tel quel
-        .map(|t| t.trim_start_matches('>').replace(['\t', '\n', '\r'], " ").trim().to_owned())
+        // « > » devant un mot : casse à garder telle quelle (consigne de formatage), pas à afficher
+        .map(|t| t.trim_start_matches('>').replace(" >", " ").replace(['\t', '\n', '\r'], " ").trim().to_owned())
         .filter(|t| !t.is_empty());
     let time = pick("thumbnails").and_then(|x| x["timestamp"].as_f64()).filter(|t| *t >= 0.0);
-    Brand { title, time }
+    let dur = v["videoDuration"].as_f64().unwrap_or(0.0);
+    let rand = v["randomTime"].as_f64().filter(|r| dur > 0.0 && *r > 0.0 && *r < 1.0).map(|r| (r * dur * 1000.0).round() / 1000.0);
+    Brand { title, time, rand }
 }
 
 fn fetch(pre: &str) -> Result<HashMap<String, Brand>, String> {
@@ -68,7 +72,7 @@ fn fetch(pre: &str) -> Result<HashMap<String, Brand>, String> {
             let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
             for (id, b) in v.as_object().into_iter().flatten() {
                 let b = brand(b);
-                if b.title.is_some() || b.time.is_some() {
+                if b.title.is_some() || b.time.is_some() || b.rand.is_some() {
                     m.insert(id.clone(), b);
                 }
             }
@@ -202,7 +206,8 @@ pub fn apply(body: String) -> String {
 
 /// Miniature DeArrow (image de la vidéo choisie par la communauté), w×(w·9/16) en JPEG ; None si aucune.
 pub fn thumb(id: &str, w: u32) -> Option<Arc<Vec<u8>>> {
-    let t = lookup(&[id], Duration::from_millis(1500)).get(id)?.time?;
+    let b = lookup(&[id], Duration::from_millis(1500)).remove(id)?;
+    let t = b.time.or(b.rand)?;
     let w = if w == 0 { 640 } else { w.min(1280) };
     let key = format!("{id}/{w}/{t}");
     if let Some(b) = THUMBS.lock().unwrap().get_or_insert_default().get(&key) {

@@ -80,3 +80,4 @@ record_voice_over e91f
 flag f0c6
 feedback e87f
 add_comment e266
+arrow_upward e5d8

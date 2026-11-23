@@ -82,3 +82,4 @@ pub const RECORD_VOICE_OVER: u32 = 0xe91f;
 pub const FLAG: u32 = 0xf0c6;
 pub const FEEDBACK: u32 = 0xe87f;
 pub const ADD_COMMENT: u32 = 0xe266;
+pub const ARROW_UPWARD: u32 = 0xe5d8;
