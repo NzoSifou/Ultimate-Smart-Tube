@@ -58,12 +58,13 @@ faits ; une fois faits, on les retire au bout d'un moment.
   avec la session du compte (gardée 30 min) et envoie exactement ces requêtes ; la TV signale la sortie (f=1).
   Vérifié par simulation : 0 → 35 s, saut à 4:00, 4:10 → 4:20, sortie → YouTube affiche 52 % et reprise à 4:20.
   À confirmer par l'utilisateur sur une vraie lecture.
-- [ ] Historique, test de l'utilisateur du 23 nov. à 20 h 12 : « OLED TEST 120fps HDR » (AbttFjyfxx8, 14:38), saut
+- [x] Historique, test de l'utilisateur du 23 nov. à 20 h 12 : « OLED TEST 120fps HDR » (AbttFjyfxx8, 14:38), saut
   vers 7:00, ~20 s regardées, sortie → téléphone : vue en entier (100 %). Les envois de la TV étaient corrects
   (0 → 9 s, saut, 6:59 → 7:18, final). Rejoués à l'identique depuis le serveur : bons sur d'autres vidéos
   (MrBeast : reprise 4:27 ; LxnMg0I0LZM redescendue de 100 % à 0:40), mais AbttFjyfxx8 reste à 100 % même avec une
   séance correcte → quelque chose d'autre l'a marquée « vue en entier » (autre appareil, appli officielle, test
-  HDR ?). À refaire par l'utilisateur sur une vidéo longue jamais regardée.
+  HDR ?). Confirmé par l'utilisateur : vidéo déjà lancée ailleurs avant. À refaire sur une vidéo longue jamais
+  regardée nulle part.
 - [ ] Shorts : étiquette « Doublée automatiquement » au-dessus du titre (appli TV), à reprendre.
 - [ ] Assistant Google : « Chercher X sur Ultimate Smart Tube » part vers YouTube (l'Assistant ne connaît que les
   applis enregistrées chez Google). Remplacer YouTube pour « Cherche X sur YouTube » : pas d'interception possible
