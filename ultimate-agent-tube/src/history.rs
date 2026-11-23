@@ -501,7 +501,26 @@ pub fn notif_get(dev: &str, c: &str, v: &str) -> Result<String, String> {
     let c = session(dev, c)?;
     // vidéo : réponse « next » ; chaîne (UC…) : sa page (« browse »), bouton Abonné de l'en-tête
     let r = if v.len() == 24 && v.starts_with("UC") { innertube("browse", &c, json!({"browseId": v}))? } else { innertube("next", &c, json!({"videoId": v}))? };
-    let Some(t) = find_key(&r, "subscriptionNotificationToggleButtonRenderer") else { return Ok(String::new()) };
+    let Some(t) = find_key(&r, "subscriptionNotificationToggleButtonRenderer") else {
+        // DEBUG temporaire : forme du bouton sur la page de chaîne
+        let js = r.to_string();
+        let mut i = 0;
+        let mut n = 0;
+        while let Some(k) = js[i..].find("modifyChannelNotificationPreferenceEndpoint") {
+            let at = i + k;
+            let from = js[..at].char_indices().rev().nth(900).map_or(0, |x| x.0);
+            println!("DEBUG notif {n} : {}", &js[from..(at + 200).min(js.len())]);
+            i = at + 10;
+            n += 1;
+            if n >= 4 {
+                break;
+            }
+        }
+        if let Some(k) = js.find("subscribeButtonViewModel") {
+            println!("DEBUG sub : {}", &js[k..(k + 1500).min(js.len())]);
+        }
+        return Ok(String::new());
+    };
     let kind = |icon: &str| match icon {
         "NOTIFICATIONS_ACTIVE" => "all",
         "NOTIFICATIONS_NONE" => "perso",
