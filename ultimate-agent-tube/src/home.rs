@@ -245,9 +245,11 @@ pub fn menu(a: &Acct, id: &str) -> Result<String, String> {
     if let Some(p) = panel {
         let tok = acct::token(a)?;
         let v = call("get_panel", &tok, json!({"context": ctx(), "panelId": "PAcontext_menu", "params": p.replace("%3D", "=")}))?;
-        let h = find(&v, "overlayPanelHeaderRenderer");
-        if let Some(h) = h {
-            head = format!("H {}\n", clean(&text(&h["subtitle"])));
+        // en-tête du panneau (« Chaîne • @identifiant »), pas celui de la confirmation plus bas
+        let h = &v["content"]["engagementPanelSectionListRenderer"]["header"]["overlayPanelHeaderRenderer"];
+        let sub = text(&h["subtitle"]);
+        if !sub.is_empty() {
+            head = format!("H {}\n", clean(&sub));
         }
         let mut items: Vec<(String, Value)> = Vec::new();
         for it in find(&v, "listItems").and_then(|x| x.as_array()).into_iter().flatten() {

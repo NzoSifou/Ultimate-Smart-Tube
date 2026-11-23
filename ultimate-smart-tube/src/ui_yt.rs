@@ -498,7 +498,7 @@ pub struct MenuSt {
     pub sub: String,
     pub items: Vec<(usize, String, String, String)>,
     pub pls: Vec<(String, String, bool)>,
-    /// 0 options, 1 playlists
+    /// 0 options, 1 playlists, 2 confirmation (« Ne pas recommander la chaîne »)
     pub mode: u8,
     pub sel: usize,
     pub loading: bool,
@@ -517,6 +517,23 @@ pub struct Sb {
 }
 
 pub fn fetch_menu(c: &super::Cfg, id: &str) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = q(&c, &format!("/v1/menu?id={id}")) else { return };
+        let head = s.lines().find_map(|l| l.strip_prefix("H ")).map(|h| (usize::MAX, "H".to_string(), h.to_string(), String::new()));
+        let items = head
+            .into_iter()
+            .chain(s.lines().filter_map(|l| l.strip_prefix("m ")).filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                Some((f.first()?.parse().ok()?, f.get(1)?.to_string(), f.get(2)?.to_string(), f.get(3).unwrap_or(&"").to_string()))
+            }))
+            .collect();
+        send(Ev::Menu(id, items));
+    });
+}
+
+#[allow(dead_code)]
+fn fetch_menu_old(c: &super::Cfg, id: &str) {
     let (c, id) = (c.clone(), id.to_owned());
     thread::spawn(move || {
         let Ok(s) = q(&c, &format!("/v1/menu?id={id}")) else { return };
@@ -6158,12 +6175,28 @@ impl St {
         let n = if m.mode == 0 { m.items.len() } else { m.pls.len() };
         match k {
             4 | 111 | 21 => {
-                if m.mode == 1 && !m.items.is_empty() {
+                if (m.mode == 1 || m.mode == 2) && !m.items.is_empty() {
                     m.mode = 0;
                     m.sel = 0;
                 } else {
                     self.menu = None;
                 }
+            }
+            // confirmation : Confirmer / Retour
+            19 | 20 if m.mode == 2 => m.sel = (k == 20) as usize,
+            23 | 66 | 96 if m.mode == 2 => {
+                let (id, conf) = (m.id.clone(), m.sel == 0);
+                let i = m.items.iter().find(|x| x.1 == "fbc").map(|x| x.0);
+                if conf {
+                    self.menu = None;
+                    if let Some(i) = i {
+                        menu_act(&self.c, format!("/v1/menu_do?id={id}&i={i}"), None);
+                    }
+                } else {
+                    m.mode = 0;
+                    m.sel = m.items.iter().position(|x| x.1 == "fbc").unwrap_or(0);
+                }
+                return true;
             }
             19 => m.sel = m.sel.saturating_sub(1),
             20 => m.sel = (m.sel + 1).min(n.saturating_sub(1)),
@@ -6172,6 +6205,14 @@ impl St {
                 if m.mode == 0 {
                     let (i, kind, _, extra) = m.items[m.sel].clone();
                     match kind.as_str() {
+                        "play" => {
+                            self.menu = None;
+                            self.play(id, None);
+                        }
+                        "fbc" => {
+                            m.mode = 2;
+                            m.sel = 0;
+                        }
                         "pl" => {
                             m.loading = true;
                             fetch_pls(&self.c, &id);
@@ -6206,38 +6247,81 @@ impl St {
     }
 
     /// Menu d'options (appli TV) : fenêtre centrée, titre de la vidéo, chaîne, entrées en pastilles.
+    /// Menu d'options (appui long), comme l'appli TV (mesuré sur les captures de l'utilisateur) : panneau à droite
+    /// sur la page assombrie, miniature 611×341, titre gras sur 3 lignes, « Chaîne • @identifiant », puis cartes
+    /// 611×95 tous les 108 px qui défilent sous l'en-tête (blanche sous la sélection). Playlists et
+    /// confirmation dans le même panneau.
     pub(super) fn draw_menu(&self, gl: &mut Gl) {
         let Some(m) = &self.menu else { return };
         let a = gl.alpha;
         gl.alpha = 1.0;
+        const PANEL: Rgba = [0.094, 0.094, 0.094, 1.0];
+        const CARD: Rgba = [0.184, 0.184, 0.184, 1.0];
         gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
-        let labels: Vec<(String, Option<bool>)> = if m.mode == 0 {
-            m.items.iter().map(|x| (x.2.clone(), None)).collect()
-        } else {
-            m.pls.iter().map(|p| (p.1.clone(), Some(p.2))).collect()
-        };
-        let (w, x) = (760.0, 580.0);
-        let shown = labels.len().min(7);
-        let h = 200.0 + 100.0 * shown.max(1) as f32;
-        let y = (1080.0 - h) / 2.0;
-        gl.rrect(x, y, w, h, 28.0, [0.13, 0.13, 0.13, 1.0]);
-        let head = if m.mode == 1 { "Enregistrer dans…" } else { m.title.as_str() };
-        gl.text(head, x + 48.0, y + 74.0, 32, 2, FOC, w - 96.0);
-        let sub = if m.mode == 1 { m.title.as_str() } else { m.sub.as_str() };
-        gl.text(sub, x + 48.0, y + 114.0, 24, 0, TXT, w - 96.0);
-        if m.loading && labels.is_empty() {
-            gl.text("Chargement…", x + 48.0, y + 190.0, 26, 0, TXT, w - 96.0);
-        }
-        let off = m.sel.saturating_sub(shown.saturating_sub(1));
-        for (k, (l, chk)) in labels.iter().enumerate().skip(off).take(shown) {
-            let yy = y + 150.0 + 100.0 * (k - off) as f32;
-            let foc = k == m.sel;
-            gl.rrect(x + 32.0, yy, w - 64.0, 84.0, 42.0, if foc { FOC } else { [0.2, 0.2, 0.2, 1.0] });
-            let c = if foc { BLACK } else { FOC };
-            gl.text(l, x + 72.0, yy + 53.0, 28, 1, c, w - 220.0);
-            if *chk == Some(true) {
-                gl.icon(ic::CHECK, x + w - 92.0, yy + 42.0, 40, false, c);
+        gl.rrect(1201.0, 37.0, 680.0, 1006.0, 32.0, PANEL);
+        let (x, w) = (1236.0, 611.0);
+        if m.mode == 2 {
+            // confirmation (mesurée sur l'appli TV)
+            let (t, txt) = m.items.iter().find(|i| i.1 == "fbc").map(|i| {
+                let mut f = i.3.splitn(2, '\u{1}');
+                (f.next().unwrap_or("").to_owned(), f.next().unwrap_or("").to_owned())
+            }).unwrap_or_default();
+            gl.text(&t, x, 106.0, 36, 2, FOC, w);
+            for (i, l) in wrap(gl, &txt, 28, 0, w, 3).iter().enumerate() {
+                gl.text(l, x, 162.0 + 42.0 * i as f32, 28, 0, TXT, w);
             }
+            for (k, l) in ["Confirmer", "Retour"].iter().enumerate() {
+                let y = 252.0 + 108.0 * k as f32;
+                let foc = m.sel == k;
+                gl.rrect(x, y, w, 94.0, 16.0, if foc { FOC } else { CARD });
+                gl.text(l, x + 24.0, y + 58.0, 30, 1, if foc { INK } else { FOC }, w - 48.0);
+            }
+            gl.alpha = a;
+            return;
+        }
+        // cartes : options, ou playlists (signet vide / plein)
+        let labels: Vec<(String, Option<bool>)> = if m.mode == 0 { m.items.iter().map(|x| (x.2.clone(), None)).collect() } else { m.pls.iter().map(|p| (p.1.clone(), Some(p.2))).collect() };
+        let top = 672.0;
+        let step = 108.0;
+        let sel = m.sel.min(labels.len().saturating_sub(1));
+        let scroll = (top + step * sel as f32 + 95.0 - 1007.0).max(0.0);
+        if m.loading && labels.is_empty() {
+            gl.text("Chargement…", x, top + 50.0, 28, 0, TXT, w);
+        }
+        for (k, (l, chk)) in labels.iter().enumerate() {
+            let y = top + step * k as f32 - scroll;
+            // partie visible entre l'en-tête et le bas du panneau
+            let (y0, y1) = (y.max(top - 10.0), (y + 95.0).min(1043.0));
+            if y1 <= y0 {
+                continue;
+            }
+            let foc = k == sel;
+            gl.rrect(x, y0, w, y1 - y0, 16.0, if foc { FOC } else { CARD });
+            if y >= top - 10.0 && y + 70.0 <= 1043.0 {
+                let c = if foc { INK } else { FOC };
+                gl.text(l, x + 24.0, y + 59.0, 30, 1, c, w - 100.0);
+                if let Some(on) = chk {
+                    gl.icon(ic::BOOKMARK, x + w - 42.0, y + 47.0, 36, *on, c);
+                }
+            }
+        }
+        // en-tête fixe : miniature, titre, chaîne (ou titre du choix des playlists)
+        gl.rect(1201.0, 37.0, 680.0, top - 10.0 - 37.0, PANEL);
+        gl.rrect(1201.0, 37.0, 680.0, 64.0, 32.0, PANEL);
+        if m.mode == 1 {
+            gl.text("Enregistrer la vidéo", x, 106.0, 36, 2, FOC, w);
+            gl.text_wrap(&m.title, x, 162.0, 42.0, 28, 0, TXT, w, 2);
+        } else {
+            match self.tex.get(&m.id) {
+                Some(&t) => gl.rimage(t, x, 72.0, w, 341.0, 13.0, 1.0),
+                None => gl.rrect(x, 72.0, w, 341.0, 13.0, CARD),
+            }
+            let lines = wrap(gl, &m.title, 34, 2, w, 3);
+            for (i, l) in lines.iter().enumerate() {
+                gl.text(l, x, 473.0 + 48.0 * i as f32, 34, 2, FOC, w);
+            }
+            let sy = 473.0 + 48.0 * lines.len().max(1) as f32 + 6.0;
+            gl.text(&m.sub, x, sy.min(626.0), 28, 0, TXT, w);
         }
         gl.alpha = a;
     }

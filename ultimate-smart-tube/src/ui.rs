@@ -2749,6 +2749,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Menu(id, items) => {
                     if let Some(m) = st.menu.as_mut().filter(|m| m.id == id) {
+                        // « H » : ligne « Chaîne • @identifiant » de l'en-tête
+                        if let Some(h) = items.iter().find(|x| x.1 == "H") {
+                            m.sub = h.2.clone();
+                        }
+                        let items = items.into_iter().filter(|x| x.1 != "H").collect();
                         m.items = items;
                         m.loading = false;
                         dirty = true;
