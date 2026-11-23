@@ -328,7 +328,7 @@ fn pl_thumbs(tok: &str) -> HashMap<String, String> {
         let Ok(v) = acct::api_get(&url, tok) else { break };
         for it in v["items"].as_array().into_iter().flatten() {
             let th = &it["snippet"]["thumbnails"];
-            if let (Some(id), Some(u)) = (it["id"].as_str(), th["medium"]["url"].as_str().or(th["default"]["url"].as_str())) {
+            if let (Some(id), Some(u)) = (it["id"].as_str(), th["medium"]["url"].as_str().or(th["default"]["url"].as_str()).filter(|u| !u.contains("no_thumbnail"))) {
                 m.insert(id.to_owned(), u.to_owned());
             }
         }

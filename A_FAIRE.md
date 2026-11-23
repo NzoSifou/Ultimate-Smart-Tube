@@ -43,6 +43,20 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] « Émissions recommandées » (playlists) : couverture envoyée par le serveur (elle manquait → gris).
   Non revu à l'écran : la rangée n'était pas sur l'accueil au moment du test.
 - [x] Miniature de Short absente (sardefault/oardefault en 404) : repli sur oar2, puis 16:9 recadrée.
+- [ ] Historique (23 nov. au soir) : toujours faux chez l'utilisateur (vidéo de 24 min arrêtée au milieu → ~15 %).
+  Constat : depuis l'ajout de « rt » etc. (22 nov.), YouTube ne retenait plus rien (toutes les vidéos à 10 %, le
+  minimum). Nouveau format copié sur SmartTube (client Android TV libre dont l'historique fonctionne) : adresses
+  minimales www.youtube.com/api/stats/playback|watchtime avec seulement ns, ver, docid, len, st, et, cmt, cpn et
+  ei/vm/of de la réponse « player », final=1 dans les 5 derniers %. Essais simulés depuis le serveur, en temps réel :
+  0 → 100 s (10 s entre envois) sur 3:19 → 25 % ; 0 → 240 s (20 s) sur 8:15 → 40 % et reprise à 3:20 ; séance
+  commencée à 1:40 (2 envois) → rien. Mieux qu'avant, mais les ~40-50 dernières secondes ne comptent pas et une
+  séance commencée au milieu non plus. Piste suivante : copier exactement un vrai lecteur connecté — demander à
+  l'utilisateur un export HAR de youtube.com (Firefox connecté, F12 → Réseau) pendant une lecture avec un saut.
+- [ ] Shorts : étiquette « Doublée automatiquement » au-dessus du titre (appli TV), à reprendre.
+- [ ] Assistant Google : « Chercher X sur Ultimate Smart Tube » part vers YouTube (l'Assistant ne connaît que les
+  applis enregistrées chez Google). Remplacer YouTube pour « Cherche X sur YouTube » : pas d'interception possible
+  sans root ; pistes : désactiver l'appli YouTube (adb, réversible) et voir vers qui l'Assistant se tourne, ou un
+  service d'accessibilité qui ferme YouTube et rouvre la recherche chez nous. À décider avec l'utilisateur.
 - [x] Clic sur une chaîne de « Vos chaînes préférées » : la TV la lançait comme une vidéo (« pas d'identifiant »),
   ouvre maintenant la page de la chaîne ; un Short de la rangée « Shorts » ouvre le lecteur de Shorts.
   À vérifier par l'utilisateur (la rangée des chaînes n'était pas sur l'accueil pendant le test).
@@ -70,7 +84,8 @@ faits ; une fois faits, on les retire au bout d'un moment.
   POST RotateCookies [m,"jeton",o,l], intervalle conseillé par YouTube (600 s), pas de rotation juste après une
   liaison ni au redémarrage (évite le 429). Vérifié le 22 nov. à 3 h 02 : nouveau __Secure-1PSIDTS/3PSIDTS reçu,
   session toujours valide. (Avant : corps factice → seulement SIDCC → session morte au bout de ~5 h.)
-- [ ] Confirmer que la session tient plus de 24 h (liaison du 22 nov. à 4 h 16) : `docker logs` ne doit pas
+- [x] Confirmé le 23 nov. à 18 h 22 (plus de 38 h) : aucune « SESSION WEB EXPIRÉE » dans les journaux. Ancien point :
+  confirmer que la session tient plus de 24 h (liaison du 22 nov. à 4 h 16) : `docker logs` ne doit pas
   contenir « SESSION WEB EXPIRÉE » (vérification chaque heure par le serveur). Le 22 nov. à 16 h (≈ 12 h) : toujours
   valide, renouvelée toutes les 10 min (nouveaux PSIDTS). À revérifier après 4 h 16 le 23 nov.
 - [x] Historique : reprise en cours de vidéo (arrêt au milieu → le téléphone montrait ~1/4). Envois corrigés le
@@ -302,36 +317,33 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [ ] Son de l'aperçu (coupé / bas) : l'aperçu est lu sans piste son aujourd'hui (il faudrait la télécharger aussi).
 - [ ] Économiseur d'écran : miniatures des abonnements qui défilent.
 
-## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui) — liste à jour du 22 nov. au soir
+## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui) — liste à jour du 23 nov. au soir
 
 Important :
 - Deux liaisons Ultimate Firefox Tube en même temps.
-- Session web qui tient plus de 24 h (liaison du 22 nov. à 4 h 16).
-- Historique : reprise d'une vidéo arrêtée au milieu, vue sur le téléphone (envois corrigés le 22 nov. au soir :
-  cadence de l'appli web 10/20/30 s puis 40 s, et un saut dans la vidéo ne compte plus comme regardé).
+- Historique : une vidéo regardée en continu depuis le début puis arrêtée au milieu (nouveau format d'envoi du
+  23 nov. au soir, voir « Historique YouTube » plus haut).
 
 Lecteur :
-- Chapitre précédent / suivant avec les touches ⏮ ⏭ de la télécommande.
-- Fin de vidéo : se déplacer sur la carte « À suivre » ne doit pas arrêter le décompte.
-- Icône de « Liens dans la vidéo » après une mise en veille / un retour dans l'appli (ne doit plus être une miniature).
-- Shorts lancés hors de l'écran Shorts (cast, recherche, rangée) : bon format avec bandes noires, plus étirés.
-- Miniatures de la rangée des chapitres sans bandes noires (sur la vidéo où c'était visible).
-- ⚙ du lecteur : « Remplir l'écran ».
-- Son aux différentes vitesses ; HDR : rendu à l'écran.
-- Quitter une vidéo en deux appuis sur Retour (réglage).
-
-Paramètres ajoutés :
-- « Volume des vidéos » (à l'oreille : une vidéo très forte doit être baissée).
-- « Sous-titres automatiques » → Langue étrangère.
-- « Délai de l'aperçu vidéo » ; Personnalisation : durée, badges, vues et date sur les cartes.
+- Enregistrer (bouton du lecteur et Plus des Shorts) : un seul panneau « Enregistrer la vidéo » à droite, comme
+  l'appli TV (vignettes, signet vide / plein) ; Retour revient au menu Plus.
+- ⚙ et panneaux : la vidéo réduite garde son format (plus d'image étirée en hauteur).
+- Bulle « Appuyez de nouveau sur Retour pour quitter la vidéo » visible sur la vidéo.
+- Shorts : défilement automatique (flèche barrée = désactivé), chargement dans le cadre (plus d'écran noir plein),
+  interface gardée quand le Short recommence, Retour depuis la chaîne → le Short.
+- Shorts : description vide → « Pas de description disponible pour cette vidéo » (comme l'appli TV).
+- « Volume des vidéos » (à l'oreille : une vidéo très forte doit être baissée) — en attente d'une vidéo pour tester.
 
 Compte, cast, divers :
-- Liste de diffusion du téléphone : « TV (Ultimate Smart Tube) ».
-- Cast depuis le vrai téléphone.
-- Menu d'options : À regarder plus tard, Masquer, ajout à une playlist (écrivent sur le compte).
+- Menu d'options : appui long sur OK sur une carte vidéo (À regarder plus tard, Masquer, ajout à une playlist).
 - Lecture d'une playlist dans l'ordre jusqu'au bout ; multi-comptes avec un deuxième compte Google.
-- Recherche par l'Assistant Google au-delà du premier essai.
-- Aperçu vidéo sur les cartes (rendu) ; DeArrow : miniatures.
+- DeArrow : titres et miniatures (miniature tirée de la vidéo pour toutes les vidéos connues de DeArrow, plus
+  seulement celles qui ont une image proposée ; titres seulement là où la communauté en a proposé).
+
+Validé par l'utilisateur le 23 nov. : session web au-delà de 24 h (aucune expiration dans les journaux), décompte de
+« À suivre », icône « Liens dans la vidéo », Shorts au bon format hors de l'écran Shorts, vignettes des chapitres,
+Remplir l'écran, son aux vitesses, HDR, quitter en deux appuis, sous-titres automatiques, délai de l'aperçu,
+personnalisation des cartes, nom de cast, cast depuis le téléphone, aperçu vidéo sur les cartes.
 
 Validé par l'utilisateur le 22 nov. : écran de fin, compte à rebours, avance rapide maintenue, retour depuis une
 chaîne, fermeture d'un vrai onglet Firefox, lecture en boucle, télécommande web, chapitres (barre, touches de la
