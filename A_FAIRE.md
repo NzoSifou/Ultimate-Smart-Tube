@@ -8,13 +8,23 @@ faits ; une fois faits, on les retire au bout d'un moment.
 ### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
 
 **1. Commentaires** (à commencer en premier)
-- [ ] Publier un commentaire (case « Commenter en tant que … » : aujourd'hui « pas encore disponible »).
-- [ ] Commentaire ouvert (OK sur un commentaire) : comme l'appli TV, le commentaire en entier (barre de défilement
+- [x] Publier un commentaire (24 nov.) : comme l'appli TV (« Utiliser la voix »), OK sur « Commenter en tant que … »
+  lance la dictée (texte entendu affiché dans la case), puis confirmation « Publier ce commentaire ? » ; publication
+  par la session web du compte (createCommentParams de la section, comment/create_comment). Case ajoutée aussi au
+  lecteur classique. Dictée vérifiée ; publication non essayée (écrirait un vrai commentaire public).
+- [ ] Répondre à un commentaire (« Répondre en tant que … ») : pas encore (jeton de réponse à trouver).
+- [ ] J'aime / Je n'aime pas / Signaler sur un commentaire : boutons affichés, actions pas encore.
+- [x] Commentaire ouvert (24 nov., captures ref/youtube/08c à 08g) : panneau « Réponses » : auteur, texte entier en
+  12 lignes avec barre de défilement (Bas : 4 lignes de plus), boutons ronds J'aime / Je n'aime pas / Signaler,
+  « Répondre en tant que … », puis les réponses (API officielle, comments?parentId). Vérifié sur la TV.
+- [x] (ancien point) Commentaire ouvert (OK sur un commentaire) : comme l'appli TV, le commentaire en entier (barre de défilement
   s'il est trop long), ses boutons (J'aime, Je n'aime pas, etc.) et ses réponses. Exemple donné par l'utilisateur :
   premier commentaire de la vidéo « Je ne m'attendais pas à ça avant de jouer, mais wow ce petit jeu... - FEED IT »
   de Farod Live [REDIFF - VOD], très long ; à capturer sur l'appli officielle et copier au pixel.
 
-**2. Halo blanc** : sur l'appli officielle, un léger halo blanc entoure tous les boutons entièrement blancs quand
+**2. Halo blanc** (fait le 24 nov.) : mesuré sur le bouton lecture de l'appli TV : +16 de luminosité au bord
+  (blanc ~7 %) qui s'éteint en ~35 px ; seulement sur les boutons blancs du lecteur (cartes et pastilles des pages
+  n'en ont pas). Ajouté aux boutons ronds et pastilles sélectionnés des commandes du lecteur. Ancienne note : sur l'appli officielle, un léger halo blanc entoure tous les boutons entièrement blancs quand
   ils sont sélectionnés (« ça fait vraiment la différence »). À mesurer sur les captures (taille, dégradé, opacité)
   et à reproduire sur tous nos boutons blancs sélectionnés.
 
