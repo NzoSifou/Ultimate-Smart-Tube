@@ -196,8 +196,9 @@ static MENUS: Mutex<Option<HashMap<String, HashMap<String, Vec<(String, Value)>>
 /// Menu d'une carte (sans « Lire »), mis de côté jusqu'à `save_menus`.
 fn note_menu(id: &str, t: &Value) {
     if id == "W63yk5yq670" {
-        let js = t["onLongPressCommand"].to_string();
-        println!("DEBUG menu : {}", &js[..js.len().min(6000)]);
+        if let Some(p) = t["onLongPressCommand"]["showEngagementPanelEndpoint"]["globalConfiguration"]["params"].as_str() {
+            DBG_P.with(|d| *d.borrow_mut() = Some(p.to_owned()));
+        }
     }
     let items: Vec<(String, Value)> = t["onLongPressCommand"]["showMenuCommand"]["menu"]["menuRenderer"]["items"]
         .as_array()
@@ -221,8 +222,25 @@ fn note_menu(id: &str, t: &Value) {
     }
 }
 
+thread_local! { static DBG_P: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+
 /// Range les menus vus par ce fil pour le compte.
 fn save_menus(a: &Acct) {
+    if let Some(p) = DBG_P.with(|d| d.borrow_mut().take()) {
+        if let Ok(tok) = acct::token(a) {
+            let pp = p.replace("%3D", "=");
+            for ep in ["get_panel", "browse"] {
+                let body = if ep == "get_panel" { json!({"context": ctx(), "panelId": "PAcontext_menu", "params": pp}) } else { json!({"context": ctx(), "params": pp}) };
+                match call(ep, &tok, body) {
+                    Ok(v) => {
+                        let js = v.to_string();
+                        println!("DEBUG panel {ep} : {}", &js[..js.len().min(8000)]);
+                    }
+                    Err(e) => println!("DEBUG panel {ep} : erreur {e}"),
+                }
+            }
+        }
+    }
     let v: Vec<_> = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let mut g = MENUS.lock().unwrap();
     let m = g.get_or_insert_default().entry(a.id.clone()).or_default();
