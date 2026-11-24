@@ -463,7 +463,7 @@ Historique et liaison :
   compte Google (account/accounts_list avec le jeton de la TV et avec la session web), sinon la chaîne de la TV parmi
   celles du compte de la session, sinon le nom ; autre compte → refus, Firefox fermé, la page l'explique. Le
   journal du serveur indique ce qui a été trouvé (« vérification du compte »). À valider (et avec un autre compte).
-- [ ] Google ouvert directement sur le mot de passe avec l'e-mail du compte de la TV. 1er essai raté (24 nov.) :
+- [x] Validé par l'utilisateur le 24 nov. : Google ouvert directement sur le mot de passe avec l'e-mail du compte de la TV. 1er essai raté (24 nov.) :
   l'e-mail du compte de la TV est dans « accountByline » (pas dans l'en-tête cherché), et Google s'arrête de toute
   façon sur l'étape de l'adresse (champ rempli par « Email= »). Corrigé : e-mail lu au bon endroit, l'extension de
   Firefox appuie une fois sur « Suivant » si le champ contient exactement cet e-mail. Vérifié côté serveur : page
