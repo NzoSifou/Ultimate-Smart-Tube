@@ -202,6 +202,13 @@ faits ; une fois faits, on les retire au bout d'un moment.
   ghcr.io/nzosifou/ultimate-firefox:latest (GitHub Actions, publique). Au repos : contrôleur + websockify ;
   par liaison : Firefox temporaire en kiosque sur un profil neuf (TigerVNC + matchbox, écran à la taille de
   l'onglet), vue sans barre noVNC, pavé numérique, collage tapé, touches répétées ; fermé dès l'envoi de la session.
+- [x] Écran de liaison (24 nov., demande de l'utilisateur, capture de la connexion de l'appli TV) : bouton
+  « Lier la session » → plein écran « Lier votre compte YouTube » (description, un seul bouton « Générer un
+  nouveau code » qui renouvelle code et QR code), QR code comme YouTube (points ronds, repères arrondis, carte
+  blanche) vers ultimate-smart-tube.local/link?code=ABC123 ; à l'écran seulement « ultimate-smart-tube.local ».
+  Page : / et /link identiques ; avec ?code= les 6 cases sont remplies et la TV reconnue, il reste « Continuer ».
+  Données du QR vérifiées (décodées) ; scan au téléphone à faire par l'utilisateur.
+- [ ] Logo de l'appli au centre du QR code (emplacement blanc prévu, ≈ 23 % du côté) : logo fourni plus tard.
 - [ ] Ultimate Firefox Tube : deux liaisons en même temps (deux codes, deux onglets) à vérifier.
 - [x] Ultimate Firefox Tube : fermeture manuelle de l'onglet détectée (22 nov.) par le journal de connexions de
   TigerVNC (plus aucune vue connectée depuis 6 s avant l'envoi de la session → annulée, Firefox fermé, la page
