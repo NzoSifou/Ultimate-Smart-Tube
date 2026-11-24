@@ -122,12 +122,22 @@ pub fn login_start(dev: &str) -> Result<(String, String, u64), String> {
 /// Attend que l'utilisateur saisisse le code, puis enregistre le compte et lie la TV.
 fn poll(cid: &str, csec: &str, dc: &str, mut iv: u64, exp: u64) -> Result<String, String> {
     let until = Instant::now() + Duration::from_secs(exp);
+    let mut net_fails = 0;
     while Instant::now() < until {
         thread::sleep(Duration::from_secs(iv));
-        let v = post_form(
+        // erreur réseau passagère : on réessaie (sinon le code serait perdu alors que la personne l'a validé)
+        let v = match post_form(
             "https://oauth2.googleapis.com/token",
             &[("client_id", cid), ("client_secret", csec), ("device_code", dc), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")],
-        )?;
+        ) {
+            Ok(v) => v,
+            Err(e) if net_fails < 10 => {
+                net_fails += 1;
+                println!("connexion par code : jeton pas encore lu ({e}), nouvel essai");
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         match v["error"].as_str() {
             Some("authorization_pending") => continue,
             Some("slow_down") => {
@@ -140,10 +150,20 @@ fn poll(cid: &str, csec: &str, dc: &str, mut iv: u64, exp: u64) -> Result<String
         let (Some(at), Some(rt)) = (v["access_token"].as_str(), v["refresh_token"].as_str()) else {
             return Err("réponse sans jeton".into());
         };
-        let me = api_get("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", at)?;
-        let ch = &me["items"][0];
-        let id = ch["id"].as_str().ok_or("ce compte Google n'a pas de chaîne YouTube")?.to_owned();
-        let name = ch["snippet"]["title"].as_str().unwrap_or("?").to_owned();
+        // compte : sa chaîne YouTube ; sans chaîne (ou API indisponible), son identité Google (accounts_list)
+        let me = api_get("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", at);
+        let ch = me.as_ref().ok().and_then(|m| m["items"][0]["id"].as_str().map(|id| (id.to_owned(), m["items"][0]["snippet"]["title"].as_str().unwrap_or("?").to_owned())));
+        let (id, name) = match ch {
+            Some(x) => x,
+            None => {
+                let why = me.err().unwrap_or_else(|| "pas de chaîne YouTube".into());
+                let i = crate::home::ids_with_token(at).map_err(|e| format!("compte introuvable ({why} ; {e})"))?;
+                let id = i.chans.first().cloned().or_else(|| i.gaia.map(|g| format!("G{g}"))).ok_or(format!("compte introuvable ({why})"))?;
+                let name = i.name.or(i.email).unwrap_or_else(|| "Compte".into());
+                println!("connexion par code : « {name} » sans chaîne lue par l'API ({why}), identifiant {id}");
+                (id, name)
+            }
+        };
         let ttl = v["expires_in"].as_u64().unwrap_or(3600);
         TOK.lock().unwrap().get_or_insert_default().insert(id.clone(), (at.to_owned(), Instant::now() + Duration::from_secs(ttl.saturating_sub(120))));
         return Ok(format!("{id}\t{name}\t{rt}"));
@@ -175,6 +195,7 @@ pub fn login_status(dev: &str) -> String {
         Some(Pend::Fail(e)) => {
             let e = e.clone();
             pm.remove(dev);
+            println!("connexion par code refusée pour la TV {dev} : {e}");
             return format!("fail {e}");
         }
         Some(Pend::Wait { .. }) => {

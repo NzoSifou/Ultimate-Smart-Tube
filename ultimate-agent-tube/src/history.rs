@@ -522,6 +522,8 @@ pub struct Ids {
     pub email: Option<String>,
     pub name: Option<String>,
     pub chans: Vec<String>,
+    /// identifiant Google (obfuscatedGaiaId) du compte sélectionné
+    pub gaia: Option<String>,
 }
 
 pub fn ids_of(v: &Value) -> Ids {
@@ -538,6 +540,12 @@ pub fn ids_of(v: &Value) -> Ids {
                     if o.name.is_none() {
                         o.name = txt(&h["name"]);
                     }
+                }
+                if o.gaia.is_none() {
+                    o.gaia = m.get("obfuscatedGaiaId").and_then(|x| x.as_str()).filter(|g| !g.is_empty() && g.chars().all(|c| c.is_ascii_alphanumeric())).map(str::to_owned);
+                }
+                if o.name.is_none() {
+                    o.name = m.get("accountName").and_then(txt);
                 }
                 // client TV : l'e-mail est la ligne sous le nom du compte (« accountByline »)
                 if o.email.is_none() {

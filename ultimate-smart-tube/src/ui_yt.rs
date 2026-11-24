@@ -5641,6 +5641,8 @@ impl St {
         center(gl, if p.host.is_empty() { "…" } else { p.host }, 818.0, 42, 2, WHITE);
         center(gl, "Saisissez le code", 885.0, 28, 0, SOFT);
         center(gl, if p.code.is_empty() { "…" } else { p.code }, 948.0, 52, 2, WHITE);
+        // messages (connexion refusée, session déjà liée…)
+        self.draw_toast(gl, 880.0);
         gl.present([0.0; 4]);
     }
 

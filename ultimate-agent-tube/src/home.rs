@@ -504,12 +504,17 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
     (out, sec)
 }
 
+/// Identité du compte Google d'un jeton d'accès (ajout d'un compte sans chaîne YouTube).
+pub fn ids_with_token(at: &str) -> Result<crate::history::Ids, String> {
+    call("account/accounts_list", at, json!({"context": ctx()})).map(|v| crate::history::ids_of(&v))
+}
+
 /// Identité du compte de la TV (e-mail du compte Google, chaînes), gardée 1 h.
 pub fn account_ids(a: &Acct) -> Result<crate::history::Ids, String> {
     static C: Mutex<Option<HashMap<String, (Instant, Option<String>, Option<String>, Vec<String>)>>> = Mutex::new(None);
     if let Some((at, e, n, ch)) = C.lock().unwrap().as_ref().and_then(|m| m.get(&a.id)).cloned() {
         if at.elapsed() < Duration::from_secs(3600) {
-            return Ok(crate::history::Ids { email: e, name: n, chans: ch });
+            return Ok(crate::history::Ids { email: e, name: n, chans: ch, gaia: None });
         }
     }
     let tok = acct::token(a)?;

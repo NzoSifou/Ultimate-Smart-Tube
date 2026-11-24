@@ -333,9 +333,13 @@ fn boot(c: Cfg, bg: u64) {
                     send(Ev::Login(code.into(), url.into()));
                 }
             }
-            Some(_) => {
+            Some(s) => {
                 let _ = std::fs::remove_file(&fs);
                 let _ = std::fs::remove_file(&fh);
+                // échec de la connexion (code validé mais compte refusé…) : la raison est affichée, puis nouveau code
+                if let Some(e) = s.strip_prefix("s fail ") {
+                    send(Ev::Err(format!("Connexion du compte impossible : {}", e.trim())));
+                }
                 if let Some(s) = st("/v1/login/start") {
                     let g = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
                     send(Ev::Login(g("c "), g("u ")));
