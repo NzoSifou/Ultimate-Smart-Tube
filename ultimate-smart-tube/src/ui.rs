@@ -3317,6 +3317,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.home.clear();
                     st.subs.clear();
                     st.rail = false;
+                    // fond de l'écran de connexion de l'appli TV
+                    st.want_banner(yt::LINK_BG);
                     // nouveau code : QR code de google.com/device avec ce code (Google n'a plus qu'à le confirmer)
                     if st.login.as_ref().map(|l| &l.0) != Some(&code) {
                         st.login_qr = None;

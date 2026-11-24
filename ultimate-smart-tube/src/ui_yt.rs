@@ -848,7 +848,7 @@ pub fn login_new(c: &super::Cfg) {
 }
 
 /// Fond de l'écran de liaison : celui de l'écran de connexion de l'appli TV officielle.
-const LINK_BG: &str = "https://www.gstatic.com/ytlr/img/uni_tube_gradient_1280x720.jpg";
+pub const LINK_BG: &str = "https://www.gstatic.com/ytlr/img/uni_tube_gradient_1280x720.jpg";
 
 /// Code de liaison : la page du serveur (adresse) l'attend avec les cookies.
 pub fn web_code(c: &super::Cfg) {
