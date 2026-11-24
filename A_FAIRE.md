@@ -461,8 +461,10 @@ Historique et liaison :
 - [ ] Deux liaisons Ultimate Firefox Tube en même temps (deux TV ou deux codes).
 - [ ] Connexion Google depuis un téléphone (24 nov.) : page détectée « téléphone » → Firefox en mode téléphone
   (agent Firefox pour Android, densité de l'écran du téléphone, plus de largeur minimale), écran net en pixels
-  réels ; bouton clavier en bas à droite (ouvre le clavier du téléphone : lettres, retour arrière, Entrée) ; deux
-  doigts pour faire défiler. Déployé, pas essayé jusqu'au bout (test interrompu : l'utilisateur liait en même temps).
+  réels ; bouton clavier en bas à droite (ouvre le clavier du téléphone : lettres, retour arrière, Entrée).
+  Retour de l'utilisateur (24 nov.) : disposition bonne, mais zoom au pincement et curseur qui glisse bouton enfoncé.
+  Corrigé : gestes d'une page de téléphone (toucher = clic, glisser = défilement avec élan, pincement et double
+  toucher ignorés, pas de curseur, pas de zoom de Firefox). À valider, et la vitesse du défilement à juger.
 
 SponsorBlock (24 nov.) :
 - [ ] Paramètres → SponsorBlock : œil, action (menu des 4), couleur (pastille) par catégorie ; la barre suit.
