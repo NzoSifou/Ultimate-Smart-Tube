@@ -513,8 +513,18 @@ pub fn account_ids(a: &Acct) -> Result<crate::history::Ids, String> {
         }
     }
     let tok = acct::token(a)?;
-    let v = call("account/accounts_list", &tok, json!({"context": ctx()}))?;
+    let v = call("account/accounts_list", &tok, json!({"context": ctx()})).map_err(|e| {
+        println!("compte {} : accounts_list refusé ({})", a.name, e.chars().take(200).collect::<String>());
+        e
+    })?;
     let i = crate::history::ids_of(&v);
+    if i.email.is_none() {
+        // structure à relever : clés et textes (sans valeurs longues)
+        let s = v.to_string();
+        let keys: std::collections::BTreeSet<&str> = s.split('"').collect::<Vec<_>>().windows(2).filter(|w| w[1].starts_with(':')).map(|w| w[0]).filter(|k| k.len() < 40).collect();
+        println!("compte {} : pas d'e-mail dans accounts_list ({} chaîne(s)) ; clés : {:?}", a.name, i.chans.len(), keys);
+        println!("compte {} : textes : {:?}", a.name, s.split("\"simpleText\":\"").skip(1).map(|t| t.split('"').next().unwrap_or("")).map(|t| if t.contains('@') { crate::history::mask(t) } else { t.to_owned() }).take(15).collect::<Vec<_>>());
+    }
     C.lock().unwrap().get_or_insert_default().insert(a.id.clone(), (Instant::now(), i.email.clone(), i.name.clone(), i.chans.clone()));
     Ok(i)
 }
