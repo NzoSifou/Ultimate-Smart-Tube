@@ -147,7 +147,8 @@ pub fn send(e: Ev) {
     }
 }
 
-/// Profils de la TV (un identifiant serveur par compte), le dernier utilisé en premier.
+/// Profils de la TV (un identifiant serveur par compte), dans l'ordre d'ajout (comme l'appli TV : un compte ajouté
+/// se place à droite) ; le compte utilisé en dernier est à part (current.txt).
 pub fn profiles(c: &Cfg) -> Vec<String> {
     let v: Vec<String> = std::fs::read_to_string(format!("{}/profiles.txt", c.base))
         .unwrap_or_default()
@@ -160,6 +161,64 @@ pub fn profiles(c: &Cfg) -> Vec<String> {
 
 pub fn save_profiles(c: &Cfg, v: &[String]) {
     let _ = std::fs::write(format!("{}/profiles.txt", c.base), v.join("\n"));
+}
+
+/// Compte utilisé en dernier (sinon le premier).
+pub fn current_profile(c: &Cfg) -> String {
+    let v = profiles(c);
+    std::fs::read_to_string(format!("{}/current.txt", c.base)).ok().map(|s| s.trim().to_owned()).filter(|d| v.contains(d)).unwrap_or_else(|| v[0].clone())
+}
+
+/// Nouveau compte courant (l'ancien est gardé : retour en cas d'abandon de l'ajout d'un compte).
+pub fn set_current(c: &Cfg, dev: &str) {
+    let old = std::fs::read_to_string(format!("{}/current.txt", c.base)).unwrap_or_default();
+    if old.trim() != dev {
+        let _ = std::fs::write(format!("{}/previous.txt", c.base), old.trim());
+    }
+    let _ = std::fs::write(format!("{}/current.txt", c.base), dev);
+}
+
+/// Compte courant avant le dernier changement.
+pub fn previous_profile(c: &Cfg) -> Option<String> {
+    let v = profiles(c);
+    std::fs::read_to_string(format!("{}/previous.txt", c.base)).ok().map(|s| s.trim().to_owned()).filter(|d| v.contains(d))
+}
+
+/// Informations d'un profil (cache me.txt) : chaîne, nom, @identifiant, e-mail.
+pub fn prof_info(c: &Cfg, dev: &str) -> Option<(String, String, String, String)> {
+    let s = std::fs::read_to_string(format!("{}/me.txt", prof_cfg(c, dev).files)).ok()?;
+    let g = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").trim().to_owned();
+    if g("c ").is_empty() { None } else { Some((g("c "), g("n "), g("h "), g("e "))) }
+}
+
+/// Code de verrouillage d'un profil (empreinte, jamais le code lui-même).
+pub fn pin_hash(dev: &str, pin: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in format!("ust:{dev}:{pin}").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+pub fn prof_locked(c: &Cfg, dev: &str) -> bool {
+    std::fs::read_to_string(format!("{}/lock.txt", prof_cfg(c, dev).files)).is_ok_and(|s| s.trim().len() == 16)
+}
+
+pub fn pin_ok(c: &Cfg, dev: &str, pin: &str) -> bool {
+    std::fs::read_to_string(format!("{}/lock.txt", prof_cfg(c, dev).files)).is_ok_and(|s| s.trim() == pin_hash(dev, pin))
+}
+
+pub fn set_pin(c: &Cfg, dev: &str, pin: Option<&str>) {
+    let f = format!("{}/lock.txt", prof_cfg(c, dev).files);
+    match pin {
+        Some(p) => {
+            let _ = std::fs::write(f, pin_hash(dev, p));
+        }
+        None => {
+            let _ = std::fs::remove_file(f);
+        }
+    }
 }
 
 /// Configuration d'un profil : son identifiant et son dossier (le profil d'origine garde le dossier de l'appli).
@@ -194,7 +253,19 @@ pub fn start(c: Cfg) {
         return;
     }
     // compte utilisé en dernier
-    let cur = profiles(&c)[0].clone();
+    // première fois avec l'ordre d'ajout (avant : le dernier utilisé en premier) : le compte d'origine de la TV
+    // revient en tête, les comptes ajoutés après lui
+    if !std::path::Path::new(&format!("{}/current.txt", c.base)).exists() {
+        let mut v = profiles(&c);
+        let cur = v[0].clone();
+        if let Some(i) = v.iter().position(|d| *d == c.dev0) {
+            let d = v.remove(i);
+            v.insert(0, d);
+        }
+        save_profiles(&c, &v);
+        set_current(&c, &cur);
+    }
+    let cur = current_profile(&c);
     let c = Cfg { auto: c.auto.clone(), ..prof_cfg(&c, &cur) };
     let (tx, rx) = channel();
     let _ = TX.set(Mutex::new(tx));
@@ -878,6 +949,16 @@ struct St {
     update: Option<(String, String)>,
     /// écran « Qui regarde ? » : comptes (profil, chaîne, nom), sélection, ouvert au démarrage
     picker: Option<(Vec<(String, String, String)>, usize, bool)>,
+    /// « Qui regarde ? » : ligne sélectionnée (0 comptes, 1 roue du compte, 2 « Regarder en tant qu'invité »)
+    pk_row: u8,
+    /// @identifiant, e-mail et verrou de chaque profil (lus dans leurs fichiers)
+    pinfo: HashMap<String, (String, String, bool)>,
+    /// paramètres d'un compte (roue) : profil, entrée sélectionnée, suppression armée
+    acct_panel: Option<(String, usize, Option<Instant>)>,
+    /// écran du code de verrouillage
+    pin: Option<yt::Pin>,
+    /// compte courant déverrouillé par son code (ou sans verrou)
+    unlocked: bool,
     /// recherche vocale : écoute en cours, texte entendu, niveau sonore (lissé)
     vlisten: bool,
     /// SponsorBlock : segments de la vidéo en cours, déjà sautés (on peut y revenir à la main)
@@ -1631,6 +1712,12 @@ impl St {
     }
 
     fn key(&mut self, k: i32) -> bool {
+        if self.pin.is_some() {
+            return self.key_pin(k);
+        }
+        if self.acct_panel.is_some() {
+            return self.key_acct_panel(k);
+        }
         if self.picker.is_some() {
             return self.key_picker(k);
         }
@@ -2405,6 +2492,9 @@ impl St {
     fn draw(&mut self, gl: &mut Gl) {
         gl.ox = 0.0;
         *self.foc_card.borrow_mut() = None;
+        if self.pin.is_some() {
+            return self.draw_pin(gl);
+        }
         if self.picker.as_ref().is_some_and(|p| p.2) {
             return self.draw_picker(gl);
         }
@@ -2672,6 +2762,11 @@ fn new_st(c: Cfg) -> St {
         qpos: 0,
         update: None,
         picker: None,
+        pk_row: 0,
+        pinfo: HashMap::new(),
+        acct_panel: None,
+        pin: None,
+        unlocked: false,
         vlisten: false,
         skips: vec![],
         skips_for: None,
@@ -2701,7 +2796,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         thread::Builder::new().name(format!("thumb{i}")).spawn(move || thumbs(s, r)).unwrap();
     }
     let mut st = new_st(c.clone());
-    if profiles(&c).len() > 1 {
+    // plusieurs comptes, ou compte verrouillé : « Qui regarde ? » au démarrage
+    if profiles(&c).len() > 1 || prof_locked(&c, &c.dev) {
         st.open_picker(true);
     }
     let mut auto = c.auto.clone();
@@ -3193,10 +3289,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Me(id, name) => {
+                    // compte connecté : à la fin de la liste s'il est nouveau (ordre d'ajout), et compte courant
                     let mut v = profiles(&st.c);
-                    v.retain(|d| *d != st.c.dev);
-                    v.insert(0, st.c.dev.clone());
-                    save_profiles(&st.c, &v);
+                    if !v.contains(&st.c.dev) {
+                        v.push(st.c.dev.clone());
+                        save_profiles(&st.c, &v);
+                    }
+                    set_current(&st.c, &st.c.dev);
+                    st.pinfo.clear();
                     st.want_avatar(&id);
                     st.me = Some((id, name));
                     dirty = true;

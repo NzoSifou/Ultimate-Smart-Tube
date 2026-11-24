@@ -847,6 +847,51 @@ pub fn login_new(c: &super::Cfg) {
     });
 }
 
+/// Écran du code de verrouillage : créer, confirmer, saisir (choix du compte), saisir (retrait du verrou).
+pub const PIN_CREATE: u8 = 0;
+pub const PIN_CONFIRM: u8 = 1;
+pub const PIN_UNLOCK: u8 = 2;
+pub const PIN_DISABLE: u8 = 3;
+
+#[derive(Clone)]
+pub struct Pin {
+    pub dev: String,
+    pub mode: u8,
+    /// code saisi la première fois (confirmation)
+    pub first: String,
+    pub dig: String,
+    /// touche sélectionnée du pavé (0-8 : 1-9, 9 : 0, 10 : effacer)
+    pub sel: usize,
+    /// « Besoin d'aide ? » sélectionné, panneau d'aide ouvert
+    pub left: bool,
+    pub help: bool,
+}
+
+impl Pin {
+    pub fn new(dev: &str, mode: u8) -> Pin {
+        Pin { dev: dev.to_owned(), mode, first: String::new(), dig: String::new(), sel: 0, left: false, help: false }
+    }
+    fn push(&mut self, d: u8) {
+        if self.dig.len() < 4 {
+            self.dig.push((b'0' + d) as char);
+        }
+    }
+}
+
+/// Centre d'une touche du pavé (mesuré sur l'appli TV).
+fn pin_key_pos(k: usize) -> (f32, f32) {
+    const X: [f32; 3] = [1305.0, 1425.0, 1545.0];
+    const Y: [f32; 4] = [388.0, 508.0, 628.0, 748.0];
+    match k {
+        9 => (X[0], Y[3]),
+        10 => (1485.0, Y[3]),
+        _ => (X[k % 3], Y[k / 3]),
+    }
+}
+
+/// Fond du « Qui regarde ? » du démarrage (appli TV officielle).
+pub const WHO_BG: &str = "https://www.gstatic.com/ytlr/img/who_tube_gradient_1280x720.jpg";
+
 /// Fond de l'écran de liaison : celui de l'écran de connexion de l'appli TV officielle.
 pub const LINK_BG: &str = "https://www.gstatic.com/ytlr/img/uni_tube_gradient_1280x720.jpg";
 
@@ -5824,9 +5869,11 @@ impl St {
         let bg = super::BOOT_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let c = super::prof_cfg(&self.c, dev);
         let mut v = super::profiles(&c);
-        v.retain(|d| d != dev);
-        v.insert(0, dev.to_owned());
-        super::save_profiles(&c, &v);
+        if !v.iter().any(|d| d == dev) {
+            v.push(dev.to_owned());
+            super::save_profiles(&c, &v);
+        }
+        super::set_current(&c, dev);
         let mut n = super::new_st(c.clone());
         n.tex = std::mem::take(&mut self.tex);
         n.avatars = std::mem::take(&mut self.avatars);
@@ -5853,7 +5900,7 @@ impl St {
             if c.dev != c.dev0 {
                 let _ = std::fs::remove_dir_all(&c.files);
             }
-            let prev = v[0].clone();
+            let prev = super::previous_profile(&c).filter(|d| v.contains(d)).unwrap_or_else(|| v[0].clone());
             self.switch_profile(&prev);
             self.open_picker(true);
         }
@@ -5873,11 +5920,81 @@ impl St {
         }
         let sel = acc.iter().position(|a| a.0 == c.dev).unwrap_or(0);
         self.rail = false;
+        self.pk_row = 0;
+        self.pinfo.clear();
         self.picker = Some((acc, sel, start));
+    }
+
+    /// @identifiant, e-mail et verrou d'un profil (gardés jusqu'au prochain changement).
+    pub(super) fn pinfo_of(&mut self, dev: &str) -> (String, String, bool) {
+        if let Some(x) = self.pinfo.get(dev) {
+            return x.clone();
+        }
+        let (h, e) = super::prof_info(&self.c, dev).map(|i| (i.2, i.3)).unwrap_or_default();
+        let x = (h, e, super::prof_locked(&self.c, dev));
+        self.pinfo.insert(dev.to_owned(), x.clone());
+        x
+    }
+
+    /// Choix d'un compte : compte verrouillé -> son code d'abord (sauf le compte courant déjà déverrouillé).
+    fn pick_account(&mut self, dev: &str) {
+        let cur = dev == self.c.dev;
+        if super::prof_locked(&self.c, dev) && !(cur && self.unlocked) {
+            self.pin = Some(Pin::new(dev, PIN_UNLOCK));
+            return;
+        }
+        self.picker = None;
+        if !cur {
+            self.switch_profile(dev);
+            self.unlocked = true;
+        }
     }
 
     pub(super) fn key_picker(&mut self, k: i32) -> bool {
         let start0 = self.picker.as_ref().is_some_and(|p| p.2);
+        // roue du compte (sous le compte sélectionné) et « Regarder en tant qu'invité » (en bas)
+        let (nacc, sel0) = self.picker.as_ref().map_or((0, 0), |p| (p.0.len(), p.1));
+        let on_acc = sel0 < nacc;
+        match (self.pk_row, k) {
+            (0, 20) => {
+                self.pk_row = if on_acc { 1 } else { 2 };
+                return true;
+            }
+            (1, 19) | (2, 19) if self.pk_row == 1 || !on_acc => {
+                self.pk_row = 0;
+                return true;
+            }
+            (2, 19) => {
+                self.pk_row = 1;
+                return true;
+            }
+            (1, 20) => {
+                self.pk_row = 2;
+                return true;
+            }
+            (1, 23 | 66 | 96) => {
+                let dev = self.picker.as_ref().map(|p| p.0[p.1].0.clone()).unwrap_or_default();
+                self.acct_panel = Some((dev, 0, None));
+                return true;
+            }
+            (1, 21 | 22) => {
+                // la roue suit le compte sélectionné (pas sur « Ajouter un compte »)
+                if let Some(p) = self.picker.as_mut() {
+                    p.1 = if k == 21 { p.1.saturating_sub(1) } else { (p.1 + 1).min(nacc.saturating_sub(1)) };
+                }
+                return true;
+            }
+            (2, 23 | 66 | 96) => {
+                self.toast("Mode invité : pas encore disponible");
+                return true;
+            }
+            (2, 21 | 22) => return true,
+            (1 | 2, 4 | 111) => {
+                self.pk_row = 0;
+                return true;
+            }
+            _ => {}
+        }
         // écran de sortie : premier Retour = avertissement si « deux appuis pour quitter »
         if matches!(k, 4 | 111) && start0 && self.pref("exit2") == "1" && !self.back_armed() {
             self.back_at = Some(Instant::now());
@@ -5900,10 +6017,7 @@ impl St {
                     self.add_account();
                 } else {
                     let dev = acc[*sel].0.clone();
-                    self.picker = None;
-                    if dev != self.c.dev {
-                        self.switch_profile(&dev);
-                    }
+                    self.pick_account(&dev);
                 }
             }
             _ => {}
@@ -5970,10 +6084,24 @@ impl St {
                 // pièces opaques (elles sortent de derrière le menu, puis de derrière la précédente)
                 gl.alpha = if lab < 1.0 { 1.0 } else { dim };
                 self.avatar(gl, ch, name, cx - d / 2.0, cy - d / 2.0, d);
+                let (handle, _, locked) = self.pinfo_of(&acc[i].0);
+                if locked {
+                    gl.icon(ic::LOCK, cx, cy + d / 2.0 - 40.0, 40, false, WHITE);
+                }
                 gl.alpha = lab;
                 let col = if foc { FOC } else { [0.67, 0.67, 0.67, dim] };
                 let nw = gl.measure(name, 36, 0).min(330.0);
                 gl.text(name, cx - nw / 2.0, 668.0, 36, 0, col, 330.0);
+                // compte sélectionné : @identifiant et roue de ses paramètres (appli TV)
+                if active && i == sel && !handle.is_empty() {
+                    let hw = gl.measure(&handle, 24, 0).min(330.0);
+                    gl.text(&handle, cx - hw / 2.0, 710.0, 24, 0, [0.67, 0.67, 0.67, 1.0], 330.0);
+                }
+                if active && i == sel {
+                    let g = self.pk_row == 1;
+                    gl.circle(cx, 791.0, 36.0, if g { FOC } else { [0.2, 0.2, 0.2, 1.0] });
+                    gl.icon(ic::SETTINGS, cx, 791.0, 38, false, if g { BLACK } else { FOC });
+                }
                 gl.alpha = 1.0;
             } else {
                 gl.alpha = 1.0;
@@ -5985,52 +6113,394 @@ impl St {
                 gl.text(l, cx - nw / 2.0, 668.0, 36, 0, if foc { FOC } else { [0.8, 0.8, 0.8, 1.0] }, 330.0);
                 gl.alpha = 1.0;
             }
-            if foc {
+            if foc && self.pk_row == 0 {
                 gl.ring(cx - d / 2.0 - 10.0, cy - d / 2.0 - 10.0, d + 20.0, d + 20.0, d / 2.0 + 10.0, 9.0, FOC);
             }
         }
+        if active {
+            self.draw_guest_btn(gl, 960.0 + sx * 0.5, 924.0);
+        }
         self.draw_rail(gl);
+        self.draw_acct_panel(gl);
         self.draw_toast(gl, 980.0);
         gl.present(super::BG);
     }
 
-    /// « Qui regarde ? » (appli TV) : avatars ronds de 296 px, anneau blanc sur le compte sélectionné, nom en gras.
+    /// « Qui regarde ? » du démarrage (appli TV, capture de l'utilisateur ×1,07) : logo en haut au centre, fond
+    /// « who_tube_gradient » de l'appli, avatars de 296 px tous les 351 px, le sélectionné plus grand avec anneau,
+    /// les autres atténués ; nom, @identifiant et roue sous le compte sélectionné ; « Regarder en tant qu'invité ».
     pub(super) fn draw_picker(&mut self, gl: &mut Gl) {
         let Some((acc, sel, _)) = self.picker.clone() else { return };
-        gl.grad(0.0, 0.0, gl.w, gl.h, [0.07, 0.06, 0.07, 1.0], [0.16, 0.06, 0.12, 1.0]);
-        let t = "Qui regarde ?";
-        let tw = gl.measure(t, 50, 2);
-        gl.text(t, 960.0 - tw / 2.0, 190.0, 50, 2, FOC, 1200.0);
+        self.want_banner(WHO_BG);
+        match self.avatars.get(WHO_BG) {
+            Some(&t) => gl.rimage(t, 0.0, 0.0, gl.w, gl.h, 0.0, 1.0),
+            None => gl.grad(0.0, 0.0, gl.w, gl.h, [0.07, 0.06, 0.07, 1.0], [0.16, 0.06, 0.12, 1.0]),
+        }
+        let t = "Ultimate Smart Tube";
+        let tw = gl.measure(t, 44, 2);
+        gl.text(t, 960.0 - tw / 2.0, 184.0, 44, 2, FOC, 1200.0);
         let n = acc.len() + 1;
-        let (d, step) = (296.0, 350.0);
-        let x0 = 960.0 - step * (n as f32 - 1.0) / 2.0;
+        let step = 351.0;
+        let first = 250.0 - step * sel.saturating_sub(4) as f32;
+        let cy = 503.0;
         for i in 0..n {
-            let cx = (x0 + step * i as f32).max(200.0 + step * i as f32 - step * sel.saturating_sub(3) as f32);
-            let (cy, foc) = (500.0, i == sel);
+            let cx = first + step * i as f32;
+            let foc = i == sel;
+            let d = if foc { 320.0 } else { 296.0 };
+            let dim = if foc { 1.0 } else { 0.45 };
             if i < acc.len() {
-                let (_, ch, name) = &acc[i];
+                let (dev, ch, name) = acc[i].clone();
                 if !ch.is_empty() {
-                    self.want_avatar(ch);
+                    self.want_avatar(&ch);
                 }
-                self.avatar(gl, ch, name, cx - d / 2.0, cy - d / 2.0, d);
-                let nw = gl.measure(name, 36, 2).min(330.0);
-                gl.text(name, cx - nw / 2.0, cy + d / 2.0 + 70.0, 36, 2, if foc { FOC } else { TXT }, 330.0);
+                gl.alpha = dim;
+                self.avatar(gl, &ch, &name, cx - d / 2.0, cy - d / 2.0, d);
+                let (handle, _, locked) = self.pinfo_of(&dev);
+                if locked {
+                    gl.icon(ic::LOCK, cx, cy + d / 2.0 - 40.0, 40, false, WHITE);
+                }
+                let nw = gl.measure(&name, 34, 2).min(330.0);
+                gl.text(&name, cx - nw / 2.0, 710.0, 34, 2, FOC, 330.0);
+                gl.alpha = 1.0;
+                if foc {
+                    if !handle.is_empty() {
+                        let hw = gl.measure(&handle, 24, 0).min(330.0);
+                        gl.text(&handle, cx - hw / 2.0, 752.0, 24, 0, [0.75, 0.75, 0.75, 1.0], 330.0);
+                    }
+                    let g = self.pk_row == 1;
+                    gl.circle(cx, 845.0, 36.0, if g { FOC } else { [1.0, 1.0, 1.0, 0.12] });
+                    gl.icon(ic::SETTINGS, cx, 845.0, 38, false, if g { BLACK } else { FOC });
+                }
             } else {
-                gl.circle(cx, cy, d / 2.0, [0.22, 0.2, 0.22, 1.0]);
-                gl.icon(ic::ADD, cx, cy, 140, false, FOC);
+                gl.alpha = if foc { 1.0 } else { 0.8 };
+                gl.circle(cx, cy, d / 2.0, [1.0, 1.0, 1.0, 0.1]);
+                gl.icon(ic::ADD, cx, cy, 120, false, FOC);
                 let l = "Ajouter un compte";
-                let nw = gl.measure(l, 32, 2).min(330.0);
-                gl.text(l, cx - nw / 2.0, cy + d / 2.0 + 70.0, 32, 2, if foc { FOC } else { TXT }, 330.0);
+                let nw = gl.measure(l, 34, 2).min(320.0);
+                gl.text(l, cx - nw / 2.0, 710.0, 34, 2, FOC, 320.0);
+                gl.alpha = 1.0;
             }
-            if foc {
+            if foc && self.pk_row == 0 {
                 gl.ring(cx - d / 2.0 - 12.0, cy - d / 2.0 - 12.0, d + 24.0, d + 24.0, d / 2.0 + 12.0, 9.0, FOC);
             }
         }
-        let h = "OK : choisir   •   Ajouter un compte : connexion avec un code";
-        let hw = gl.measure(h, 24, 0);
-        gl.text(h, 960.0 - hw / 2.0, 960.0, 24, 0, TXT, 1600.0);
-        self.draw_toast(gl, 980.0);
+        self.draw_guest_btn(gl, 960.0, 948.0);
+        self.draw_acct_panel(gl);
+        self.draw_toast(gl, 1010.0);
         gl.present([0.059, 0.059, 0.059, 1.0]);
+    }
+
+    /// « Regarder en tant qu'invité » (pastille en bas au centre).
+    fn draw_guest_btn(&self, gl: &mut Gl, cx: f32, cy: f32) {
+        let l = "Regarder en tant qu'invité";
+        let w = gl.measure(l, 26, 1) + 68.0;
+        let f = self.pk_row == 2;
+        gl.rrect(cx - w / 2.0, cy - 36.0, w, 72.0, 36.0, if f { FOC } else { [1.0, 1.0, 1.0, 0.1] });
+        gl.text(l, cx - w / 2.0 + 34.0, cy + 9.0, 26, 1, if f { BLACK } else { FOC }, w);
+    }
+
+    /// Paramètres d'un compte (roue) : panneau à droite comme l'appli TV : avatar, nom, e-mail, « Verrouillage du
+    /// compte » (Activé / Désactivé) et « Supprimer le compte ».
+    pub(super) fn draw_acct_panel(&mut self, gl: &mut Gl) {
+        let Some((dev, sel, armed)) = self.acct_panel.clone() else { return };
+        let (ch, name, _, email) = super::prof_info(&self.c, &dev).unwrap_or_default();
+        let locked = super::prof_locked(&self.c, &dev);
+        gl.alpha = 1.0;
+        gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
+        gl.rrect(1200.0, 36.0, 683.0, 1007.0, 36.0, [0.13, 0.13, 0.13, 1.0]);
+        let cx = 1541.0;
+        if !ch.is_empty() {
+            self.want_avatar(&ch);
+        }
+        self.avatar(gl, &ch, &name, cx - 170.0, 72.0, 340.0);
+        let nw = gl.measure(&name, 34, 2).min(620.0);
+        gl.text(&name, cx - nw / 2.0, 472.0, 34, 2, FOC, 620.0);
+        let ew = gl.measure(&email, 28, 0).min(620.0);
+        gl.text(&email, cx - ew / 2.0, 529.0, 28, 0, [0.75, 0.75, 0.75, 1.0], 620.0);
+        let items: [(u32, &str, &str); 2] = [
+            (ic::LOCK_OPEN, "Verrouillage du compte", if locked { "Activé" } else { "Désactivé" }),
+            (ic::LOGIN, if armed.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { "OK de nouveau : supprimer" } else { "Supprimer le compte" }, ""),
+        ];
+        for (k, (icon, t, sub)) in items.iter().enumerate() {
+            let y = 576.0 + 109.0 * k as f32;
+            let f = k == sel;
+            gl.rrect(1236.0, y, 611.0, 96.0, 16.0, if f { FOC } else { [0.2, 0.2, 0.2, 1.0] });
+            let c = if f { BLACK } else { FOC };
+            gl.icon(if k == 0 && locked { ic::LOCK } else { *icon }, 1286.0, y + 48.0, 34, false, c);
+            if sub.is_empty() {
+                gl.text(t, 1331.0, y + 59.0, 30, 1, c, 480.0);
+            } else {
+                gl.text(t, 1331.0, y + 44.0, 30, 1, c, 440.0);
+                gl.text(sub, 1331.0, y + 77.0, 22, 0, if f { [0.3, 0.3, 0.3, 1.0] } else { TXT }, 440.0);
+                gl.icon(ic::CHEVRON_RIGHT, 1806.0, y + 48.0, 34, false, c);
+            }
+        }
+    }
+
+    pub(super) fn key_acct_panel(&mut self, k: i32) -> bool {
+        let Some((dev, sel, armed)) = self.acct_panel.clone() else { return false };
+        match k {
+            19 => self.acct_panel = Some((dev, 0, None)),
+            20 => self.acct_panel = Some((dev, 1, None)),
+            4 | 111 | 21 => self.acct_panel = None,
+            23 | 66 | 96 if sel == 0 => {
+                // verrou : le créer (code + confirmation), ou le retirer (code actuel d'abord)
+                let mode = if super::prof_locked(&self.c, &dev) { PIN_DISABLE } else { PIN_CREATE };
+                self.pin = Some(Pin::new(&dev, mode));
+            }
+            23 | 66 | 96 => {
+                if armed.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+                    self.acct_panel = None;
+                    self.remove_account(&dev);
+                } else {
+                    self.acct_panel = Some((dev, 1, Some(Instant::now())));
+                    self.toast("Appuyez de nouveau sur OK pour supprimer ce compte de la TV");
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Supprime un compte de la TV (le serveur oublie sa liaison, ses fichiers sont effacés).
+    fn remove_account(&mut self, dev: &str) {
+        if dev == self.c.dev {
+            self.logout();
+            return;
+        }
+        let c = self.c.clone();
+        let _ = net::http(&c.srv, &format!("/v1/logout?dev={dev}"));
+        let pc = super::prof_cfg(&c, dev);
+        if dev != c.dev0 {
+            let _ = std::fs::remove_dir_all(&pc.files);
+        } else {
+            for f in ["home.txt", "feed.txt", "subspage.txt", "me.txt", "pos.txt", "search.txt", "lock.txt"] {
+                let _ = std::fs::remove_file(format!("{}/{f}", pc.files));
+            }
+        }
+        let mut v = super::profiles(&c);
+        v.retain(|d| d != dev);
+        if v.is_empty() {
+            v.push(c.dev0.clone());
+        }
+        super::save_profiles(&c, &v);
+        let start = self.picker.as_ref().is_some_and(|p| p.2);
+        self.open_picker(start);
+        self.toast("Compte supprimé de cette TV");
+    }
+
+    /// Écran du code de verrouillage (appli TV, captures ×1,07) : logo, titre, texte, avatar + nom + e-mail à
+    /// gauche ; 4 ronds et pavé 1-9, 0, effacer à droite. Chiffres de la télécommande acceptés.
+    pub(super) fn draw_pin(&mut self, gl: &mut Gl) {
+        let Some(p) = self.pin.clone() else { return };
+        gl.alpha = 1.0;
+        gl.grad(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 1.0], [0.2, 0.01, 0.03, 1.0]);
+        gl.hgrad(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.55], [0.3, 0.02, 0.05, 0.25]);
+        let (ch, name, _, email) = super::prof_info(&self.c, &p.dev).unwrap_or_default();
+        let unlock = matches!(p.mode, PIN_UNLOCK | PIN_DISABLE);
+        let (title, sub) = match p.mode {
+            PIN_CREATE => ("Créez un code de verrouillage pour le compte", "Ce code sera nécessaire pour accéder à votre compte sur cet appareil"),
+            PIN_CONFIRM => ("Tapez de nouveau le code pour confirmer", ""),
+            _ => ("Saisissez votre code", "Code oublié : « Besoin d'aide ? » pour vous reconnecter"),
+        };
+        let x = 96.0;
+        let lines = wrap(gl, title, 76, 2, 860.0, 2);
+        let ty = if lines.len() > 1 { 420.0 } else { 438.0 };
+        gl.text("Ultimate Smart Tube", x, ty - 160.0 - if lines.len() > 1 { 0.0 } else { 0.0 }, 44, 2, FOC, 800.0);
+        for (i, l) in lines.iter().enumerate() {
+            gl.text(l, x, ty + 108.0 * i as f32, 76, 2, FOC, 900.0);
+        }
+        let mut y = ty + 108.0 * (lines.len() as f32 - 1.0) + 62.0;
+        if !sub.is_empty() {
+            let n = gl.text_wrap(sub, x, y, 42.0, if unlock { 24 } else { 28 }, 0, FOC, 840.0, 2);
+            y += 42.0 * n as f32 + 20.0;
+        } else {
+            y += 20.0;
+        }
+        // compte
+        let ay = y + 48.0;
+        if !ch.is_empty() {
+            self.want_avatar(&ch);
+        }
+        self.avatar(gl, &ch, &name, x, ay - 42.0, 84.0);
+        gl.text(&name, x + 108.0, ay - 2.0, 32, 0, FOC, 700.0);
+        gl.text(&email, x + 108.0, ay + 34.0, 22, 0, [0.75, 0.75, 0.75, 1.0], 700.0);
+        // « Besoin d'aide ? » (saisie du code d'un compte verrouillé)
+        if unlock {
+            let by = ay + 115.0;
+            let l = "Besoin d'aide ?";
+            let w = gl.measure(l, 30, 1) + 72.0;
+            gl.rrect(x, by - 36.0, w, 72.0, 36.0, if p.left && !p.help { FOC } else { [1.0, 1.0, 1.0, 0.1] });
+            gl.text(l, x + 36.0, by + 11.0, 30, 1, if p.left && !p.help { BLACK } else { FOC }, w);
+        }
+        // 4 ronds
+        for i in 0..4 {
+            let cx = 1338.0 + 55.6 * i as f32;
+            if i < p.dig.len() {
+                gl.circle(cx, 256.0, 13.0, FOC);
+            } else {
+                gl.ring(cx - 13.0, 243.0, 26.0, 26.0, 13.0, 2.0, FOC);
+            }
+        }
+        // pavé
+        for k in 0..11 {
+            let (cx, cy) = pin_key_pos(k);
+            let f = !p.left && !p.help && p.sel == k;
+            if k == 10 {
+                let (w, h) = (215.0, 96.0);
+                if f {
+                    gl.halo(cx - w / 2.0, cy - h / 2.0, w, h, h / 2.0);
+                }
+                gl.rrect(cx - w / 2.0, cy - h / 2.0, w, h, h / 2.0, if f { FOC } else { [1.0, 1.0, 1.0, 0.16] });
+                gl.icon(ic::BACKSPACE, cx, cy, 40, true, if f { BLACK } else { FOC });
+            } else {
+                let r = if f { 52.0 } else { 48.0 };
+                if f {
+                    gl.halo(cx - r, cy - r, 2.0 * r, 2.0 * r, r);
+                }
+                gl.circle(cx, cy, r, if f { FOC } else { [1.0, 1.0, 1.0, 0.16] });
+                let d = if k == 9 { "0".to_string() } else { (k + 1).to_string() };
+                let w = gl.measure(&d, 32, 0);
+                gl.text(&d, cx - w / 2.0, cy + 12.0, 32, 0, if f { BLACK } else { FOC }, 100.0);
+            }
+        }
+        // panneau « Besoin d'aide pour déverrouiller ce compte ? »
+        if p.help {
+            gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.6]);
+            gl.rrect(1200.0, 36.0, 683.0, 1007.0, 36.0, [0.13, 0.13, 0.13, 1.0]);
+            let px = 1236.0;
+            let n = gl.text_wrap("Besoin d'aide pour déverrouiller ce compte ?", px, 108.0, 48.0, 36, 2, FOC, 611.0, 2);
+            let yy = 108.0 + 48.0 * n as f32 + 12.0;
+            let m = gl.text_wrap(
+                "Reconnectez-vous ci-dessous avec ce compte (google.com/device) pour le déverrouiller : le code sera retiré.",
+                px,
+                yy,
+                42.0,
+                30,
+                0,
+                [0.75, 0.75, 0.75, 1.0],
+                611.0,
+                4,
+            );
+            let ey = yy + 42.0 * m as f32 + 30.0;
+            self.avatar(gl, &ch, &name, px, ey - 28.0, 56.0);
+            gl.text(&email, px + 74.0, ey + 10.0, 30, 0, FOC, 540.0);
+            gl.icon(ic::HELP, px + 18.0, 838.0, 36, false, FOC);
+            gl.text_wrap("Un autre compte Google ne peut pas déverrouiller celui-ci", px + 48.0, 834.0, 42.0, 28, 0, [0.85, 0.85, 0.85, 1.0], 560.0, 2);
+            gl.rrect(px, 912.0, 611.0, 96.0, 16.0, FOC);
+            gl.text("Se connecter", px + 24.0, 972.0, 30, 1, BLACK, 560.0);
+        }
+        self.draw_toast(gl, 1010.0);
+        gl.present([0.0, 0.0, 0.0, 1.0]);
+    }
+
+    pub(super) fn key_pin(&mut self, k: i32) -> bool {
+        let Some(mut p) = self.pin.take() else { return false };
+        let unlock = matches!(p.mode, PIN_UNLOCK | PIN_DISABLE);
+        if p.help {
+            match k {
+                4 | 111 => p.help = false,
+                23 | 66 | 96 => {
+                    // reconnexion du compte (google.com/device) : le code est retiré
+                    let dev = p.dev.clone();
+                    self.relogin(&dev);
+                    return true;
+                }
+                _ => {}
+            }
+            self.pin = Some(p);
+            return true;
+        }
+        let digit = match k {
+            7..=16 => Some((k - 7) as u8),
+            144..=153 => Some((k - 144) as u8),
+            _ => None,
+        };
+        let (row, col) = (p.sel / 3, p.sel % 3);
+        match k {
+            _ if digit.is_some() => p.push(digit.unwrap()),
+            67 => {
+                p.dig.pop();
+            }
+            4 | 111 => {
+                if p.mode == PIN_CONFIRM {
+                    p = Pin::new(&p.dev, PIN_CREATE);
+                } else {
+                    return true; // écran fermé
+                }
+            }
+            21 if p.left => {}
+            21 if col == 0 && unlock => p.left = true,
+            21 if p.sel == 10 => p.sel = 9,
+            21 => p.sel = p.sel.saturating_sub(if col > 0 { 1 } else { 0 }),
+            22 if p.left => p.left = false,
+            22 if p.sel == 9 => p.sel = 10,
+            22 if p.sel < 9 && col < 2 => p.sel += 1,
+            19 if !p.left && row > 0 => p.sel = if p.sel == 10 { 7 } else { p.sel - 3 },
+            20 if !p.left && p.sel < 9 => p.sel = if p.sel >= 6 { if col == 0 { 9 } else { 10 } } else { p.sel + 3 },
+            23 | 66 | 96 if p.left => p.help = true,
+            23 | 66 | 96 => match p.sel {
+                10 => {
+                    p.dig.pop();
+                }
+                9 => p.push(0),
+                s => p.push(s as u8 + 1),
+            },
+            _ => {}
+        }
+        if p.dig.len() == 4 {
+            let code = std::mem::take(&mut p.dig);
+            match p.mode {
+                PIN_CREATE => {
+                    p = Pin { first: code, ..Pin::new(&p.dev, PIN_CONFIRM) };
+                }
+                PIN_CONFIRM => {
+                    if code == p.first {
+                        super::set_pin(&self.c, &p.dev, Some(&code));
+                        self.pinfo.clear();
+                        if p.dev == self.c.dev {
+                            self.unlocked = true;
+                        }
+                        self.toast("Verrouillage du compte activé");
+                        return true;
+                    }
+                    self.toast("Les codes ne correspondent pas : recommencez");
+                    p = Pin::new(&p.dev, PIN_CREATE);
+                }
+                _ => {
+                    if !super::pin_ok(&self.c, &p.dev, &code) {
+                        self.toast("Code incorrect");
+                    } else if p.mode == PIN_DISABLE {
+                        super::set_pin(&self.c, &p.dev, None);
+                        self.pinfo.clear();
+                        self.toast("Verrouillage du compte désactivé");
+                        return true;
+                    } else {
+                        let dev = p.dev.clone();
+                        self.picker = None;
+                        self.acct_panel = None;
+                        if dev != self.c.dev {
+                            self.switch_profile(&dev);
+                        }
+                        self.unlocked = true;
+                        return true;
+                    }
+                }
+            }
+        }
+        self.pin = Some(p);
+        true
+    }
+
+    /// Code oublié : le compte est reconnecté par google.com/device (verrou retiré, liaison oubliée).
+    fn relogin(&mut self, dev: &str) {
+        super::set_pin(&self.c, dev, None);
+        let c = self.c.clone();
+        let _ = net::http(&c.srv, &format!("/v1/logout?dev={dev}"));
+        let _ = std::fs::remove_file(format!("{}/me.txt", super::prof_cfg(&c, dev).files));
+        self.picker = None;
+        self.acct_panel = None;
+        self.switch_profile(dev);
     }
 
     /// Page Paramètres (mise en page de l'appli TV) : titre gras 45, liste à gauche (intertitres, pastille

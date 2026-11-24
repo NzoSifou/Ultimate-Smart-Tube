@@ -517,13 +517,15 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
 /// Identité d'un compte Google vue par YouTube (account/accounts_list) : e-mail et nom du compte Google (en-tête
 /// « googleAccountHeaderRenderer »), et ses chaînes (identifiants UC…), pour vérifier qu'une session web est bien
 /// celle du compte de la TV.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Ids {
     pub email: Option<String>,
     pub name: Option<String>,
     pub chans: Vec<String>,
     /// identifiant Google (obfuscatedGaiaId) du compte sélectionné
     pub gaia: Option<String>,
+    /// @identifiant de la chaîne
+    pub handle: Option<String>,
 }
 
 pub fn ids_of(v: &Value) -> Ids {
@@ -546,6 +548,9 @@ pub fn ids_of(v: &Value) -> Ids {
                 }
                 if o.name.is_none() {
                     o.name = m.get("accountName").and_then(txt);
+                }
+                if o.handle.is_none() {
+                    o.handle = m.get("channelHandle").and_then(txt).filter(|h| h.starts_with('@'));
                 }
                 // client TV : l'e-mail est la ligne sous le nom du compte (« accountByline »)
                 if o.email.is_none() {

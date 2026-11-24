@@ -39,6 +39,26 @@ sections.
 
 ## Important
 
+### Comptes comme l'appli TV (24 nov. au soir, 7 captures de l'utilisateur)
+
+- [x] Ajout d'un 2e compte : fonctionne (validé par l'utilisateur après le correctif du 24 nov.).
+- [ ] Ordre : un compte ajouté se place à DROITE des comptes existants (aujourd'hui : à gauche du premier).
+- [ ] « Qui regarde ? » (panneau du menu ET écran plein du démarrage) : sous le compte survolé, son @identifiant,
+  puis un bouton rond « roue dentée » (paramètres du compte) ; en bas au centre, bouton « Regarder en tant
+  qu'invité ». Autres comptes atténués ; « Ajouter un compte » à droite. Écran du démarrage : logo en haut au centre,
+  fond de l'appli TV (formes roses en bas à droite).
+- [ ] Paramètres du compte (roue) : panneau à droite (même cadre que les autres panneaux) : grand avatar, nom,
+  e-mail, puis « Verrouillage du compte » (sous-titre Activé / Désactivé, chevron) et « Supprimer le compte ».
+- [ ] Verrouillage (code PIN à 4 chiffres) : écran plein, logo à gauche, titre « Créez un code de verrouillage pour
+  le compte » (coupé dans l'appli : « …pour le »), « Ce code sera nécessaire pour accéder à votre compte sur cet
+  appareil », avatar + nom + e-mail ; à droite 4 ronds (remplis à la saisie) et pavé 1-9, 0, effacer (pastille
+  large) ; puis « Tapez de nouveau le code pour confirmer ». Chiffres de la télécommande acceptés directement.
+- [ ] Compte verrouillé : petit cadenas en bas de l'avatar dans « Qui regarde ? » ; en le choisissant : « Saisissez
+  votre code », « Ou ouvrez l'appli YouTube pour déverrouiller », avatar + nom + e-mail, bouton « Besoin d'aide ? »
+  → panneau « Besoin d'aide pour déverrouiller ce compte ? » (texte, e-mail du compte, « Accédez à
+  yt.be/accountlock pour obtenir de l'aide », bouton « Se connecter ») ; « Se connecter » → connexion par
+  google.com/device (code oublié : reconnexion du compte, puis le verrou est retiré).
+
 ### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
 
 **1. Commentaires** (à commencer en premier)

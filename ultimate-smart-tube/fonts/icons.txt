@@ -87,3 +87,7 @@ trending_up e8e5
 expand_more e5cf
 volume_off e04f
 refresh e5d5
+lock e899
+lock_open e898
+login ea77
+help e8fd

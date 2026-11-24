@@ -509,12 +509,12 @@ pub fn ids_with_token(at: &str) -> Result<crate::history::Ids, String> {
     call("account/accounts_list", at, json!({"context": ctx()})).map(|v| crate::history::ids_of(&v))
 }
 
-/// Identité du compte de la TV (e-mail du compte Google, chaînes), gardée 1 h.
+/// Identité du compte de la TV (e-mail du compte Google, @identifiant, chaînes), gardée 1 h.
 pub fn account_ids(a: &Acct) -> Result<crate::history::Ids, String> {
-    static C: Mutex<Option<HashMap<String, (Instant, Option<String>, Option<String>, Vec<String>)>>> = Mutex::new(None);
-    if let Some((at, e, n, ch)) = C.lock().unwrap().as_ref().and_then(|m| m.get(&a.id)).cloned() {
+    static C: Mutex<Option<HashMap<String, (Instant, crate::history::Ids)>>> = Mutex::new(None);
+    if let Some((at, i)) = C.lock().unwrap().as_ref().and_then(|m| m.get(&a.id)).cloned() {
         if at.elapsed() < Duration::from_secs(3600) {
-            return Ok(crate::history::Ids { email: e, name: n, chans: ch, gaia: None });
+            return Ok(i);
         }
     }
     let tok = acct::token(a)?;
@@ -523,14 +523,7 @@ pub fn account_ids(a: &Acct) -> Result<crate::history::Ids, String> {
         e
     })?;
     let i = crate::history::ids_of(&v);
-    if i.email.is_none() {
-        // structure à relever : clés et textes (sans valeurs longues)
-        let s = v.to_string();
-        let keys: std::collections::BTreeSet<&str> = s.split('"').collect::<Vec<_>>().windows(2).filter(|w| w[1].starts_with(':')).map(|w| w[0]).filter(|k| k.len() < 40).collect();
-        println!("compte {} : pas d'e-mail dans accounts_list ({} chaîne(s)) ; clés : {:?}", a.name, i.chans.len(), keys);
-        println!("compte {} : textes : {:?}", a.name, s.split("\"simpleText\":\"").skip(1).map(|t| t.split('"').next().unwrap_or("")).map(|t| if t.contains('@') { crate::history::mask(t) } else { t.to_owned() }).take(15).collect::<Vec<_>>());
-    }
-    C.lock().unwrap().get_or_insert_default().insert(a.id.clone(), (Instant::now(), i.email.clone(), i.name.clone(), i.chans.clone()));
+    C.lock().unwrap().get_or_insert_default().insert(a.id.clone(), (Instant::now(), i.clone()));
     Ok(i)
 }
 

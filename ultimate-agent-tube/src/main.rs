@@ -309,7 +309,11 @@ fn handle(mut s: TcpStream) {
             acct::logout(d);
             "s none\n".to_owned()
         }),
-        "/v1/me" => acct_of(&q).map(|a| format!("c {}\nn {}\n", a.id, clean(&a.name))),
+        "/v1/me" => acct_of(&q).map(|a| {
+            // @identifiant et e-mail : « Qui regarde ? », écrans du code de verrouillage
+            let i = home::account_ids(&a).unwrap_or_default();
+            format!("c {}\nn {}\nh {}\ne {}\n", a.id, clean(&a.name), clean(&i.handle.unwrap_or_default()), clean(&i.email.unwrap_or_default()))
+        }),
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),

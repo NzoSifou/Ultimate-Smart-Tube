@@ -89,3 +89,7 @@ pub const TRENDING_UP: u32 = 0xe8e5;
 pub const EXPAND_MORE: u32 = 0xe5cf;
 pub const VOLUME_OFF: u32 = 0xe04f;
 pub const REFRESH: u32 = 0xe5d5;
+pub const LOCK: u32 = 0xe899;
+pub const LOCK_OPEN: u32 = 0xe898;
+pub const LOGIN: u32 = 0xea77;
+pub const HELP: u32 = 0xe8fd;
