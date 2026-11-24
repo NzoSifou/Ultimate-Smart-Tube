@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Connexion Google</title>
 <style>
-html,body{margin:0;height:100%;background:#0f0f0f;overflow:hidden}
+html,body{margin:0;height:100%;background:#0f0f0f;overflow:hidden;overscroll-behavior:none}
+.touch,.touch #s,.touch canvas{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:none!important}
 #s{width:100%;height:100%}
 #m{position:fixed;inset:0;display:grid;place-items:center;color:#aaa;font:16px system-ui,"Segoe UI",sans-serif;pointer-events:none}
 #cb{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
@@ -35,6 +36,7 @@ function go() {
   rfb.scaleViewport = MOB;
   rfb.resizeSession = true; // l'écran de Firefox prend la taille de l'onglet, en temps réel (TigerVNC)
   rfb.focusOnClick = !TOUCH; // écran tactile : toucher l'écran ne ferme pas le clavier
+  if (TOUCH) touchMode();
   if (MOB) {
     rfb._requestRemoteResize = function () {
       clearTimeout(this._resizeTimeout);
@@ -44,7 +46,7 @@ function go() {
       RFB.messages.setDesktopSize(this._sock, Math.floor(r.width * DPR), Math.floor(r.height * DPR), this._screenID, this._screenFlags);
     };
   }
-  rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; if (TOUCH) kb.classList.add('on'); else rfb.focus(); });
+  rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; if (TOUCH) { touchMode(); kb.classList.add('on'); } else rfb.focus(); });
   rfb.addEventListener('disconnect', () => {
     m.style.display = 'grid';
     if (seen) {
@@ -114,6 +116,86 @@ document.addEventListener('paste', e => {
   rfb.focus();
   if (t) typeText(t.slice(0, 2000));
 }, true);
+
+// Écran tactile : gestes d'une page web de téléphone au lieu de la souris de noVNC (qui fait glisser un curseur
+// bouton enfoncé et zoome Firefox au pincement) : toucher = clic à cet endroit, glisser = défilement (crans de
+// molette, avec élan au lâcher), pincement ignoré, pas de curseur, pas de zoom de la page.
+function touchMode() {
+  document.documentElement.classList.add('touch');
+  try { rfb._gestures.detach(); } catch (e) {}
+  try { rfb._cursor.detach(); } catch (e) {}
+}
+const STEP = 17; // px CSS de doigt par cran de molette (≈ défilement d'un cran dans Firefox, réglé dans le profil)
+let t0 = null, acc = { x: 0, y: 0 }, vel = { x: 0, y: 0 }, lastMove = 0, fling = 0, multi = false;
+function remote(cx, cy) {
+  const c = rfb._canvas.getBoundingClientRect();
+  const x = Math.round((cx - c.left) * rfb._fbWidth / c.width), y = Math.round((cy - c.top) * rfb._fbHeight / c.height);
+  return [Math.max(0, Math.min(rfb._fbWidth - 1, x)), Math.max(0, Math.min(rfb._fbHeight - 1, y))];
+}
+function ptr(x, y, mask) { RFB.messages.pointerEvent(rfb._sock, x, y, mask); }
+// défilement : le doigt monte -> la page descend (molette vers le bas, bouton 5 ; vers le haut 4 ; côtés 6 / 7)
+function wheel(dx, dy, at) {
+  acc.x += dx; acc.y += dy;
+  const [x, y] = at;
+  while (acc.y <= -STEP) { acc.y += STEP; ptr(x, y, 16); ptr(x, y, 0); }
+  while (acc.y >= STEP) { acc.y -= STEP; ptr(x, y, 8); ptr(x, y, 0); }
+  while (acc.x <= -STEP) { acc.x += STEP; ptr(x, y, 64); ptr(x, y, 0); }
+  while (acc.x >= STEP) { acc.x -= STEP; ptr(x, y, 32); ptr(x, y, 0); }
+}
+function stopFling() { cancelAnimationFrame(fling); fling = 0; }
+const scr = document.getElementById('s');
+scr.addEventListener('touchstart', e => {
+  if (!rfb || !seen || !TOUCH) return;
+  e.preventDefault(); e.stopPropagation();
+  stopFling();
+  if (e.touches.length > 1) { multi = true; t0 = null; return; }
+  const p = e.touches[0];
+  multi = false;
+  t0 = { x: p.clientX, y: p.clientY, lx: p.clientX, ly: p.clientY, at: performance.now(), moved: false, pos: remote(p.clientX, p.clientY) };
+  acc = { x: 0, y: 0 }; vel = { x: 0, y: 0 }; lastMove = t0.at;
+}, { capture: true, passive: false });
+scr.addEventListener('touchmove', e => {
+  if (!rfb || !seen || !TOUCH) return;
+  e.preventDefault(); e.stopPropagation();
+  if (multi || !t0 || e.touches.length > 1) return;
+  const p = e.touches[0], now = performance.now();
+  if (!t0.moved && Math.hypot(p.clientX - t0.x, p.clientY - t0.y) < 10) return;
+  if (!t0.moved) { t0.moved = true; ptr(t0.pos[0], t0.pos[1], 0); }
+  const dx = p.clientX - t0.lx, dy = p.clientY - t0.ly, dt = Math.max(1, now - lastMove);
+  vel = { x: 0.7 * dx / dt + 0.3 * vel.x, y: 0.7 * dy / dt + 0.3 * vel.y };
+  t0.lx = p.clientX; t0.ly = p.clientY; lastMove = now;
+  wheel(dx, dy, t0.pos);
+}, { capture: true, passive: false });
+scr.addEventListener('touchend', e => {
+  if (!rfb || !seen || !TOUCH) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.touches.length) return;
+  if (multi) { multi = false; return; }
+  if (!t0) return;
+  const s = t0; t0 = null;
+  if (!s.moved) {
+    if (performance.now() - s.at < 600) {
+      // toucher : le pointeur va à cet endroit, puis clic
+      const [x, y] = s.pos;
+      ptr(x, y, 0); ptr(x, y, 1); ptr(x, y, 0);
+    }
+    return;
+  }
+  // élan : la page continue de défiler en ralentissant (si le doigt bougeait encore au lâcher)
+  if (performance.now() - lastMove > 80) return;
+  let v = { x: vel.x * 16, y: vel.y * 16 };
+  const step = () => {
+    v = { x: v.x * 0.94, y: v.y * 0.94 };
+    if (Math.hypot(v.x, v.y) < 0.6) { fling = 0; return; }
+    wheel(v.x, v.y, s.pos);
+    fling = requestAnimationFrame(step);
+  };
+  fling = requestAnimationFrame(step);
+}, { capture: true, passive: false });
+scr.addEventListener('touchcancel', e => { if (TOUCH) { e.preventDefault(); t0 = null; multi = false; } }, { capture: true, passive: false });
+// iOS : pas de zoom de la page (pincement, double toucher)
+['gesturestart', 'gesturechange', 'gestureend'].forEach(n => document.addEventListener(n, e => e.preventDefault(), { passive: false }));
+document.addEventListener('dblclick', e => { if (TOUCH) e.preventDefault(); }, { passive: false });
 
 // Clavier du téléphone : le bouton ouvre le clavier (champ invisible) ; chaque changement du champ est envoyé à
 // Firefox (lettres ajoutées, retours arrière), y compris pendant la composition (saisie prédictive)

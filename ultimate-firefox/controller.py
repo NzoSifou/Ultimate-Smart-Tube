@@ -69,7 +69,14 @@ def start(tok, pw, mob=""):
         # sa taille en pixels réels, la page garde la largeur CSS du téléphone : mise en page mobile, texte net)
         ua = f"Mozilla/5.0 (Android 14; Mobile; rv:{FF_MAJOR}.0) Gecko/{FF_MAJOR}.0 Firefox/{FF_MAJOR}.0"
         extra += [f'user_pref("general.useragent.override", "{ua}");', f'user_pref("layout.css.devPixelsPerPx", "{float(mob):.2f}");',
-                  'user_pref("dom.w3c_touch_events.enabled", 1);']
+                  'user_pref("dom.w3c_touch_events.enabled", 1);',
+                  # défilement au doigt envoyé en crans de molette : crans fins (≈ 17 px) et sans animation
+                  'user_pref("mousewheel.default.delta_multiplier_y", 30);',
+                  'user_pref("mousewheel.default.delta_multiplier_x", 30);',
+                  'user_pref("mousewheel.system_scroll_override.enabled", false);',
+                  'user_pref("general.smoothScroll", false);',
+                  # pas de zoom de la page (Ctrl + molette)
+                  'user_pref("mousewheel.with_control.action", 1);']
     with open(os.path.join(prof, "user.js"), "a") as f:
         f.write("\n".join(extra) + "\n")
     env = dict(os.environ, DISPLAY=disp, TMPDIR=WORK)
