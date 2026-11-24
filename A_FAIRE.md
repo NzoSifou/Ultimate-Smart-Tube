@@ -459,6 +459,10 @@ Historique et liaison :
   code » ; Retour ferme l'écran ; l'écran se ferme tout seul une fois la session liée.
 - [ ] « Oublier la session web » : demande une confirmation (OK : oublier, Retour : annuler).
 - [ ] Deux liaisons Ultimate Firefox Tube en même temps (deux TV ou deux codes).
+- [ ] Connexion Google depuis un téléphone (24 nov.) : page détectée « téléphone » → Firefox en mode téléphone
+  (agent Firefox pour Android, densité de l'écran du téléphone, plus de largeur minimale), écran net en pixels
+  réels ; bouton clavier en bas à droite (ouvre le clavier du téléphone : lettres, retour arrière, Entrée) ; deux
+  doigts pour faire défiler. Déployé, pas essayé jusqu'au bout (test interrompu : l'utilisateur liait en même temps).
 
 SponsorBlock (24 nov.) :
 - [ ] Paramètres → SponsorBlock : œil, action (menu des 4), couleur (pastille) par catégorie ; la barre suit.
