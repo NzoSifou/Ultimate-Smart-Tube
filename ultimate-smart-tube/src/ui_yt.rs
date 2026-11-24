@@ -5869,10 +5869,9 @@ impl St {
         let bg = super::BOOT_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let c = super::prof_cfg(&self.c, dev);
         let mut v = super::profiles(&c);
-        if !v.iter().any(|d| d == dev) {
-            v.push(dev.to_owned());
-            super::save_profiles(&c, &v);
-        }
+        v.retain(|d| d != dev);
+        v.insert(0, dev.to_owned());
+        super::save_profiles(&c, &v);
         super::set_current(&c, dev);
         let mut n = super::new_st(c.clone());
         n.tex = std::mem::take(&mut self.tex);
@@ -5893,6 +5892,7 @@ impl St {
     /// Abandon de l'ajout d'un compte (écran de code) : retour au compte précédent.
     pub(super) fn cancel_add(&mut self) {
         let c = self.c.clone();
+        let _ = std::fs::remove_file(format!("{}/unlock.txt", c.base));
         let mut v = super::profiles(&c);
         if super::prof_me(&c, &c.dev).is_none() && v.len() > 1 {
             v.retain(|d| *d != c.dev);
@@ -5975,6 +5975,14 @@ impl St {
             (1, 23 | 66 | 96) => {
                 let dev = self.picker.as_ref().map(|p| p.0[p.1].0.clone()).unwrap_or_default();
                 self.acct_panel = Some((dev, 0, None));
+                return true;
+            }
+            // gauche depuis « invité », ou depuis la roue du premier compte : menu de gauche (« Qui regarde ? » du menu)
+            (2, 21) | (1, 21) if !start0 && (self.pk_row == 2 || sel0 == 0) => {
+                self.pk_row = 0;
+                self.picker = None;
+                self.rail = true;
+                self.rail_acct = true;
                 return true;
             }
             (1, 21 | 22) => {
@@ -6092,12 +6100,12 @@ impl St {
                 let col = if foc { FOC } else { [0.67, 0.67, 0.67, dim] };
                 let nw = gl.measure(name, 36, 0).min(330.0);
                 gl.text(name, cx - nw / 2.0, 668.0, 36, 0, col, 330.0);
-                // compte sélectionné : @identifiant et roue de ses paramètres (appli TV)
-                if active && i == sel && !handle.is_empty() {
+                // compte sélectionné : @identifiant et roue de ses paramètres (appli TV ; masqués sur « invité »)
+                if active && i == sel && self.pk_row != 2 && !handle.is_empty() {
                     let hw = gl.measure(&handle, 24, 0).min(330.0);
                     gl.text(&handle, cx - hw / 2.0, 710.0, 24, 0, [0.67, 0.67, 0.67, 1.0], 330.0);
                 }
-                if active && i == sel {
+                if active && i == sel && self.pk_row != 2 {
                     let g = self.pk_row == 1;
                     gl.circle(cx, 791.0, 36.0, if g { FOC } else { [0.2, 0.2, 0.2, 1.0] });
                     gl.icon(ic::SETTINGS, cx, 791.0, 38, false, if g { BLACK } else { FOC });
@@ -6162,7 +6170,7 @@ impl St {
                 let nw = gl.measure(&name, 34, 2).min(330.0);
                 gl.text(&name, cx - nw / 2.0, 710.0, 34, 2, FOC, 330.0);
                 gl.alpha = 1.0;
-                if foc {
+                if foc && self.pk_row != 2 {
                     if !handle.is_empty() {
                         let hw = gl.measure(&handle, 24, 0).min(330.0);
                         gl.text(&handle, cx - hw / 2.0, 752.0, 24, 0, [0.75, 0.75, 0.75, 1.0], 330.0);
@@ -6493,14 +6501,47 @@ impl St {
     }
 
     /// Code oublié : le compte est reconnecté par google.com/device (verrou retiré, liaison oubliée).
+    /// La connexion se fait sur un nouveau profil (comme l'ajout d'un compte) : le compte verrouillé n'est jamais
+    /// remplacé. Même compte : verrou retiré et retour à ses paramètres (unlock_back) ; autre compte : ajouté.
     fn relogin(&mut self, dev: &str) {
-        super::set_pin(&self.c, dev, None);
         let c = self.c.clone();
-        let _ = net::http(&c.srv, &format!("/v1/logout?dev={dev}"));
-        let _ = std::fs::remove_file(format!("{}/me.txt", super::prof_cfg(&c, dev).files));
+        let (ch, name) = super::prof_info(&c, dev).map(|i| (i.0, i.1)).unwrap_or_default();
+        let start = self.picker.as_ref().is_none_or(|p| p.2);
+        let _ = std::fs::write(format!("{}/unlock.txt", c.base), format!("{dev}\t{ch}\t{}\t{}", name.replace('\t', " "), start as u8));
+        self.pin = None;
         self.picker = None;
         self.acct_panel = None;
-        self.switch_profile(dev);
+        self.add_account();
+    }
+
+    /// Compte connecté après « Besoin d'aide ? » : si c'est le compte verrouillé, son verrou est retiré, le profil
+    /// temporaire supprimé, et on revient au panneau de ses paramètres (« Désactivé »), là où on était.
+    pub(super) fn unlock_back(&mut self, id: &str) -> bool {
+        let c = self.c.clone();
+        let Some((odev, och, _, start)) = super::read_unlock(&c) else { return false };
+        if c.dev == odev {
+            return false;
+        }
+        let _ = std::fs::remove_file(format!("{}/unlock.txt", c.base));
+        if och.is_empty() || id != och {
+            // autre compte : ajouté à la TV (connexion normale)
+            return false;
+        }
+        super::set_pin(&c, &odev, None);
+        let tmp = c.dev.clone();
+        let _ = net::http(&c.srv, &format!("/v1/logout?dev={tmp}"));
+        let mut v = super::profiles(&c);
+        v.retain(|d| *d != tmp);
+        super::save_profiles(&c, &v);
+        if tmp != c.dev0 {
+            let _ = std::fs::remove_dir_all(&c.files);
+        }
+        self.switch_profile(&odev);
+        self.unlocked = true;
+        self.open_picker(start);
+        self.acct_panel = Some((odev, 0, None));
+        self.toast("Verrouillage du compte désactivé");
+        true
     }
 
     /// Page Paramètres (mise en page de l'appli TV) : titre gras 45, liste à gauche (intertitres, pastille

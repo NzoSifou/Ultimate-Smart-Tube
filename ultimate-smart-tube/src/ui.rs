@@ -147,8 +147,8 @@ pub fn send(e: Ev) {
     }
 }
 
-/// Profils de la TV (un identifiant serveur par compte), dans l'ordre d'ajout (comme l'appli TV : un compte ajouté
-/// se place à droite) ; le compte utilisé en dernier est à part (current.txt).
+/// Profils de la TV (un identifiant serveur par compte), le dernier utilisé en premier (comme l'appli TV : ordre
+/// de connexion ; un compte ajouté, sur lequel on est connecté, est donc à gauche).
 pub fn profiles(c: &Cfg) -> Vec<String> {
     let v: Vec<String> = std::fs::read_to_string(format!("{}/profiles.txt", c.base))
         .unwrap_or_default()
@@ -199,6 +199,14 @@ pub fn pin_hash(dev: &str, pin: &str) -> String {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{h:016x}")
+}
+
+/// Reconnexion en cours par « Besoin d'aide ? » : profil verrouillé, sa chaîne, son nom, écran d'origine
+/// (« Qui regarde ? » du démarrage ou du menu).
+pub fn read_unlock(c: &Cfg) -> Option<(String, String, String, bool)> {
+    let s = std::fs::read_to_string(format!("{}/unlock.txt", c.base)).ok()?;
+    let f: Vec<&str> = s.trim_end().split('\t').collect();
+    (f.len() == 4).then(|| (f[0].to_owned(), f[1].to_owned(), f[2].to_owned(), f[3] == "1"))
 }
 
 pub fn prof_locked(c: &Cfg, dev: &str) -> bool {
@@ -1968,12 +1976,18 @@ impl St {
         let (code, url) = self.login.clone().unwrap_or_default();
         let host = url.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_owned();
         let foot = if profiles(&self.c).len() > 1 { "Ajout d'un compte  •  Retour : annuler" } else { "" };
+        // reconnexion pour déverrouiller un compte (« Besoin d'aide ? »)
+        let unlock = read_unlock(&self.c).map(|u| u.2);
+        let desc = match &unlock {
+            Some(n) => format!("Connectez-vous avec le compte « {n} » pour retirer son code de verrouillage. Avec un autre compte, il sera ajouté à cette TV."),
+            None => "En utilisant votre propre compte, vous retrouverez toutes les vidéos et chaînes qui vous plaisent, à vous".to_owned(),
+        };
         self.draw_pair(
             gl,
             yt::Pair {
-                step: "Étape 1 sur 2",
-                title: "Ajouter votre compte Google",
-                desc: "En utilisant votre propre compte, vous retrouverez toutes les vidéos et chaînes qui vous plaisent, à vous",
+                step: if unlock.is_some() { "" } else { "Étape 1 sur 2" },
+                title: if unlock.is_some() { "Déverrouiller votre compte" } else { "Ajouter votre compte Google" },
+                desc: &desc,
                 status: "",
                 foot,
                 qr: self.login_qr.as_ref(),
@@ -3292,16 +3306,18 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Me(id, name) => {
-                    // compte connecté : à la fin de la liste s'il est nouveau (ordre d'ajout), et compte courant
-                    let mut v = profiles(&st.c);
-                    if !v.contains(&st.c.dev) {
-                        v.push(st.c.dev.clone());
+                    // reconnexion par « Besoin d'aide ? » : même compte -> verrou retiré, retour à ses paramètres
+                    if !st.unlock_back(&id) {
+                        // compte connecté : en premier (le dernier utilisé à gauche)
+                        let mut v = profiles(&st.c);
+                        v.retain(|d| *d != st.c.dev);
+                        v.insert(0, st.c.dev.clone());
                         save_profiles(&st.c, &v);
+                        set_current(&st.c, &st.c.dev);
+                        st.pinfo.clear();
+                        st.want_avatar(&id);
+                        st.me = Some((id, name));
                     }
-                    set_current(&st.c, &st.c.dev);
-                    st.pinfo.clear();
-                    st.want_avatar(&id);
-                    st.me = Some((id, name));
                     dirty = true;
                 }
                 Ev::Info(v) => {

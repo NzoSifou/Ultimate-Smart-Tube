@@ -42,8 +42,8 @@ sections.
 ### Comptes comme l'appli TV (24 nov. au soir, 7 captures de l'utilisateur)
 
 - [x] Ajout d'un 2e compte : fonctionne (validé par l'utilisateur après le correctif du 24 nov.).
-- [x] Ordre : un compte ajouté se place à droite (ordre d'ajout ; compte courant à part, current.txt). Migration :
-  le compte d'origine de la TV revient en tête. Vérifié sur la TV (NzoSifou puis Nzo Serveur).
+- [x] Ordre : le dernier compte utilisé à gauche (ordre de connexion, comme l'appli TV ; corrigé par l'utilisateur
+  le 24 nov. : l'ordre d'ajout essayé un moment était une erreur). Un compte ajouté est donc à gauche.
 - [x] « Qui regarde ? » (panneau du menu et écran du démarrage) : @identifiant (serveur /v1/me : h, e), roue
   dentée sous le compte sélectionné (Bas), « Regarder en tant qu'invité » en bas au centre, autres comptes
   atténués, cadenas sur l'avatar d'un compte verrouillé ; démarrage : nom de l'appli en haut, fond
@@ -57,6 +57,12 @@ sections.
   démarrage, « Besoin d'aide ? » → panneau → « Se connecter » = reconnexion par google.com/device (code retiré).
   Retrait du verrou : code demandé. Empreinte du code seulement (lock.txt du profil). Vérifié sur la TV (créé,
   cadenas, déverrouillé au démarrage, panneau d'aide, retiré) ; « Se connecter » non essayé.
+- [ ] « Besoin d'aide ? » (24 nov., retour de l'utilisateur) : la reconnexion se fait sur un nouveau profil ;
+  même compte → verrou retiré, profil temporaire supprimé, retour au panneau de ses paramètres (« Désactivé »)
+  là où on était (« Qui regarde ? » du démarrage ou du menu) ; autre compte → ajouté à la TV (avant : il remplaçait
+  le compte verrouillé). Écran de connexion : « Déverrouiller votre compte ». À valider (vraie connexion).
+- [x] Navigation (24 nov.) : sur « Regarder en tant qu'invité », @identifiant et roue masqués ; gauche depuis
+  « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
 - [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
 
 ### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
