@@ -504,6 +504,21 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
     (out, sec)
 }
 
+/// Identité du compte de la TV (e-mail du compte Google, chaînes), gardée 1 h.
+pub fn account_ids(a: &Acct) -> Result<crate::history::Ids, String> {
+    static C: Mutex<Option<HashMap<String, (Instant, Option<String>, Option<String>, Vec<String>)>>> = Mutex::new(None);
+    if let Some((at, e, n, ch)) = C.lock().unwrap().as_ref().and_then(|m| m.get(&a.id)).cloned() {
+        if at.elapsed() < Duration::from_secs(3600) {
+            return Ok(crate::history::Ids { email: e, name: n, chans: ch });
+        }
+    }
+    let tok = acct::token(a)?;
+    let v = call("account/accounts_list", &tok, json!({"context": ctx()}))?;
+    let i = crate::history::ids_of(&v);
+    C.lock().unwrap().get_or_insert_default().insert(a.id.clone(), (Instant::now(), i.email.clone(), i.name.clone(), i.chans.clone()));
+    Ok(i)
+}
+
 fn browse(tok: &str, body: Value) -> Result<Value, String> {
     call("browse", tok, body)
 }

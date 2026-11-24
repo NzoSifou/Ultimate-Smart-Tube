@@ -178,6 +178,7 @@ $('tA').onclick=()=>tab('A');$('tM').onclick=()=>tab('M');
 function startPoll(){clearInterval(timer);timer=setInterval(async()=>{
  try{const s=await (await fetch('/v1/web/status?c='+code)).text();
   if(s.includes('s ok'))finish(field(s,'n'));
+  else if(s.includes('s err'))ffFail(field(s,'e'));
   else if(s.includes('s gone')){clearInterval(timer);$('back').click();codeEl.classList.add('bad');hint.className='hint bad';hint.textContent='Code expiré : affichez-en un nouveau sur la TV.'}
   else if(s.includes('s cancel')||(ffw&&ffw.closed&&$('ffwait').classList.contains('on')))ffFail('La fenêtre a été fermée avant la fin de la connexion : la session n\'a pas été liée. Vous pouvez recommencer.')}catch(e){}},1500)}
 function ffFail(t){$('ffwait').classList.remove('on');$('ffgo').disabled=false;if(fft)fetch('/v1/web/ff/cancel?t='+fft);fft='';ffw=null;$('ffmsg').textContent=t;$('ffmsg').classList.add('on')}

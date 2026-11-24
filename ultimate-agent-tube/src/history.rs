@@ -176,11 +176,39 @@ pub fn link(acct: &str, c: &str) -> Result<String, String> {
         return Err("Ces cookies ne sont pas ceux d'une session connectée (expirés, ou fenêtre fermée après déconnexion).".into());
     }
     let n = find_text(&v, "accountName").ok_or("Compte introuvable dans cette session.")?;
+    same_account(acct, &c, &n)?;
     let k = safe(acct);
     save_jar(&k, &c);
     // session toute neuve : le navigateur vient de la renouveler, YouTube refuse (429) une rotation trop proche
     JARS.lock().unwrap().get_or_insert_default().insert(k, Jar { c, at: Some(Instant::now()), fails: 0, every: EVERY, checked: Some(Instant::now()) });
     Ok(n)
+}
+
+/// La session web doit être celle du compte Google de la TV : même e-mail ; sinon la chaîne de la TV parmi celles
+/// du compte de la session ; sinon même nom. Refusée en cas de différence (rien n'est enregistré).
+fn same_account(acct: &str, c: &str, web_name: &str) -> Result<(), String> {
+    let Some(a) = crate::acct::accounts().into_iter().find(|a| a.id == acct) else { return Ok(()) };
+    let tv = crate::home::account_ids(&a).unwrap_or_default();
+    let web = innertube("account/accounts_list", c, json!({})).map(|v| ids_of(&v)).unwrap_or_default();
+    println!(
+        "liaison web : vérification du compte — TV {} ({} chaîne(s)), session {} ({} chaîne(s), « {web_name} »)",
+        tv.email.as_deref().map(mask).unwrap_or("sans e-mail".into()),
+        tv.chans.len(),
+        web.email.as_deref().map(mask).unwrap_or("sans e-mail".into()),
+        web.chans.len()
+    );
+    let differ = |w: &str, t: &str| Err(format!("Ce n'est pas le compte de la TV : vous êtes connecté avec {w}, la TV utilise {t}. Reconnectez-vous avec le compte de la TV."));
+    if let (Some(t), Some(w)) = (&tv.email, &web.email) {
+        return if t.eq_ignore_ascii_case(w) { Ok(()) } else { differ(w, t) };
+    }
+    if !web.chans.is_empty() && a.id.starts_with("UC") {
+        return if web.chans.contains(&a.id) { Ok(()) } else { differ(&format!("« {web_name} »"), &format!("« {} »", a.name)) };
+    }
+    let n = |s: &str| s.trim().to_lowercase();
+    if !a.name.is_empty() && n(web_name) != n(&a.name) && web.name.as_deref().map(n) != Some(n(&a.name)) {
+        return differ(&format!("« {web_name} »"), &format!("« {} »", a.name));
+    }
+    Ok(())
 }
 
 /// Session venue de l'instance Ultimate Firefox : le navigateur la renouvelle lui-même (onglet YouTube ouvert)
@@ -484,6 +512,63 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
         return Err(format!("{ep} : HTTP {st}"));
     }
     serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+/// Identité d'un compte Google vue par YouTube (account/accounts_list) : e-mail et nom du compte Google (en-tête
+/// « googleAccountHeaderRenderer »), et ses chaînes (identifiants UC…), pour vérifier qu'une session web est bien
+/// celle du compte de la TV.
+#[derive(Default, Debug)]
+pub struct Ids {
+    pub email: Option<String>,
+    pub name: Option<String>,
+    pub chans: Vec<String>,
+}
+
+pub fn ids_of(v: &Value) -> Ids {
+    fn txt(x: &Value) -> Option<String> {
+        x.as_str().or_else(|| x["simpleText"].as_str()).or_else(|| x["runs"][0]["text"].as_str()).map(str::to_owned)
+    }
+    fn walk(v: &Value, o: &mut Ids) {
+        match v {
+            Value::Object(m) => {
+                if let Some(h) = m.get("googleAccountHeaderRenderer") {
+                    if o.email.is_none() {
+                        o.email = txt(&h["email"]).filter(|e| e.contains('@'));
+                    }
+                    if o.name.is_none() {
+                        o.name = txt(&h["name"]);
+                    }
+                }
+                for (k, x) in m {
+                    if let Some(s) = x.as_str() {
+                        let id = match k.as_str() {
+                            "clientCacheKey" if !s.starts_with("UC") && s.len() == 22 => format!("UC{s}"),
+                            "clientCacheKey" | "channelId" | "externalChannelId" if s.starts_with("UC") && s.len() == 24 => s.to_owned(),
+                            _ => continue,
+                        };
+                        if !o.chans.contains(&id) {
+                            o.chans.push(id);
+                        }
+                    } else {
+                        walk(x, o);
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, o)),
+            _ => {}
+        }
+    }
+    let mut o = Ids::default();
+    walk(v, &mut o);
+    o
+}
+
+/// E-mail masqué pour le journal (n•••@gmail.com).
+pub fn mask(e: &str) -> String {
+    match e.split_once('@') {
+        Some((u, d)) => format!("{}•••@{d}", u.chars().next().unwrap_or('?')),
+        None => "•••".into(),
+    }
 }
 
 /// Premier objet `key` trouvé dans l'arbre JSON.

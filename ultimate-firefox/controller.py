@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 SRV = os.environ.get("UT_SERVER", "http://192.168.1.124:47820").rstrip("/")
@@ -59,7 +60,7 @@ def http(path, body=None, extra=None):
         return e.read().decode(errors="replace")
 
 
-def start(tok, pw, mob=""):
+def start(tok, pw, mob="", email=""):
     used = {s["n"] for s in sessions.values()}
     n = next(i for i in range(40) if i not in used)
     disp, port = f":{10 + n}", 5910 + n
@@ -108,7 +109,9 @@ def start(tok, pw, mob=""):
     time.sleep(1)
     # gestionnaire de fenêtres minimal : Firefox occupe tout l'écran et suit ses changements de taille
     procs.append(subprocess.Popen(["matchbox-window-manager", "-use_titlebar", "no", "-use_cursor", "yes"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    procs.append(subprocess.Popen(["firefox-esr", "--kiosk", "--profile", prof, "--no-remote", "--width", w, "--height", h, START], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    # e-mail du compte de la TV connu : Google s'ouvre directement sur le mot de passe (e-mail déjà saisi)
+    url = START + ("&Email=" + urllib.parse.quote(email) + "&login_hint=" + urllib.parse.quote(email) if email else "")
+    procs.append(subprocess.Popen(["firefox-esr", "--kiosk", "--profile", prof, "--no-remote", "--width", w, "--height", h, url], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     with open(os.path.join(TOKENS, tok), "w") as f:
         f.write(f"{tok}: localhost:{port}\n")
     sessions[tok] = {"n": n, "procs": procs, "profile": prof, "at": time.time(), "last": "", "clients": 0, "closed_at": None}
@@ -228,13 +231,14 @@ def main():
                 ready = ok
             for line in r.splitlines():
                 f = line.split()
-                if len(f) in (3, 4) and f[0] == "s" and f[1] not in sessions:
-                    mob = f[3] if len(f) == 4 else ""
+                if 3 <= len(f) <= 5 and f[0] == "s" and f[1] not in sessions:
+                    mob = f[3] if len(f) >= 4 and f[3] != "-" else ""
+                    email = f[4] if len(f) == 5 and f[4] != "-" and "@" in f[4] else ""
                     try:
                         float(mob or "0")
                     except ValueError:
                         mob = ""
-                    start(f[1], f[2], mob)
+                    start(f[1], f[2], mob, email)
                 elif len(f) == 2 and f[0] == "k":
                     stop(f[1], "annulée ou expirée")
         except Exception as e:  # serveur arrêté : on réessaie

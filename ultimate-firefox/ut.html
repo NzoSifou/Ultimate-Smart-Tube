@@ -20,7 +20,7 @@ const q = new URLSearchParams(location.search);
 const url = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/' + (q.get('path') || 'websockify');
 const m = document.getElementById('m'), cb = document.getElementById('cb');
 const CTRL = 0xffe3, RET = 0xff0d;
-let rfb = null, seen = false, tries = 0, pasting = false;
+let rfb = null, seen = false, tries = 0, pasting = false, visH = 0;
 // téléphone (demandé par la page de liaison) : écran de Firefox en pixels réels (taille CSS × densité), réduit à
 // l'affichage par noVNC ; Firefox utilise la même densité, la page garde donc la largeur du téléphone et reste nette
 const MOB = q.get('mob') === '1';
@@ -29,17 +29,24 @@ const TOUCH = MOB || matchMedia('(pointer:coarse)').matches;
 
 function go() {
   rfb = new RFB(document.getElementById('s'), url, { credentials: { password: q.get('password') || '' } });
-  rfb.scaleViewport = MOB;
+  rfb.scaleViewport = false;
   rfb.resizeSession = true; // l'écran de Firefox prend la taille de l'onglet, en temps réel (TigerVNC)
   rfb.focusOnClick = !TOUCH; // écran tactile : toucher l'écran ne ferme pas le clavier
   if (TOUCH) touchMode();
   if (MOB) {
+    // échelle fixe (1 pixel de Firefox = 1/DPR px CSS), image calée en haut à gauche : pendant que Firefox se
+    // redimensionne (clavier ouvert / fermé), l'ancienne image garde sa taille (le clavier la recouvre, comme une
+    // page Android) au lieu d'être réduite avec des bandes grises sur les côtés
+    rfb._updateScale = function () { this._display.scale = 1 / DPR; this._fixScrollbars(); };
+    rfb._canvas.style.margin = '0';
+    rfb._screen.style.overflow = 'hidden';
     rfb._requestRemoteResize = function () {
       clearTimeout(this._resizeTimeout);
       this._resizeTimeout = null;
       if (!this._resizeSession || this._viewOnly || !this._supportsSetDesktopSize) return;
       const r = this._screen.getBoundingClientRect();
-      RFB.messages.setDesktopSize(this._sock, Math.floor(r.width * DPR), Math.floor(r.height * DPR), this._screenID, this._screenFlags);
+      const h = Math.min(r.height, visH || r.height);
+      RFB.messages.setDesktopSize(this._sock, Math.floor(r.width * DPR), Math.floor(h * DPR), this._screenID, this._screenFlags);
     };
   }
   rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; if (TOUCH) { touchMode(); kbPoll(); } else rfb.focus(); });
@@ -238,12 +245,26 @@ async function kbPoll() {
   }
 }
 // clavier ouvert : l'écran de Firefox se limite à la partie visible au-dessus du clavier (Firefox se redimensionne
-// et garde le champ en vue), comme une page Android
+// et garde le champ en vue), comme une page Android. La vue ne change pas de taille (échelle fixe, voir plus haut) :
+// seule la taille demandée à Firefox change ; la bande pas encore redessinée prend la couleur du bas de la page.
+function pageColor() {
+  try {
+    const c = rfb._canvas, y = Math.max(0, c.height - 2);
+    const d = c.getContext('2d').getImageData(Math.floor(c.width / 2), y, 1, 1).data;
+    return `rgb(${d[0]},${d[1]},${d[2]})`;
+  } catch (e) { return ''; }
+}
 if (window.visualViewport) {
   const fit = () => {
     const h = Math.round(window.visualViewport.height);
-    document.getElementById('s').style.height = h < window.innerHeight - 40 ? h + 'px' : '100%';
     window.scrollTo(0, 0);
+    if (!MOB) { document.getElementById('s').style.height = h < window.innerHeight - 40 ? h + 'px' : '100%'; return; }
+    const nh = h < window.innerHeight - 40 ? h : 0;
+    if (nh === visH || !rfb) return;
+    visH = nh;
+    const col = pageColor();
+    if (col) { rfb._screen.style.background = col; document.getElementById('s').style.background = col; }
+    rfb._requestRemoteResize();
   };
   window.visualViewport.addEventListener('resize', fit);
   window.visualViewport.addEventListener('scroll', () => window.scrollTo(0, 0));

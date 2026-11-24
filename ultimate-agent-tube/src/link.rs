@@ -14,6 +14,8 @@ struct Code {
     at: Instant,
     /// liée : nom du compte de la session web
     done: Option<String>,
+    /// session refusée (pas le compte de la TV) : message pour la page
+    err: Option<String>,
 }
 
 static CODES: Mutex<Option<HashMap<String, Code>>> = Mutex::new(None);
@@ -39,6 +41,8 @@ pub fn tv_label(dev: &str) -> String {
 static FF_VIEW: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 struct FfSess {
     code: String,
+    /// e-mail du compte de la TV : Google s'ouvre directement sur le mot de passe
+    email: String,
     /// téléphone : densité de l'écran (« 2.75 »), vide pour un ordinateur
     mob: String,
     pw: String,
@@ -102,11 +106,9 @@ pub fn ff_poll(tok: &str, view: &str) -> Result<String, String> {
     }
     for (k, x) in m.iter_mut().filter(|(_, x)| !x.sent) {
         x.sent = true;
-        if x.mob.is_empty() {
-            o.push_str(&format!("s {k} {}\n", x.pw));
-        } else {
-            o.push_str(&format!("s {k} {} {}\n", x.pw, x.mob));
-        }
+        // « s jeton motdepasse densité|- e-mail|- »
+        let or = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
+        o.push_str(&format!("s {k} {} {} {}\n", x.pw, or(&x.mob), or(&x.email)));
     }
     Ok(o)
 }
@@ -116,7 +118,22 @@ pub fn push(tok: &str, view: &str, sess: &str, body: &str) -> Result<String, Str
     auth(tok, view)?;
     let code = FF.lock().unwrap().as_ref().and_then(|m| m.get(sess)).filter(|x| !x.done).map(|x| x.code.clone()).ok_or("connexion inconnue ou terminée")?;
     let c = norm_cookies(body).ok_or("cookies youtube.com incomplets")?;
-    let n = complete_ff(&code, &c)?;
+    let n = match complete_ff(&code, &c) {
+        Ok(n) => n,
+        Err(e) => {
+            // pas le compte de la TV : Firefox fermé, la page affiche pourquoi
+            if e.starts_with("Ce n'est pas le compte") {
+                if let Some(x) = CODES.lock().unwrap().get_or_insert_default().get_mut(&code) {
+                    x.err = Some(e.clone());
+                }
+                if let Some(x) = FF.lock().unwrap().get_or_insert_default().get_mut(sess) {
+                    x.done = true;
+                }
+                println!("liaison web : session refusée (code {code}) : autre compte");
+            }
+            return Err(e);
+        }
+    };
     if let Some(x) = FF.lock().unwrap().get_or_insert_default().get_mut(sess) {
         x.done = true;
     }
@@ -186,7 +203,19 @@ pub fn ff_start(body: &str) -> Result<String, String> {
     let (tok, pw) = (rnd(20), rnd(8));
     // page ouverte sur un téléphone : Firefox en mode téléphone, à la densité de son écran
     let mob = if field("mob") == "1" { format!("{:.2}", field("dpr").parse::<f32>().unwrap_or(2.0).clamp(1.0, 4.0)) } else { String::new() };
-    m.insert(tok.clone(), FfSess { code: code.clone(), mob, pw: pw.clone(), at: Instant::now(), sent: false, done: false });
+    let acct = CODES.lock().unwrap().as_ref().and_then(|m| m.get(&code)).map(|c| c.acct.clone()).unwrap_or_default();
+    drop(g);
+    // e-mail du compte de la TV (Google s'ouvre sur le mot de passe, e-mail déjà saisi)
+    let email = crate::acct::accounts()
+        .into_iter()
+        .find(|a| a.id == acct)
+        .and_then(|a| crate::home::account_ids(&a).ok())
+        .and_then(|i| i.email)
+        .filter(|e| e.len() < 120 && e.contains('@') && !e.contains(char::is_whitespace))
+        .unwrap_or_default();
+    let mut g = FF.lock().unwrap();
+    let m = g.get_or_insert_default();
+    m.insert(tok.clone(), FfSess { code: code.clone(), email, mob, pw: pw.clone(), at: Instant::now(), sent: false, done: false });
     println!("liaison web : connexion Firefox demandée (code {code})");
     let u = format!("{view}/ut.html?path=websockify%3Ftoken%3D{tok}&password={pw}");
     Ok(format!("wait\nu {u}\n"))
@@ -223,7 +252,7 @@ pub fn new_code(dev: &str, host: &str, tv: &str) -> Result<String, String> {
             break c;
         }
     };
-    m.insert(code.clone(), Code { acct: a.id.clone(), tv_name: dev.to_owned(), tv, at: Instant::now(), done: None });
+    m.insert(code.clone(), Code { acct: a.id.clone(), tv_name: dev.to_owned(), tv, at: Instant::now(), done: None, err: None });
     // nom local (mDNS + nginx sur l'hôte), et l'adresse IP en secours
     let url = std::env::var("UT_PUBLIC_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "http://ultimate-smart-tube.local".into());
     println!("liaison web : code {code} pour « {} » ({dev})", a.name);
@@ -262,6 +291,7 @@ pub fn status(code: &str) -> String {
     match g.as_ref().and_then(|m| m.get(&code)) {
         Some(c) if c.at.elapsed() < TTL => match &c.done {
             Some(n) => format!("s ok\nn {n}\n"),
+            None if c.err.is_some() => format!("s err\ne {}\n", c.err.as_deref().unwrap_or("")),
             None if cancelled => "s cancel\n".into(),
             None => "s wait\n".into(),
         },
