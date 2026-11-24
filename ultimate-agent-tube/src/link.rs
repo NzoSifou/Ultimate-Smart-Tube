@@ -219,7 +219,16 @@ pub fn new_code(dev: &str, host: &str, tv: &str) -> Result<String, String> {
     // nom local (mDNS + nginx sur l'hôte), et l'adresse IP en secours
     let url = std::env::var("UT_PUBLIC_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "http://ultimate-smart-tube.local".into());
     println!("liaison web : code {code} pour « {} » ({dev})", a.name);
-    Ok(format!("c {code}\nu {url}\ni http://{host}\n"))
+    // QR code (correction élevée : le centre reste libre pour un logo) : la page avec le code déjà saisi
+    let link = format!("{}/link?code={code}", url.trim_end_matches('/'));
+    let qr = qrcodegen::QrCode::encode_text(&link, qrcodegen::QrCodeEcc::High)
+        .map(|q| {
+            let n = q.size();
+            let bits: String = (0..n).flat_map(|y| (0..n).map(move |x| (x, y))).map(|(x, y)| if q.get_module(x, y) { '1' } else { '0' }).collect();
+            format!("q {n} {bits}\n")
+        })
+        .unwrap_or_default();
+    Ok(format!("c {code}\nu {url}\ni http://{host}\n{qr}"))
 }
 
 /// Code saisi sur la page : la TV qui l'affiche (« t nom », « m Marque Modèle ») et son compte (« a nom »).

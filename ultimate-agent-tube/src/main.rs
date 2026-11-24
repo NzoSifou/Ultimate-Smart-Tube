@@ -242,7 +242,7 @@ fn handle(mut s: TcpStream) {
         let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{b}", b.len());
         return;
     }
-    if path == "/" || path == "/lier" || path == "/lier/ff" {
+    if path == "/" || path == "/link" || path == "/lier" || path == "/lier/ff" {
         let (code, ctype, b) = if line.starts_with("POST ") {
             match if path == "/lier/ff" { link::ff_start(&body_in) } else { link::post(&body_in) } {
                 Ok(b) => ("200 OK", "text/plain", b),

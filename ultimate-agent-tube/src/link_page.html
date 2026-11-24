@@ -210,5 +210,7 @@ function finish(n){clearInterval(timer);try{if(ffw&&!ffw.closed)ffw.close()}catc
  $('wtxt').textContent='La TV « '+(tv?tv.name:'TV')+' » envoie maintenant ce que vous regardez dans votre historique YouTube. Elle affiche aussi « Session liée » dans ses paramètres.';
  show(3)}
 
-ci.focus();paint();
+// lien du QR code de la TV (/link?code=ABC123) : code déjà saisi et TV reconnue, il reste à appuyer sur Continuer
+{const pc=(new URLSearchParams(location.search).get('code')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+ if(pc.length===6){ci.value=pc;paint();changed();history.replaceState(null,'',location.pathname)}else{ci.focus();paint()}}
 </script></body></html>

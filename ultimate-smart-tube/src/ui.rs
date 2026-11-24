@@ -35,6 +35,8 @@ pub enum Ev {
     /// état de la session du compte (nom, ou aucune) ; session refusée par YouTube
     WebName(Result<String, String>),
     WebCode(Result<(String, String), String>),
+    /// QR code de la page de liaison : côté (modules), modules ligne par ligne
+    WebQr(usize, Vec<bool>),
     WebState(Option<String>),
     WebExpired(String),
     /// adresses basse définition de l'aperçu d'une carte
@@ -693,6 +695,9 @@ struct St {
     web_name: Option<String>,
     /// liaison en cours : (adresse de la page du serveur, code affiché), dernière demande d'état
     web_link: Option<(String, String)>,
+    /// écran « Lier votre compte YouTube » (plein écran, comme la connexion de l'appli TV) et son QR code
+    link_scr: bool,
+    web_qr: Option<(usize, Vec<bool>)>,
     web_poll: Instant,
     hist_id: Option<String>,
     hist_at: Instant,
@@ -2419,6 +2424,9 @@ impl St {
         if self.rows().is_empty() && self.tab != 2 && self.login.is_some() {
             return self.draw_login(gl);
         }
+        if self.tab == 5 && self.link_scr {
+            return self.draw_link_scr(gl);
+        }
         self.draw_browse(gl);
     }
 }
@@ -2498,6 +2506,8 @@ fn new_st(c: Cfg) -> St {
         },
         web_name: std::fs::read_to_string(format!("{}/webname.txt", c.files)).ok().filter(|s| !s.is_empty()),
         web_link: None,
+        link_scr: false,
+        web_qr: None,
         web_poll: Instant::now(),
         web_bad: false,
         web_checked: None,
@@ -2923,6 +2933,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.on_cast(&l);
                     dirty = true;
                 }
+                Ev::WebQr(n, m) => {
+                    st.web_qr = Some((n, m));
+                    dirty = true;
+                }
                 Ev::WebCode(r) => {
                     match r {
                         Ok(x) => st.web_link = Some(x),
@@ -2961,6 +2975,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         Ok(n) => {
                             st.web_bad = false;
                             st.web_link = None;
+                            st.link_scr = false;
                             st.web_cookie = Some(String::new());
                             let _ = std::fs::write(format!("{}/webname.txt", st.c.files), &n);
                             st.toast(format!("Historique YouTube : session de « {n} » liée"));
@@ -3473,6 +3488,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         // code de liaison affiché (Paramètres) : la page du serveur l'a-t-elle utilisé ?
         if st.tab != 5 && st.web_link.is_some() {
             st.web_link = None;
+            st.link_scr = false;
         }
         if let Some((_, code)) = st.web_link.clone().filter(|_| st.web_poll.elapsed() >= Duration::from_secs(3)) {
             st.web_poll = Instant::now();

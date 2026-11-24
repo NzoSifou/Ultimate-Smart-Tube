@@ -821,6 +821,13 @@ pub fn web_code(c: &super::Cfg) {
             let f = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
             let i = f("i ");
             let u = if i.is_empty() { f("u ") } else { format!("{}\n{i}", f("u ")) };
+            // « q côté 0101… » : QR code de la page avec le code déjà saisi
+            let q = f("q ");
+            if let Some((n, bits)) = q.split_once(' ').and_then(|(n, b)| Some((n.parse::<usize>().ok()?, b))) {
+                if bits.len() == n * n {
+                    send(Ev::WebQr(n, bits.bytes().map(|b| b == b'1').collect()));
+                }
+            }
             send(Ev::WebCode(Ok((u, f("c ")))));
         }
         Err(e) => send(Ev::WebCode(Err(e))),
@@ -938,7 +945,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
     SetE::Hdr("HISTORIQUE YOUTUBE"),
     SetE::Choice { key: "hist", title: "Envoyer à l'historique YouTube", desc: "Les vidéos regardées ici apparaissent dans l'historique du compte et reprennent au même endroit ailleurs", icon: ic::HISTORY, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Action { id: 6, title: "Lier la session web", desc: "Nécessaire à l'historique : la session youtube.com de ce compte, donnée depuis un ordinateur sur la page du serveur", icon: ic::ACCOUNT_CIRCLE, button: "Afficher le code" },
+    SetE::Action { id: 6, title: "Lier la session web", desc: "Nécessaire à l'historique : la session youtube.com de ce compte, donnée depuis un ordinateur sur la page du serveur", icon: ic::ACCOUNT_CIRCLE, button: "Lier la session" },
     SetE::Action { id: 7, title: "Oublier la session web", desc: "Le serveur efface la session web de ce compte (pour toutes ses TV) ; l'historique n'est plus envoyé", icon: ic::LOGOUT, button: "Oublier la session" },
     SetE::Hdr("CAST"),
     SetE::Choice { key: "cast", title: "Cast depuis un téléphone", desc: "L'appli YouTube du téléphone envoie ses vidéos et sa liste de lecture à cette TV, et la pilote", icon: ic::LIVE_TV, opts: &[("Activé", "1"), ("Désactivé", "0")] },
@@ -5500,6 +5507,89 @@ impl St {
         }
     }
 
+    /// Écran « Lier votre compte YouTube », sur le modèle de l'écran de connexion de l'appli TV (capture de
+    /// l'utilisateur, mesures ×1,07) : à gauche titre, description et un seul bouton (nouveau code) ; à droite le QR
+    /// code (points ronds, repères arrondis, centre libre pour le logo) sur une carte blanche, l'adresse et le code.
+    pub(super) fn draw_link_scr(&self, gl: &mut Gl) {
+        gl.grad(0.0, 0.0, gl.w, gl.h, [0.07, 0.03, 0.09, 1.0], [0.16, 0.04, 0.12, 1.0]);
+        // formes douces derrière la carte (rose et corail)
+        gl.circle(1560.0, 330.0, 470.0, [0.72, 0.26, 0.48, 0.55]);
+        gl.circle(1820.0, 760.0, 520.0, [0.93, 0.36, 0.33, 0.6]);
+        gl.circle(1180.0, 900.0, 330.0, [0.85, 0.3, 0.38, 0.45]);
+        gl.text("Ultimate Smart Tube", 144.0, 160.0, 40, 1, WHITE, 800.0);
+        gl.text_wrap("Lier votre compte YouTube", 144.0, 268.0, 72.0, 58, 2, WHITE, 700.0, 2);
+        gl.text_wrap(
+            "Les vidéos regardées sur cette TV iront dans l'historique de votre compte YouTube, et reprendront au même endroit sur vos autres appareils.",
+            144.0,
+            410.0,
+            42.0,
+            30,
+            0,
+            [0.92, 0.92, 0.92, 1.0],
+            650.0,
+            4,
+        );
+        // un seul bouton, sélectionné
+        let by = 600.0;
+        gl.rrect(144.0, by, 647.0, 90.0, 14.0, [0.95, 0.95, 0.95, 1.0]);
+        gl.icon(ic::REFRESH, 194.0, by + 45.0, 36, false, BLACK);
+        gl.text("Générer un nouveau code", 240.0, by + 57.0, 31, 1, BLACK, 540.0);
+        let st = match (&self.web_cookie, &self.web_name) {
+            _ if self.web_bad => "Session expirée : liez-la de nouveau".to_owned(),
+            (Some(_), Some(n)) => format!("Session actuelle : {n}"),
+            _ => "Aucune session liée : historique non envoyé".to_owned(),
+        };
+        gl.text(&st, 144.0, by + 150.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 650.0);
+        gl.text("Retour : fermer", 144.0, 980.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 650.0);
+        // carte du QR code
+        let (qx, qy, qw) = (1086.0, 155.0, 538.0);
+        gl.rrect(qx, qy, qw, qw, 36.0, WHITE);
+        if let Some((n, m)) = &self.web_qr {
+            let n = *n;
+            let pad = 22.0;
+            let ms = (qw - 2.0 * pad) / n as f32;
+            let (ox, oy) = (qx + pad, qy + pad);
+            const K: Rgba = [0.0, 0.0, 0.0, 1.0];
+            // centre libre pour le logo (≈ 23 % du côté, sur des modules entiers)
+            let c = ((n as f32 * 0.23).round() as usize) | 1;
+            let c0 = (n - c) / 2;
+            let finder = |x: usize, y: usize| (x < 7 || x >= n - 7) && y < 7 || x < 7 && y >= n - 7;
+            for y in 0..n {
+                for x in 0..n {
+                    if !m[y * n + x] || finder(x, y) || (x >= c0 && x < c0 + c && y >= c0 && y < c0 + c) {
+                        continue;
+                    }
+                    gl.circle(ox + (x as f32 + 0.5) * ms, oy + (y as f32 + 0.5) * ms, ms * 0.44, K);
+                }
+            }
+            // repères : anneau arrondi épais et carré arrondi au centre
+            for (fx, fy) in [(0, 0), (n - 7, 0), (0, n - 7)] {
+                let (x, y) = (ox + fx as f32 * ms, oy + fy as f32 * ms);
+                gl.rrect(x, y, 7.0 * ms, 7.0 * ms, 2.3 * ms, K);
+                gl.rrect(x + ms, y + ms, 5.0 * ms, 5.0 * ms, 1.5 * ms, WHITE);
+                gl.rrect(x + 2.0 * ms, y + 2.0 * ms, 3.0 * ms, 3.0 * ms, 0.9 * ms, K);
+            }
+        } else {
+            let w = gl.measure("…", 60, 1);
+            gl.text("…", qx + (qw - w) / 2.0, qy + qw / 2.0, 60, 1, [0.5, 0.5, 0.5, 1.0], qw);
+        }
+        // adresse (nom local seulement) et code
+        let cx = qx + qw / 2.0;
+        let center = |gl: &mut Gl, t: &str, y: f32, px: u16, f: u8, c: Rgba| {
+            let w = gl.measure(t, px, f);
+            gl.text(t, cx - w / 2.0, y, px, f, c, 900.0);
+        };
+        const SOFT: Rgba = [1.0, 0.9, 0.86, 1.0];
+        let (u, code) = self.web_link.clone().unwrap_or_default();
+        let host = u.lines().next().unwrap_or("").trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_owned();
+        center(gl, "Scannez le QR code ou accédez à", 762.0, 28, 0, SOFT);
+        center(gl, if host.is_empty() { "…" } else { &host }, 818.0, 42, 2, WHITE);
+        center(gl, "Saisissez le code", 885.0, 28, 0, SOFT);
+        let cd = if code.len() == 6 { format!("{}-{}", &code[..3], &code[3..]) } else { "…".into() };
+        center(gl, &cd, 948.0, 52, 2, WHITE);
+        gl.present([0.0; 4]);
+    }
+
     /// Oublie la session web (serveur et TV), après confirmation.
     fn web_forget(&mut self) {
         let c = self.c.clone();
@@ -5517,6 +5607,19 @@ impl St {
     /// Touches des Paramètres : liste à gauche, choix à droite (OK applique).
     pub(super) fn key_settings(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
+        // écran de liaison : OK génère un nouveau code (et QR code), Retour le ferme
+        if self.link_scr {
+            if ok {
+                self.web_link = None;
+                self.web_qr = None;
+                web_code(&self.c);
+            } else if matches!(k, 4 | 111) {
+                self.link_scr = false;
+                self.web_link = None;
+                self.web_qr = None;
+            }
+            return true;
+        }
         // confirmation : déconnexion ou oubli de la session web (selon l'entrée choisie)
         if self.set_confirm {
             self.set_confirm = false;
@@ -5549,6 +5652,8 @@ impl St {
                     SetE::Action { id: 1, .. } => self.set_confirm = true,
                     SetE::Action { id: 6, .. } => {
                         self.web_link = None;
+                        self.web_qr = None;
+                        self.link_scr = true;
                         web_code(&self.c);
                     }
                     SetE::Action { id: 7, .. } => self.set_confirm = true,
@@ -5969,30 +6074,6 @@ impl St {
                     };
                     let sw = gl.measure(&st, 26, 1);
                     gl.text(&st, cx - sw / 2.0, oy + 150.0, 26, 1, TXT, 900.0);
-                    if let Some((u, code)) = &self.web_link {
-                        // adresse fixe du serveur du home lab, puis le code (comme l'activation de YouTube)
-                        let h = "Sur un ordinateur du même réseau, ouvrez :";
-                        let hw = gl.measure(h, 24, 0);
-                        gl.text(h, cx - hw / 2.0, oy + 200.0, 24, 0, TXT, 900.0);
-                        // nom local, puis l'adresse IP en secours (appareils sans mDNS)
-                        let (u1, u2) = u.split_once('\n').unwrap_or((u.as_str(), ""));
-                        let w = gl.measure(u1, 40, 2).min(1200.0);
-                        gl.text(u1, cx - w / 2.0, oy + 250.0, 40, 2, FOC, 1200.0);
-                        if !u2.is_empty() {
-                            let s2 = format!("ou {u2}");
-                            let w2 = gl.measure(&s2, 22, 0);
-                            gl.text(&s2, cx - w2 / 2.0, oy + 282.0, 22, 0, TXT, 1200.0);
-                        }
-                        let h2 = "et saisissez le code :";
-                        let hw2 = gl.measure(h2, 24, 0);
-                        gl.text(h2, cx - hw2 / 2.0, oy + 322.0, 24, 0, TXT, 900.0);
-                        let cd = if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.clone() };
-                        let cw = gl.measure(&cd, 72, 2);
-                        gl.text(&cd, cx - cw / 2.0, oy + 392.0, 72, 2, FOC, 900.0);
-                        let h3 = "Code valable 10 minutes";
-                        let hw3 = gl.measure(h3, 22, 0);
-                        gl.text(h3, cx - hw3 / 2.0, oy + 428.0, 22, 0, TXT, 900.0);
-                    }
                 }
                 if *id == 4 {
                     if let Some(c) = &self.cast_code {

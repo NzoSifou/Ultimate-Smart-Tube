@@ -88,3 +88,4 @@ pub const INFO: u32 = 0xe88e;
 pub const TRENDING_UP: u32 = 0xe8e5;
 pub const EXPAND_MORE: u32 = 0xe5cf;
 pub const VOLUME_OFF: u32 = 0xe04f;
+pub const REFRESH: u32 = 0xe5d5;
