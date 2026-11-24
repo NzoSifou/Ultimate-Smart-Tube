@@ -465,6 +465,11 @@ Historique et liaison :
   dès le compte ajouté, l'écran de liaison s'ouvre tout seul en « Étape 2 sur 2 » (fermé tout seul si la session
   web du compte est déjà liée ; Retour : plus tard). Vérifié sur la TV : écran, QR code décodé, nouveau code,
   annulation. Étape 2 non vue (il faudrait ajouter un vrai compte).
+- [ ] Ajout d'un 2e compte bloqué à l'étape 1 (signalé le 24 nov.) : code validé sur le téléphone (« succès »),
+  mais la TV régénérait un code. La connexion échouait côté serveur sans laisser de trace (le compte est lu par
+  « channels?mine=true » ; un échec, ex. compte sans chaîne ou erreur réseau, devenait un « échec » muet). Corrigé :
+  raison journalisée (« connexion par code refusée ») et affichée sur la TV, nouvel essai sur erreur réseau, compte
+  sans chaîne lue par l'API accepté (identité Google via accounts_list). Cause exacte à confirmer au prochain essai.
 - [x] Validé par l'utilisateur le 24 nov. (autre compte refusé) : liaison, même compte que la TV : avant d'enregistrer la session, le serveur compare l'e-mail du
   compte Google (account/accounts_list avec le jeton de la TV et avec la session web), sinon la chaîne de la TV parmi
   celles du compte de la session, sinon le nom ; autre compte → refus, Firefox fermé, la page l'explique. Le
