@@ -123,7 +123,9 @@ document.addEventListener('paste', e => {
 function touchMode() {
   document.documentElement.classList.add('touch');
   try { rfb._gestures.detach(); } catch (e) {}
-  try { rfb._cursor.detach(); } catch (e) {}
+  // curseur : jamais détaché (noVNC s'en sert à chaque mise à jour de l'écran, détaché il plante et l'écran reste
+  // gris), seulement rendu invisible (son dessin de secours sur écran tactile ne change que « visibility »)
+  try { rfb._cursor._canvas.style.setProperty('display', 'none', 'important'); } catch (e) {}
 }
 const STEP = 17; // px CSS de doigt par cran de molette (≈ défilement d'un cran dans Firefox, réglé dans le profil)
 let t0 = null, acc = { x: 0, y: 0 }, vel = { x: 0, y: 0 }, lastMove = 0, fling = 0, multi = false;
