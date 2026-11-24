@@ -6,7 +6,7 @@ passe propre à la session, et une entrée dans le dossier des jetons de websock
 Dès que les cookies youtube.com d'un compte connecté apparaissent, ils sont envoyés au serveur (/v1/web/push),
 puis Firefox est fermé et son profil effacé : le serveur garde la session et la renouvelle lui-même.
 Au repos, rien d'autre que ce script et websockify ne tourne."""
-import http.server
+import http.server as hsrv
 import json
 import os
 import shutil
@@ -179,7 +179,7 @@ def cookies(prof):
     return c if "SAPISID" in c and "__Secure-3PSID=" in c else ""
 
 
-class KbHandler(http.server.BaseHTTPRequestHandler):
+class KbHandler(hsrv.BaseHTTPRequestHandler):
     """POST /kb?s=<jeton> depuis l'extension de Firefox (localhost) : état écrit pour la vue."""
 
     def do_POST(self):
@@ -206,7 +206,7 @@ def kb_server():
     os.makedirs(KB, exist_ok=True)
     for f in os.listdir(KB):
         os.remove(os.path.join(KB, f))
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", KB_PORT), KbHandler)
+    srv = hsrv.ThreadingHTTPServer(("127.0.0.1", KB_PORT), KbHandler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
