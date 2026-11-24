@@ -459,6 +459,14 @@ Historique et liaison :
   code » ; Retour ferme l'écran ; l'écran se ferme tout seul une fois la session liée.
 - [ ] « Oublier la session web » : demande une confirmation (OK : oublier, Retour : annuler).
 - [ ] Deux liaisons Ultimate Firefox Tube en même temps (deux TV ou deux codes).
+- [ ] Liaison : même compte que la TV (24 nov.) : avant d'enregistrer la session, le serveur compare l'e-mail du
+  compte Google (account/accounts_list avec le jeton de la TV et avec la session web), sinon la chaîne de la TV parmi
+  celles du compte de la session, sinon le nom ; autre compte → refus, Firefox fermé, la page l'explique. Le
+  journal du serveur indique ce qui a été trouvé (« vérification du compte »). À valider (et avec un autre compte).
+- [ ] Google ouvert directement sur le mot de passe avec l'e-mail du compte de la TV (paramètres Email= et
+  login_hint=). Pas encore vu : à valider.
+- [ ] Téléphone : clavier qui s'ouvre / se ferme sans bandes grises (échelle fixe, image calée en haut, le clavier
+  recouvre l'ancienne image le temps que Firefox se redimensionne). À valider.
 - [ ] Connexion Google depuis un téléphone (24 nov.) : page détectée « téléphone » → Firefox en mode téléphone
   (agent Firefox pour Android, densité de l'écran du téléphone, plus de largeur minimale), écran net en pixels
   réels ; bouton clavier en bas à droite (ouvre le clavier du téléphone : lettres, retour arrière, Entrée).
