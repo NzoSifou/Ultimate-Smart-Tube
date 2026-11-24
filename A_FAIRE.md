@@ -463,11 +463,14 @@ Historique et liaison :
   compte Google (account/accounts_list avec le jeton de la TV et avec la session web), sinon la chaîne de la TV parmi
   celles du compte de la session, sinon le nom ; autre compte → refus, Firefox fermé, la page l'explique. Le
   journal du serveur indique ce qui a été trouvé (« vérification du compte »). À valider (et avec un autre compte).
-- [ ] Google ouvert directement sur le mot de passe avec l'e-mail du compte de la TV (paramètres Email= et
-  login_hint=). Pas encore vu : à valider.
-- [ ] Téléphone : clavier qui s'ouvre / se ferme sans bandes grises (échelle fixe, image calée en haut, le clavier
+- [ ] Google ouvert directement sur le mot de passe avec l'e-mail du compte de la TV. 1er essai raté (24 nov.) :
+  l'e-mail du compte de la TV est dans « accountByline » (pas dans l'en-tête cherché), et Google s'arrête de toute
+  façon sur l'étape de l'adresse (champ rempli par « Email= »). Corrigé : e-mail lu au bon endroit, l'extension de
+  Firefox appuie une fois sur « Suivant » si le champ contient exactement cet e-mail. Vérifié côté serveur : page
+  du mot de passe atteinte (champ mot de passe actif). À valider par l'utilisateur.
+- [x] Validé par l'utilisateur le 24 nov. (terminé) : téléphone, clavier qui s'ouvre / se ferme sans bandes grises (échelle fixe, image calée en haut, le clavier
   recouvre l'ancienne image le temps que Firefox se redimensionne). À valider.
-- [ ] Connexion Google depuis un téléphone (24 nov.) : page détectée « téléphone » → Firefox en mode téléphone
+- [x] Validé par l'utilisateur le 24 nov. (terminé, ne plus y toucher) : connexion Google depuis un téléphone : page détectée « téléphone » → Firefox en mode téléphone
   (agent Firefox pour Android, densité de l'écran du téléphone, plus de largeur minimale), écran net en pixels
   réels ; bouton clavier en bas à droite (ouvre le clavier du téléphone : lettres, retour arrière, Entrée).
   Retour de l'utilisateur (24 nov.) : disposition bonne, mais zoom au pincement et curseur qui glisse bouton enfoncé.
