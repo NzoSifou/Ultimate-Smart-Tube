@@ -81,6 +81,9 @@ pub enum Ev {
     Endscreen(String, Vec<yt::Es>),
     /// recherche vocale (état, texte, niveau sonore)
     Voice(i32, String, f32),
+    /// clavier TV : texte saisi ; fermé (true : Rechercher)
+    ImeText(String),
+    ImeDone(bool),
     /// mise à jour téléchargée, prête à installer (chemin, nom de version)
     Update(String, String),
     /// fil de Shorts : (vidéos, jeton de la suite, ajout à la liste)
@@ -959,6 +962,8 @@ struct St {
     picker: Option<(Vec<(String, String, String)>, usize, bool)>,
     /// « Qui regarde ? » : ligne sélectionnée (0 comptes, 1 roue du compte, 2 « Regarder en tant qu'invité »)
     pk_row: u8,
+    /// clavier TV (clavier du système) ouvert
+    ime_open: bool,
     /// @identifiant, e-mail et verrou de chaque profil (lus dans leurs fichiers)
     pinfo: HashMap<String, (String, String, bool)>,
     /// paramètres d'un compte (roue) : profil, entrée sélectionnée, suppression armée
@@ -2780,6 +2785,7 @@ fn new_st(c: Cfg) -> St {
         update: None,
         picker: None,
         pk_row: 0,
+        ime_open: false,
         pinfo: HashMap::new(),
         acct_panel: None,
         pin: None,
@@ -2950,6 +2956,21 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.skips = v;
                         dirty = true;
                     }
+                }
+                Ev::ImeText(t) => {
+                    if st.tab == 3 && st.ime_open {
+                        st.sq = t.chars().take(120).collect();
+                        st.ime_typed();
+                    }
+                    dirty = true;
+                }
+                Ev::ImeDone(search) => {
+                    st.ime_open = false;
+                    if st.tab == 3 && search && !st.sq.trim().is_empty() {
+                        let q = st.sq.clone();
+                        st.ime_search(q);
+                    }
+                    dirty = true;
                 }
                 Ev::Voice(s, t, lvl) => {
                     st.on_voice(s, t, lvl);

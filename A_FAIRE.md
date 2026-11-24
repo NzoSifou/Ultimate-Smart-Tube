@@ -65,6 +65,16 @@ sections.
   « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
 - [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
 
+### Clavier de recherche (24 nov., demande de l'utilisateur)
+
+- [x] Paramètres → Commandes → « Clavier de recherche » : Clavier par défaut (défaut) ; Clavier par défaut + clavier
+  TV ; Clavier TV uniquement. Clavier TV = clavier du système Android (Gboard TV), par un champ invisible côté Java :
+  le texte arrive dans notre barre à chaque frappe (suggestions, recherche automatique), sa touche Rechercher lance
+  la recherche, Retour le ferme. « + clavier TV » : on arrive sur notre clavier ; Haut depuis la première rangée →
+  barre (blanche) ; OK → clavier TV. « Uniquement » : notre clavier disparaît, le clavier TV s'ouvre dès la
+  recherche (menu ou barre) ; Bas depuis la barre → suggestions / résultats. Vérifié sur la TV (frappe, Retour,
+  Rechercher, les trois modes). Réglage remis sur « Clavier par défaut » après les essais.
+
 ### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
 
 **1. Commentaires** (à commencer en premier)

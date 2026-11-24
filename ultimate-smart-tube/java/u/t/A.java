@@ -38,6 +38,13 @@ public final class A extends Activity {
     static native void vo(int st, String t, float lvl);
     /** Recherche reçue de l'extérieur (Assistant Google, recherche Android). */
     static native void vq(String q);
+    /** Clavier TV (clavier du système) : texte saisi, puis 1 = Rechercher, 0 = clavier fermé. */
+    static native void kt(String t);
+    static native void kd(int st);
+
+    /** Champ invisible qui reçoit le clavier du système (« clavier TV »), texte renvoyé à chaque frappe. */
+    android.widget.EditText et;
+    boolean etQuiet;
 
     static A me;
     static AudioTrack at;
@@ -63,6 +70,30 @@ public final class A extends Activity {
         });
         f.addView(vid);
         f.addView(ui);
+        et = new android.widget.EditText(this) {
+            @Override public boolean onKeyPreIme(int code, KeyEvent e) {
+                // Retour : le clavier se ferme, la saisie continue dans l'appli
+                if (code == KeyEvent.KEYCODE_BACK && e.getAction() == KeyEvent.ACTION_UP) imeClosed(0);
+                return super.onKeyPreIme(code, e);
+            }
+        };
+        et.setSingleLine(true);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        et.setAlpha(0f);
+        et.setFocusable(false);
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) { if (!etQuiet) kt(s.toString()); }
+        });
+        et.setOnEditorActionListener(new android.widget.TextView.OnEditorActionListener() {
+            public boolean onEditorAction(android.widget.TextView v, int id, KeyEvent e) {
+                imeClosed(1);
+                return true;
+            }
+        });
+        f.addView(et, new FrameLayout.LayoutParams(2, 2));
         setContentView(f);
         Intent it = getIntent();
         String srv = it.getStringExtra("srv");
@@ -101,6 +132,40 @@ public final class A extends Activity {
             String q = i.getStringExtra(android.app.SearchManager.QUERY);
             if (q != null && !q.trim().isEmpty()) vq(q.trim());
         }
+    }
+
+    /** Ouvre (texte actuel de la recherche) ou ferme le clavier du système. */
+    static void ime(final int on, final String t) {
+        final A a = me;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (on == 1) {
+                    a.etQuiet = true;
+                    a.et.setText(t == null ? "" : t);
+                    a.et.setSelection(a.et.getText().length());
+                    a.etQuiet = false;
+                    a.et.setFocusable(true);
+                    a.et.setFocusableInTouchMode(true);
+                    a.et.requestFocus();
+                    im.showSoftInput(a.et, android.view.inputmethod.InputMethodManager.SHOW_FORCED);
+                } else {
+                    im.hideSoftInputFromWindow(a.et.getWindowToken(), 0);
+                    a.et.clearFocus();
+                    a.et.setFocusable(false);
+                }
+            }
+        });
+    }
+
+    /** Clavier fermé (1 : Rechercher, 0 : Retour) : les touches reviennent à l'appli. */
+    void imeClosed(int st) {
+        android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        im.hideSoftInputFromWindow(et.getWindowToken(), 0);
+        et.clearFocus();
+        et.setFocusable(false);
+        kd(st);
     }
 
     /** Touche Rechercher d'Android : notre recherche vocale. */

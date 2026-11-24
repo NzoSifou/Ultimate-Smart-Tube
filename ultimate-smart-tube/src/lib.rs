@@ -365,6 +365,20 @@ pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: 
     ours as jboolean
 }
 
+/// Clavier TV : texte saisi (à chaque frappe).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_kt(env: *mut JNIEnv, _c: jclass, t: jstring) {
+    if let Some(t) = unsafe { jstr(env, t) } {
+        ui::send(ui::Ev::ImeText(t));
+    }
+}
+
+/// Clavier TV fermé : 1 = Rechercher, 0 = Retour.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_kd(_env: *mut JNIEnv, _c: jclass, st: jint) {
+    ui::send(ui::Ev::ImeDone(st == 1));
+}
+
 /// Recherche transmise par l'Assistant Google.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_vq(env: *mut JNIEnv, _c: jclass, q: jstring) {

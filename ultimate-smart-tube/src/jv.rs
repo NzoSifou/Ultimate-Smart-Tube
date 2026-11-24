@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 13] = [const { AtomicUsize::new(0) }; 13];
+static M: [AtomicUsize; 14] = [const { AtomicUsize::new(0) }; 14];
 
-const SIG: [(&str, &str); 13] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V")];
+const SIG: [(&str, &str); 14] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -182,6 +182,19 @@ pub fn voice(on: bool) {
         let e = env();
         let a = [jvalue { i: on as i32 }];
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(12), a.as_ptr());
+        exc(e);
+    }
+}
+
+/// Clavier TV (clavier du système) : ouvert avec le texte `t`, ou fermé.
+pub fn ime(on: bool, t: &str) {
+    unsafe {
+        let e = env();
+        let c = CString::new(t.replace('\0', "")).unwrap();
+        let js = ((**e).NewStringUTF.unwrap())(e, c.as_ptr());
+        let a = [jvalue { i: on as i32 }, jvalue { l: js }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(13), a.as_ptr());
+        ((**e).DeleteLocalRef.unwrap())(e, js);
         exc(e);
     }
 }

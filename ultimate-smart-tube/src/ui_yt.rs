@@ -772,6 +772,7 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("okbtn", "ov"),
     ("vexit2", "0"),
     ("exit2", "0"),
+    ("kbd", "def"),
     ("barcolor", "yt"),
     ("preview", "1"),
     ("hist", "1"),
@@ -1005,6 +1006,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Hdr("COMMANDES"),
     SetE::Choice { key: "okbtn", title: "Touche OK pendant la lecture", desc: "Commandes masquées : OK les affiche, met en pause sans les afficher (une flèche les affiche), ou les deux", icon: ic::RADIO_BUTTON_CHECKED, opts: &[("Afficher les commandes", "ov"), ("Pause seulement", "pause"), ("Pause et commandes", "both")] },
     SetE::Choice { key: "vexit2", title: "Quitter une vidéo", desc: "Appuis sur Retour pour arrêter la vidéo (commandes masquées)", icon: ic::ARROW_BACK, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
+    SetE::Choice { key: "kbd", title: "Clavier de recherche", desc: "Clavier de l'appli ; avec le clavier TV : Haut jusqu'à la barre, puis OK ; ou clavier TV seul, ouvert dès la recherche", icon: ic::SEARCH, opts: &[("Clavier par défaut", "def"), ("Clavier par défaut + clavier TV", "both"), ("Clavier TV uniquement", "tv")] },
     SetE::Choice { key: "exit2", title: "Quitter l'application", desc: "Appuis sur Retour pour fermer Ultimate Smart Tube", icon: ic::EXIT_TO_APP, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
     SetE::Hdr("PERSONNALISATION"),
     SetE::Sections,
@@ -2770,6 +2772,31 @@ impl St {
         }
     }
 
+    /// Réglage du clavier de recherche : 0 clavier par défaut, 1 par défaut + clavier TV, 2 clavier TV seul.
+    pub(super) fn kbd_mode(&self) -> u8 {
+        match self.pref("kbd") {
+            "both" => 1,
+            "tv" => 2,
+            _ => 0,
+        }
+    }
+
+    /// Ouvre le clavier TV sur la barre de recherche.
+    pub(super) fn open_ime(&mut self) {
+        self.sfoc = 5;
+        self.ime_open = true;
+        crate::jv::ime(true, &self.sq);
+    }
+
+    /// Texte du clavier TV : comme une frappe sur notre clavier (suggestions, recherche automatique).
+    pub(super) fn ime_typed(&mut self) {
+        self.typed();
+    }
+
+    pub(super) fn ime_search(&mut self, q: String) {
+        self.run_search(q);
+    }
+
     pub(super) fn open_search(&mut self) {
         self.hsearch = false;
         self.tab = 3;
@@ -2789,6 +2816,10 @@ impl St {
             }
         }
         self.reset_focus();
+        // clavier TV uniquement : il s'ouvre tout de suite sur la barre
+        if self.kbd_mode() == 2 {
+            self.open_ime();
+        }
     }
 
     pub(super) fn ask_suggest(&mut self) {
@@ -2967,15 +2998,38 @@ impl St {
             return true;
         }
         let list: Vec<String> = self.slist().into_iter().map(|x| x.0).collect();
+        let kbm = self.kbd_mode();
+        // sous la barre : notre clavier, ou (clavier TV seul) la liste puis les résultats
+        let below = |me: &Self| if kbm < 2 { 1 } else if !list.is_empty() { 0 } else if !me.rows().is_empty() { 2 } else { 5 };
         match self.sfoc {
+            // barre de recherche (avec le clavier TV) : OK ouvre le clavier de la TV
+            5 => match k {
+                _ if ok => self.open_ime(),
+                21 => self.sfoc = 3,
+                20 => {
+                    self.sfoc = below(self);
+                    self.r = 0;
+                }
+                _ => {}
+            },
             3 => match k {
-                20 => self.sfoc = 1,
+                20 => {
+                    self.sfoc = below(self);
+                    self.r = 0;
+                }
+                22 if kbm > 0 => self.sfoc = 5,
                 21 => self.search_left(),
                 _ if ok => self.start_voice(),
                 _ => {}
             },
             0 => match k {
-                19 if self.sli2 == 0 => self.sfoc = 3,
+                19 if self.sli2 == 0 => self.sfoc = if kbm > 0 { 5 } else { 3 },
+                22 if kbm == 2 => {
+                    if !self.rows().is_empty() {
+                        self.sfoc = 2;
+                        self.r = 0;
+                    }
+                }
                 19 => self.sli2 = self.sli2.saturating_sub(1),
                 20 => self.sli2 = (self.sli2 + 1).min(list.len().saturating_sub(1)),
                 22 => {
@@ -3007,7 +3061,8 @@ impl St {
                     22 if r == 4 => self.skey = (self.skey + 1).min(34),
                     19 if r == 4 => self.skey = 24 + [0, 2, 4][self.skey - 32],
                     19 if r > 0 => self.skey -= 8,
-                    19 => self.sfoc = 3,
+                    // haut depuis la première rangée : la barre (clavier TV proposé), sinon le micro
+                    19 => self.sfoc = if kbm == 1 { 5 } else { 3 },
                     20 if r < 3 => self.skey = if r == 2 && c == 7 { 30 } else { self.skey + 8 },
                     20 if r == 3 => self.skey = 32 + [0, 0, 1, 1, 2, 2, 2, 2][c],
                     20 if r == 4 && !self.rows().is_empty() => {
@@ -3052,7 +3107,7 @@ impl St {
                 let len = self.rows().get(self.r).map_or(0, |r| r.items.len());
                 let n = self.rows().len();
                 match k {
-                    19 if self.r == 0 => self.sfoc = 1,
+                    19 if self.r == 0 => self.sfoc = if kbm == 2 { if list.is_empty() { 5 } else { 0 } } else { 1 },
                     19 => self.r -= 1,
                     20 if self.r + 1 < n => {
                         self.r += 1;
@@ -3294,9 +3349,10 @@ impl St {
                 gl.icon(if hist { ic::HISTORY } else { ic::SEARCH }, 194.0, y, 36, false, c);
                 gl.text(s, 232.0, y + 10.0, 30, 1, c, 440.0);
             }
-            // clavier
+            // clavier (masqué avec « clavier TV uniquement »)
             let kb = &KB[self.skm as usize];
-            for (i, key) in kb.iter().enumerate() {
+            let show_kb = self.kbd_mode() < 2;
+            for (i, key) in kb.iter().enumerate().filter(|_| show_kb) {
                 if key.is_empty() {
                     continue;
                 }
@@ -3319,7 +3375,7 @@ impl St {
                     }
                 }
             }
-            for (i, (label, x, w)) in [(KB_BTN[0], 720.0, 130.0), (KB_BTN[1], 864.0, 130.0), (KB_BTN[2], 1008.0, 174.0)].iter().enumerate() {
+            for (i, (label, x, w)) in [(KB_BTN[0], 720.0, 130.0), (KB_BTN[1], 864.0, 130.0), (KB_BTN[2], 1008.0, 174.0)].iter().enumerate().filter(|_| show_kb) {
                 let foc = self.sfoc == 1 && self.skey == 32 + i;
                 gl.rrect(*x, 440.0, *w, 50.0, 8.0, if foc { FOC } else { SB });
                 let tw = gl.measure(label, 23, 0);
@@ -3358,16 +3414,23 @@ impl St {
             gl.circle(192.0, 102.0, 36.0, SB);
             gl.icon(ic::MIC, 192.0, 101.0, 42, false, FOC);
         }
-        gl.rrect(246.0, 66.0, if results { 630.0 } else { 982.0 }, 72.0, 36.0, SB);
+        // barre : blanche quand elle est sélectionnée (clavier TV : OK l'ouvre)
+        let bar_f = self.sfoc == 5 && !self.rail && !self.vlisten;
+        gl.rrect(246.0, 66.0, if results { 630.0 } else { 982.0 }, 72.0, 36.0, if bar_f { FOC } else { SB });
+        let tc = if bar_f { BLACK } else { FOC };
         if self.vlisten {
             let t = if self.vtext.is_empty() { "Parlez maintenant" } else { self.vtext.as_str() };
             gl.text(t, 278.0, 114.0, 36, 2, FOC, 900.0);
         } else if self.sq.is_empty() {
-            gl.text(if self.hsearch { "Rechercher dans l'historique" } else { "Rechercher" }, 278.0, 114.0, 36, 2, [0.35, 0.35, 0.35, 1.0], 900.0);
+            let ph = if self.hsearch { "Rechercher dans l'historique" } else { "Rechercher" };
+            gl.text(ph, 278.0, 114.0, 36, 2, if bar_f { [0.4, 0.4, 0.4, 1.0] } else { [0.35, 0.35, 0.35, 1.0] }, 900.0);
+            if bar_f && self.ime_open {
+                gl.rect(280.0, 82.0, 3.0, 42.0, BLACK);
+            }
         } else {
-            let w = gl.text(&self.sq, 278.0, 114.0, 36, 2, FOC, 900.0);
-            if self.sfoc == 1 {
-                gl.rect(280.0 + w, 82.0, 3.0, 42.0, FOC);
+            let w = gl.text(&self.sq, 278.0, 114.0, 36, 2, tc, 900.0);
+            if self.sfoc == 1 || (bar_f && self.ime_open) {
+                gl.rect(280.0 + w, 82.0, 3.0, 42.0, tc);
             }
         }
         gl.ox = 0.0;
