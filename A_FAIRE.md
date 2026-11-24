@@ -3,6 +3,40 @@
 Liste tenue à jour au fil du travail : rien de ce qui est prévu ne doit se perdre. Les points cochés sont
 faits ; une fois faits, on les retire au bout d'un moment.
 
+## À réfléchir (ne pas faire sans décision de l'utilisateur)
+
+Idées et problèmes gardés pour ne pas les perdre, mais sans solution choisie : l'utilisateur n'a pas encore décidé
+comment faire (ou il manque quelque chose de sa part). **À ignorer quand l'utilisateur demande de « faire tout ce
+qu'il y a dans le fichier »** ; on en parle avec lui avant d'y toucher, et un point décidé passe dans les autres
+sections.
+
+- **Assistant Google** : « Chercher X sur Ultimate Smart Tube » part vers YouTube (l'Assistant ne connaît que les
+  applis enregistrées chez Google). Remplacer YouTube pour « Cherche X sur YouTube » : pas d'interception possible
+  sans root. Pistes : désactiver l'appli YouTube (adb, réversible) et voir vers qui l'Assistant se tourne ; un
+  service d'accessibilité qui ferme YouTube et rouvre la recherche chez nous ; une recherche vocale à nous (bouton
+  micro de la télécommande dans l'appli seulement).
+- **Moment fort (SponsorBlock)** : ça fonctionne (losange, « Haut : moment fort »), mais l'utilisateur n'est pas sûr
+  de l'ergonomie (22 nov.). Quelle autre façon : bouton dans les commandes, proposition au début de la vidéo… ?
+- **Logo de l'appli** : au centre du QR code de l'écran de liaison (emplacement blanc prévu, ≈ 23 % du côté), et
+  peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
+- **Bouton Remix des Shorts** : retiré à la demande de l'utilisateur (23 nov.) ; une ancienne note prévoyait de
+  l'ajouter. Le laisser retiré ?
+- **Cast : oublier un seul appareil** : YouTube ne permet que « tout oublier » côté écran (nouvel identifiant).
+  Pas de solution connue.
+- **Son de l'aperçu sur les cartes** : l'aperçu est lu sans piste son (il faudrait la télécharger aussi : plus de
+  débit, démarrage plus lent). Le vouloir, et à quel volume ?
+- **Signaler une vidéo** : la liste de motifs de l'API officielle est plus courte que celle de l'appli TV (pas de
+  « Spam », « Problème juridique »…). Garder l'API officielle, ou passer par la session web (motifs de l'appli, mais
+  plus fragile) ?
+- **Horloge** : réglage en liste de choix ; des cases à cocher si l'utilisateur le préfère (pas encore de cases
+  dans les Paramètres).
+- **DNS chiffré (DNS over HTTPS)** : seulement si un opérateur intercepte le port 53 (plus lent : poignée de main
+  TLS). Pas de besoin constaté.
+- **Pile réseau (HTTP/2 ou QUIC vers googlevideo)** : pile Rust maison déjà au débit maximal de l'Ethernet
+  100 Mbit/s de la TV ; à reconsidérer seulement si une instabilité apparaît.
+- **Historique d'une vidéo déjà vue ailleurs** : YouTube peut garder « vue en entier » même après une séance correcte
+  depuis la TV (constaté le 23 nov. sur AbttFjyfxx8). Rien à faire de notre côté a priori ; à surveiller.
+
 ## Important
 
 ### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
@@ -154,10 +188,6 @@ faits ; une fois faits, on les retire au bout d'un moment.
   HDR ?). Confirmé par l'utilisateur : vidéo déjà lancée ailleurs avant. À refaire sur une vidéo longue jamais
   regardée nulle part.
 - [ ] Shorts : étiquette « Doublée automatiquement » au-dessus du titre (appli TV), à reprendre.
-- [ ] Assistant Google : « Chercher X sur Ultimate Smart Tube » part vers YouTube (l'Assistant ne connaît que les
-  applis enregistrées chez Google). Remplacer YouTube pour « Cherche X sur YouTube » : pas d'interception possible
-  sans root ; pistes : désactiver l'appli YouTube (adb, réversible) et voir vers qui l'Assistant se tourne, ou un
-  service d'accessibilité qui ferme YouTube et rouvre la recherche chez nous. À décider avec l'utilisateur.
 - [x] Clic sur une chaîne de « Vos chaînes préférées » : la TV la lançait comme une vidéo (« pas d'identifiant »),
   ouvre maintenant la page de la chaîne ; un Short de la rangée « Shorts » ouvre le lecteur de Shorts.
   À vérifier par l'utilisateur (la rangée des chaînes n'était pas sur l'accueil pendant le test).
@@ -208,7 +238,6 @@ faits ; une fois faits, on les retire au bout d'un moment.
   blanche) vers ultimate-smart-tube.local/link?code=ABC123 ; à l'écran seulement « ultimate-smart-tube.local ».
   Page : / et /link identiques ; avec ?code= les 6 cases sont remplies et la TV reconnue, il reste « Continuer ».
   Données du QR vérifiées (décodées) ; scan au téléphone à faire par l'utilisateur.
-- [ ] Logo de l'appli au centre du QR code (emplacement blanc prévu, ≈ 23 % du côté) : logo fourni plus tard.
 - [ ] Ultimate Firefox Tube : deux liaisons en même temps (deux codes, deux onglets) à vérifier.
 - [x] Ultimate Firefox Tube : fermeture manuelle de l'onglet détectée (22 nov.) par le journal de connexions de
   TigerVNC (plus aucune vue connectée depuis 6 s avant l'envoi de la session → annulée, Firefox fermé, la page
@@ -227,7 +256,7 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Direct : miniatures de l'avance rapide (pas de planches pour un direct : image clé du segment visé ?).
 - [ ] Direct : vitesse de lecture quand on est en retard sur le direct (bloquée en direct aujourd'hui).
 - [ ] Direct : tester une longue pause (plusieurs minutes) puis la reprise.
-- [ ] Shorts : bouton Remix ; fond un peu plus varié (YouTube varie la couleur).
+- [ ] Shorts : fond un peu plus varié (YouTube varie la couleur).
 - [ ] Assombrissement du bas de l'image un peu plus fort chez YouTube.
 
 ## Serveur
@@ -287,9 +316,6 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [x] Retour : 1 ou 2 appuis pour quitter une vidéo ; 1 ou 2 appuis pour quitter l'appli.
 - [x] Barre verte (22 nov.) : liseré sombre autour des passages SponsorBlock (visibles quelle que soit la couleur).
 - [ ] DNS : plusieurs connexions simultanées résolvent le même nom en parallèle (fusionner les requêtes).
-- [ ] DNS chiffré (DNS over HTTPS) si un opérateur intercepte le port 53 (plus lent : une poignée de main TLS).
-- [ ] Pile réseau : pas de réglage (pile Rust maison, déjà au débit maximal de l'Ethernet 100 Mbit/s de la TV) ;
-  à reconsidérer seulement si une instabilité apparaît (HTTP/2 ou QUIC vers googlevideo).
 - [x] Réglages de personnalisation (couleur de barre, etc.) : faits.
 
 ## Demandés le 19 nov. 2026
@@ -301,7 +327,6 @@ faits ; une fois faits, on les retire au bout d'un moment.
 - [ ] Cast quand l'appli est fermée ou en arrière-plan : service Android + autorisation de premier plan
   (aujourd'hui l'appli doit être ouverte).
 - [ ] Cast : volume du téléphone (setVolume) non appliqué à la TV ; sous-titres demandés par le téléphone ignorés.
-- [ ] Cast : appareils un par un (YouTube ne permet que « tout oublier » côté écran : nouvel identifiant d'écran).
 - [x] **DeArrow** : titres (serveur) et miniatures (image de la vidéo), activables séparément.
 - [x] DeArrow (22 nov.) : accueil des comptes concernés préchauffé toutes les 45 min (cache de 1 h) ; titre DeArrow
   aussi dans la fiche du lecteur (vérifié) ; page de chaîne : déjà fait.
@@ -318,8 +343,6 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   sous la vidéo, que YouTube a masqué. Même logique que SponsorBlock (un appel par vidéo, cache serveur).
 - [x] SponsorBlock : moment fort (22 nov.) : losange jaune sur la barre, « Haut : moment fort » quand la barre est
   sélectionnée, Haut y va. Validé par l'utilisateur le 22 nov.
-- [ ] **Moment fort : ergonomie à revoir** (demandé le 22 nov.) : ça fonctionne, mais l'utilisateur n'est pas sûr
-  de l'ergonomie ; à reprendre avec le reste du travail sur SponsorBlock.
 - [x] Passages SponsorBlock dans la barre (22 nov., 2e version) : le liseré sombre « pas joli » remplacé par un
   passage arrondi détaché du reste de la barre par deux fines coupures, comme les chapitres de YouTube.
 - [ ] **SponsorBlock, le reste de l'API** : étiquette « vidéo entièrement sponsorisée / accès exclusif » sur les
@@ -422,31 +445,62 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   date (les deux, vues seulement, date seulement, masquées). Par défaut comme avant. Pas testé sur la TV.
 - [ ] Qualité des miniatures (plus nettes ou plus légères).
 - [x] Délai de l'aperçu vidéo (22 nov.) : Paramètres → « Délai de l'aperçu vidéo » : 1 s, 1,5 s (défaut), 3 s.
-- [ ] Son de l'aperçu (coupé / bas) : l'aperçu est lu sans piste son aujourd'hui (il faudrait la télécharger aussi).
 - [ ] Économiseur d'écran : miniatures des abonnements qui défilent.
 
-## À faire tester par l'utilisateur (fait, mais pas encore vérifié par lui) — liste à jour du 23 nov. au soir
+## À faire valider par l'utilisateur (fait, pas encore vérifié par lui) — liste à jour du 24 nov.
 
-Important :
-- Deux liaisons Ultimate Firefox Tube en même temps.
-- Historique : une vidéo arrêtée au milieu (avec ou sans saut) → même position sur le téléphone (format du
-  lecteur web relevé dans l'export HAR, vérifié par simulation : 52 % et reprise exacte).
+L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
-Lecteur :
-- Enregistrer (bouton du lecteur et Plus des Shorts) : un seul panneau « Enregistrer la vidéo » à droite, comme
-  l'appli TV (vignettes, signet vide / plein) ; Retour revient au menu Plus.
-- ⚙ et panneaux : la vidéo réduite garde son format (plus d'image étirée en hauteur).
-- Bulle « Appuyez de nouveau sur Retour pour quitter la vidéo » visible sur la vidéo.
-- Shorts : défilement automatique (flèche barrée = désactivé), chargement dans le cadre (plus d'écran noir plein),
-  interface gardée quand le Short recommence, Retour depuis la chaîne → le Short.
-- Shorts : description vide → « Pas de description disponible pour cette vidéo » (comme l'appli TV).
-- « Volume des vidéos » (à l'oreille : une vidéo très forte doit être baissée) — en attente d'une vidéo pour tester.
+Historique et liaison :
+- [ ] Historique : une vidéo longue **jamais regardée ailleurs**, arrêtée au milieu (avec ou sans saut) → même
+  position et barre rouge au même endroit sur le téléphone.
+- [ ] Écran de liaison (24 nov.) : fond de l'appli TV (uni_tube_gradient, **mis en place sans test**), QR code
+  scanné au téléphone → page avec le code déjà saisi et la TV reconnue, « Continuer » ; « Générer un nouveau
+  code » ; Retour ferme l'écran ; l'écran se ferme tout seul une fois la session liée.
+- [ ] « Oublier la session web » : demande une confirmation (OK : oublier, Retour : annuler).
+- [ ] Deux liaisons Ultimate Firefox Tube en même temps (deux TV ou deux codes).
 
-Compte, cast, divers :
-- Menu d'options : appui long sur OK sur une carte vidéo (À regarder plus tard, Masquer, ajout à une playlist).
-- Lecture d'une playlist dans l'ordre jusqu'au bout ; multi-comptes avec un deuxième compte Google.
-- DeArrow : titres et miniatures (miniature tirée de la vidéo pour toutes les vidéos connues de DeArrow, plus
-  seulement celles qui ont une image proposée ; titres seulement là où la communauté en a proposé).
+SponsorBlock (24 nov.) :
+- [ ] Paramètres → SponsorBlock : œil, action (menu des 4), couleur (pastille) par catégorie ; la barre suit.
+- [ ] « Confirmer avec OK » : OK pendant la fenêtre passe le passage ; Retour ferme la fenêtre ; la fenêtre et son
+  trait qui se vide.
+- [ ] « Couper le son » : plus de son pendant le passage, son rétabli après (et en quittant la vidéo).
+- [ ] « Passer automatiquement » et « Ne rien faire » : comme avant / rien.
+
+Lecteur et Shorts :
+- [ ] Halo blanc autour des boutons blancs sélectionnés du lecteur.
+- [ ] Enregistrer (bouton du lecteur et Plus des Shorts) : un seul panneau « Enregistrer la vidéo » à droite ;
+  Retour revient au menu Plus.
+- [ ] ⚙ et panneaux : la vidéo réduite garde son format (plus d'image étirée).
+- [ ] Bulle « Appuyez de nouveau sur Retour pour quitter la vidéo » visible.
+- [ ] ⚙ → Qualité : seulement les qualités de la vidéo ; « Auto (…) » affiché.
+- [ ] ⚙ → Piste audio (vidéo doublée) et Shorts → Plus → Piste audio.
+- [ ] « Volume des vidéos » à l'oreille (une vidéo très forte doit être baissée en « Normalisé »).
+- [ ] Shorts : défilement automatique (flèche barrée = désactivé), aussi avec commentaires / Plus ouverts ;
+  chargement dans le cadre avec la première image ; interface gardée quand le Short recommence (plus d'image noire) ;
+  Retour depuis la chaîne → le Short.
+- [ ] Shorts : « Abonné » + cloche, menu Toutes / Personnalisées / Aucune / Se désabonner (aussi sur la page de chaîne).
+- [ ] Shorts : description vide → « Pas de description disponible pour cette vidéo ».
+- [ ] Shorts → Plus → Signaler (liste, motif secondaire, confirmation ; envoi jamais essayé) et Commentaires (avis
+  sur l'appli).
+- [ ] Minuteur de mise en veille (⚙ du lecteur), jamais vu à l'écran.
+
+Commentaires :
+- [ ] Publier un commentaire à la voix (dictée + confirmation) : **publication jamais essayée** (commentaire public).
+- [ ] Commentaire ouvert : texte entier, barre de défilement, boutons, « Répondre en tant que … », réponses.
+
+Pages et accueil :
+- [ ] Page de chaîne : panneau Notifications, « ...plus » → À propos, Haut → micro et recherche, chaînes en rond,
+  playlists, petites cartes Vidéos / Playlists, tri Les plus récentes / Populaires / Les plus anciennes.
+- [ ] Accueil : clic sur une chaîne de « Vos chaînes préférées » → sa page ; « Émissions recommandées » avec
+  couverture (rangée pas vue pendant les tests).
+- [ ] Menu d'options (appui long sur OK sur une carte) : panneau de l'appli TV, Lire, À regarder plus tard, playlist,
+  chaîne, Pas intéressé, Ne pas recommander la chaîne (confirmation).
+- [ ] DeArrow : titres et miniatures (image tirée de la vidéo).
+- [ ] Return YouTube Dislike : nombre de « Je n'aime pas » dans la fiche, jamais vu à l'écran.
+- [ ] Squelette gris pendant un chargement lent, jamais vu.
+- [ ] Miniatures de chapitres en 4:3 (bandes noires) recadrées, à revoir sur une vidéo concernée.
+- [ ] Lecture d'une playlist dans l'ordre jusqu'au bout ; multi-comptes avec un deuxième compte Google.
 
 Validé par l'utilisateur le 23 nov. : session web au-delà de 24 h (aucune expiration dans les journaux), décompte de
 « À suivre », icône « Liens dans la vidéo », Shorts au bon format hors de l'écran Shorts, vignettes des chapitres,

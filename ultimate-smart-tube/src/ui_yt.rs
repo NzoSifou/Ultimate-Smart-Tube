@@ -813,6 +813,9 @@ pub fn web_check(c: &super::Cfg) {
     });
 }
 
+/// Fond de l'écran de liaison : celui de l'écran de connexion de l'appli TV officielle.
+const LINK_BG: &str = "https://www.gstatic.com/ytlr/img/uni_tube_gradient_1280x720.jpg";
+
 /// Code de liaison : la page du serveur (adresse) l'attend avec les cookies.
 pub fn web_code(c: &super::Cfg) {
     let c = c.clone();
@@ -5511,11 +5514,11 @@ impl St {
     /// l'utilisateur, mesures ×1,07) : à gauche titre, description et un seul bouton (nouveau code) ; à droite le QR
     /// code (points ronds, repères arrondis, centre libre pour le logo) sur une carte blanche, l'adresse et le code.
     pub(super) fn draw_link_scr(&self, gl: &mut Gl) {
-        gl.grad(0.0, 0.0, gl.w, gl.h, [0.07, 0.03, 0.09, 1.0], [0.16, 0.04, 0.12, 1.0]);
-        // formes douces derrière la carte (rose et corail)
-        gl.circle(1560.0, 330.0, 470.0, [0.72, 0.26, 0.48, 0.55]);
-        gl.circle(1820.0, 760.0, 520.0, [0.93, 0.36, 0.33, 0.6]);
-        gl.circle(1180.0, 900.0, 330.0, [0.85, 0.3, 0.38, 0.45]);
+        // fond de l'écran de connexion de l'appli TV (uni_tube_gradient_1280x720), dégradé en attendant
+        match self.avatars.get(LINK_BG) {
+            Some(&t) => gl.rimage(t, 0.0, 0.0, gl.w, gl.h, 0.0, 1.0),
+            None => gl.hgrad(0.0, 0.0, gl.w, gl.h, [0.063, 0.063, 0.063, 1.0], [0.17, 0.02, 0.2, 1.0]),
+        }
         gl.text("Ultimate Smart Tube", 144.0, 160.0, 40, 1, WHITE, 800.0);
         gl.text_wrap("Lier votre compte YouTube", 144.0, 268.0, 72.0, 58, 2, WHITE, 700.0, 2);
         gl.text_wrap(
@@ -5654,6 +5657,7 @@ impl St {
                         self.web_link = None;
                         self.web_qr = None;
                         self.link_scr = true;
+                        self.want_banner(LINK_BG);
                         web_code(&self.c);
                     }
                     SetE::Action { id: 7, .. } => self.set_confirm = true,
