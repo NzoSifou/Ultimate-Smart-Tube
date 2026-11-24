@@ -465,6 +465,11 @@ Historique et liaison :
   Retour de l'utilisateur (24 nov.) : disposition bonne, mais zoom au pincement et curseur qui glisse bouton enfoncé.
   Corrigé : gestes d'une page de téléphone (toucher = clic, glisser = défilement avec élan, pincement et double
   toucher ignorés, pas de curseur, pas de zoom de Firefox). À valider, et la vitesse du défilement à juger.
+  Zoom validé par l'utilisateur (24 nov.). Clavier refait comme une page Android (24 nov.) : plus de bouton ;
+  une extension dans le Firefox du home lab (ultimate-firefox/kbd) signale les champs de saisie et le focus,
+  la vue ouvre le clavier du téléphone en touchant un champ (clavier e-mail, mot de passe ou chiffres selon le
+  champ), le ferme en touchant ailleurs, et l'écran de Firefox se limite à la partie au-dessus du clavier (le
+  champ reste visible). Vérifié côté serveur (champ e-mail de Google signalé) ; clavier sur un vrai téléphone à valider.
 
 SponsorBlock (24 nov.) :
 - [ ] Paramètres → SponsorBlock : œil, action (menu des 4), couleur (pastille) par catégorie ; la barre suit.
