@@ -813,6 +813,40 @@ pub fn web_check(c: &super::Cfg) {
     });
 }
 
+/// Contenu d'un écran d'appairage (ajout du compte, liaison de la session web).
+pub struct Pair<'a> {
+    pub step: &'a str,
+    pub title: &'a str,
+    pub desc: &'a str,
+    pub status: &'a str,
+    pub foot: &'a str,
+    pub qr: Option<&'a (usize, Vec<bool>)>,
+    pub host: &'a str,
+    pub code: &'a str,
+}
+
+/// QR code d'une adresse (calculé par le serveur).
+pub fn fetch_qr(c: &super::Cfg, text: &str) {
+    let (c, t) = (c.clone(), text.to_owned());
+    thread::spawn(move || {
+        let Ok(s) = q(&c, &format!("/v1/qr?t={}", enc(&t))) else { return };
+        let Some((n, bits)) = s.lines().find_map(|l| l.strip_prefix("q ")).and_then(|x| x.split_once(' ')).and_then(|(n, b)| Some((n.parse::<usize>().ok()?, b.to_owned()))) else { return };
+        if bits.len() == n * n {
+            send(Ev::LoginQr(n, bits.bytes().map(|b| b == b'1').collect()));
+        }
+    });
+}
+
+/// Nouveau code de connexion Google (écran d'ajout du compte, bouton « Générer un nouveau code »).
+pub fn login_new(c: &super::Cfg) {
+    let c = c.clone();
+    thread::spawn(move || {
+        let Ok(s) = q(&c, "/v1/login/start?n=1") else { return };
+        let g = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
+        send(Ev::Login(g("c "), g("u ")));
+    });
+}
+
 /// Fond de l'écran de liaison : celui de l'écran de connexion de l'appli TV officielle.
 const LINK_BG: &str = "https://www.gstatic.com/ytlr/img/uni_tube_gradient_1280x720.jpg";
 
@@ -5514,40 +5548,61 @@ impl St {
     /// l'utilisateur, mesures ×1,07) : à gauche titre, description et un seul bouton (nouveau code) ; à droite le QR
     /// code (points ronds, repères arrondis, centre libre pour le logo) sur une carte blanche, l'adresse et le code.
     pub(super) fn draw_link_scr(&self, gl: &mut Gl) {
+        let st = match (&self.web_cookie, &self.web_name) {
+            _ if self.web_bad => "Session expirée : liez-la de nouveau".to_owned(),
+            (Some(_), Some(n)) if !self.link_step => format!("Session actuelle : {n}"),
+            _ => "Aucune session liée : historique non envoyé".to_owned(),
+        };
+        let (u, code) = self.web_link.clone().unwrap_or_default();
+        let host = u.lines().next().unwrap_or("").trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_owned();
+        let cd = if code.len() == 6 { format!("{}-{}", &code[..3], &code[3..]) } else { String::new() };
+        self.draw_pair(
+            gl,
+            Pair {
+                step: if self.link_step { "Étape 2 sur 2" } else { "" },
+                title: "Lier votre compte YouTube",
+                desc: "Les vidéos regardées sur cette TV iront dans l'historique de votre compte YouTube, et reprendront au même endroit sur vos autres appareils.",
+                status: &st,
+                foot: if self.link_step { "Retour : plus tard (Paramètres → Lier la session web)" } else { "Retour : fermer" },
+                qr: self.web_qr.as_ref(),
+                host: &host,
+                code: &cd,
+            },
+        );
+    }
+
+    /// Écran d'appairage sur le modèle de l'écran de connexion de l'appli TV (capture de l'utilisateur, mesures
+    /// ×1,07) : à gauche l'étape, le titre, la description et un seul bouton (nouveau code) ; à droite le QR code
+    /// (points ronds, repères arrondis, centre libre pour le logo) sur une carte blanche, l'adresse et le code.
+    pub(super) fn draw_pair(&self, gl: &mut Gl, p: Pair) {
         // fond de l'écran de connexion de l'appli TV (uni_tube_gradient_1280x720), dégradé en attendant
         match self.avatars.get(LINK_BG) {
             Some(&t) => gl.rimage(t, 0.0, 0.0, gl.w, gl.h, 0.0, 1.0),
             None => gl.hgrad(0.0, 0.0, gl.w, gl.h, [0.063, 0.063, 0.063, 1.0], [0.17, 0.02, 0.2, 1.0]),
         }
-        gl.text("Ultimate Smart Tube", 144.0, 160.0, 40, 1, WHITE, 800.0);
-        gl.text_wrap("Lier votre compte YouTube", 144.0, 268.0, 72.0, 58, 2, WHITE, 700.0, 2);
-        gl.text_wrap(
-            "Les vidéos regardées sur cette TV iront dans l'historique de votre compte YouTube, et reprendront au même endroit sur vos autres appareils.",
-            144.0,
-            410.0,
-            42.0,
-            30,
-            0,
-            [0.92, 0.92, 0.92, 1.0],
-            650.0,
-            4,
-        );
+        const SOFT: Rgba = [1.0, 0.9, 0.86, 1.0];
+        gl.text("Ultimate Smart Tube", 144.0, 150.0, 40, 1, WHITE, 800.0);
+        if !p.step.is_empty() {
+            gl.text(p.step, 144.0, 206.0, 26, 1, [0.8, 0.8, 0.8, 1.0], 700.0);
+        }
+        let tl = gl.text_wrap(p.title, 144.0, 280.0, 72.0, 58, 2, WHITE, 700.0, 2).max(1);
+        let dy = 280.0 + 72.0 * (tl as f32 - 1.0) + 70.0;
+        gl.text_wrap(p.desc, 144.0, dy, 42.0, 30, 0, [0.92, 0.92, 0.92, 1.0], 650.0, 4);
         // un seul bouton, sélectionné
-        let by = 600.0;
+        let by = 620.0;
         gl.rrect(144.0, by, 647.0, 90.0, 14.0, [0.95, 0.95, 0.95, 1.0]);
         gl.icon(ic::REFRESH, 194.0, by + 45.0, 36, false, BLACK);
         gl.text("Générer un nouveau code", 240.0, by + 57.0, 31, 1, BLACK, 540.0);
-        let st = match (&self.web_cookie, &self.web_name) {
-            _ if self.web_bad => "Session expirée : liez-la de nouveau".to_owned(),
-            (Some(_), Some(n)) => format!("Session actuelle : {n}"),
-            _ => "Aucune session liée : historique non envoyé".to_owned(),
-        };
-        gl.text(&st, 144.0, by + 150.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 650.0);
-        gl.text("Retour : fermer", 144.0, 980.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 650.0);
+        if !p.status.is_empty() {
+            gl.text(p.status, 144.0, by + 150.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 650.0);
+        }
+        if !p.foot.is_empty() {
+            gl.text(p.foot, 144.0, 980.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 700.0);
+        }
         // carte du QR code
         let (qx, qy, qw) = (1086.0, 155.0, 538.0);
         gl.rrect(qx, qy, qw, qw, 36.0, WHITE);
-        if let Some((n, m)) = &self.web_qr {
+        if let Some((n, m)) = p.qr {
             let n = *n;
             let pad = 22.0;
             let ms = (qw - 2.0 * pad) / n as f32;
@@ -5576,21 +5631,28 @@ impl St {
             let w = gl.measure("…", 60, 1);
             gl.text("…", qx + (qw - w) / 2.0, qy + qw / 2.0, 60, 1, [0.5, 0.5, 0.5, 1.0], qw);
         }
-        // adresse (nom local seulement) et code
+        // adresse et code
         let cx = qx + qw / 2.0;
         let center = |gl: &mut Gl, t: &str, y: f32, px: u16, f: u8, c: Rgba| {
             let w = gl.measure(t, px, f);
             gl.text(t, cx - w / 2.0, y, px, f, c, 900.0);
         };
-        const SOFT: Rgba = [1.0, 0.9, 0.86, 1.0];
-        let (u, code) = self.web_link.clone().unwrap_or_default();
-        let host = u.lines().next().unwrap_or("").trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_owned();
         center(gl, "Scannez le QR code ou accédez à", 762.0, 28, 0, SOFT);
-        center(gl, if host.is_empty() { "…" } else { &host }, 818.0, 42, 2, WHITE);
+        center(gl, if p.host.is_empty() { "…" } else { p.host }, 818.0, 42, 2, WHITE);
         center(gl, "Saisissez le code", 885.0, 28, 0, SOFT);
-        let cd = if code.len() == 6 { format!("{}-{}", &code[..3], &code[3..]) } else { "…".into() };
-        center(gl, &cd, 948.0, 52, 2, WHITE);
+        center(gl, if p.code.is_empty() { "…" } else { p.code }, 948.0, 52, 2, WHITE);
         gl.present([0.0; 4]);
+    }
+
+    /// Compte tout juste ajouté : étape 2, liaison de la session web (fermée toute seule si elle l'est déjà).
+    pub(super) fn after_login(&mut self) {
+        self.link_scr = true;
+        self.link_step = true;
+        self.web_link = None;
+        self.web_qr = None;
+        self.want_banner(LINK_BG);
+        web_code(&self.c);
+        web_check(&self.c);
     }
 
     /// Oublie la session web (serveur et TV), après confirmation.
@@ -5618,6 +5680,7 @@ impl St {
                 web_code(&self.c);
             } else if matches!(k, 4 | 111) {
                 self.link_scr = false;
+                self.link_step = false;
                 self.web_link = None;
                 self.web_qr = None;
             }

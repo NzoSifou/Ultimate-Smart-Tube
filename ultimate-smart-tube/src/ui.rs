@@ -37,6 +37,8 @@ pub enum Ev {
     WebCode(Result<(String, String), String>),
     /// QR code de la page de liaison : côté (modules), modules ligne par ligne
     WebQr(usize, Vec<bool>),
+    /// QR code de l'écran d'ajout de compte (google.com/device avec le code)
+    LoginQr(usize, Vec<bool>),
     WebState(Option<String>),
     WebExpired(String),
     /// adresses basse définition de l'aperçu d'une carte
@@ -698,6 +700,9 @@ struct St {
     /// écran « Lier votre compte YouTube » (plein écran, comme la connexion de l'appli TV) et son QR code
     link_scr: bool,
     web_qr: Option<(usize, Vec<bool>)>,
+    /// écran de liaison ouvert juste après l'ajout du compte (« Étape 2 sur 2 »)
+    link_step: bool,
+    login_qr: Option<(usize, Vec<bool>)>,
     web_poll: Instant,
     hist_id: Option<String>,
     hist_at: Instant,
@@ -1639,6 +1644,19 @@ impl St {
         if self.confirm.is_some() {
             return self.key_confirm(k);
         }
+        // écran de liaison (Paramètres, ou étape 2 après l'ajout du compte) : OK nouveau code, Retour ferme
+        if self.link_scr {
+            return self.key_settings(k);
+        }
+        // écran d'ajout du compte : OK génère un nouveau code (et QR code)
+        if self.login.is_some() && self.rows().is_empty() && matches!(k, 23 | 66 | 96) {
+            self.login_qr = None;
+            if let Some(l) = self.login.as_mut() {
+                l.0.clear();
+            }
+            yt::login_new(&self.c);
+            return true;
+        }
         // écran de code pendant l'ajout d'un compte : Retour annule l'ajout
         if self.login.is_some() && self.rows().is_empty() && matches!(k, 4 | 111) && profiles(&self.c).len() > 1 {
             self.cancel_add();
@@ -1850,37 +1868,25 @@ impl St {
     }
 
     // ---------- dessin ----------
+    /// Ajout du compte (connexion Google par code) : même écran que la connexion de l'appli TV, étape 1 sur 2
+    /// (l'étape 2, la liaison de la session web, s'ouvre ensuite toute seule).
     fn draw_login(&self, gl: &mut Gl) {
         let (code, url) = self.login.clone().unwrap_or_default();
-        gl.grad(0.0, 0.0, gl.w, gl.h, [0.06, 0.04, 0.08, 1.0], [0.13, 0.04, 0.12, 1.0]);
-        gl.text("Ultimate Smart Tube", 145.0, 160.0, 40, 1, WHITE, 800.0);
-        gl.text_wrap("Connectez votre compte YouTube", 145.0, 270.0, 76.0, 62, 1, WHITE, 680.0, 2);
-        gl.text_wrap(
-            "Vos recommandations, vos abonnements et vos directs, sur cette TV. Chaque TV peut utiliser son propre compte.",
-            145.0,
-            440.0,
-            44.0,
-            30,
-            0,
-            [0.85, 0.85, 0.85, 1.0],
-            660.0,
-            4,
+        let host = url.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_owned();
+        let foot = if profiles(&self.c).len() > 1 { "Ajout d'un compte  •  Retour : annuler" } else { "" };
+        self.draw_pair(
+            gl,
+            yt::Pair {
+                step: "Étape 1 sur 2",
+                title: "Ajouter votre compte Google",
+                desc: "En utilisant votre propre compte, vous retrouverez toutes les vidéos et chaînes qui vous plaisent, à vous",
+                status: "",
+                foot,
+                qr: self.login_qr.as_ref(),
+                host: if host.is_empty() { "google.com/device" } else { &host },
+                code: &code,
+            },
         );
-        gl.rrect(1000.0, 170.0, 760.0, 740.0, 32.0, [1.0, 1.0, 1.0, 0.07]);
-        let cx = 1380.0;
-        let center = |gl: &mut Gl, s: &str, y: f32, px: u16, f: u8, c: Rgba| {
-            let w = gl.measure(s, px, f);
-            gl.text(s, cx - w / 2.0, y, px, f, c, 720.0);
-        };
-        let short = url.trim_start_matches("https://").trim_start_matches("www.").to_owned();
-        center(gl, "Sur votre téléphone ou ordinateur, accédez à", 360.0, 30, 0, [0.9, 0.9, 0.9, 1.0]);
-        center(gl, &short, 450.0, 54, 1, WHITE);
-        center(gl, "et saisissez le code", 600.0, 30, 0, [0.9, 0.9, 0.9, 1.0]);
-        center(gl, if code.is_empty() { "…" } else { &code }, 720.0, 88, 1, WHITE);
-        if profiles(&self.c).len() > 1 {
-            gl.text("Ajout d'un compte  •  Retour : annuler", 145.0, 980.0, 26, 0, [0.75, 0.75, 0.75, 1.0], 900.0);
-        }
-        gl.present(BG);
     }
 
     /// Carte vidéo à l'échelle `sc` (1 = rangée sélectionnée, SMALL sinon), mesurée sur l'appli TV :
@@ -2421,12 +2427,14 @@ impl St {
         if self.tab == 3 {
             return self.draw_search(gl);
         }
+        // écran de liaison de la session web (Paramètres, ou étape 2 juste après l'ajout du compte)
+        if self.link_scr {
+            return self.draw_link_scr(gl);
+        }
         if self.rows().is_empty() && self.tab != 2 && self.login.is_some() {
             return self.draw_login(gl);
         }
-        if self.tab == 5 && self.link_scr {
-            return self.draw_link_scr(gl);
-        }
+
         self.draw_browse(gl);
     }
 }
@@ -2508,6 +2516,8 @@ fn new_st(c: Cfg) -> St {
         web_link: None,
         link_scr: false,
         web_qr: None,
+        link_step: false,
+        login_qr: None,
         web_poll: Instant::now(),
         web_bad: false,
         web_checked: None,
@@ -2933,6 +2943,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.on_cast(&l);
                     dirty = true;
                 }
+                Ev::LoginQr(n, m) => {
+                    st.login_qr = Some((n, m));
+                    dirty = true;
+                }
                 Ev::WebQr(n, m) => {
                     st.web_qr = Some((n, m));
                     dirty = true;
@@ -2945,6 +2959,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
                 Ev::WebState(n) => {
+                    // compte tout juste ajouté dont la session web est déjà liée (autre TV) : pas d'étape 2
+                    if let (Some(x), true) = (&n, st.link_scr && st.link_step) {
+                        st.toast(format!("Historique YouTube : session de « {x} » déjà liée"));
+                        st.link_scr = false;
+                        st.link_step = false;
+                        st.web_link = None;
+                    }
                     // la TV ne garde plus de cookies : la session est celle du compte, sur le serveur
                     st.web_cookie = n.as_ref().map(|_| String::new());
                     if n.is_some() {
@@ -2976,6 +2997,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             st.web_bad = false;
                             st.web_link = None;
                             st.link_scr = false;
+                            st.link_step = false;
                             st.web_cookie = Some(String::new());
                             let _ = std::fs::write(format!("{}/webname.txt", st.c.files), &n);
                             st.toast(format!("Historique YouTube : session de « {n} » liée"));
@@ -3250,8 +3272,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     let keep = st.tab == 1 || st.home.is_empty();
                     let fid = if keep { st.cur().map(|x| x.id.clone()) } else { None };
                     st.subs = st.filt(subs_rows(&v));
-                    if net {
-                        st.login = None;
+                    if net && st.login.take().is_some() {
+                        st.after_login();
                     }
                     if keep {
                         st.reset_focus();
@@ -3273,7 +3295,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.home = st.filt(rows);
                     if net {
                         st.home_err = None;
-                        st.login = None;
+                        if st.login.take().is_some() {
+                            st.after_login();
+                        }
                     }
                     if st.tab == 0 && (first_home || st.cols.len() != st.home.len()) {
                         st.reset_focus();
@@ -3293,6 +3317,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.home.clear();
                     st.subs.clear();
                     st.rail = false;
+                    // nouveau code : QR code de google.com/device avec ce code (Google n'a plus qu'à le confirmer)
+                    if st.login.as_ref().map(|l| &l.0) != Some(&code) {
+                        st.login_qr = None;
+                        if !code.is_empty() && !url.is_empty() {
+                            yt::fetch_qr(&st.c, &format!("{url}?user_code={code}"));
+                        }
+                    }
                     st.login = Some((code, url));
                     dirty = true;
                 }
@@ -3486,9 +3517,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             yt::web_check(&st.c);
         }
         // code de liaison affiché (Paramètres) : la page du serveur l'a-t-elle utilisé ?
-        if st.tab != 5 && st.web_link.is_some() {
+        if !st.link_scr && st.web_link.is_some() {
             st.web_link = None;
-            st.link_scr = false;
         }
         if let Some((_, code)) = st.web_link.clone().filter(|_| st.web_poll.elapsed() >= Duration::from_secs(3)) {
             st.web_poll = Instant::now();

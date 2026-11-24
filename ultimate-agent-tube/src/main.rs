@@ -358,6 +358,11 @@ fn handle(mut s: TcpStream) {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if s.len() > 200 || c.len() > 4000 || c.contains(['\n', '\r', '\t']) { Err("paramètre invalide".into()) } else { history::page(d, &body_in, &s, &c) }
         }),
+        // QR code d'une adresse (écran d'ajout de compte : google.com/device avec le code)
+        "/v1/qr" => {
+            let t = pct(q.get("t").copied().unwrap_or(""));
+            if t.is_empty() || t.len() > 300 { Err("texte invalide".into()) } else { Ok(link::qr_line(&t)) }
+        }
         "/v1/web/code" => dev(&q).and_then(|d| link::new_code(d, &host, &pct(q.get("tv").copied().unwrap_or("")))),
         "/v1/web/info" => link::info(q.get("c").copied().unwrap_or("")),
         "/v1/web/status" => Ok(link::status(q.get("c").copied().unwrap_or(""))),
