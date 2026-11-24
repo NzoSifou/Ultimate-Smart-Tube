@@ -6,8 +6,15 @@ html,body{margin:0;height:100%;background:#0f0f0f;overflow:hidden}
 #s{width:100%;height:100%}
 #m{position:fixed;inset:0;display:grid;place-items:center;color:#aaa;font:16px system-ui,"Segoe UI",sans-serif;pointer-events:none}
 #cb{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
+/* clavier du téléphone : champ invisible qui reçoit la saisie, bouton pour l'ouvrir */
+#ki{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
+#kb{position:fixed;right:14px;bottom:14px;width:56px;height:56px;border-radius:50%;border:0;background:rgba(40,40,40,.88);
+ color:#fff;display:none;place-items:center;box-shadow:0 2px 10px rgba(0,0,0,.5);z-index:2;touch-action:manipulation}
+#kb.on{display:grid}#kb.open{background:#fff;color:#0f0f0f}
 </style></head>
 <body><div id="s"></div><div id="m">Ouverture de Firefox…</div><textarea id="cb" aria-hidden="true"></textarea>
+<textarea id="ki" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Clavier"></textarea>
+<button id="kb" aria-label="Clavier"><svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M20 5H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/></svg></button>
 <script type="module">
 // Vue minimale (sans la barre d'outils de noVNC) : seulement l'écran du Firefox de cette connexion,
 // avec le pavé numérique et le copier-coller entre l'ordinateur et Firefox.
@@ -17,13 +24,27 @@ const url = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.h
 const m = document.getElementById('m'), cb = document.getElementById('cb');
 const CTRL = 0xffe3, RET = 0xff0d;
 let rfb = null, seen = false, tries = 0, pasting = false;
+// téléphone (demandé par la page de liaison) : écran de Firefox en pixels réels (taille CSS × densité), réduit à
+// l'affichage par noVNC ; Firefox utilise la même densité, la page garde donc la largeur du téléphone et reste nette
+const MOB = q.get('mob') === '1';
+const DPR = Math.min(4, Math.max(1, parseFloat(q.get('dpr')) || window.devicePixelRatio || 1));
+const TOUCH = MOB || matchMedia('(pointer:coarse)').matches;
 
 function go() {
   rfb = new RFB(document.getElementById('s'), url, { credentials: { password: q.get('password') || '' } });
-  rfb.scaleViewport = false;
+  rfb.scaleViewport = MOB;
   rfb.resizeSession = true; // l'écran de Firefox prend la taille de l'onglet, en temps réel (TigerVNC)
-  rfb.focusOnClick = true;
-  rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; rfb.focus(); });
+  rfb.focusOnClick = !TOUCH; // écran tactile : toucher l'écran ne ferme pas le clavier
+  if (MOB) {
+    rfb._requestRemoteResize = function () {
+      clearTimeout(this._resizeTimeout);
+      this._resizeTimeout = null;
+      if (!this._resizeSession || this._viewOnly || !this._supportsSetDesktopSize) return;
+      const r = this._screen.getBoundingClientRect();
+      RFB.messages.setDesktopSize(this._sock, Math.floor(r.width * DPR), Math.floor(r.height * DPR), this._screenID, this._screenFlags);
+    };
+  }
+  rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; if (TOUCH) kb.classList.add('on'); else rfb.focus(); });
   rfb.addEventListener('disconnect', () => {
     m.style.display = 'grid';
     if (seen) {
@@ -93,6 +114,40 @@ document.addEventListener('paste', e => {
   rfb.focus();
   if (t) typeText(t.slice(0, 2000));
 }, true);
+
+// Clavier du téléphone : le bouton ouvre le clavier (champ invisible) ; chaque changement du champ est envoyé à
+// Firefox (lettres ajoutées, retours arrière), y compris pendant la composition (saisie prédictive)
+const ki = document.getElementById('ki'), kb = document.getElementById('kb');
+let kv = '';
+const BS = 0xff08;
+function tap(sym) { rfb.sendKey(sym, null, true); rfb.sendKey(sym, null, false); }
+function keysym(ch) {
+  const c = ch.codePointAt(0);
+  return ch === '\n' ? RET : (c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff) ? c : 0x01000000 + c;
+}
+kb.addEventListener('click', e => {
+  e.preventDefault();
+  if (document.activeElement === ki) { ki.blur(); return; }
+  ki.value = ''; kv = ''; ki.focus();
+});
+ki.addEventListener('focus', () => kb.classList.add('open'));
+ki.addEventListener('blur', () => kb.classList.remove('open'));
+ki.addEventListener('input', () => {
+  if (!rfb) return;
+  const v = ki.value;
+  let p = 0;
+  while (p < v.length && p < kv.length && v[p] === kv[p]) p++;
+  for (let i = p; i < kv.length; i++) tap(BS);
+  for (const ch of v.slice(p)) tap(keysym(ch));
+  kv = v;
+});
+ki.addEventListener('compositionend', () => { if (ki.value.length > 64) { ki.value = ''; kv = ''; } });
+ki.addEventListener('keydown', e => {
+  if (!rfb) return;
+  // champ vide : Retour arrière n'y change rien, on l'envoie directement ; Entrée valide le formulaire
+  if (e.key === 'Backspace' && ki.value === '') { e.preventDefault(); tap(BS); }
+  else if (e.key === 'Enter') { e.preventDefault(); tap(RET); ki.value = ''; kv = ''; }
+});
 
 // Onglet fermé : le serveur est prévenu (sans effet si la session est déjà liée), la page de liaison l'affiche
 let told = false;

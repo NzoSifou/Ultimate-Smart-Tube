@@ -39,6 +39,8 @@ pub fn tv_label(dev: &str) -> String {
 static FF_VIEW: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 struct FfSess {
     code: String,
+    /// téléphone : densité de l'écran (« 2.75 »), vide pour un ordinateur
+    mob: String,
     pw: String,
     at: Instant,
     sent: bool,
@@ -100,7 +102,11 @@ pub fn ff_poll(tok: &str, view: &str) -> Result<String, String> {
     }
     for (k, x) in m.iter_mut().filter(|(_, x)| !x.sent) {
         x.sent = true;
-        o.push_str(&format!("s {k} {}\n", x.pw));
+        if x.mob.is_empty() {
+            o.push_str(&format!("s {k} {}\n", x.pw));
+        } else {
+            o.push_str(&format!("s {k} {} {}\n", x.pw, x.mob));
+        }
     }
     Ok(o)
 }
@@ -178,7 +184,9 @@ pub fn ff_start(body: &str) -> Result<String, String> {
     // un seul Firefox par code (la page relancée réutilise le même)
     m.retain(|_, x| x.code != code || x.done);
     let (tok, pw) = (rnd(20), rnd(8));
-    m.insert(tok.clone(), FfSess { code: code.clone(), pw: pw.clone(), at: Instant::now(), sent: false, done: false });
+    // page ouverte sur un téléphone : Firefox en mode téléphone, à la densité de son écran
+    let mob = if field("mob") == "1" { format!("{:.2}", field("dpr").parse::<f32>().unwrap_or(2.0).clamp(1.0, 4.0)) } else { String::new() };
+    m.insert(tok.clone(), FfSess { code: code.clone(), mob, pw: pw.clone(), at: Instant::now(), sent: false, done: false });
     println!("liaison web : connexion Firefox demandée (code {code})");
     let u = format!("{view}/ut.html?path=websockify%3Ftoken%3D{tok}&password={pw}");
     Ok(format!("wait\nu {u}\n"))

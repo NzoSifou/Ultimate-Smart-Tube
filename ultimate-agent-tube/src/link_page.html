@@ -182,13 +182,16 @@ function startPoll(){clearInterval(timer);timer=setInterval(async()=>{
   else if(s.includes('s cancel')||(ffw&&ffw.closed&&$('ffwait').classList.contains('on')))ffFail('La fenêtre a été fermée avant la fin de la connexion : la session n\'a pas été liée. Vous pouvez recommencer.')}catch(e){}},1500)}
 function ffFail(t){$('ffwait').classList.remove('on');$('ffgo').disabled=false;if(fft)fetch('/v1/web/ff/cancel?t='+fft);fft='';ffw=null;$('ffmsg').textContent=t;$('ffmsg').classList.add('on')}
 
+// téléphone : Firefox du home lab en mode téléphone (agent, densité de l'écran), vue adaptée (clavier)
+const phone=!!((navigator.userAgentData&&navigator.userAgentData.mobile)||/Android.+Mobile|iPhone|iPod|Windows Phone/i.test(navigator.userAgent)||(matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<600));
+const dpr=Math.min(4,Math.max(1,window.devicePixelRatio||1)).toFixed(2);
 $('ffgo').onclick=async()=>{$('ffmsg').classList.remove('on');$('ffgo').disabled=true;
  const w=window.open('about:blank','_blank');ffw=w;
- const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)});
+ const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+(phone?'&mob=1&dpr='+dpr:'')});
  const t=await r.text();
  if(!r.ok){if(w)w.close();ffw=null;$('ffgo').disabled=false;$('ffmsg').textContent=t.replace(/^e /,'');$('ffmsg').classList.add('on');return}
  const u=field(t,'u');fft=(u.match(/token%3D([A-Z0-9]+)/)||[])[1]||'';
- const uu=u+'&srv='+encodeURIComponent(location.origin);
+ const uu=u+'&srv='+encodeURIComponent(location.origin)+(phone?'&mob=1&dpr='+dpr:'');
  if(w)w.location=uu;else ffw=window.open(uu,'_blank');
  $('ffwait').classList.add('on')};
 

@@ -28,6 +28,20 @@ MAX_AGE = 15 * 60
 
 sessions = {}  # jeton -> dict(n, procs, profile, at, last)
 
+# Firefox sans largeur minimale de fenêtre (sinon ~450 px : la page dépasse de l'écran d'un téléphone)
+USERCHROME = ":root, #main-window { min-width: 0 !important; min-height: 0 !important; }\n"
+
+
+def ff_major():
+    try:
+        v = subprocess.run(["firefox-esr", "--version"], capture_output=True, text=True, timeout=20).stdout
+        return v.split()[2].split(".")[0]
+    except Exception:
+        return "128"
+
+
+FF_MAJOR = ff_major()
+
 
 def http(path, body=None, extra=None):
     h = {"X-UT-Token": TOKEN, "X-UT-View": VIEW, "Content-Type": "text/plain"}
@@ -39,13 +53,25 @@ def http(path, body=None, extra=None):
         return e.read().decode(errors="replace")
 
 
-def start(tok, pw):
+def start(tok, pw, mob=""):
     used = {s["n"] for s in sessions.values()}
     n = next(i for i in range(40) if i not in used)
     disp, port = f":{10 + n}", 5910 + n
     w, h = SCREEN.split("x")
     prof = tempfile.mkdtemp(prefix="ff-", dir=WORK)
     shutil.copy(USERJS, os.path.join(prof, "user.js"))
+    os.makedirs(os.path.join(prof, "chrome"), exist_ok=True)
+    with open(os.path.join(prof, "chrome", "userChrome.css"), "w") as f:
+        f.write(USERCHROME)
+    extra = ['user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);']
+    if mob:
+        # téléphone : les sites voient Firefox pour Android, à la densité de l'écran du téléphone (l'écran virtuel a
+        # sa taille en pixels réels, la page garde la largeur CSS du téléphone : mise en page mobile, texte net)
+        ua = f"Mozilla/5.0 (Android 14; Mobile; rv:{FF_MAJOR}.0) Gecko/{FF_MAJOR}.0 Firefox/{FF_MAJOR}.0"
+        extra += [f'user_pref("general.useragent.override", "{ua}");', f'user_pref("layout.css.devPixelsPerPx", "{float(mob):.2f}");',
+                  'user_pref("dom.w3c_touch_events.enabled", 1);']
+    with open(os.path.join(prof, "user.js"), "a") as f:
+        f.write("\n".join(extra) + "\n")
     env = dict(os.environ, DISPLAY=disp, TMPDIR=WORK)
     # mot de passe VNC de cette connexion (format TigerVNC)
     pwf = os.path.join(prof, "vncpass")
@@ -66,7 +92,7 @@ def start(tok, pw):
         f.write(f"{tok}: localhost:{port}\n")
     sessions[tok] = {"n": n, "procs": procs, "profile": prof, "at": time.time(), "last": "", "clients": 0, "closed_at": None}
     threading.Thread(target=vnc_log, args=(tok, procs[0].stderr), daemon=True).start()
-    print(f"connexion {tok[:4]}… ouverte (écran {disp}, {len(sessions)} en cours)", flush=True)
+    print(f"connexion {tok[:4]}… ouverte (écran {disp}{', téléphone ×' + mob if mob else ''}, {len(sessions)} en cours)", flush=True)
 
 
 def vnc_log(tok, pipe):
@@ -145,8 +171,13 @@ def main():
                 ready = ok
             for line in r.splitlines():
                 f = line.split()
-                if len(f) == 3 and f[0] == "s" and f[1] not in sessions:
-                    start(f[1], f[2])
+                if len(f) in (3, 4) and f[0] == "s" and f[1] not in sessions:
+                    mob = f[3] if len(f) == 4 else ""
+                    try:
+                        float(mob or "0")
+                    except ValueError:
+                        mob = ""
+                    start(f[1], f[2], mob)
                 elif len(f) == 2 and f[0] == "k":
                     stop(f[1], "annulée ou expirée")
         except Exception as e:  # serveur arrêté : on réessaie
