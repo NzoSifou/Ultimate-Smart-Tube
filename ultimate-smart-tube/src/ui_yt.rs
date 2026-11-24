@@ -6304,11 +6304,11 @@ impl St {
             _ => ("Saisissez votre code", "Code oublié : « Besoin d'aide ? » pour vous reconnecter"),
         };
         let x = 96.0;
-        let lines = wrap(gl, title, 76, 2, 860.0, 2);
+        let lines = wrap(gl, title, 72, 2, 980.0, 2);
         let ty = if lines.len() > 1 { 420.0 } else { 438.0 };
         gl.text("Ultimate Smart Tube", x, ty - 160.0 - if lines.len() > 1 { 0.0 } else { 0.0 }, 44, 2, FOC, 800.0);
         for (i, l) in lines.iter().enumerate() {
-            gl.text(l, x, ty + 108.0 * i as f32, 76, 2, FOC, 900.0);
+            gl.text(l, x, ty + 108.0 * i as f32, 72, 2, FOC, 1000.0);
         }
         let mut y = ty + 108.0 * (lines.len() as f32 - 1.0) + 62.0;
         if !sub.is_empty() {

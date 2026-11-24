@@ -1027,6 +1027,9 @@ impl St {
     }
     fn sync_back(&self) {
         let exits = match &self.picker {
+            // code de verrouillage, paramètres du compte, roue ou « invité » sélectionnés : Retour y revient
+            _ if self.pin.is_some() || self.acct_panel.is_some() => false,
+            Some(_) if self.pk_row != 0 => false,
             Some(p) => p.2 && (self.pref("exit2") != "1" || self.back_armed()),
             None => self.at_root() && (self.pref("exit2") != "1" || self.back_armed()),
         };

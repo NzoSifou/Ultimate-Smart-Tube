@@ -42,22 +42,22 @@ sections.
 ### Comptes comme l'appli TV (24 nov. au soir, 7 captures de l'utilisateur)
 
 - [x] Ajout d'un 2e compte : fonctionne (validé par l'utilisateur après le correctif du 24 nov.).
-- [ ] Ordre : un compte ajouté se place à DROITE des comptes existants (aujourd'hui : à gauche du premier).
-- [ ] « Qui regarde ? » (panneau du menu ET écran plein du démarrage) : sous le compte survolé, son @identifiant,
-  puis un bouton rond « roue dentée » (paramètres du compte) ; en bas au centre, bouton « Regarder en tant
-  qu'invité ». Autres comptes atténués ; « Ajouter un compte » à droite. Écran du démarrage : logo en haut au centre,
-  fond de l'appli TV (formes roses en bas à droite).
-- [ ] Paramètres du compte (roue) : panneau à droite (même cadre que les autres panneaux) : grand avatar, nom,
-  e-mail, puis « Verrouillage du compte » (sous-titre Activé / Désactivé, chevron) et « Supprimer le compte ».
-- [ ] Verrouillage (code PIN à 4 chiffres) : écran plein, logo à gauche, titre « Créez un code de verrouillage pour
-  le compte » (coupé dans l'appli : « …pour le »), « Ce code sera nécessaire pour accéder à votre compte sur cet
-  appareil », avatar + nom + e-mail ; à droite 4 ronds (remplis à la saisie) et pavé 1-9, 0, effacer (pastille
-  large) ; puis « Tapez de nouveau le code pour confirmer ». Chiffres de la télécommande acceptés directement.
-- [ ] Compte verrouillé : petit cadenas en bas de l'avatar dans « Qui regarde ? » ; en le choisissant : « Saisissez
-  votre code », « Ou ouvrez l'appli YouTube pour déverrouiller », avatar + nom + e-mail, bouton « Besoin d'aide ? »
-  → panneau « Besoin d'aide pour déverrouiller ce compte ? » (texte, e-mail du compte, « Accédez à
-  yt.be/accountlock pour obtenir de l'aide », bouton « Se connecter ») ; « Se connecter » → connexion par
-  google.com/device (code oublié : reconnexion du compte, puis le verrou est retiré).
+- [x] Ordre : un compte ajouté se place à droite (ordre d'ajout ; compte courant à part, current.txt). Migration :
+  le compte d'origine de la TV revient en tête. Vérifié sur la TV (NzoSifou puis Nzo Serveur).
+- [x] « Qui regarde ? » (panneau du menu et écran du démarrage) : @identifiant (serveur /v1/me : h, e), roue
+  dentée sous le compte sélectionné (Bas), « Regarder en tant qu'invité » en bas au centre, autres comptes
+  atténués, cadenas sur l'avatar d'un compte verrouillé ; démarrage : nom de l'appli en haut, fond
+  who_tube_gradient de l'appli TV. Vérifié sur la TV.
+- [ ] « Regarder en tant qu'invité » : bouton présent, mode invité pas encore fait (« pas encore disponible ») :
+  il faudrait que le serveur serve l'accueil / la recherche / la lecture sans compte.
+- [x] Paramètres du compte (roue) : panneau comme l'appli TV (avatar, nom, e-mail, Verrouillage du compte Activé /
+  Désactivé, Supprimer le compte — deuxième OK pour confirmer). Vérifié sur la TV (suppression non essayée).
+- [x] Code de verrouillage : créer, « Tapez de nouveau le code pour confirmer », chiffres de la télécommande
+  (rangée et pavé numérique, Suppr) ou pavé à l'écran ; compte verrouillé : code demandé au choix du compte et au
+  démarrage, « Besoin d'aide ? » → panneau → « Se connecter » = reconnexion par google.com/device (code retiré).
+  Retrait du verrou : code demandé. Empreinte du code seulement (lock.txt du profil). Vérifié sur la TV (créé,
+  cadenas, déverrouillé au démarrage, panneau d'aide, retiré) ; « Se connecter » non essayé.
+- [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
 
 ### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
 
