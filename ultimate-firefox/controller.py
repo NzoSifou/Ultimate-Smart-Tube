@@ -84,12 +84,13 @@ def start(tok, pw, mob="", email=""):
                   'user_pref("general.smoothScroll", false);',
                   # pas de zoom de la page (Ctrl + molette)
                   'user_pref("mousewheel.with_control.action", 1);']
-    if mob:
-        # extension « clavier du téléphone » (champs de saisie et focus -> la vue ouvre le clavier du téléphone)
+    if True:
+        # extension : champs de saisie et focus (-> la vue du téléphone ouvre le clavier), et « Suivant » appuyé une
+        # fois sur la page de Google quand l'e-mail du compte de la TV est déjà saisi (on arrive sur le mot de passe)
         ext = os.path.join(prof, "extensions", "ut-kbd@ultimate-smart-tube")
         shutil.copytree(KBD, ext)
         with open(os.path.join(ext, "cfg.js"), "w") as f:
-            f.write(f"var UT_TOK = {json.dumps(tok)};\n")
+            f.write(f"var UT_TOK = {json.dumps(tok)};\nvar UT_EMAIL = {json.dumps(email)};\n")
         extra += ['user_pref("xpinstall.signatures.required", false);', 'user_pref("extensions.autoDisableScopes", 0);',
                   'user_pref("extensions.enabledScopes", 15);', 'user_pref("extensions.startupScanScopes", 1);']
     with open(os.path.join(prof, "user.js"), "a") as f:

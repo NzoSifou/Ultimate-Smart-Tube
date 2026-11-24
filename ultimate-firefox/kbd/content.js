@@ -46,4 +46,24 @@
     soon();
   });
   setInterval(snap, 400);
+
+  // Page de connexion Google, étape de l'adresse : si le champ contient déjà l'e-mail du compte de la TV (lien
+  // « Email= »), « Suivant » est appuyé une seule fois -> on arrive directement sur le mot de passe.
+  if (location.hostname === 'accounts.google.com' && /\/signin\/identifier/.test(location.pathname)) {
+    browser.runtime.sendMessage('email').then(want => {
+      want = (want || '').toLowerCase();
+      if (!want || sessionStorage.getItem('ut-next')) return;
+      let n = 0;
+      const t = setInterval(() => {
+        const i = document.querySelector('input[name="identifier"], input[type="email"]');
+        if (++n > 50) clearInterval(t);
+        if (!i || i.value.trim().toLowerCase() !== want) return;
+        const b = document.querySelector('#identifierNext button, #identifierNext');
+        if (!b) return;
+        clearInterval(t);
+        sessionStorage.setItem('ut-next', '1');
+        setTimeout(() => b.click(), 300);
+      }, 200);
+    }).catch(() => {});
+  }
 })();

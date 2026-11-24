@@ -539,6 +539,18 @@ pub fn ids_of(v: &Value) -> Ids {
                         o.name = txt(&h["name"]);
                     }
                 }
+                // client TV : l'e-mail est la ligne sous le nom du compte (« accountByline »)
+                if o.email.is_none() {
+                    for k in ["accountByline", "email"] {
+                        if let Some(e) = m.get(k).and_then(txt) {
+                            let at = e.find('@').unwrap_or(0);
+                            if at > 0 && e[at..].contains('.') && !e.contains(char::is_whitespace) {
+                                o.email = Some(e);
+                                break;
+                            }
+                        }
+                    }
+                }
                 for (k, x) in m {
                     if let Some(s) = x.as_str() {
                         let id = match k.as_str() {
