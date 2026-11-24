@@ -6,6 +6,8 @@ passe propre à la session, et une entrée dans le dossier des jetons de websock
 Dès que les cookies youtube.com d'un compte connecté apparaissent, ils sont envoyés au serveur (/v1/web/push),
 puis Firefox est fermé et son profil effacé : le serveur garde la session et la renouvelle lui-même.
 Au repos, rien d'autre que ce script et websockify ne tourne."""
+import http.server
+import json
 import os
 import shutil
 import sqlite3
@@ -20,6 +22,10 @@ TOKEN = os.environ.get("UT_TOKEN", "")
 VIEW = os.environ.get("UT_VIEW", "").rstrip("/")
 SCREEN = os.environ.get("SCREEN", "1280x800")
 TOKENS = "/tmp/ut-tokens"
+# état du clavier de chaque connexion : envoyé par l'extension de Firefox (kbd/), servi à la vue par websockify
+KB = "/tmp/ut-kb"
+KB_PORT = 47899
+KBD = "/opt/ut/kbd"
 # profils et copies sur le disque du serveur : le /tmp donné par Pelican est un petit tmpfs (100 Mo)
 WORK = "/home/container/sessions"
 USERJS = "/opt/ut/user.js"
@@ -77,6 +83,14 @@ def start(tok, pw, mob=""):
                   'user_pref("general.smoothScroll", false);',
                   # pas de zoom de la page (Ctrl + molette)
                   'user_pref("mousewheel.with_control.action", 1);']
+    if mob:
+        # extension « clavier du téléphone » (champs de saisie et focus -> la vue ouvre le clavier du téléphone)
+        ext = os.path.join(prof, "extensions", "ut-kbd@ultimate-smart-tube")
+        shutil.copytree(KBD, ext)
+        with open(os.path.join(ext, "cfg.js"), "w") as f:
+            f.write(f"var UT_TOK = {json.dumps(tok)};\n")
+        extra += ['user_pref("xpinstall.signatures.required", false);', 'user_pref("extensions.autoDisableScopes", 0);',
+                  'user_pref("extensions.enabledScopes", 15);', 'user_pref("extensions.startupScanScopes", 1);']
     with open(os.path.join(prof, "user.js"), "a") as f:
         f.write("\n".join(extra) + "\n")
     env = dict(os.environ, DISPLAY=disp, TMPDIR=WORK)
@@ -131,10 +145,11 @@ def stop(tok, why):
         except subprocess.TimeoutExpired:
             p.kill()
     shutil.rmtree(s["profile"], ignore_errors=True)
-    try:
-        os.remove(os.path.join(TOKENS, tok))
-    except OSError:
-        pass
+    for f in (os.path.join(TOKENS, tok), os.path.join(KB, tok + ".json")):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
     print(f"connexion {tok[:4]}… fermée ({why})", flush=True)
 
 
@@ -164,8 +179,43 @@ def cookies(prof):
     return c if "SAPISID" in c and "__Secure-3PSID=" in c else ""
 
 
+class KbHandler(http.server.BaseHTTPRequestHandler):
+    """POST /kb?s=<jeton> depuis l'extension de Firefox (localhost) : état écrit pour la vue."""
+
+    def do_POST(self):
+        tok = self.path.partition("s=")[2].split("&")[0]
+        n = min(int(self.headers.get("Content-Length") or 0), 8192)
+        body = self.rfile.read(n)
+        if tok in sessions and tok.isalnum():
+            try:
+                json.loads(body)
+                tmp = os.path.join(KB, f".{tok}.tmp")
+                with open(tmp, "wb") as f:
+                    f.write(body)
+                os.replace(tmp, os.path.join(KB, tok + ".json"))
+            except (ValueError, OSError):
+                pass
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def kb_server():
+    os.makedirs(KB, exist_ok=True)
+    for f in os.listdir(KB):
+        os.remove(os.path.join(KB, f))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", KB_PORT), KbHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
 def main():
     os.makedirs(TOKENS, exist_ok=True)
+    try:
+        kb_server()
+    except OSError as e:
+        print(f"clavier du téléphone indisponible : {e}", flush=True)
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK, exist_ok=True)
     ready = None

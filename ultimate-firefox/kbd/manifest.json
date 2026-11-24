@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "name": "Ultimate Smart Tube : clavier du téléphone",
+  "version": "1.0",
+  "description": "Signale à la vue du téléphone les champs de saisie de la page et celui qui a le focus, pour ouvrir le clavier du téléphone.",
+  "browser_specific_settings": { "gecko": { "id": "ut-kbd@ultimate-smart-tube" } },
+  "permissions": ["http://127.0.0.1/*"],
+  "background": { "scripts": ["cfg.js", "background.js"] },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_start" }]
+}

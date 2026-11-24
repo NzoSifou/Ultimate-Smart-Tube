@@ -7,15 +7,11 @@ html,body{margin:0;height:100%;background:#0f0f0f;overflow:hidden;overscroll-beh
 #s{width:100%;height:100%}
 #m{position:fixed;inset:0;display:grid;place-items:center;color:#aaa;font:16px system-ui,"Segoe UI",sans-serif;pointer-events:none}
 #cb{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
-/* clavier du téléphone : champ invisible qui reçoit la saisie, bouton pour l'ouvrir */
-#ki{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
-#kb{position:fixed;right:14px;bottom:14px;width:56px;height:56px;border-radius:50%;border:0;background:rgba(40,40,40,.88);
- color:#fff;display:none;place-items:center;box-shadow:0 2px 10px rgba(0,0,0,.5);z-index:2;touch-action:manipulation}
-#kb.on{display:grid}#kb.open{background:#fff;color:#0f0f0f}
+/* clavier du téléphone : champ invisible (en haut, rien ne défile quand il prend le focus) qui reçoit la saisie */
+#ki{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px;caret-color:transparent}
 </style></head>
 <body><div id="s"></div><div id="m">Ouverture de Firefox…</div><textarea id="cb" aria-hidden="true"></textarea>
-<textarea id="ki" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Clavier"></textarea>
-<button id="kb" aria-label="Clavier"><svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M20 5H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/></svg></button>
+<input id="ki" type="text" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Saisie">
 <script type="module">
 // Vue minimale (sans la barre d'outils de noVNC) : seulement l'écran du Firefox de cette connexion,
 // avec le pavé numérique et le copier-coller entre l'ordinateur et Firefox.
@@ -46,7 +42,7 @@ function go() {
       RFB.messages.setDesktopSize(this._sock, Math.floor(r.width * DPR), Math.floor(r.height * DPR), this._screenID, this._screenFlags);
     };
   }
-  rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; if (TOUCH) { touchMode(); kb.classList.add('on'); } else rfb.focus(); });
+  rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; if (TOUCH) { touchMode(); kbPoll(); } else rfb.focus(); });
   rfb.addEventListener('disconnect', () => {
     m.style.display = 'grid';
     if (seen) {
@@ -177,7 +173,10 @@ scr.addEventListener('touchend', e => {
   const s = t0; t0 = null;
   if (!s.moved) {
     if (performance.now() - s.at < 600) {
-      // toucher : le pointeur va à cet endroit, puis clic
+      // toucher sur un champ de saisie : clavier ouvert tout de suite (pendant le geste, sinon le téléphone refuse) ;
+      // ailleurs : clavier fermé. Puis le pointeur va à cet endroit et clique.
+      const hit = fieldAt(s.x, s.y);
+      if (hit) openKb(hit[4], true); else if (document.activeElement === ki) ki.blur();
       const [x, y] = s.pos;
       ptr(x, y, 0); ptr(x, y, 1); ptr(x, y, 0);
     }
@@ -199,23 +198,62 @@ scr.addEventListener('touchcancel', e => { if (TOUCH) { e.preventDefault(); t0 =
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(n => document.addEventListener(n, e => e.preventDefault(), { passive: false }));
 document.addEventListener('dblclick', e => { if (TOUCH) e.preventDefault(); }, { passive: false });
 
-// Clavier du téléphone : le bouton ouvre le clavier (champ invisible) ; chaque changement du champ est envoyé à
-// Firefox (lettres ajoutées, retours arrière), y compris pendant la composition (saisie prédictive)
-const ki = document.getElementById('ki'), kb = document.getElementById('kb');
-let kv = '';
+// Clavier du téléphone, comme sur une page Android : l'extension de Firefox signale les champs de saisie et celui
+// qui a le focus (kb/<jeton>.json) ; toucher un champ ouvre le clavier (du bon type), en sortir le ferme. Chaque
+// changement du champ invisible est envoyé à Firefox (lettres, retours arrière, saisie prédictive comprise).
+const ki = document.getElementById('ki');
+const TOK = ((q.get('path') || '').split('token=')[1] || '').replace(/[^A-Za-z0-9]/g, '');
+let kv = '', kst = { f: 0, t: '', r: [] }, kn = 0;
+// point de l'écran (px CSS de la vue) -> px CSS de la fenêtre de Firefox
+function fieldAt(cx, cy) {
+  if (!rfb || !rfb._fbWidth) return null;
+  const c = rfb._canvas.getBoundingClientRect(), d = MOB ? DPR : 1;
+  const x = (cx - c.left) * rfb._fbWidth / c.width / d, y = (cy - c.top) * rfb._fbHeight / c.height / d;
+  return kst.r.find(r => x >= r[0] - 6 && x <= r[0] + r[2] + 6 && y >= r[1] - 6 && y <= r[1] + r[3] + 6) || null;
+}
+const TYPES = { p: 'password', e: 'email', n: 'tel', t: 'text' };
+function openKb(t, gesture) {
+  const ty = TYPES[t] || 'text';
+  if (ki.type !== ty) ki.type = ty;
+  // déjà focalisé sans clavier (champ qui a pris le focus tout seul) : reprendre le focus pendant le geste
+  if (gesture && document.activeElement === ki) ki.blur();
+  if (document.activeElement !== ki) { ki.value = ''; kv = ''; ki.focus({ preventScroll: true }); }
+}
+async function kbPoll() {
+  if (!TOK) return;
+  for (;;) {
+    try {
+      const r = await fetch('kb/' + TOK + '.json?' + (kn++), { cache: 'no-store' });
+      if (r.ok) {
+        const s = await r.json();
+        const was = kst.f;
+        kst = { f: s.f ? 1 : 0, t: s.t || '', r: Array.isArray(s.r) ? s.r : [] };
+        // un champ prend le focus (Suivant, page suivante) : clavier ouvert ; plus de champ : clavier fermé
+        if (kst.f) { if (!was || ki.type !== (TYPES[kst.t] || 'text')) openKb(kst.t, false); }
+        else if (was && document.activeElement === ki) ki.blur();
+      }
+    } catch (e) {}
+    if (!rfb || rfb._rfbConnectionState === 'disconnected') return;
+    await new Promise(res => setTimeout(res, 250));
+  }
+}
+// clavier ouvert : l'écran de Firefox se limite à la partie visible au-dessus du clavier (Firefox se redimensionne
+// et garde le champ en vue), comme une page Android
+if (window.visualViewport) {
+  const fit = () => {
+    const h = Math.round(window.visualViewport.height);
+    document.getElementById('s').style.height = h < window.innerHeight - 40 ? h + 'px' : '100%';
+    window.scrollTo(0, 0);
+  };
+  window.visualViewport.addEventListener('resize', fit);
+  window.visualViewport.addEventListener('scroll', () => window.scrollTo(0, 0));
+}
 const BS = 0xff08;
 function tap(sym) { rfb.sendKey(sym, null, true); rfb.sendKey(sym, null, false); }
 function keysym(ch) {
   const c = ch.codePointAt(0);
   return ch === '\n' ? RET : (c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff) ? c : 0x01000000 + c;
 }
-kb.addEventListener('click', e => {
-  e.preventDefault();
-  if (document.activeElement === ki) { ki.blur(); return; }
-  ki.value = ''; kv = ''; ki.focus();
-});
-ki.addEventListener('focus', () => kb.classList.add('open'));
-ki.addEventListener('blur', () => kb.classList.remove('open'));
 ki.addEventListener('input', () => {
   if (!rfb) return;
   const v = ki.value;

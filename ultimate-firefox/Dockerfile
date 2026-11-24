@@ -13,7 +13,10 @@ RUN apt-get update \
  && useradd -m -d /home/container -s /bin/bash container
 
 COPY start.sh controller.py user.js /opt/ut/
+COPY kbd /opt/ut/kbd
 COPY ut.html /usr/share/novnc/ut.html
+# état du clavier de chaque connexion (écrit par le contrôleur dans /tmp/ut-kb), lu par la vue : /kb/<jeton>.json
+RUN ln -s /tmp/ut-kb /usr/share/novnc/kb
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 755 /opt/ut/start.sh /entrypoint.sh
 
