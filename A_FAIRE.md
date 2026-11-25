@@ -45,6 +45,11 @@ sections.
   s'arrête 1 à 15 s après le début (« lecture arrêtée », retour à l'accueil). Vu sur 0e3GPea1Tyg (reprise à
   13:20) et hN24aN9qwPA (depuis le début) ; l'aperçu 480p de 8YANDH8cqTg passait. À 21 h 14 la lecture marchait.
   Pistes : jeton PO / signature « n » / changement de YouTube, adresses en cache du serveur.
+- [x] Enquête (25 nov., 21 h 30) : pas reproductible. Depuis le PC (même IP publique), mêmes adresses, mêmes plages,
+  même agent, même parallélisme (2 × 4 Mo vidéo + audio) : tout passe (206 / 200). À 21 h 35 la même vidéo se
+  lit sur la TV sans aucun 403 (audio 4 Mo téléchargés). Problème passager côté YouTube (~21 h 23 – 21 h 27).
+- [ ] Robustesse : après plusieurs 403 d'affilée sur un flux, redemander des adresses neuves au serveur (sans
+  cache) et reprendre à la même position, au lieu de s'arrêter. À faire si l'utilisateur le veut.
 
 ### Comptes comme l'appli TV (24 nov. au soir, 7 captures de l'utilisateur)
 
