@@ -1,4 +1,4 @@
-Nouveautés
+Corrections
 
-- SponsorBlock : nouvelle fenêtre « Appuyez sur OK pour passer » (tuile de la
-  couleur de la catégorie, touche OK dessinée, secondes restantes, entrée en glissant).
+- SponsorBlock : le trait qui se vide est collé en bas de la fenêtre, d'un bord à
+  l'autre, en suivant ses coins arrondis (comme la barre sous les miniatures).

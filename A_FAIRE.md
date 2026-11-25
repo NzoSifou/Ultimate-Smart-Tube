@@ -39,6 +39,13 @@ sections.
 
 ## Important
 
+### URGENT : lecture coupée par des erreurs 403 (constaté le 25 nov. vers 21 h 25)
+
+- [ ] Les flux vidéo / audio de googlevideo répondent 403 après ~1 Mo (786 432 o, 1 835 008 o…) : la lecture
+  s'arrête 1 à 15 s après le début (« lecture arrêtée », retour à l'accueil). Vu sur 0e3GPea1Tyg (reprise à
+  13:20) et hN24aN9qwPA (depuis le début) ; l'aperçu 480p de 8YANDH8cqTg passait. À 21 h 14 la lecture marchait.
+  Pistes : jeton PO / signature « n » / changement de YouTube, adresses en cache du serveur.
+
 ### Comptes comme l'appli TV (24 nov. au soir, 7 captures de l'utilisateur)
 
 - [x] Ajout d'un 2e compte : fonctionne (validé par l'utilisateur après le correctif du 24 nov.).
@@ -154,6 +161,8 @@ sections.
   entre en glissant, tuile de la couleur de la catégorie avec l'icône « passer », nom de la catégorie en petites
   capitales, « Appuyez sur [OK] pour passer » (touche dessinée), secondes restantes, trait qui se vide en bas.
   Vérifié sur la TV (autopromo MrBeast, historique coupé pendant l'essai puis remis).
+- [x] Trait de la fenêtre collé en bas de la carte, d'un bord à l'autre, dans les coins arrondis, sans piste grise
+  (rrect_part, comme la barre de visionnage des miniatures). Vérifié sur la TV (hN24aN9qwPA, message sponsorisé).
 - [x] Paramètres : page « SponsorBlock » comme la page Sections : pastille + nom, œil, action en liste déroulante
   (menu des 4 actions) ; OK sur la pastille : 12 couleurs. « Moment fort » : œil et couleur seulement (repère).
 - [x] « Oublier la session web » demande maintenant une confirmation (24 nov. : oubliée par erreur pendant les

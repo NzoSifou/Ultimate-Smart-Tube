@@ -2661,11 +2661,10 @@ impl St {
         gl.text(l2, kx + wok + 10.0, by, 28, 1, WHITE, w2 + 4.0);
         // secondes restantes, à droite
         gl.text(&st, x + w - 26.0 - sw, y + h / 2.0 + 4.0, 22, 1, [0.72, 0.72, 0.72, 1.0], sw + 4.0);
-        // trait qui se vide (piste discrète + partie restante)
-        let (bx, bw, byy) = (x + 26.0, w - 52.0, y + h - 12.0);
-        gl.rrect(bx, byy, bw, 4.0, 2.0, [1.0, 1.0, 1.0, 0.1]);
+        // trait qui se vide, collé en bas de la carte d'un bord à l'autre et qui suit ses coins arrondis (comme la
+        // barre de visionnage sous les miniatures), sans piste grise dessous
         if rem > 0.0 {
-            gl.rrect(bx, byy, (bw * rem).max(4.0), 4.0, 2.0, self.bar_color(true));
+            gl.rrect_part(x, y + h - 6.0, w * rem, 6.0, x, y, w, h, 26.0, self.bar_color(true));
         }
         gl.alpha = ga;
     }
