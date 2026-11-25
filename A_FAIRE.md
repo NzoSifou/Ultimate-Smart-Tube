@@ -74,6 +74,8 @@ sections.
   barre (blanche) ; OK → clavier TV. « Uniquement » : notre clavier disparaît, le clavier TV s'ouvre dès la
   recherche (menu ou barre) ; Bas depuis la barre → suggestions / résultats. Vérifié sur la TV (frappe, Retour,
   Rechercher, les trois modes). Réglage remis sur « Clavier par défaut » après les essais.
+- [x] Clavier TV : la première lettre ne s'effaçait pas (signalé le 25 nov.) : un texte vide n'était pas transmis
+  de Java à Rust. Corrigé et vérifié sur la TV (lettre tapée, effacée : barre vide).
 
 ### Demandes du 23 nov. au soir (ordre voulu par l'utilisateur : 1 commentaires, 2 halo, 3 SponsorBlock)
 

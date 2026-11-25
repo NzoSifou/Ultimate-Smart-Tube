@@ -368,9 +368,8 @@ pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: 
 /// Clavier TV : texte saisi (à chaque frappe).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_kt(env: *mut JNIEnv, _c: jclass, t: jstring) {
-    if let Some(t) = unsafe { jstr(env, t) } {
-        ui::send(ui::Ev::ImeText(t));
-    }
+    // texte vide (dernière lettre effacée) : à transmettre aussi (jstr le prend pour une absence de texte)
+    ui::send(ui::Ev::ImeText(unsafe { jstr(env, t) }.unwrap_or_default()));
 }
 
 /// Clavier TV fermé : 1 = Rechercher, 0 = Retour.
