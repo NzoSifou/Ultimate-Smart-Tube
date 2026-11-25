@@ -897,8 +897,10 @@ pub const WHO_BG: &str = "https://www.gstatic.com/ytlr/img/who_tube_gradient_128
 pub fn fetch_changelog(c: &super::Cfg) {
     let c = c.clone();
     thread::spawn(move || {
+        // « version \u{1} notes » : les notes sont celles de la dernière version publiée
         if let Ok(b) = net::http(&c.srv, "/v1/app/changelog") {
-            send(Ev::Changelog(String::from_utf8_lossy(&b).into_owned()));
+            let ver = net::http(&c.srv, "/v1/app/version").ok().map(|v| String::from_utf8_lossy(&v).split_whitespace().nth(1).unwrap_or("").to_owned()).unwrap_or_default();
+            send(Ev::Changelog(format!("{ver}\u{1}{}", String::from_utf8_lossy(&b))));
         }
     });
 }
@@ -5708,7 +5710,7 @@ impl St {
                 self.rail_acct = false;
                 self.ri = super::R_UPD;
             }
-            (0, 20) if self.changelog.as_ref().is_some_and(|c| !c.trim().is_empty()) => self.upd_sel = 1,
+            (0, 20) if self.changelog.as_ref().is_some_and(|c| !c.split_once('\u{1}').map_or(c.as_str(), |x| x.1).trim().is_empty()) => self.upd_sel = 1,
             (1, 19) => self.upd_sel = 0,
             (1, _) if ok => self.upd_scroll = true,
             (0, _) if ok => {
@@ -5726,90 +5728,169 @@ impl St {
         true
     }
 
-    /// Page « Mise à jour » : titre, version, bouton (Installer la mise à jour / Rechercher une mise à jour), puis
-    /// les notes de version dans un bloc en police à chasse fixe, avec une barre de défilement discrète.
+    /// Page « Mise à jour » : en-tête centré (grande icône, état et version, bouton), puis les notes de version dans
+    /// une fenêtre façon éditeur de code (barre de titre, intertitres, puces colorées, police à chasse fixe) avec une
+    /// barre de défilement discrète.
     pub(super) fn draw_update(&mut self, gl: &mut Gl, sx: f32) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        const ACC: Rgba = [1.0, 0.33, 0.33, 1.0];
+        const DIMT: Rgba = [0.62, 0.62, 0.62, 1.0];
         let x0 = 172.0 + sx;
+        let (xl, xr) = (x0, 1830.0);
+        let cx = (xl + xr) / 2.0;
         gl.rect(0.0, 0.0, 1920.0, 170.0, BGC);
         gl.text("Mise à jour", x0, 119.0, 45, 2, FOC, 900.0);
         let mine = option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"));
-        let (info, col) = match &self.update {
-            Some((_, n)) => (format!("Nouvelle version disponible : {n}   •   installée : {mine}"), FOC),
-            None => (format!("Version installée : {mine}"), TXT),
+        let center = |gl: &mut Gl, t: &str, y: f32, px: u16, f: u8, c: Rgba| {
+            let w = gl.measure(t, px, f);
+            gl.text(t, cx - w / 2.0, y, px, f, c, 1600.0);
         };
-        gl.text(&info, x0, 214.0, 26, 1, col, 1500.0);
-        // bouton
+        // grande icône, pastille rouge si une version est prête
+        let avail = self.update.is_some();
+        gl.circle(cx, 236.0, 66.0, [0.16, 0.16, 0.16, 1.0]);
+        gl.icon(ic::SYSTEM_UPDATE, cx, 236.0, 72, avail, FOC);
+        if avail {
+            gl.circle(cx + 46.0, 190.0, 13.0, BGC);
+            gl.circle(cx + 46.0, 190.0, 10.0, [1.0, 0.13, 0.13, 1.0]);
+        }
+        // état · version
+        let (state, ver) = match &self.update {
+            Some((_, n)) => ("Mise à jour disponible".to_owned(), format!("Nouvelle version : {n}")),
+            None => ("Aucune mise à jour".to_owned(), format!("Version actuelle : {mine}")),
+        };
+        let line = format!("{state}  ·  {ver}");
+        center(gl, &line, 352.0, 32, 2, FOC);
+        if avail {
+            center(gl, &format!("Version actuelle : {mine}"), 392.0, 24, 0, DIMT);
+        }
+        // bouton centré
         let foc_b = self.upd_sel == 0 && !self.rail;
-        let label = if self.update.is_some() {
+        let label = if avail {
             "Installer la mise à jour"
         } else if self.upd_busy {
             "Recherche en cours…"
         } else {
             "Rechercher une mise à jour"
         };
-        let bw = gl.measure(label, 30, 1) + 120.0;
-        let by = 250.0;
+        let bw = gl.measure(label, 30, 1) + 124.0;
+        let by = if avail { 424.0 } else { 400.0 };
+        let bx = cx - bw / 2.0;
         if foc_b {
-            gl.halo(x0, by, bw, 76.0, 38.0);
+            gl.halo(bx, by, bw, 76.0, 38.0);
         }
-        gl.rrect(x0, by, bw, 76.0, 38.0, if foc_b { FOC } else { [0.2, 0.2, 0.2, 1.0] });
+        gl.rrect(bx, by, bw, 76.0, 38.0, if foc_b { FOC } else { [0.2, 0.2, 0.2, 1.0] });
         let c = if foc_b { BLACK } else { FOC };
-        gl.icon(if self.update.is_some() { ic::SYSTEM_UPDATE } else { ic::REFRESH }, x0 + 46.0, by + 38.0, 34, false, c);
-        gl.text(label, x0 + 82.0, by + 49.0, 30, 1, c, bw);
-        // notes de version
-        let (bx, byy, bw2, bh) = (x0, 410.0, 1830.0 - x0, 630.0);
-        gl.text("Notes de version", x0, 386.0, 26, 1, TXT, 900.0);
-        gl.rrect(bx, byy, bw2, bh, 20.0, [0.09, 0.09, 0.1, 1.0]);
+        gl.icon(if avail { ic::SYSTEM_UPDATE } else { ic::REFRESH }, bx + 48.0, by + 38.0, 34, false, c);
+        gl.text(label, bx + 84.0, by + 49.0, 30, 1, c, bw);
+
+        // fenêtre des notes de version
+        let (wx, wy, ww) = (xl, by + 120.0, xr - xl);
+        let wh = 1040.0 - wy;
         let foc_blk = self.upd_sel == 1 && !self.upd_scroll && !self.rail;
         if foc_blk {
-            gl.ring(bx - 9.0, byy - 9.0, bw2 + 18.0, bh + 18.0, 29.0, 9.0, FOC);
+            gl.ring(wx - 9.0, wy - 9.0, ww + 18.0, wh + 18.0, 27.0, 9.0, FOC);
         }
-        let text = match &self.changelog {
+        gl.rrect(wx, wy, ww, wh, 18.0, [0.075, 0.078, 0.09, 1.0]);
+        // barre de titre : trois pastilles, nom du fichier
+        let bar = 52.0;
+        gl.rrect(wx, wy, ww, bar, 18.0, [0.12, 0.125, 0.14, 1.0]);
+        gl.rect(wx, wy + bar - 18.0, ww, 18.0, [0.12, 0.125, 0.14, 1.0]);
+        gl.rect(wx, wy + bar, ww, 1.0, [1.0, 1.0, 1.0, 0.06]);
+        for (k, col) in [[1.0, 0.37, 0.34, 1.0], [1.0, 0.74, 0.18, 1.0], [0.16, 0.79, 0.25, 1.0]].iter().enumerate() {
+            gl.circle(wx + 30.0 + 26.0 * k as f32, wy + bar / 2.0, 7.5, *col);
+        }
+        // version à laquelle appartiennent les notes (dernière publiée)
+        let nv = self.update.as_ref().map(|u| u.1.clone()).or_else(|| self.changelog.as_ref().and_then(|c| c.split_once('\u{1}').map(|x| x.0.to_owned()))).filter(|v| !v.is_empty()).unwrap_or_else(|| mine.to_owned());
+        let title = format!("notes-de-version — {nv}.txt");
+        let tw = gl.measure(&title, 20, 5);
+        gl.text(&title, wx + ww / 2.0 - tw / 2.0, wy + bar / 2.0 + 7.0, 20, 5, DIMT, ww);
+
+        let text = match self.changelog.as_ref().map(|c| c.split_once('\u{1}').map_or(c.as_str(), |x| x.1)) {
             None => "Chargement…".to_owned(),
             Some(t) if t.trim().is_empty() => "Pas de notes pour cette version.".to_owned(),
-            Some(t) => t.clone(),
+            Some(t) => t.to_owned(),
         };
-        // lignes coupées à la largeur du bloc (police à chasse fixe)
-        let (px, lh, pad) = (24u16, 36.0, 32.0);
-        let maxw = bw2 - 2.0 * pad - 30.0;
-        let mut lines: Vec<String> = Vec::new();
-        for l in text.lines() {
+        // lignes : intertitre (0), puce (1), suite d'une puce (2), texte (3), vide (4)
+        let (px, lh, pad) = (24u16, 36.0, 34.0);
+        let tx = wx + pad;
+        let maxw = ww - 2.0 * pad - 40.0;
+        let mut lines: Vec<(u8, String)> = Vec::new();
+        let mut in_bullet = false;
+        for raw in text.lines() {
+            let l = raw.trim_end();
             if l.trim().is_empty() {
-                lines.push(String::new());
+                lines.push((4, String::new()));
+                in_bullet = false;
                 continue;
             }
+            let (kind, body) = if let Some(b) = l.trim_start().strip_prefix("- ").or_else(|| l.trim_start().strip_prefix("* ")) {
+                in_bullet = true;
+                (1u8, b.to_owned())
+            } else if in_bullet && l.starts_with(' ') {
+                (2, l.trim().to_owned())
+            } else if !l.starts_with(' ') && l.chars().count() < 40 && !l.ends_with('.') {
+                in_bullet = false;
+                (0, l.to_owned())
+            } else {
+                (3, l.trim().to_owned())
+            };
+            if kind == 0 {
+                lines.push((0, body));
+                continue;
+            }
+            // coupe à la largeur (après la puce)
+            let indent = if kind == 3 { 0.0 } else { 34.0 };
             let mut cur = String::new();
-            for w in l.split(' ') {
+            let mut first = kind != 2;
+            for w in body.split(' ') {
                 let cand = if cur.is_empty() { w.to_owned() } else { format!("{cur} {w}") };
-                if !cur.is_empty() && gl.measure(&cand, px, 5) > maxw {
-                    lines.push(std::mem::take(&mut cur));
-                    cur = format!("  {w}");
+                if !cur.is_empty() && gl.measure(&cand, px, 5) > maxw - indent {
+                    lines.push((if first && kind == 1 { 1 } else if kind == 3 { 3 } else { 2 }, std::mem::take(&mut cur)));
+                    first = false;
+                    cur = w.to_owned();
                 } else {
                     cur = cand;
                 }
             }
-            lines.push(cur);
+            lines.push((if first && kind == 1 { 1 } else if kind == 3 { 3 } else { 2 }, cur));
         }
-        let vis = ((bh - 2.0 * pad) / lh) as usize;
+        let top = wy + bar + 18.0;
+        let vis = ((wy + wh - 18.0 - top) / lh) as usize;
         let max_first = lines.len().saturating_sub(vis);
         if self.upd_line > max_first {
             self.upd_line = max_first;
         }
-        for (i, l) in lines.iter().skip(self.upd_line).take(vis).enumerate() {
-            let y = byy + pad + 24.0 + lh * i as f32;
-            gl.text(l, bx + pad, y, px, 5, [0.85, 0.88, 0.85, 1.0], maxw);
+        for (i, (kind, l)) in lines.iter().skip(self.upd_line).take(vis).enumerate() {
+            let y = top + 26.0 + lh * i as f32;
+            match kind {
+                0 => {
+                    gl.text(l, tx, y + 2.0, 26, 2, FOC, maxw);
+                    gl.rrect(tx, y + 12.0, 36.0, 4.0, 2.0, ACC);
+                }
+                1 => {
+                    // puce : petit triangle de la couleur d'accent
+                    gl.tri((tx + 8.0, y - 15.0), (tx + 8.0, y - 1.0), (tx + 20.0, y - 8.0), ACC);
+                    gl.text(l, tx + 34.0, y, px, 5, [0.88, 0.9, 0.88, 1.0], maxw);
+                }
+                2 => {
+                    gl.text(l, tx + 34.0, y, px, 5, [0.88, 0.9, 0.88, 1.0], maxw);
+                }
+                3 => {
+                    gl.text(l, tx, y, px, 5, [0.88, 0.9, 0.88, 1.0], maxw);
+                }
+                _ => {}
+            }
         }
         // barre de défilement : discrète (grise, fine), blanche et plus épaisse pendant le défilement
         if lines.len() > vis {
-            let (tx, ty, th) = (bx + bw2 - 22.0, byy + 20.0, bh - 40.0);
-            gl.rrect(tx - 1.0, ty, 4.0, th, 2.0, [1.0, 1.0, 1.0, 0.08]);
-            let kh = (th * vis as f32 / lines.len() as f32).max(40.0);
-            let ky = ty + (th - kh) * self.upd_line as f32 / max_first.max(1) as f32;
+            let (sxx, sy, sh) = (wx + ww - 22.0, top + 6.0, wy + wh - 18.0 - top - 12.0);
+            gl.rrect(sxx - 1.0, sy, 4.0, sh, 2.0, [1.0, 1.0, 1.0, 0.07]);
+            let kh = (sh * vis as f32 / lines.len() as f32).max(40.0);
+            let ky = sy + (sh - kh) * self.upd_line as f32 / max_first.max(1) as f32;
             if self.upd_scroll {
-                gl.rrect(tx - 4.0, ky, 10.0, kh, 5.0, FOC);
+                gl.rrect(sxx - 4.0, ky, 10.0, kh, 5.0, FOC);
             } else {
-                gl.rrect(tx - 1.0, ky, 4.0, kh, 2.0, [0.55, 0.55, 0.55, 1.0]);
+                gl.rrect(sxx - 1.0, ky, 4.0, kh, 2.0, [0.5, 0.5, 0.5, 1.0]);
             }
         }
         // menu, messages et affichage : faits par la page commune (comme les Paramètres)

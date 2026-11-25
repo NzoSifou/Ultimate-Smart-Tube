@@ -74,6 +74,10 @@ sections.
   Bas → bloc (liseré blanc) ; OK → curseur blanc et épais, Haut / Bas font défiler ; OK ou Retour → liseré ; Haut →
   bouton ; Gauche / Retour → menu (pas pendant le défilement). Vérifié sur la TV (les deux états du bouton, bloc,
   défilement). Installation par le bouton non essayée (confirmation Android).
+- [x] Page redessinée (25 nov., demande de l'utilisateur) : en-tête centré (grande icône avec pastille, « Aucune
+  mise à jour · Version actuelle : … » ou « Mise à jour disponible · Nouvelle version : … » + version actuelle,
+  bouton centré) ; notes dans une fenêtre façon éditeur (trois pastilles, « notes-de-version — VERSION.txt »,
+  intertitres en gras avec trait rouge, puces triangle rouges, chasse fixe). Vérifié sur la TV.
 - [x] La mise à jour ne s'installe plus d'office : téléchargée en arrière-plan, signalée, installée depuis la page.
 - [x] Publication (./build.sh publish) : notes de version = NOTES.md (vidé après), sinon messages des commits depuis
   la dernière release ; copiées dans dist/changelog.txt (servi par /v1/app/changelog) ; release GitHub « vVERSION »

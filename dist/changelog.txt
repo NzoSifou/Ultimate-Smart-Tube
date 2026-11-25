@@ -1,9 +1,8 @@
 Nouveautés
 
-- Page « Mise à jour » : notes de version dans un bloc qu'on fait défiler avec la
-  télécommande (OK pour entrer dans le bloc, Haut / Bas pour lire, OK ou Retour pour
-  en sortir).
+- Page « Mise à jour » redessinée : en-tête centré (état, version actuelle, bouton),
+  notes de version dans une fenêtre façon éditeur de code.
 
 Corrections
 
-- Mise en page de la page « Mise à jour ».
+- Les notes affichées indiquent la version à laquelle elles appartiennent.
