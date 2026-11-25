@@ -8,9 +8,24 @@ JAR=$SDK/platforms/android-29/android.jar
 export PATH="$HOME/.cargo/bin:$PATH"
 O=build
 rm -rf $O && mkdir -p $O/c $O/dex
-# version = minutes depuis 1970 (toujours croissante) ; « ./build.sh publish » la met à disposition des TV
+# versionCode = minutes depuis 1970 (toujours croissant : c'est lui qui déclenche la mise à jour des TV).
+# Nom de version sur 4 chiffres (fichier VERSION, ex. 1.0.0.0) : « ./build.sh release » = version officielle
+# (release GitHub vX) ; sinon version de développement « X-dev.MMJJ.HHMM » (« ./build.sh publish » : TV seulement).
 VC=$(( $(date +%s) / 60 ))
-VN=$(date +%Y.%m.%d-%H%M)
+VER=$(tr -d ' \r\n' < VERSION)
+case "$VER" in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;;
+    *) echo "VERSION invalide : « $VER » (attendu A.B.C.D)" >&2; exit 1 ;;
+esac
+if [ "${1:-}" = release ]; then
+    VN="$VER"
+    if git rev-parse -q --verify "refs/tags/v$VN" >/dev/null || gh release view "v$VN" -R NzoSifou/Ultimate-Smart-Tube >/dev/null 2>&1; then
+        echo "la version v$VN existe déjà : changer VERSION avant la release" >&2
+        exit 1
+    fi
+else
+    VN="$VER-dev.$(date +%m%d.%H%M)"
+fi
 
 export UT_VN="$VN"
 cargo build --release
@@ -24,7 +39,7 @@ python -I tools/pack.py $O/base.apk $O/u.apk $O/dex/classes.dex $SO
 "$BT/zipalign.exe" -f -P 16 4 $O/u.apk $O/a.apk
 "$BT/apksigner.bat" sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out $O/ut.apk $O/a.apk
 ls -la $O/ut.apk $SO
-if [ "${1:-}" = publish ]; then
+if [ "${1:-}" = publish ] || [ "${1:-}" = release ]; then
     mkdir -p ../dist
     cp $O/ut.apk ../dist/ut.apk
     printf '%s %s\n' "$VC" "$VN" > ../dist/version.txt
@@ -38,7 +53,7 @@ if [ "${1:-}" = publish ]; then
         git log --no-merges --format='- %s' ${last:+$last..}HEAD -- . ../ultimate-agent-tube 2>/dev/null | head -40 > ../dist/changelog.txt
         [ -s ../dist/changelog.txt ] || echo "- Corrections et améliorations" > ../dist/changelog.txt
     fi
-    if command -v gh >/dev/null; then
+    if [ "${1:-}" = release ] && command -v gh >/dev/null; then
         gh release create "v$VN" ../dist/ut.apk -R NzoSifou/Ultimate-Smart-Tube -t "Version $VN" -F ../dist/changelog.txt >/dev/null 2>&1 \
             && echo "release GitHub v$VN créée" || echo "release GitHub v$VN : échec (changelog gardé dans dist/)"
     fi

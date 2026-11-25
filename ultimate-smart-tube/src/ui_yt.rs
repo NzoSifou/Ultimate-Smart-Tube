@@ -5754,14 +5754,13 @@ impl St {
             gl.circle(cx + 46.0, 190.0, 10.0, [1.0, 0.13, 0.13, 1.0]);
         }
         // état · version
-        let (state, ver) = match &self.update {
-            Some((_, n)) => ("Mise à jour disponible".to_owned(), format!("Nouvelle version : {n}")),
-            None => ("Aucune mise à jour".to_owned(), format!("Version actuelle : {mine}")),
+        let line = match &self.update {
+            Some((_, n)) => format!("Mise à jour disponible  ·  v{n}"),
+            None => format!("Aucune mise à jour  ·  Actuelle : v{mine}"),
         };
-        let line = format!("{state}  ·  {ver}");
         center(gl, &line, 352.0, 32, 2, FOC);
         if avail {
-            center(gl, &format!("Version actuelle : {mine}"), 392.0, 24, 0, DIMT);
+            center(gl, &format!("Actuelle : v{mine}"), 392.0, 24, 0, DIMT);
         }
         // bouton centré
         let foc_b = self.upd_sel == 0 && !self.rail;
@@ -5801,7 +5800,7 @@ impl St {
         }
         // version à laquelle appartiennent les notes (dernière publiée)
         let nv = self.update.as_ref().map(|u| u.1.clone()).or_else(|| self.changelog.as_ref().and_then(|c| c.split_once('\u{1}').map(|x| x.0.to_owned()))).filter(|v| !v.is_empty()).unwrap_or_else(|| mine.to_owned());
-        let title = format!("notes-de-version — {nv}.txt");
+        let title = format!("notes-de-version — v{nv}.txt");
         let tw = gl.measure(&title, 20, 5);
         gl.text(&title, wx + ww / 2.0 - tw / 2.0, wy + bar / 2.0 + 7.0, 20, 5, DIMT, ww);
 

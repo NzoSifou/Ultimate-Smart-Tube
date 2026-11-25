@@ -82,6 +82,11 @@ sections.
 - [x] Publication (./build.sh publish) : notes de version = NOTES.md (vidé après), sinon messages des commits depuis
   la dernière release ; copiées dans dist/changelog.txt (servi par /v1/app/changelog) ; release GitHub « vVERSION »
   créée avec l'APK et ces notes (gh). Premières releases : v2026.11.25-2010 et v2026.11.25-2018.
+- [x] Versions sur 4 chiffres (25 nov., règle de l'utilisateur, notée en mémoire) : fichier ultimate-smart-tube/VERSION
+  (1.0.0.0) ; « ./build.sh release » = version officielle (release GitHub vA.B.C.D, refusée si elle existe déjà) ;
+  « ./build.sh publish » = version de développement pour les TV « A.B.C.D-dev.MMJJ.HHMM », sans release GitHub.
+  Page : « Aucune mise à jour · Actuelle : v… », « Mise à jour disponible · v… » + « Actuelle : v… ».
+- [ ] Première release officielle v1.0.0.0 : quand l'application sortira (décision de l'utilisateur).
 - [ ] Notes modifiées ensuite sur GitHub : pas reprises (la TV lit dist/changelog.txt ; dépôt privé, le serveur
   n'a pas de jeton GitHub).
 

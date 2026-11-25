@@ -1,8 +1,4 @@
 Nouveautés
 
-- Page « Mise à jour » redessinée : en-tête centré (état, version actuelle, bouton),
-  notes de version dans une fenêtre façon éditeur de code.
-
-Corrections
-
-- Les notes affichées indiquent la version à laquelle elles appartiennent.
+- Versions sur 4 chiffres (v1.0.0.0 pour la première version officielle) ; page
+  « Mise à jour » : « Actuelle : v… », « Mise à jour disponible · v… ».
