@@ -749,7 +749,7 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
 }
 
 /// Carte d'une page du site web (historique) : videoRenderer, lockupViewModel ou Short (shortsLockupViewModel),
-/// tous en cartes 16:9 (lues dans le lecteur).
+/// les Shorts marqués comme tels (cartes verticales, lecteur Shorts).
 fn web_tiles(v: &Value, out: &mut Vec<Tile>) {
     match v {
         Value::Object(m) => {
@@ -766,7 +766,7 @@ fn web_tiles(v: &Value, out: &mut Vec<Tile>) {
                         meta: [text(&r["viewCountText"]), text(&r["publishedTimeText"])].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • "),
                         dur: text(&r["lengthText"]),
                         live,
-                        short: false,
+                        short: !r["navigationEndpoint"]["reelWatchEndpoint"].is_null(),
                         pct: find(&Value::Array(ov), "percentDurationWatched").and_then(|p| p.as_u64()).unwrap_or(0).min(100) as u8,
                         th: String::new(),
                         start: r["navigationEndpoint"]["watchEndpoint"]["startTimeSeconds"].as_u64().unwrap_or(0) as u32,
@@ -777,7 +777,8 @@ fn web_tiles(v: &Value, out: &mut Vec<Tile>) {
             }
             if let Some(l) = m.get("lockupViewModel") {
                 if let Some(mut t) = lockup(l) {
-                    t.short = false;
+                    // tout Short de l'historique est un Short, même présenté en 16:9
+                    t.short |= l["contentType"].as_str() == Some("LOCKUP_CONTENT_TYPE_SHORT") || find(l, "reelWatchEndpoint").is_some();
                     if t.id.len() == 11 {
                         out.push(t);
                     }
@@ -794,11 +795,11 @@ fn web_tiles(v: &Value, out: &mut Vec<Tile>) {
                         meta: s["overlayMetadata"]["secondaryText"]["content"].as_str().unwrap_or("").to_owned(),
                         dur: String::new(),
                         live: false,
-                        short: false,
+                        short: true,
                         pct: 0,
                         th: String::new(),
                         start: 0,
-                        badges: "Short".into(),
+                        badges: String::new(),
                     });
                 }
                 return;
