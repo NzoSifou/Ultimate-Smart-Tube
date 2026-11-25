@@ -5758,9 +5758,8 @@ impl St {
         gl.icon(if self.update.is_some() { ic::SYSTEM_UPDATE } else { ic::REFRESH }, x0 + 46.0, by + 38.0, 34, false, c);
         gl.text(label, x0 + 82.0, by + 49.0, 30, 1, c, bw);
         // notes de version
-        let (bx, byy, bw2, bh) = (x0, 372.0, 1830.0 - x0, 660.0);
-        gl.text("Notes de version", x0, 360.0 - 6.0, 26, 1, TXT, 900.0);
-        let byy = byy + 12.0;
+        let (bx, byy, bw2, bh) = (x0, 410.0, 1830.0 - x0, 630.0);
+        gl.text("Notes de version", x0, 386.0, 26, 1, TXT, 900.0);
         gl.rrect(bx, byy, bw2, bh, 20.0, [0.09, 0.09, 0.1, 1.0]);
         let foc_blk = self.upd_sel == 1 && !self.upd_scroll && !self.rail;
         if foc_blk {
@@ -5813,9 +5812,7 @@ impl St {
                 gl.rrect(tx - 1.0, ky, 4.0, kh, 2.0, [0.55, 0.55, 0.55, 1.0]);
             }
         }
-        self.draw_rail(gl);
-        self.draw_toast(gl, 980.0);
-        gl.present(BGC);
+        // menu, messages et affichage : faits par la page commune (comme les Paramètres)
     }
 
     pub(super) fn open_settings(&mut self) {
