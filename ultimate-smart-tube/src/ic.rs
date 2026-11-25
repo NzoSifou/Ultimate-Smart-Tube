@@ -55,6 +55,8 @@ pub const PLAYLIST_ADD: u32 = 0xe03b;
 pub const MUSIC_NOTE: u32 = 0xe405;
 pub const LIVE_TV: u32 = 0xe63a;
 pub const SMART_DISPLAY: u32 = 0xf06a;
+/// Logo officiel des Shorts (ajouté aux polices par tools/shorts_glyph.py)
+pub const SHORTS: u32 = 0xe900;
 pub const EXPLORE: u32 = 0xe87a;
 pub const WHATSHOT: u32 = 0xe80e;
 pub const WATCH_LATER: u32 = 0xefd6;

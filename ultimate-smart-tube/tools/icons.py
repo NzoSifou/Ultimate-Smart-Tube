@@ -35,3 +35,9 @@ for i, n in enumerate(names):
     d.text((x + 116, y + 24), n, fill=(255, 255, 0))
 im.save(prev)
 open(os.path.join(out, 'icons.txt'), 'w').write(''.join(f'{n} {cp[n]:04x}\n' for n in names))
+
+# logo officiel des Shorts (U+E900), absent de Material Symbols
+import subprocess
+subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "shorts_glyph.py"), out], check=True)
+open(os.path.join(out, "icons.txt"), "a").write("shorts e900
+")

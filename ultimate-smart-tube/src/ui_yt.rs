@@ -3336,7 +3336,7 @@ impl St {
     pub(super) fn row_title(gl: &mut Gl, row: &Row, x: f32, ty: f32, foc: bool) {
         let c = if foc { FOC } else { [0.87, 0.87, 0.87, 1.0] };
         if !row.items.is_empty() && row.items.iter().all(|x| x.short) {
-            gl.icon(ic::SMART_DISPLAY, x + 27.0, ty - 13.0, 36, false, c);
+            gl.icon(ic::SHORTS, x + 27.0, ty - 13.0, 36, false, c);
             gl.text(&row.title, x + 54.0, ty, 30, 1, c, 1500.0);
         } else {
             gl.text(&row.title, x, ty, 30, 1, c, 1600.0);
@@ -4475,19 +4475,29 @@ impl St {
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let head = if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') { 100.0 } else { 0.0 };
         let rows = page.rows;
+        // historique : la rangée des vidéos d'un jour (sans titre) suit de près celle de ses Shorts
+        let hist = page.b == "FEhistory";
+        let tight = |r: &Row| if hist && r.title.is_empty() { 44.0 } else { 0.0 };
         let pitch = |r: &Row| {
             if r.items.iter().all(|x| x.id.starts_with("FE")) {
                 270.0
             } else if r.items.iter().all(|x| x.short) {
-                740.0
+                740.0 - tight(r)
             } else {
-                638.0
+                638.0 - tight(r)
             }
         };
         let ry = self.ay.v.max(0.0);
         let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
         let cum = |i: usize| rows[..i].iter().map(pitch).sum::<f32>();
-        let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
+        let scroll = if rows.is_empty() {
+            0.0
+        } else {
+            // la rangée regardée reste au même endroit, titrée ou non
+            let f = ry - base as f32;
+            let tb = tight(&rows[base]) * (1.0 - f) + rows.get(base + 1).map_or(0.0, |r| tight(r)) * f;
+            cum(base) + f * pitch(&rows[base]) - tb
+        };
         if rows.is_empty() {
             if page.loading {
                 self.draw_skeleton(gl, x0, 114.0 + head, 528.0 / 720.0, 2);
@@ -4496,7 +4506,7 @@ impl St {
             }
         }
         for (r, row) in rows.iter().enumerate() {
-            let ty = 114.0 + head + cum(r) - scroll;
+            let ty = 114.0 + head + cum(r) - scroll - tight(row);
             if ty > 1100.0 {
                 break;
             }

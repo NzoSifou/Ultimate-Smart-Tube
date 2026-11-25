@@ -77,6 +77,19 @@ sections.
   « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
 - [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
 
+### Historique : Shorts à part (25 nov., demande de l'utilisateur)
+
+- [x] Dans l'historique, chaque jour (Aujourd'hui, Hier…) : une rangée de Shorts (cartes verticales, comme à
+  l'accueil) puis une rangée de vidéos classiques, chacune triée du plus récent au plus ancien ; pas de sous-titre
+  (le format suffit). Fait : le serveur marque les Shorts (shortsLockupViewModel, lockup de type Short, lien
+  reelWatchEndpoint) ; la TV découpe chaque jour (aussi quand le jour continue sur la page suivante) ; la rangée
+  des vidéos n'a pas de titre et suit de près celle des Shorts. Vérifié sur la TV (Aujourd'hui, Hier, Lundi).
+- [x] Les Shorts de l'historique s'ouvrent dans le lecteur de Shorts (même chemin que la Bibliothèque ; **pas
+  lancé pendant le test**, pour ne rien écrire dans l'historique).
+- [x] Vrai logo des Shorts (tracés SVG du site YouTube, contour et plein) ajouté aux polices d'icônes (U+E900,
+  tools/shorts_glyph.py, relancé par icons.py) : titre de la rangée Shorts de l'accueil et des chaînes, entrée
+  Shorts du menu. Vérifié sur la TV (accueil).
+
 ### Mises à jour comme SmartTube Beta (25 nov., demande de l'utilisateur)
 
 - [x] Entrée « Mise à jour » toujours présente juste au-dessus de « Paramètres » (repliée : collée en bas), icône
@@ -533,6 +546,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
 Historique et liaison :
+- [ ] Historique (25 nov.) : chaque jour = une rangée de Shorts (titrée du jour) puis une rangée de vidéos sans
+  titre ; un Short s'ouvre dans le lecteur de Shorts ; vrai logo des Shorts (accueil, menu, chaînes).
 - [ ] Historique : une vidéo longue **jamais regardée ailleurs**, arrêtée au milieu (avec ou sans saut) → même
   position et barre rouge au même endroit sur le téléphone.
 - [ ] Écran de liaison (24 nov.) : fond de l'appli TV (uni_tube_gradient, **mis en place sans test**), QR code

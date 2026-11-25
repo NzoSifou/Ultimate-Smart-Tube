@@ -129,6 +129,45 @@ pub struct Row {
     pub items: Vec<Item>,
 }
 
+/// Historique : ajoute le jour `r` (titre = jour, Shorts et vidéos mêlés dans l'ordre) en deux rangées, d'abord
+/// tous ses Shorts (titrée du jour), puis toutes ses vidéos (sans titre ; titrée s'il n'y a pas de Shorts), et
+/// complète le dernier jour s'il continue (page suivante). Renvoie l'indice d'une rangée insérée avant la fin.
+pub fn hist_push(rows: &mut Vec<Row>, r: Row) -> Option<usize> {
+    let (s, v): (Vec<Item>, Vec<Item>) = r.items.into_iter().partition(|x| x.short);
+    let n = rows.len();
+    let is_s = |x: &Row| !x.items.is_empty() && x.items.iter().all(|i| i.short);
+    // rangées existantes du même jour : (Shorts, vidéos)
+    let (mut si, mut vi) = (None, None);
+    if n >= 2 && rows[n - 1].title.is_empty() && rows[n - 2].title == r.title {
+        (si, vi) = (Some(n - 2), Some(n - 1));
+    } else if n >= 1 && rows[n - 1].title == r.title && !r.title.is_empty() {
+        if is_s(&rows[n - 1]) { si = Some(n - 1) } else { vi = Some(n - 1) }
+    }
+    let mut ins = None;
+    if !s.is_empty() {
+        match (si, vi) {
+            (Some(i), _) => rows[i].items.extend(s),
+            (None, Some(i)) => {
+                rows[i].title.clear();
+                rows.insert(i, Row { title: r.title.clone(), items: s });
+                ins = Some(i);
+                vi = Some(i + 1);
+            }
+            (None, None) => {
+                rows.push(Row { title: r.title.clone(), items: s });
+                si = Some(rows.len() - 1);
+            }
+        }
+    }
+    if !v.is_empty() {
+        match vi {
+            Some(i) => rows[i].items.extend(v),
+            None => rows.push(Row { title: if si.is_some() { String::new() } else { r.title }, items: v }),
+        }
+    }
+    ins
+}
+
 #[derive(Clone)]
 pub struct Cfg {
     /// dossier de l'appli et identifiant d'origine de la TV ; chaque compte a son identifiant (profil)
@@ -547,7 +586,7 @@ const RED: Rgba = [0.8, 0.0, 0.0, 1.0];
 const RAIL: [(&str, u32); 14] = [
     ("Rechercher", ic::SEARCH),
     ("Accueil", ic::HOME),
-    ("Shorts", ic::SMART_DISPLAY),
+    ("Shorts", ic::SHORTS),
     ("Abonnements", ic::SUBSCRIPTIONS),
     ("Bibliothèque", ic::BOOKMARK),
     ("Jeux vidéo", ic::SPORTS_ESPORTS),
@@ -3319,13 +3358,22 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.busy = false;
                         p.more = more;
+                        let mut shift = None;
                         for r in rows {
+                            if b == "FEhistory" {
+                                shift = shift.or(hist_push(&mut p.rows, r));
+                                continue;
+                            }
                             match p.rows.last_mut() {
                                 Some(l) if !l.title.is_empty() && l.title == r.title => l.items.extend(r.items),
                                 _ => p.rows.push(r),
                             }
                         }
                         let pc = p.clone();
+                        // rangée de Shorts insérée au-dessus de la rangée regardée : le curseur la suit
+                        if shift.is_some_and(|i| st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) && st.r >= i) {
+                            st.r += 1;
+                        }
                         st.pcache.insert(b.clone(), (Instant::now(), pc));
                         if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
                             let n = st.rows().len();
@@ -3336,7 +3384,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Page(b, title, rows, more) => {
                     // playlists : la liste telle quelle ; ailleurs, filtres de contenu
-                    let rows = if b.starts_with("VL") { rows } else { st.filt(rows) };
+                    let mut rows = if b.starts_with("VL") { rows } else { st.filt(rows) };
+                    if b == "FEhistory" {
+                        let mut h = Vec::with_capacity(rows.len() * 2);
+                        for r in rows {
+                            hist_push(&mut h, r);
+                        }
+                        rows = h;
+                    }
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.rows = rows;
                         p.more = more;

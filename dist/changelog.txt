@@ -1,4 +1,3 @@
-Corrections
-
-- SponsorBlock : le trait qui se vide est collé en bas de la fenêtre, d'un bord à
-  l'autre, en suivant ses coins arrondis (comme la barre sous les miniatures).
+- Historique : chaque jour affiche d'abord une rangée de Shorts, puis une rangée de vidéos
+- Les Shorts de l'historique s'ouvrent dans le lecteur de Shorts
+- Vrai logo des Shorts (accueil, menu, chaînes)
