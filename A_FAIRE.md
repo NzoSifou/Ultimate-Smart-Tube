@@ -65,6 +65,18 @@ sections.
   « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
 - [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
 
+### Mises à jour comme SmartTube Beta (25 nov., demande de l'utilisateur)
+
+- [ ] Entrée « Mise à jour » dans le menu de gauche, toujours présente, juste AU-DESSUS de « Paramètres » (collée en
+  bas avec lui ; pas au-dessus de l'accueil comme SmartTube : ça bouge trop les habitudes), avec une icône ; pastille
+  rouge en haut à droite de l'icône quand une mise à jour est disponible.
+- [ ] Page : bouton en haut « Installer la mise à jour » (s'il y en a une) ou « Rechercher une mise à jour » (sinon),
+  puis le changelog (description de la release GitHub) dans un bloc à part, police type code. Bas depuis le bouton :
+  bloc sélectionné (liseré blanc comme les cartes) ; OK : le liseré s'enlève, le curseur de la barre de défilement
+  (discrète, grise, à droite) devient blanc et plus épais, Haut / Bas font défiler ; OK ou Retour : retour au bloc
+  sélectionné (liseré). Haut depuis le bloc : le bouton. Gauche depuis le bouton ou le bloc : menu de gauche ; pas
+  pendant le défilement.
+
 ### Clavier de recherche (24 nov., demande de l'utilisateur)
 
 - [x] Paramètres → Commandes → « Clavier de recherche » : Clavier par défaut (défaut) ; Clavier par défaut + clavier

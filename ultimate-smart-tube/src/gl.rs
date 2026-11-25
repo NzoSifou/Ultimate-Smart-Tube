@@ -228,6 +228,9 @@ impl Gl {
                 arow: 0,
                 glyphs: HashMap::new(),
             };
+            // 5 : police à chasse fixe (notes de version), Roboto si absente
+            let mono = font("/system/fonts/DroidSansMono.ttf", 0).unwrap_or_else(|| g.fonts[0].clone());
+            g.fonts.push(mono);
             if let Some(f) = font("/system/fonts/NotoSansCJK-Regular.ttc", 0) {
                 g.fonts.push(f);
             }
@@ -492,7 +495,7 @@ impl Gl {
             // police demandée, sinon CJK, sinon emoji
             let mut fi = f as usize;
             if self.fonts[fi].glyph_id(ch).0 == 0 && !ch.is_whitespace() {
-                fi = (5..self.fonts.len()).find(|&i| self.fonts[i].glyph_id(ch).0 != 0)?;
+                fi = (6..self.fonts.len()).find(|&i| self.fonts[i].glyph_id(ch).0 != 0)?;
             }
             let font = self.fonts[fi].clone(); // FontRef : simple référence vers les données projetées
             let id = font.glyph_id(ch);

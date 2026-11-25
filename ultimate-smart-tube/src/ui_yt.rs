@@ -893,6 +893,48 @@ fn pin_key_pos(k: usize) -> (f32, f32) {
 /// Fond du « Qui regarde ? » du démarrage (appli TV officielle).
 pub const WHO_BG: &str = "https://www.gstatic.com/ytlr/img/who_tube_gradient_1280x720.jpg";
 
+/// Notes de la dernière version publiée.
+pub fn fetch_changelog(c: &super::Cfg) {
+    let c = c.clone();
+    thread::spawn(move || {
+        if let Ok(b) = net::http(&c.srv, "/v1/app/changelog") {
+            send(Ev::Changelog(String::from_utf8_lossy(&b).into_owned()));
+        }
+    });
+}
+
+/// « Rechercher une mise à jour » : nouvelle version -> téléchargée puis signalée (Ev::Update), sinon message.
+pub fn check_now(c: &super::Cfg) {
+    let c = c.clone();
+    thread::spawn(move || {
+        let Ok(b) = net::http(&c.srv, "/v1/app/version") else {
+            send(Ev::UpdChecked("Serveur injoignable : réessayez plus tard".into()));
+            return;
+        };
+        let s = String::from_utf8_lossy(&b);
+        let mut f = s.split_whitespace();
+        let (Some(vc), name) = (f.next().and_then(|v| v.parse::<i64>().ok()), f.next().unwrap_or("").to_owned()) else {
+            send(Ev::UpdChecked("Aucune version publiée sur le serveur".into()));
+            return;
+        };
+        if vc <= crate::jv::ver() {
+            send(Ev::UpdChecked("Ultimate Smart Tube est à jour".into()));
+            return;
+        }
+        match net::http(&c.srv, "/v1/app/apk") {
+            Ok(apk) if apk.len() > 100_000 && &apk[..2] == b"PK" => {
+                let path = format!("{}/update.apk", c.files);
+                if std::fs::write(&path, &apk).is_ok() {
+                    send(Ev::Update(path, name));
+                } else {
+                    send(Ev::UpdChecked("Mise à jour : enregistrement impossible".into()));
+                }
+            }
+            _ => send(Ev::UpdChecked("Mise à jour : téléchargement impossible".into())),
+        }
+    });
+}
+
 /// Fond de l'écran de liaison : celui de l'écran de connexion de l'appli TV officielle.
 pub const LINK_BG: &str = "https://www.gstatic.com/ytlr/img/uni_tube_gradient_1280x720.jpg";
 
@@ -4730,7 +4772,8 @@ impl St {
     /// Entrées affichées du menu de gauche (indices de RAIL), Paramètres en dernier.
     pub(super) fn rail_order(&self) -> Vec<usize> {
         let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1).map(|x| x.0).collect();
-        o.push(super::RAIL.len() - 1);
+        o.push(super::R_UPD);
+        o.push(super::R_SET);
         o
     }
 
@@ -5632,6 +5675,147 @@ impl St {
             self.asked.clear();
             self.prepared = None;
         }
+    }
+
+    /// Page « Mise à jour » (comme SmartTube Beta) : bouton, puis les notes de version.
+    pub(super) fn open_update(&mut self) {
+        self.tab = 6;
+        self.rail = false;
+        self.upd_sel = 0;
+        self.upd_scroll = false;
+        self.upd_line = 0;
+        if self.changelog.is_none() {
+            fetch_changelog(&self.c);
+        }
+    }
+
+    pub(super) fn key_update(&mut self, k: i32) -> bool {
+        let ok = matches!(k, 23 | 66 | 96);
+        // défilement des notes : Haut / Bas, OK ou Retour pour en sortir (pas de menu)
+        if self.upd_scroll {
+            match k {
+                19 => self.upd_line = self.upd_line.saturating_sub(3),
+                20 => self.upd_line += 3, // borné au dessin
+                4 | 111 => self.upd_scroll = false,
+                _ if ok => self.upd_scroll = false,
+                _ => {}
+            }
+            return true;
+        }
+        match (self.upd_sel, k) {
+            (_, 21) | (_, 4 | 111) => {
+                self.rail = true;
+                self.rail_acct = false;
+                self.ri = super::R_UPD;
+            }
+            (0, 20) if self.changelog.as_ref().is_some_and(|c| !c.trim().is_empty()) => self.upd_sel = 1,
+            (1, 19) => self.upd_sel = 0,
+            (1, _) if ok => self.upd_scroll = true,
+            (0, _) if ok => {
+                if let Some((path, name)) = self.update.clone() {
+                    crate::l!("installation de la mise à jour {name}");
+                    self.toast(format!("Mise à jour {name} : confirmez l'installation"));
+                    std::thread::spawn(move || crate::jv::inst(&path));
+                } else if !self.upd_busy {
+                    self.upd_busy = true;
+                    check_now(&self.c);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Page « Mise à jour » : titre, version, bouton (Installer la mise à jour / Rechercher une mise à jour), puis
+    /// les notes de version dans un bloc en police à chasse fixe, avec une barre de défilement discrète.
+    pub(super) fn draw_update(&mut self, gl: &mut Gl, sx: f32) {
+        const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        let x0 = 172.0 + sx;
+        gl.rect(0.0, 0.0, 1920.0, 170.0, BGC);
+        gl.text("Mise à jour", x0, 119.0, 45, 2, FOC, 900.0);
+        let mine = option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"));
+        let (info, col) = match &self.update {
+            Some((_, n)) => (format!("Nouvelle version disponible : {n}   •   installée : {mine}"), FOC),
+            None => (format!("Version installée : {mine}"), TXT),
+        };
+        gl.text(&info, x0, 214.0, 26, 1, col, 1500.0);
+        // bouton
+        let foc_b = self.upd_sel == 0 && !self.rail;
+        let label = if self.update.is_some() {
+            "Installer la mise à jour"
+        } else if self.upd_busy {
+            "Recherche en cours…"
+        } else {
+            "Rechercher une mise à jour"
+        };
+        let bw = gl.measure(label, 30, 1) + 120.0;
+        let by = 250.0;
+        if foc_b {
+            gl.halo(x0, by, bw, 76.0, 38.0);
+        }
+        gl.rrect(x0, by, bw, 76.0, 38.0, if foc_b { FOC } else { [0.2, 0.2, 0.2, 1.0] });
+        let c = if foc_b { BLACK } else { FOC };
+        gl.icon(if self.update.is_some() { ic::SYSTEM_UPDATE } else { ic::REFRESH }, x0 + 46.0, by + 38.0, 34, false, c);
+        gl.text(label, x0 + 82.0, by + 49.0, 30, 1, c, bw);
+        // notes de version
+        let (bx, byy, bw2, bh) = (x0, 372.0, 1830.0 - x0, 660.0);
+        gl.text("Notes de version", x0, 360.0 - 6.0, 26, 1, TXT, 900.0);
+        let byy = byy + 12.0;
+        gl.rrect(bx, byy, bw2, bh, 20.0, [0.09, 0.09, 0.1, 1.0]);
+        let foc_blk = self.upd_sel == 1 && !self.upd_scroll && !self.rail;
+        if foc_blk {
+            gl.ring(bx - 9.0, byy - 9.0, bw2 + 18.0, bh + 18.0, 29.0, 9.0, FOC);
+        }
+        let text = match &self.changelog {
+            None => "Chargement…".to_owned(),
+            Some(t) if t.trim().is_empty() => "Pas de notes pour cette version.".to_owned(),
+            Some(t) => t.clone(),
+        };
+        // lignes coupées à la largeur du bloc (police à chasse fixe)
+        let (px, lh, pad) = (24u16, 36.0, 32.0);
+        let maxw = bw2 - 2.0 * pad - 30.0;
+        let mut lines: Vec<String> = Vec::new();
+        for l in text.lines() {
+            if l.trim().is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            let mut cur = String::new();
+            for w in l.split(' ') {
+                let cand = if cur.is_empty() { w.to_owned() } else { format!("{cur} {w}") };
+                if !cur.is_empty() && gl.measure(&cand, px, 5) > maxw {
+                    lines.push(std::mem::take(&mut cur));
+                    cur = format!("  {w}");
+                } else {
+                    cur = cand;
+                }
+            }
+            lines.push(cur);
+        }
+        let vis = ((bh - 2.0 * pad) / lh) as usize;
+        let max_first = lines.len().saturating_sub(vis);
+        if self.upd_line > max_first {
+            self.upd_line = max_first;
+        }
+        for (i, l) in lines.iter().skip(self.upd_line).take(vis).enumerate() {
+            let y = byy + pad + 24.0 + lh * i as f32;
+            gl.text(l, bx + pad, y, px, 5, [0.85, 0.88, 0.85, 1.0], maxw);
+        }
+        // barre de défilement : discrète (grise, fine), blanche et plus épaisse pendant le défilement
+        if lines.len() > vis {
+            let (tx, ty, th) = (bx + bw2 - 22.0, byy + 20.0, bh - 40.0);
+            gl.rrect(tx - 1.0, ty, 4.0, th, 2.0, [1.0, 1.0, 1.0, 0.08]);
+            let kh = (th * vis as f32 / lines.len() as f32).max(40.0);
+            let ky = ty + (th - kh) * self.upd_line as f32 / max_first.max(1) as f32;
+            if self.upd_scroll {
+                gl.rrect(tx - 4.0, ky, 10.0, kh, 5.0, FOC);
+            } else {
+                gl.rrect(tx - 1.0, ky, 4.0, kh, 2.0, [0.55, 0.55, 0.55, 1.0]);
+            }
+        }
+        self.draw_rail(gl);
+        self.draw_toast(gl, 980.0);
+        gl.present(BGC);
     }
 
     pub(super) fn open_settings(&mut self) {

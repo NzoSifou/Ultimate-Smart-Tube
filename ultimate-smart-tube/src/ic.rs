@@ -93,3 +93,4 @@ pub const LOCK: u32 = 0xe899;
 pub const LOCK_OPEN: u32 = 0xe898;
 pub const LOGIN: u32 = 0xea77;
 pub const HELP: u32 = 0xe8fd;
+pub const SYSTEM_UPDATE: u32 = 0xe8d7;

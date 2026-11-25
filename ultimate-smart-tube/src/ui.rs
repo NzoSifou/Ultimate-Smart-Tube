@@ -86,6 +86,9 @@ pub enum Ev {
     ImeDone(bool),
     /// mise à jour téléchargée, prête à installer (chemin, nom de version)
     Update(String, String),
+    /// notes de la dernière version publiée ; recherche de mise à jour terminée (message)
+    Changelog(String),
+    UpdChecked(String),
     /// fil de Shorts : (vidéos, jeton de la suite, ajout à la liste)
     Shorts(Vec<String>, Option<String>, bool),
     /// suggestions de la vidéo : (vidéo, cartes, vidéo suivante)
@@ -541,7 +544,7 @@ const RED: Rgba = [0.8, 0.0, 0.0, 1.0];
 
 /// Menu de gauche (appli TV) : replié, icônes à y = 232 + 78·i (Paramètres en bas, à 984) ;
 /// déplié, les entrées remontent (194 + 78·i) avec un séparateur de 38 px après Bibliothèque.
-const RAIL: [(&str, u32); 13] = [
+const RAIL: [(&str, u32); 14] = [
     ("Rechercher", ic::SEARCH),
     ("Accueil", ic::HOME),
     ("Shorts", ic::SMART_DISPLAY),
@@ -555,6 +558,7 @@ const RAIL: [(&str, u32); 13] = [
     ("Sport", ic::TROPHY),
     ("Historique", ic::HISTORY),
     ("Paramètres", ic::SETTINGS),
+    ("Mise à jour", ic::SYSTEM_UPDATE),
 ];
 const R_HOME: usize = 1;
 const R_SUBS: usize = 3;
@@ -562,6 +566,8 @@ const R_LIB: usize = 4;
 /// Historique (page FEhistory) et Paramètres (toujours en dernier)
 const R_HIST: usize = 11;
 const R_SET: usize = 12;
+/// Mise à jour : toujours affichée, juste au-dessus de Paramètres (en bas)
+const R_UPD: usize = 13;
 
 /// Page InnerTube d'une section du menu (Bibliothèque, Historique, rubriques).
 fn sec_browse(id: usize) -> Option<&'static str> {
@@ -579,14 +585,15 @@ fn sec_main(id: usize) -> bool {
 }
 /// Entrée `i` sur `n` affichées (la dernière, Paramètres, en bas quand le menu est replié), séparateur après `sep`.
 fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32) -> f32 {
-    let folded = if i + 1 == n { 984.0 } else { 232.0 + 78.0 * i as f32 };
+    // replié : Paramètres en bas, Mise à jour juste au-dessus
+    let folded = if i + 1 == n { 984.0 } else if i + 2 == n { 906.0 } else { 232.0 + 78.0 * i as f32 };
     let open = 194.0 + 78.0 * i as f32 + if sep.is_some_and(|s| i > s) { 38.0 } else { 0.0 };
     folded + (open - folded) * t
 }
 
 /// Séparateur de l'appli TV (après Bibliothèque) : seulement si les rubriques suivent toutes les sections principales.
 fn rail_sep(o: &[usize]) -> Option<usize> {
-    let body = &o[..o.len().saturating_sub(1)];
+    let body = &o[..o.len().saturating_sub(2)];
     let s = body.iter().position(|x| !sec_main(*x))?;
     (s > 0 && body[s..].iter().all(|x| !sec_main(*x))).then(|| s - 1)
 }
@@ -958,6 +965,13 @@ struct St {
     qpos: usize,
     /// mise à jour en attente (installée hors lecture)
     update: Option<(String, String)>,
+    /// page Mise à jour : notes, sélection (0 bouton, 1 bloc), défilement du bloc (actif, première ligne),
+    /// recherche en cours
+    changelog: Option<String>,
+    upd_sel: u8,
+    upd_scroll: bool,
+    upd_line: usize,
+    upd_busy: bool,
     /// écran « Qui regarde ? » : comptes (profil, chaîne, nom), sélection, ouvert au démarrage
     picker: Option<(Vec<(String, String, String)>, usize, bool)>,
     /// « Qui regarde ? » : ligne sélectionnée (0 comptes, 1 roue du compte, 2 « Regarder en tant qu'invité »)
@@ -1587,6 +1601,7 @@ impl St {
             2 => self.open_shorts(),
             R_LIB => self.open_library(),
             R_SET => self.open_settings(),
+            R_UPD => self.open_update(),
             5..=10 | R_HIST => {
                 if let Some(b) = sec_browse(id) {
                     self.open_topic(b);
@@ -1659,6 +1674,7 @@ impl St {
             1 => R_SUBS,
             3 => 0,
             5 => R_SET,
+            6 => R_UPD,
             4 => {
                 let b = self.lstack.first().map(|p| p.b.clone()).unwrap_or_default();
                 (0..R_SET).find(|i| sec_browse(*i) == Some(b.as_str())).unwrap_or(R_LIB)
@@ -1790,6 +1806,9 @@ impl St {
         }
         if self.tab == 5 && !self.rail {
             return self.key_settings(k);
+        }
+        if self.tab == 6 && !self.rail {
+            return self.key_update(k);
         }
         if self.rail {
             // compte (au-dessus de la première entrée) : « Qui regarde ? » s'affiche à droite
@@ -2091,6 +2110,8 @@ impl St {
             let sx = self.arail.v * RAIL_SHIFT;
             if self.tab == 5 {
                 self.draw_settings(gl, sx);
+            } else if self.tab == 6 {
+                self.draw_update(gl, sx);
             } else if self.tab == 4 {
                 self.draw_lib(gl, sx);
             } else {
@@ -2222,13 +2243,13 @@ impl St {
         for (i, &id) in order.iter().enumerate() {
             let (label, icon) = RAIL[id];
             let y = rail_y(i, n, sep, t) - scroll;
-            // replié : les entrées au-delà de la 9e n'ont pas la place (Paramètres en bas)
-            let a = if i >= 9 && i + 1 < n { t } else { 1.0 };
+            // replié : les entrées au-delà de la 8e n'ont pas la place (Mise à jour et Paramètres en bas)
+            let a = if i >= 8 && i + 2 < n { t } else { 1.0 };
             if a <= 0.01 || y > 1100.0 || y < 150.0 {
                 continue;
             }
             gl.alpha = a;
-            let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5)
+            let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5) || (id == R_UPD && self.tab == 6)
                 || (self.tab == 4 && self.lstack.first().is_some_and(|p| sec_browse(id) == Some(p.b.as_str())));
             let sel = id == self.ri && t > 0.01 && !self.rail_acct;
             if sel {
@@ -2238,6 +2259,10 @@ impl St {
             }
             let c = if sel { mix(FOC, BLACK, t) } else { FOC };
             gl.icon(icon, 78.0, y, 42, active, c);
+            // mise à jour disponible : pastille rouge en haut à droite de l'icône
+            if id == R_UPD && self.update.is_some() {
+                gl.circle(97.0, y - 18.0, 8.0, [1.0, 0.13, 0.13, 1.0]);
+            }
             if t > 0.01 {
                 gl.alpha = t * a;
                 gl.text(label, 122.0, y + 12.0, 30, 1, c, 340.0);
@@ -2783,6 +2808,11 @@ fn new_st(c: Cfg) -> St {
         queue: vec![],
         qpos: 0,
         update: None,
+        changelog: None,
+        upd_sel: 0,
+        upd_scroll: false,
+        upd_line: 0,
+        upd_busy: false,
         picker: None,
         pk_row: 0,
         ime_open: false,
@@ -2978,6 +3008,18 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Update(path, name) => {
                     st.update = Some((path, name));
+                    st.upd_busy = false;
+                    st.changelog = None;
+                    yt::fetch_changelog(&st.c);
+                    dirty = true;
+                }
+                Ev::Changelog(t) => {
+                    st.changelog = Some(t);
+                    dirty = true;
+                }
+                Ev::UpdChecked(m) => {
+                    st.upd_busy = false;
+                    st.toast(m);
                     dirty = true;
                 }
                 Ev::Msg(s) => {
@@ -3603,14 +3645,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 dirty = true;
             }
         }
-        if st.playing.is_none() && st.replay.is_none() {
-            if let Some((path, name)) = st.update.take() {
-                crate::l!("installation de la mise à jour {name}");
-                st.toast(format!("Mise à jour {name} : confirmez l'installation"));
-                std::thread::spawn(move || crate::jv::inst(&path));
-                dirty = true;
-            }
-        }
+        // mise à jour : plus installée d'office, mais signalée dans le menu (pastille) et installée depuis sa page
         // position de reprise notée toutes les 5 s (écrite toutes les 30 s et à l'arrêt)
         if st.playing.is_some() && st.pos_at.elapsed() >= Duration::from_secs(5) && st.seek.is_none() {
             st.pos_at = Instant::now();

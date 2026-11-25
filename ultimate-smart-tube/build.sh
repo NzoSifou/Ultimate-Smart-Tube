@@ -28,5 +28,19 @@ if [ "${1:-}" = publish ]; then
     mkdir -p ../dist
     cp $O/ut.apk ../dist/ut.apk
     printf '%s %s\n' "$VC" "$VN" > ../dist/version.txt
+    # notes de version (changelog affiché par la TV, description de la release GitHub) : NOTES.md s'il existe
+    # (puis vidé), sinon les messages des commits depuis la dernière release
+    if [ -s NOTES.md ]; then
+        cp NOTES.md ../dist/changelog.txt
+        : > NOTES.md
+    else
+        last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+        git log --no-merges --format='- %s' ${last:+$last..}HEAD -- . ../ultimate-agent-tube 2>/dev/null | head -40 > ../dist/changelog.txt
+        [ -s ../dist/changelog.txt ] || echo "- Corrections et améliorations" > ../dist/changelog.txt
+    fi
+    if command -v gh >/dev/null; then
+        gh release create "v$VN" ../dist/ut.apk -R NzoSifou/Ultimate-Smart-Tube -t "Version $VN" -F ../dist/changelog.txt >/dev/null 2>&1 \
+            && echo "release GitHub v$VN créée" || echo "release GitHub v$VN : échec (changelog gardé dans dist/)"
+    fi
     echo "publiée : version $VN ($VC) dans dist/ (à pousser, puis redémarrer le serveur)"
 fi

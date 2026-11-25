@@ -91,3 +91,4 @@ lock e899
 lock_open e898
 login ea77
 help e8fd
+system_update_alt e8d7
