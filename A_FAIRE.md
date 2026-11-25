@@ -67,15 +67,19 @@ sections.
 
 ### Mises à jour comme SmartTube Beta (25 nov., demande de l'utilisateur)
 
-- [ ] Entrée « Mise à jour » dans le menu de gauche, toujours présente, juste AU-DESSUS de « Paramètres » (collée en
-  bas avec lui ; pas au-dessus de l'accueil comme SmartTube : ça bouge trop les habitudes), avec une icône ; pastille
-  rouge en haut à droite de l'icône quand une mise à jour est disponible.
-- [ ] Page : bouton en haut « Installer la mise à jour » (s'il y en a une) ou « Rechercher une mise à jour » (sinon),
-  puis le changelog (description de la release GitHub) dans un bloc à part, police type code. Bas depuis le bouton :
-  bloc sélectionné (liseré blanc comme les cartes) ; OK : le liseré s'enlève, le curseur de la barre de défilement
-  (discrète, grise, à droite) devient blanc et plus épais, Haut / Bas font défiler ; OK ou Retour : retour au bloc
-  sélectionné (liseré). Haut depuis le bloc : le bouton. Gauche depuis le bouton ou le bloc : menu de gauche ; pas
-  pendant le défilement.
+- [x] Entrée « Mise à jour » toujours présente juste au-dessus de « Paramètres » (repliée : collée en bas), icône
+  system_update_alt, pastille rouge quand une version plus récente est téléchargée. Vérifié sur la TV.
+- [x] Page : « Installer la mise à jour » (installe, Android demande confirmation) ou « Rechercher une mise à jour »
+  (message « à jour » sinon) ; notes de version en police à chasse fixe (DroidSansMono du système) dans un bloc ;
+  Bas → bloc (liseré blanc) ; OK → curseur blanc et épais, Haut / Bas font défiler ; OK ou Retour → liseré ; Haut →
+  bouton ; Gauche / Retour → menu (pas pendant le défilement). Vérifié sur la TV (les deux états du bouton, bloc,
+  défilement). Installation par le bouton non essayée (confirmation Android).
+- [x] La mise à jour ne s'installe plus d'office : téléchargée en arrière-plan, signalée, installée depuis la page.
+- [x] Publication (./build.sh publish) : notes de version = NOTES.md (vidé après), sinon messages des commits depuis
+  la dernière release ; copiées dans dist/changelog.txt (servi par /v1/app/changelog) ; release GitHub « vVERSION »
+  créée avec l'APK et ces notes (gh). Premières releases : v2026.11.25-2010 et v2026.11.25-2018.
+- [ ] Notes modifiées ensuite sur GitHub : pas reprises (la TV lit dist/changelog.txt ; dépôt privé, le serveur
+  n'a pas de jeton GitHub).
 
 ### Clavier de recherche (24 nov., demande de l'utilisateur)
 
