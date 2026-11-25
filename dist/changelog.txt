@@ -1,3 +1,5 @@
-- Historique : chaque jour affiche d'abord une rangée de Shorts, puis une rangée de vidéos
-- Les Shorts de l'historique s'ouvrent dans le lecteur de Shorts
-- Vrai logo des Shorts (accueil, menu, chaînes)
+- Shorts : le menu « Piste audio » s'ouvre toujours (« Originale » seule s'il n'y a qu'une piste)
+- Shorts : menus Piste audio et Sous-titres mis à jour proprement au Short suivant
+- Shorts : les réponses d'un commentaire reviennent aux commentaires du Short suivant
+- Shorts : le panneau ouvert ne se ferme plus au passage d'un Short en très haute définition
+- Lecture : un flux dont YouTube refuse la fin s'arrête proprement (plus de Short sans le son)

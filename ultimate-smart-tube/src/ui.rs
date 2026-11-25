@@ -1409,9 +1409,13 @@ impl St {
     fn play(&mut self, id: String, at: Option<(usize, usize)>) {
         // vidéo 4K en cours : on l'arrête et on attend la nouvelle surface avant d'enchaîner
         if self.playing.is_some() && self.big_video() {
-            let reel = self.reel;
+            // Short : l'interface ouverte (commentaires, réponses, menu Plus) reste pour le Short suivant
+            let (reel, panel, pfocus, sheet, pstack) = (self.reel, self.panel, self.pfocus, self.sheet, self.pstack.clone());
             self.stop_playing();
             self.reel = reel;
+            if reel {
+                (self.panel, self.pfocus, self.sheet, self.pstack) = (panel, pfocus, sheet, pstack);
+            }
         }
         if self.wait_gen.is_some() {
             self.replay = Some((id, at));
@@ -3595,6 +3599,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Resolved(id, r, go) => {
                     st.res.insert(id.clone(), (r.clone(), Instant::now()));
+                    if st.playing_id.as_deref() == Some(id.as_str()) {
+                        st.sync_track_sel();
+                    }
                     if go && st.pending_play.as_ref().is_some_and(|p| p.0 == id) {
                         let at = st.pending_play.take().and_then(|p| p.1);
                         crate::l!("lecture {id} (résolue à la demande)");

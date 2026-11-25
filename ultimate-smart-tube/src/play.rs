@@ -373,10 +373,13 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
         let mut rd: Option<(String, String)> = None;
         let mut rc: Option<net::Conn> = None;
         let t0 = now_ns();
+        // fin de fichier refusée (403) : plage demandée raccourcie de moitié jusqu'à passer
+        let mut cap: Option<u64> = None;
         while b.got <= end && !p.dead() && !sh.dead.load(Relaxed) {
+            let e2 = cap.filter(|&x| x >= b.got).unwrap_or(end);
             let res = match &rd {
-                None => range(&mut c, &host0, &path0, &mut b, end, &mut tmp, &sh, &p, max),
-                Some((h, pp)) => range(&mut rc, h, pp, &mut b, end, &mut tmp, &sh, &p, max),
+                None => range(&mut c, &host0, &path0, &mut b, e2, &mut tmp, &sh, &p, max),
+                Some((h, pp)) => range(&mut rc, h, pp, &mut b, e2, &mut tmp, &sh, &p, max),
             };
             match res {
                 Ok(None) => {
@@ -393,6 +396,21 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {
                     l!("{tag} connexion {e}, on en ouvre une autre");
                     rd = None;
+                }
+                // YouTube (nov. 2026, sans jeton PO) ne sert que la ~1re minute d'un fichier : le bloc final d'un
+                // Short un peu plus long échouait en entier (Short sans le son). On redemande moins loin, par
+                // moitiés ; quand même 2 Ko sont refusés, le flux s'arrête là (le Short finit à la limite).
+                Err(e) if b.got > 0 && e.to_string() == "http 403" && end + 1 >= total.min(sh.eof.load(Relaxed)) => {
+                    c = None;
+                    rc = None;
+                    rd = None;
+                    if e2 - b.got < 2 << 10 {
+                        l!("{tag} fin du fichier refusée à {} (sur {total}) : le flux s'arrête là", b.got);
+                        sh.eof.fetch_min(b.got, Relaxed);
+                        b.got = end + 1;
+                    } else {
+                        cap = Some(b.got + (e2 - b.got) / 2);
+                    }
                 }
                 Err(e) => {
                     l!("{tag} erreur {e} à {}", b.got);

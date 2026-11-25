@@ -3291,6 +3291,17 @@ impl St {
         self.playing_id.as_ref().and_then(|id| self.res.get(id)).map(|r| r.0.tracks.clone()).unwrap_or_default()
     }
 
+    /// Liste du menu « Piste audio » : les pistes de la vidéo, ou « Originale » seule (le sous-menu s'ouvre
+    /// toujours, pour rester stable quand le défilement automatique passe d'un Short doublé à un autre qui ne l'est pas).
+    fn menu_tracks(&self) -> Vec<(String, String, bool)> {
+        let t = self.cur_tracks();
+        if t.len() < 2 {
+            vec![(self.cur_track(), "Originale".into(), true)]
+        } else {
+            t
+        }
+    }
+
     /// Piste jouée : celle choisie par le serveur, sinon celle par défaut.
     fn cur_track(&self) -> String {
         let r = self.playing_id.as_ref().and_then(|id| self.res.get(id));
@@ -3615,6 +3626,19 @@ impl St {
     /// Short suivant (défilement automatique) avec un panneau ouvert : son contenu suit la nouvelle vidéo.
     pub(super) fn reel_refresh(&mut self, id: &str) {
         self.menu = None;
+        // réponses à un commentaire du Short précédent : retour à la liste des commentaires (du nouveau Short)
+        if self.panel == 7 {
+            while let Some((p, _)) = self.pstack.pop() {
+                if p == 2 {
+                    break;
+                }
+            }
+            self.panel = 2;
+            self.creplies_for.clear();
+            self.creplies.clear();
+            self.crwrap.clear();
+            self.cowrap.clear();
+        }
         if self.panel == 2 {
             self.comments.clear();
             self.cwrap.clear();
@@ -3634,8 +3658,21 @@ impl St {
             self.open_save(b);
             self.spls_for = id.to_owned();
         }
-        if matches!(self.sheet, 1 | 7) {
+        if matches!(self.sheet, 1 | 7 | 8) {
             fetch_cc_list(&self.c, id);
+        }
+        // sous-menus Sous-titres / Piste audio : sur « Désactivés » / la piste jouée du nouveau Short
+        if self.sheet == 1 {
+            self.sheet_i = 0;
+        }
+        self.sync_track_sel();
+    }
+
+    /// Menu « Piste audio » ouvert : le choix se place sur la piste jouée (Short suivant, pistes arrivées après).
+    pub(super) fn sync_track_sel(&mut self) {
+        if self.sheet == 8 {
+            let cur = self.cur_track();
+            self.sheet_i = self.menu_tracks().iter().position(|x| x.0 == cur).unwrap_or(0);
         }
     }
 
@@ -7100,7 +7137,7 @@ impl St {
             5 => self.qual_opts().len(),
             6 => VOLS.len(),
             7 => 6,
-            8 => self.cur_tracks().len(),
+            8 => self.menu_tracks().len(),
             9 => self.reasons.len().max(1),
             10 => self.reasons.get(self.reason_i).map_or(1, |r| r.2.len()),
             11 => FEEDBACK.len(),
@@ -7126,6 +7163,8 @@ impl St {
     /// Panneau du lecteur (sous-titres ou vitesse) : haut/bas, OK choisit, Retour ou gauche ferme.
     fn key_sheet(&mut self, k: i32) -> bool {
         let n = self.sheet_len();
+        // liste raccourcie entre-temps (Short suivant) : le choix reste dedans
+        self.sheet_i = self.sheet_i.min(n.saturating_sub(1));
         match k {
             // Retour dans un sous-menu ouvert depuis « Paramètres » : on y revient (comme YouTube)
             4 | 111 | 21 if self.sheet == 10 => {
@@ -7149,15 +7188,10 @@ impl St {
                             self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
                         }
                         2 => {
-                            let t = self.cur_tracks();
-                            if t.len() < 2 {
-                                self.toast("Une seule piste audio pour cette vidéo");
-                            } else {
-                                let cur = self.cur_track();
-                                self.sheet_back = Some(2);
-                                self.sheet = 8;
-                                self.sheet_i = t.iter().position(|x| x.0 == cur).unwrap_or(0);
-                            }
+                            let cur = self.cur_track();
+                            self.sheet_back = Some(2);
+                            self.sheet = 8;
+                            self.sheet_i = self.menu_tracks().iter().position(|x| x.0 == cur).unwrap_or(0);
                         }
                         3 => {
                             if self.reasons.is_empty() {
@@ -7177,8 +7211,9 @@ impl St {
                     return true;
                 }
                 if self.sheet == 8 {
-                    // piste audio : on relit à la même position avec la piste choisie
-                    if let (Some(t), Some(id)) = (self.cur_tracks().get(self.sheet_i).cloned(), self.playing_id.clone()) {
+                    // piste audio : on relit à la même position avec la piste choisie (rien à faire pour la piste en cours)
+                    let cur = self.cur_track();
+                    if let (Some(t), Some(id)) = (self.cur_tracks().get(self.sheet_i).cloned().filter(|t| t.0 != cur), self.playing_id.clone()) {
                         self.a_force = Some((id.clone(), t.0));
                         let pos = crate::play_pos_ms().unwrap_or(0);
                         self.res.remove(&id);
@@ -7361,7 +7396,7 @@ impl St {
             }
             8 => {
                 let cur = self.cur_track();
-                for t in self.cur_tracks() {
+                for t in self.menu_tracks() {
                     items.push((None, t.1.clone(), String::new(), if t.0 == cur { 4 } else { 0 }));
                 }
                 "Piste audio"

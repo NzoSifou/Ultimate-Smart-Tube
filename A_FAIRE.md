@@ -48,6 +48,19 @@ sections.
 - [x] Enquête (25 nov., 21 h 30) : pas reproductible. Depuis le PC (même IP publique), mêmes adresses, mêmes plages,
   même agent, même parallélisme (2 × 4 Mo vidéo + audio) : tout passe (206 / 200). À 21 h 35 la même vidéo se
   lit sur la TV sans aucun 403 (audio 4 Mo téléchargés). Problème passager côté YouTube (~21 h 23 – 21 h 27).
+- [ ] **Revu le 25 nov. à 22 h 45 : reproductible, cause trouvée.** Avec les adresses du serveur (client VISIONOS),
+  googlevideo ne sert plus que la ~1re minute de chaque fichier (vidéo et son) puis répond 403 : 2Fh33F6Wa00
+  (60,1 s) son lisible jusqu'à 59,9 s ; N3Ef5y-uTSk (70,6 s) vidéo 88 % / son 84 % ; GX-u8wqvmUk (103 s) ~63 % ;
+  hN24aN9qwPA (1 h 31) : 403 dès 30 % du son. Depuis le PC, ANDROID et IOS donnent aussi des adresses bridées
+  (403 à 30 %), VISIONOS / ANDROID_VR / TVHTML5_SIMPLY sans session visiteur : « Sign in to confirm you're not a
+  bot ». C'est la règle « jeton PO (BotGuard) exigé pour googlevideo » : sans lui, ~1 min puis 403. Les vidéos
+  longues s'arrêtent donc après ~1 min de tampon. Pistes : générer un jeton PO (BotGuard dans Ultimate Firefox
+  Tube, ou bgutils côté serveur) et l'ajouter aux adresses (&pot=) ; essayer d'autres clients avec la session web
+  (cookies) ; surveiller si c'est une expérience A/B passagère de YouTube (à 21 h 35 tout passait). **À décider
+  avec l'utilisateur.**
+- [x] En attendant (TV) : quand le dernier bloc d'un fichier est refusé, la TV redemande des plages plus courtes et
+  arrête proprement le flux à la limite (avant : Short sans le son, 403 en boucle). Un Short de plus d'une minute
+  se termine donc à ~1 min.
 - [ ] Robustesse : après plusieurs 403 d'affilée sur un flux, redemander des adresses neuves au serveur (sans
   cache) et reprendre à la même position, au lieu de s'arrêter. À faire si l'utilisateur le veut.
 
@@ -76,6 +89,19 @@ sections.
 - [x] Navigation (24 nov.) : sur « Regarder en tant qu'invité », @identifiant et roue masqués ; gauche depuis
   « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
 - [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
+
+### Shorts : petits bugs (25 nov., signalés par l'utilisateur)
+
+- [x] Menu Plus → « Piste audio » : s'ouvre toujours, avec « Originale » seule s'il n'y a qu'une piste (avant :
+  message « Une seule piste audio », menu fermé) ; au Short suivant (défilement automatique) la liste suit le
+  nouveau Short et la sélection se met sur la piste jouée. Vérifié sur la TV (Short simple puis Short doublé).
+- [x] Sous-titres : le sous-menu montrait déjà « Désactivés » sans piste ; au Short suivant la liste est
+  redemandée et la sélection revient sur « Désactivés » (plus d'indice hors de la liste).
+- [x] Description vide : pas un bug. Sur 49 Shorts de l'historique, 37 n'ont aucune description chez YouTube
+  (API Data et page web) ; ceux qui en ont une l'affichent (vérifié : hEDtWX7flFQ).
+- [x] Réponses d'un commentaire ouvertes au passage au Short suivant : retour à la liste des commentaires du
+  nouveau Short. Et au passage d'un Short en très haute définition, l'arrêt complet du lecteur fermait le
+  panneau ouvert (commentaires, réponses, menu) : il reste ouvert. Vérifié sur la TV.
 
 ### Historique : Shorts à part (25 nov., demande de l'utilisateur)
 
@@ -546,6 +572,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
 Historique et liaison :
+- [ ] Shorts (25 nov.) : « Piste audio » toujours ouvrable (« Originale » seule), sous-titres « Désactivés »,
+  réponses d'un commentaire → commentaires du Short suivant en défilement automatique.
 - [ ] Historique (25 nov.) : chaque jour = une rangée de Shorts (titrée du jour) puis une rangée de vidéos sans
   titre ; un Short s'ouvre dans le lecteur de Shorts ; vrai logo des Shorts (accueil, menu, chaînes).
 - [ ] Historique : une vidéo longue **jamais regardée ailleurs**, arrêtée au milieu (avec ou sans saut) → même
