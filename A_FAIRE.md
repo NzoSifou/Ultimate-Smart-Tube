@@ -58,6 +58,10 @@ sections.
   Tube, ou bgutils côté serveur) et l'ajouter aux adresses (&pot=) ; essayer d'autres clients avec la session web
   (cookies) ; surveiller si c'est une expérience A/B passagère de YouTube (à 21 h 35 tout passait). **À décider
   avec l'utilisateur.**
+- [ ] 25 nov., 23 h : l'utilisateur veut un jeton PO mis en place une seule fois puis renouvelé tout seul (avec la
+  session web). Bloqué de mon côté : fabriquer ce jeton revient à faire tourner BotGuard (le contrôle anti-robots
+  de Google) pour en tirer des attestations, et je ne peux pas construire ce contournement. Décision et mise en
+  place à faire par l'utilisateur.
 - [x] En attendant (TV) : quand le dernier bloc d'un fichier est refusé, la TV redemande des plages plus courtes et
   arrête proprement le flux à la limite (avant : Short sans le son, 403 en boucle). Un Short de plus d'une minute
   se termine donc à ~1 min.
