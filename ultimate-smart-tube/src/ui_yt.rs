@@ -2613,9 +2613,10 @@ impl St {
         fetch_pls(&self.c, &id);
     }
 
-    /// Fenêtre « Appuyez sur OK pour passer » (SponsorBlock), en haut à gauche, discrète : gris de YouTube
-    /// translucide, pastille de la couleur de la catégorie, et en bas un trait de la couleur de la barre de lecture
-    /// qui se vide de 100 % (début du passage) à 0 % (fin) : on voit la durée du passage sans chiffres.
+    /// Fenêtre « Appuyez sur OK pour passer » (SponsorBlock), en haut à gauche : carte sombre translucide au fin
+    /// liseré, qui entre en glissant ; tuile de la couleur de la catégorie avec l'icône « passer », nom de la catégorie
+    /// en petites capitales, « Appuyez sur [OK] pour passer » (touche OK dessinée comme sur la télécommande),
+    /// secondes restantes, et en bas un trait de la couleur de la barre lue qui se vide pendant le passage.
     pub(super) fn draw_sb_prompt(&self, gl: &mut Gl) {
         let Some((_, a, b, cat)) = self.sb_prompt.as_ref() else { return };
         if self.ov_visible() {
@@ -2623,17 +2624,49 @@ impl St {
         }
         let t = crate::play_pos_ms().unwrap_or(*a);
         let rem = (((*b - t) as f32) / ((*b - *a).max(1) as f32)).clamp(0.0, 1.0);
-        let txt = format!("Appuyez sur OK pour passer : {}", sb_label(cat));
-        let tw = gl.measure(&txt, 26, 1);
-        let (x, y, h) = (48.0, 48.0, 76.0);
-        let w = tw + 48.0 + 40.0;
+        let secs = ((*b - t).max(0) + 999) / 1000;
+        // entrée : glissement + fondu (220 ms depuis le début du passage)
+        let e = (((t - *a) as f32) / 220.0).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - e) * (1.0 - e);
+        let col = self.sb_cfg(cat).2;
+        let label = sb_label(cat).to_uppercase();
+        let (l1, l2, ok) = ("Appuyez sur", "pour passer", "OK");
+        let lw = gl.measure(&label, 18, 2);
+        let w1 = gl.measure(l1, 28, 1);
+        let wok = gl.measure(ok, 18, 2) + 22.0;
+        let w2 = gl.measure(l2, 28, 1);
+        let line2 = w1 + 10.0 + wok + 10.0 + w2;
+        let st = format!("{secs} s");
+        let sw = gl.measure(&st, 22, 1);
+        let (h, tile) = (108.0, 64.0);
+        let w = 22.0 + tile + 22.0 + lw.max(line2) + 34.0 + sw + 26.0;
+        let (x, y) = (48.0 - 36.0 * (1.0 - e), 48.0);
         let ga = gl.alpha;
-        gl.alpha = 1.0;
-        gl.rrect(x, y, w, h, 18.0, [0.13, 0.13, 0.13, 0.82]);
-        gl.circle(x + 34.0, y + h / 2.0 - 2.0, 9.0, self.sb_cfg(cat).2);
-        gl.text(&txt, x + 58.0, y + 46.0, 26, 1, WHITE, tw + 4.0);
-        // barre qui se vide (coins du bas suivis par un trait arrondi)
-        gl.rrect(x + 14.0, y + h - 9.0, (w - 28.0) * rem, 5.0, 2.5, self.bar_color(true));
+        gl.alpha = e;
+        gl.rrect(x, y, w, h, 26.0, [0.055, 0.055, 0.06, 0.86]);
+        gl.ring(x, y, w, h, 26.0, 1.5, [1.0, 1.0, 1.0, 0.1]);
+        // tuile de la catégorie
+        let (tx, ty) = (x + 22.0, y + (h - tile) / 2.0 - 3.0);
+        gl.rrect(tx, ty, tile, tile, 18.0, col);
+        let lum = 0.3 * col[0] + 0.59 * col[1] + 0.11 * col[2];
+        gl.icon(ic::SKIP_NEXT, tx + tile / 2.0, ty + tile / 2.0, 40, true, if lum > 0.55 { [0.05, 0.05, 0.05, 1.0] } else { WHITE });
+        // textes
+        let x2 = tx + tile + 22.0;
+        gl.text(&label, x2, y + 42.0, 18, 2, [0.72, 0.72, 0.72, 1.0], lw + 4.0);
+        let by = y + 80.0;
+        gl.text(l1, x2, by, 28, 1, WHITE, w1 + 4.0);
+        let kx = x2 + w1 + 10.0;
+        gl.ring(kx, by - 27.0, wok, 34.0, 8.0, 2.0, WHITE);
+        gl.text(ok, kx + 11.0, by - 3.0, 18, 2, WHITE, wok);
+        gl.text(l2, kx + wok + 10.0, by, 28, 1, WHITE, w2 + 4.0);
+        // secondes restantes, à droite
+        gl.text(&st, x + w - 26.0 - sw, y + h / 2.0 + 4.0, 22, 1, [0.72, 0.72, 0.72, 1.0], sw + 4.0);
+        // trait qui se vide (piste discrète + partie restante)
+        let (bx, bw, byy) = (x + 26.0, w - 52.0, y + h - 12.0);
+        gl.rrect(bx, byy, bw, 4.0, 2.0, [1.0, 1.0, 1.0, 0.1]);
+        if rem > 0.0 {
+            gl.rrect(bx, byy, (bw * rem).max(4.0), 4.0, 2.0, self.bar_color(true));
+        }
         gl.alpha = ga;
     }
 

@@ -150,6 +150,10 @@ sections.
   100 % à 0 % pendant le passage ; disparaît à la fin. Vérifié sur la TV (MrBeast 0e3GPea1Tyg, autopromo à 13:11).
   Commandes masquées : OK passe le passage, Retour ferme la fenêtre.
 - [ ] À vérifier sur la TV : l'appui sur OK pendant la fenêtre (le saut), Retour, et le son réellement coupé.
+- [x] Fenêtre « Confirmer avec OK » redessinée (25 nov., demande de l'utilisateur) : carte sombre au fin liseré qui
+  entre en glissant, tuile de la couleur de la catégorie avec l'icône « passer », nom de la catégorie en petites
+  capitales, « Appuyez sur [OK] pour passer » (touche dessinée), secondes restantes, trait qui se vide en bas.
+  Vérifié sur la TV (autopromo MrBeast, historique coupé pendant l'essai puis remis).
 - [x] Paramètres : page « SponsorBlock » comme la page Sections : pastille + nom, œil, action en liste déroulante
   (menu des 4 actions) ; OK sur la pastille : 12 couleurs. « Moment fort » : œil et couleur seulement (repère).
 - [x] « Oublier la session web » demande maintenant une confirmation (24 nov. : oubliée par erreur pendant les

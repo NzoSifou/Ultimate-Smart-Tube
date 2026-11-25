@@ -1,4 +1,4 @@
 Nouveautés
 
-- Versions sur 4 chiffres (v1.0.0.0 pour la première version officielle) ; page
-  « Mise à jour » : « Actuelle : v… », « Mise à jour disponible · v… ».
+- SponsorBlock : nouvelle fenêtre « Appuyez sur OK pour passer » (tuile de la
+  couleur de la catégorie, touche OK dessinée, secondes restantes, entrée en glissant).
