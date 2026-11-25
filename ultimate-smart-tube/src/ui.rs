@@ -979,6 +979,9 @@ struct St {
     /// paramètres (fichier settings.txt « clé=valeur ») ; page : entrée sélectionnée, choix, focus à droite
     prefs: HashMap<String, String>,
     set_i: usize,
+    /// Paramètres : catégorie choisie (indice dans SETTINGS) et entrée dans la catégorie (sinon : liste des catégories)
+    set_c: usize,
+    set_lv: bool,
     set_o: usize,
     set_in: bool,
     set_confirm: bool,
@@ -2832,6 +2835,8 @@ fn new_st(c: Cfg) -> St {
         pos_written: Instant::now(),
         prefs: yt::load_prefs(&c.files),
         set_i: 1,
+        set_c: 0,
+        set_lv: false,
         set_o: 0,
         set_in: false,
         set_confirm: false,

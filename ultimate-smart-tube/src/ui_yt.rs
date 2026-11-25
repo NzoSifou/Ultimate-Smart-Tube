@@ -1023,7 +1023,8 @@ pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
 
 /// Entrée de la page Paramètres : intertitre, choix (clé, options), information, action.
 enum SetE {
-    Hdr(&'static str),
+    /// catégorie : nom, icône, résumé de ce qu'elle contient (les entrées qui suivent, jusqu'à la suivante)
+    Cat { name: &'static str, icon: u32, desc: &'static str },
     Choice { key: &'static str, title: &'static str, desc: &'static str, icon: u32, opts: &'static [(&'static str, &'static str)] },
     Info { id: u8, title: &'static str, desc: &'static str, icon: u32 },
     Action { id: u8, title: &'static str, desc: &'static str, icon: u32, button: &'static str },
@@ -1033,59 +1034,68 @@ enum SetE {
     Sponsor,
 }
 
+/// Indices des catégories dans SETTINGS.
+fn set_cats() -> Vec<usize> {
+    SETTINGS.iter().enumerate().filter(|e| matches!(e.1, SetE::Cat { .. })).map(|e| e.0).collect()
+}
+
+/// Entrées d'une catégorie : de celle qui suit `c` jusqu'à la catégorie suivante (exclue).
+fn cat_range(c: usize) -> (usize, usize) {
+    let b = SETTINGS.iter().enumerate().skip(c + 1).find(|e| matches!(e.1, SetE::Cat { .. })).map_or(SETTINGS.len(), |e| e.0);
+    (c + 1, b)
+}
+
 const SETTINGS: &[SetE] = &[
-    SetE::Hdr("LECTURE"),
+    SetE::Cat { name: "Lecture", icon: ic::SMART_DISPLAY, desc: "Enchaînement, reprise, qualité, HDR, son et sous-titres" },
     SetE::Choice { key: "autoplay", title: "Lecture automatique de la vidéo suivante", desc: "À la fin d'une vidéo, la vidéo suivante démarre automatiquement", icon: ic::PLAYLIST_PLAY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
+    SetE::Choice { key: "next_cd", title: "Compte à rebours de la vidéo suivante", desc: "La carte « À suivre » apparaît autant de secondes avant la fin ; à zéro, la vidéo suivante démarre", icon: ic::SKIP_NEXT, opts: &[("3 secondes", "3"), ("5 secondes", "5"), ("8 secondes", "8"), ("10 secondes", "10"), ("15 secondes", "15"), ("20 secondes", "20")] },
+    SetE::Choice { key: "end_exit", title: "Fin de la vidéo sans vidéo suivante", desc: "Lecture automatique désactivée ou vidéo suivante refusée (✕, Retour) : revenir à l'écran précédent, ou rester sur la dernière image", icon: ic::EXIT_TO_APP, opts: &[("Revenir à l'écran précédent", "1"), ("Rester sur la dernière image", "0")] },
+    SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
     SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "drc", title: "Volume des vidéos", desc: "Normalisé (comme YouTube) : les vidéos trop fortes sont baissées. Volume stable : les vidéos trop faibles sont aussi remontées (jusqu'à +4 dB). Sans normalisation : le son tel quel", icon: ic::TUNE, opts: &[("Normalisé", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")] },
+    SetE::Choice { key: "cc_auto", title: "Sous-titres automatiques", desc: "Dernier choix : comme la vidéo précédente. Langue étrangère : sous-titres dans votre langue seulement quand la vidéo est dans une autre langue", icon: ic::SUBTITLES, opts: &[("Dernier choix", "mem"), ("Langue étrangère", "foreign"), ("Jamais", "never")] },
+    SetE::Cat { name: "Télécommande et clavier", icon: ic::KEYBOARD, desc: "Touche OK, avance et recul, touche Retour, clavier de recherche" },
+    SetE::Choice { key: "okbtn", title: "Touche OK pendant la lecture", desc: "Commandes masquées : OK les affiche, met en pause sans les afficher (une flèche les affiche), ou les deux", icon: ic::RADIO_BUTTON_CHECKED, opts: &[("Afficher les commandes", "ov"), ("Pause seulement", "pause"), ("Pause et commandes", "both")] },
     SetE::Choice { key: "seek_step", title: "Avance et recul", desc: "Durée parcourue à chaque appui sur la barre de lecture (touche maintenue : le pas grandit)", icon: ic::FORWARD_10, opts: &[("5 secondes", "5"), ("10 secondes", "10"), ("15 secondes", "15"), ("30 secondes", "30")] },
     SetE::Choice { key: "seek_chap", title: "Arrêt aux chapitres", desc: "En avançant ou en reculant, s'arrêter au début d'un chapitre quand on le croise", icon: ic::VIEW_LIST, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Choice { key: "cc_auto", title: "Sous-titres automatiques", desc: "Dernier choix : comme la vidéo précédente. Langue étrangère : sous-titres dans votre langue seulement quand la vidéo est dans une autre langue", icon: ic::SUBTITLES, opts: &[("Dernier choix", "mem"), ("Langue étrangère", "foreign"), ("Jamais", "never")] },
-    SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
-    SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre sans le son à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
-    SetE::Sponsor,
-    SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
-    SetE::Hdr("COMMANDES"),
-    SetE::Choice { key: "okbtn", title: "Touche OK pendant la lecture", desc: "Commandes masquées : OK les affiche, met en pause sans les afficher (une flèche les affiche), ou les deux", icon: ic::RADIO_BUTTON_CHECKED, opts: &[("Afficher les commandes", "ov"), ("Pause seulement", "pause"), ("Pause et commandes", "both")] },
     SetE::Choice { key: "vexit2", title: "Quitter une vidéo", desc: "Appuis sur Retour pour arrêter la vidéo (commandes masquées)", icon: ic::ARROW_BACK, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
-    SetE::Choice { key: "kbd", title: "Clavier de recherche", desc: "Clavier de l'appli ; avec le clavier TV : Haut jusqu'à la barre, puis OK ; ou clavier TV seul, ouvert dès la recherche", icon: ic::SEARCH, opts: &[("Clavier par défaut", "def"), ("Clavier par défaut + clavier TV", "both"), ("Clavier TV uniquement", "tv")] },
     SetE::Choice { key: "exit2", title: "Quitter l'application", desc: "Appuis sur Retour pour fermer Ultimate Smart Tube", icon: ic::EXIT_TO_APP, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
-    SetE::Hdr("PERSONNALISATION"),
+    SetE::Choice { key: "kbd", title: "Clavier de recherche", desc: "Clavier de l'appli ; avec le clavier TV : Haut jusqu'à la barre, puis OK ; ou clavier TV seul, ouvert dès la recherche", icon: ic::SEARCH, opts: &[("Clavier par défaut", "def"), ("Clavier par défaut + clavier TV", "both"), ("Clavier TV uniquement", "tv")] },
+    SetE::Cat { name: "Affichage", icon: ic::PALETTE, desc: "Menu, aperçu des vidéos, cartes, barre de lecture et horloge" },
     SetE::Sections,
-    SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
-    SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
-    SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
-    SetE::Choice { key: "end_exit", title: "Fin de la vidéo sans vidéo suivante", desc: "Lecture automatique désactivée ou vidéo suivante refusée (✕, Retour) : revenir à l'écran précédent, ou rester sur la dernière image", icon: ic::EXIT_TO_APP, opts: &[("Revenir à l'écran précédent", "1"), ("Rester sur la dernière image", "0")] },
-    SetE::Choice { key: "next_cd", title: "Compte à rebours de la vidéo suivante", desc: "La carte « À suivre » apparaît autant de secondes avant la fin ; à zéro, la vidéo suivante démarre", icon: ic::SKIP_NEXT, opts: &[("3 secondes", "3"), ("5 secondes", "5"), ("8 secondes", "8"), ("10 secondes", "10"), ("15 secondes", "15"), ("20 secondes", "20")] },
-    SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et commandes du lecteur", "2"), ("Pages et lecteur en permanence", "3"), ("Lecteur en permanence seulement", "4")] },
+    SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre sans le son à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "c_dur", title: "Durée sur les cartes", desc: "Durée de la vidéo en bas à droite de la miniature", icon: ic::SCHEDULE, opts: &[("Affichée", "1"), ("Masquée", "0")] },
     SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
     SetE::Choice { key: "c_meta", title: "Vues et date sur les cartes", desc: "Ligne sous le nom de la chaîne", icon: ic::HISTORY, opts: &[("Vues et date", "all"), ("Vues seulement", "views"), ("Date seulement", "date"), ("Masquées", "none")] },
-    SetE::Hdr("FILTRES"),
+    SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
+    SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et commandes du lecteur", "2"), ("Pages et lecteur en permanence", "3"), ("Lecteur en permanence seulement", "4")] },
+    SetE::Cat { name: "Contenus", icon: ic::TUNE, desc: "Vidéos masquées, titres et miniatures DeArrow, « Je n'aime pas »" },
     SetE::Choice { key: "f_shorts", title: "Masquer les Shorts", desc: "Plus de Shorts dans l'accueil, les abonnements et la recherche (la section Shorts reste)", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
     SetE::Choice { key: "f_seen", title: "Masquer les vidéos déjà vues", desc: "Les vidéos regardées en entier (barre rouge pleine) disparaissent des listes", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
     SetE::Choice { key: "f_live", title: "Masquer les directs", desc: "Les directs en cours n'apparaissent plus dans les listes", icon: ic::LIVE_TV, opts: &[("Non", "0"), ("Oui", "1")] },
     SetE::Choice { key: "f_min", title: "Durée minimale", desc: "Les vidéos plus courtes sont masquées (hors Shorts et directs)", icon: ic::SCHEDULE, opts: &[("Aucune", "0"), ("1 minute", "60"), ("3 minutes", "180"), ("10 minutes", "600")] },
-    SetE::Hdr("RÉSEAU"),
-    SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
-    SetE::Hdr("HISTORIQUE YOUTUBE"),
+    SetE::Choice { key: "dearrow_t", title: "DeArrow : titres", desc: "Titres proposés par la communauté DeArrow : plus fidèles au contenu, sans racolage", icon: ic::SUBTITLES, opts: &[("Désactivés", "0"), ("Activés", "1")] },
+    SetE::Choice { key: "dearrow_i", title: "DeArrow : miniatures", desc: "Une image tirée de la vidéo, choisie par la communauté, à la place de la miniature officielle", icon: ic::SMART_DISPLAY, opts: &[("Désactivées", "0"), ("Activées", "1")] },
+    SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Cat { name: "SponsorBlock", icon: ic::SKIP_NEXT, desc: "Sponsors, intros, rappels… passés ou signalés automatiquement" },
+    SetE::Sponsor,
+    SetE::Cat { name: "Compte et historique", icon: ic::ACCOUNT_CIRCLE, desc: "Historique YouTube, session web, positions de reprise, compte" },
     SetE::Choice { key: "hist", title: "Envoyer à l'historique YouTube", desc: "Les vidéos regardées ici apparaissent dans l'historique du compte et reprennent au même endroit ailleurs", icon: ic::HISTORY, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Action { id: 6, title: "Lier la session web", desc: "Nécessaire à l'historique : la session youtube.com de ce compte, donnée depuis un ordinateur sur la page du serveur", icon: ic::ACCOUNT_CIRCLE, button: "Lier la session" },
     SetE::Action { id: 7, title: "Oublier la session web", desc: "Le serveur efface la session web de ce compte (pour toutes ses TV) ; l'historique n'est plus envoyé", icon: ic::LOGOUT, button: "Oublier la session" },
-    SetE::Hdr("CAST"),
+    SetE::Action { id: 2, title: "Effacer les positions de reprise", desc: "Les vidéos commencées sur cette TV repartiront du début", icon: ic::REPLAY, button: "Effacer" },
+    SetE::Action { id: 3, title: "Changer de compte", desc: "Choisir un autre compte de cette TV ou en ajouter un", icon: ic::ACCOUNT_CIRCLE, button: "Choisir un compte" },
+    SetE::Action { id: 1, title: "Se déconnecter", desc: "Cette TV oublie le compte. Vous pourrez vous reconnecter avec un code", icon: ic::LOGOUT, button: "Se déconnecter" },
+    SetE::Cat { name: "Cast", icon: ic::LIVE_TV, desc: "Envoyer et piloter des vidéos depuis un téléphone" },
     SetE::Choice { key: "cast", title: "Cast depuis un téléphone", desc: "L'appli YouTube du téléphone envoie ses vidéos et sa liste de lecture à cette TV, et la pilote", icon: ic::LIVE_TV, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "dial", title: "Visible dans la liste de diffusion", desc: "La TV apparaît d'elle-même dans l'appli YouTube des téléphones du même réseau (DIAL)", icon: ic::SENSORS, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Action { id: 4, title: "Associer un appareil", desc: "Dans l'appli YouTube : Paramètres → Regarder sur la télé → Saisir le code TV", icon: ic::ADD, button: "Afficher le code TV" },
     SetE::Action { id: 5, title: "Oublier tous les appareils", desc: "Les téléphones associés à cette TV devront être associés de nouveau", icon: ic::CLOSE, button: "Oublier les appareils" },
-    SetE::Hdr("COMPTE"),
-    SetE::Action { id: 3, title: "Changer de compte", desc: "Choisir un autre compte de cette TV ou en ajouter un", icon: ic::ACCOUNT_CIRCLE, button: "Choisir un compte" },
-    SetE::Action { id: 1, title: "Se déconnecter", desc: "Cette TV oublie le compte. Vous pourrez vous reconnecter avec un code", icon: ic::LOGOUT, button: "Se déconnecter" },
-    SetE::Hdr("HISTORIQUE ET DONNÉES"),
-    SetE::Action { id: 2, title: "Effacer les positions de reprise", desc: "Les vidéos commencées sur cette TV repartiront du début", icon: ic::REPLAY, button: "Effacer" },
-    SetE::Hdr("À PROPOS"),
+    SetE::Cat { name: "Système", icon: ic::INFO, desc: "Réseau, version de l'application et serveur" },
+    SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
     SetE::Info { id: 1, title: "Version de l'application", desc: "Ultimate Smart Tube", icon: ic::SMART_DISPLAY },
     SetE::Info { id: 2, title: "Serveur", desc: "API du home lab utilisée par cette TV", icon: ic::SETTINGS },
 ];
@@ -5979,8 +5989,9 @@ impl St {
         self.rail = false;
         self.set_in = false;
         self.set_confirm = false;
-        if matches!(SETTINGS.get(self.set_i), Some(SetE::Hdr(_)) | None) {
-            self.set_i = 1;
+        self.set_lv = false;
+        if !matches!(SETTINGS.get(self.set_c), Some(SetE::Cat { .. })) {
+            self.set_c = 0;
         }
     }
 
@@ -6205,23 +6216,34 @@ impl St {
             }
             return true;
         }
-        match k {
-            4 | 111 | 21 => {
-                self.rail = true;
-                self.ri = super::R_SET;
-            }
-            19 | 20 => {
-                let mut i = self.set_i as isize;
-                loop {
-                    i += if k == 19 { -1 } else { 1 };
-                    if i < 0 || i as usize >= SETTINGS.len() {
-                        break;
-                    }
-                    if !matches!(SETTINGS[i as usize], SetE::Hdr(_)) {
-                        self.set_i = i as usize;
-                        break;
-                    }
+        // liste des catégories : haut/bas, OK ou droite y entre (sur sa première entrée, ou la dernière visitée)
+        if !self.set_lv {
+            let cats = set_cats();
+            let p = cats.iter().position(|&c| c == self.set_c).unwrap_or(0);
+            match k {
+                4 | 111 | 21 => {
+                    self.rail = true;
+                    self.ri = super::R_SET;
                 }
+                19 => self.set_c = cats[p.saturating_sub(1)],
+                20 => self.set_c = cats[(p + 1).min(cats.len() - 1)],
+                _ if ok || k == 22 => {
+                    let (a, b) = cat_range(self.set_c);
+                    if !(a..b).contains(&self.set_i) {
+                        self.set_i = a;
+                    }
+                    self.set_lv = true;
+                }
+                _ => {}
+            }
+            return true;
+        }
+        match k {
+            // retour aux catégories
+            4 | 111 | 21 => self.set_lv = false,
+            19 | 20 => {
+                let (a, b) = cat_range(self.set_c);
+                self.set_i = if k == 19 { self.set_i.saturating_sub(1).max(a) } else { (self.set_i + 1).min(b - 1) };
             }
             _ if ok || k == 22 => {
                 if self.set_opts() > 0 {
@@ -6949,55 +6971,132 @@ impl St {
 
     /// Page Paramètres (mise en page de l'appli TV) : titre gras 45, liste à gauche (intertitres, pastille
     /// blanche 420×76 sur l'entrée sélectionnée), trait à 589, à droite icône, titre, description et choix.
+    /// Valeur actuelle d'une entrée, affichée sous son nom (liste) et dans l'aperçu d'une catégorie.
+    fn set_value(&self, e: &SetE) -> String {
+        match e {
+            SetE::Choice { key, opts, .. } => {
+                let cur = self.pref(key);
+                opts.iter().find(|o| o.1 == cur).map_or(String::new(), |o| o.0.to_owned())
+            }
+            SetE::Sections => "Ordre et sections affichées".into(),
+            SetE::Sponsor => "Par catégorie".into(),
+            SetE::Action { id: 6, .. } => match (&self.web_cookie, &self.web_name) {
+                _ if self.web_bad => "Session expirée".into(),
+                (Some(_), Some(n)) => format!("Liée : {n}"),
+                (Some(_), None) => "En vérification".into(),
+                _ => "Aucune session liée".into(),
+            },
+            SetE::Info { id: 1, .. } => format!("v{}", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))),
+            SetE::Info { .. } => self.c.srv.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// Paramètres en deux niveaux (la liste plate devenait trop longue) : d'abord les catégories (icône, nom ;
+    /// à droite leur résumé et toutes leurs valeurs actuelles), puis les entrées d'une catégorie (nom et valeur
+    /// actuelle) avec, à droite, le choix comme avant (grande icône, description, pilules).
     pub(super) fn draw_settings(&mut self, gl: &mut Gl, sx: f32) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
-        // liste
-        let ys: Vec<f32> = {
-            let mut y = 232.0;
-            SETTINGS
-                .iter()
-                .map(|e| {
-                    let r = if matches!(e, SetE::Hdr(_)) { y - 10.0 } else { y };
-                    y += if matches!(e, SetE::Hdr(_)) { 52.0 } else { 78.0 };
-                    r
-                })
-                .collect()
-        };
-        self.aset.set((ys[self.set_i] - 900.0).max(0.0));
-        let off = self.aset.v;
-        let x0 = 166.0 + sx;
-        for (i, e) in SETTINGS.iter().enumerate() {
-            let y = ys[i] - off;
-            if !(150.0..1100.0).contains(&y) {
-                continue;
-            }
-            match e {
-                SetE::Hdr(t) => {
-                    gl.text(t, x0, y + 8.0, 22, 2, TXT, 400.0);
+        const DIM: Rgba = [0.67, 0.67, 0.67, 1.0];
+        let (lx, lw) = (146.0 + sx, 520.0);
+        let x0 = lx + 24.0;
+        if !self.set_lv {
+            // catégories
+            self.aset.set(0.0);
+            for (n, &c) in set_cats().iter().enumerate() {
+                let SetE::Cat { name, icon, .. } = SETTINGS[c] else { continue };
+                let y = 250.0 + 92.0 * n as f32;
+                let foc = c == self.set_c && !self.rail;
+                let shown = c == self.set_c && self.rail;
+                if foc {
+                    gl.rrect(lx, y - 40.0, lw, 80.0, 16.0, FOC);
+                } else if shown {
+                    gl.rrect(lx, y - 40.0, lw, 80.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
                 }
-                _ => {
-                    let title = match e {
-                        SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
-                        SetE::Sponsor => "SponsorBlock",
-                        _ => "Sections du menu",
-                    };
-                    let foc = i == self.set_i && !self.set_in && !self.rail;
-                    let shown = i == self.set_i && (self.set_in || self.rail);
-                    if foc {
-                        gl.rrect(146.0 + sx, y - 38.0, 420.0, 76.0, 16.0, FOC);
-                    } else if shown {
-                        gl.rrect(146.0 + sx, y - 38.0, 420.0, 76.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
-                    }
-                    gl.text(title, x0, y + 11.0, 30, 1, if foc { BLACK } else { FOC }, 380.0);
+                let col = if foc { BLACK } else { FOC };
+                gl.icon(icon, x0 + 18.0, y, 36, foc, col);
+                gl.text(name, x0 + 62.0, y + 11.0, 30, 1, col, lw - 110.0);
+                gl.icon(ic::CHEVRON_RIGHT, lx + lw - 34.0, y, 32, false, if foc { BLACK } else { DIM });
+            }
+        } else {
+            // entrées de la catégorie : nom, puis valeur actuelle en gris
+            let (a, b) = cat_range(self.set_c);
+            let pitch = 96.0;
+            let k = (self.set_i - a) as f32;
+            self.aset.set((232.0 + pitch * k - 960.0).max(0.0));
+            let off = self.aset.v;
+            for i in a..b {
+                let y = 250.0 + pitch * (i - a) as f32 - off;
+                if !(150.0..1120.0).contains(&y) {
+                    continue;
+                }
+                let e = &SETTINGS[i];
+                let title = match e {
+                    SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
+                    SetE::Sponsor => "SponsorBlock",
+                    SetE::Sections => "Sections du menu",
+                    SetE::Cat { .. } => continue,
+                };
+                let foc = i == self.set_i && !self.set_in && !self.rail;
+                let shown = i == self.set_i && (self.set_in || self.rail);
+                if foc {
+                    gl.rrect(lx, y - 42.0, lw, 84.0, 16.0, FOC);
+                } else if shown {
+                    gl.rrect(lx, y - 42.0, lw, 84.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
+                }
+                let v = self.set_value(e);
+                if v.is_empty() {
+                    gl.text(title, x0, y + 10.0, 28, 1, if foc { BLACK } else { FOC }, lw - 48.0);
+                } else {
+                    gl.text(title, x0, y - 2.0, 28, 1, if foc { BLACK } else { FOC }, lw - 48.0);
+                    gl.text(&v, x0, y + 30.0, 22, 0, if foc { [0.25, 0.25, 0.25, 1.0] } else { DIM }, lw - 48.0);
                 }
             }
         }
+        // en-tête : « Paramètres », puis « › Catégorie » une fois entré
         gl.rect(0.0, 0.0, 1920.0, 170.0, BGC);
-        gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
-        gl.rect(589.0 + sx, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
+        if self.set_lv {
+            let SetE::Cat { name, .. } = SETTINGS[self.set_c] else { return };
+            let w = gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, DIM, 900.0);
+            gl.icon(ic::CHEVRON_RIGHT, 172.0 + sx + w + 30.0, 103.0, 48, false, DIM);
+            gl.text(name, 172.0 + sx + w + 62.0, 119.0, 45, 2, FOC, 1200.0);
+        } else {
+            gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
+        }
+        gl.rect(lx + lw + 23.0, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
+        let cx = 1305.0 + sx * 0.5;
+        if !self.set_lv {
+            // aperçu de la catégorie : icône, nom, résumé, puis chaque entrée avec sa valeur actuelle
+            let SetE::Cat { name, icon, desc } = SETTINGS[self.set_c] else { return };
+            gl.circle(cx, 290.0, 96.0, [0.16, 0.16, 0.16, 1.0]);
+            gl.icon(icon, cx, 290.0, 110, true, FOC);
+            let tw = gl.measure(name, 50, 2).min(1100.0);
+            gl.text(name, cx - tw / 2.0, 488.0, 50, 2, FOC, 1100.0);
+            let dw = gl.measure(desc, 26, 0).min(1100.0);
+            gl.text(desc, cx - dw / 2.0, 540.0, 26, 0, TXT, 1100.0);
+            let (a, b) = cat_range(self.set_c);
+            let (bx, bw) = (cx - 400.0, 800.0);
+            let n = (b - a).min(8);
+            if n > 0 {
+                gl.rrect(bx, 590.0, bw, 30.0 + 54.0 * n as f32, 24.0, [0.13, 0.13, 0.13, 1.0]);
+            }
+            for (j, e) in SETTINGS[a..b].iter().take(n).enumerate() {
+                let title = match e {
+                    SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
+                    SetE::Sponsor => "Catégories de segments",
+                    SetE::Sections => "Sections du menu",
+                    SetE::Cat { .. } => continue,
+                };
+                let y = 642.0 + 54.0 * j as f32;
+                let v = self.set_value(e);
+                let vw = gl.measure(&v, 24, 1).min(330.0);
+                gl.text(title, bx + 32.0, y, 24, 0, TXT, bw - vw - 90.0);
+                gl.text(&v, bx + bw - 32.0 - vw, y, 24, 1, FOC, 330.0);
+            }
+            return;
+        }
         // détail à droite
-        let cx = 1260.0 + sx * 0.5;
         if let SetE::Sections = SETTINGS[self.set_i] {
             return self.draw_sections(gl, cx);
         }
@@ -7006,7 +7105,7 @@ impl St {
         }
         let (title, desc, icon) = match &SETTINGS[self.set_i] {
             SetE::Choice { title, desc, icon, .. } | SetE::Info { title, desc, icon, .. } | SetE::Action { title, desc, icon, .. } => (*title, *desc, *icon),
-            SetE::Hdr(_) | SetE::Sections | SetE::Sponsor => return,
+            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor => return,
         };
         gl.circle(cx, 290.0, 96.0, [0.16, 0.16, 0.16, 1.0]);
         gl.icon(icon, cx, 290.0, 110, true, FOC);
@@ -7078,7 +7177,7 @@ impl St {
                 gl.rrect(cx - 313.0, oy, 626.0, 96.0, 48.0, OPT);
                 gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, 600.0);
             }
-            SetE::Hdr(_) | SetE::Sections | SetE::Sponsor => {}
+            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor => {}
         }
         if self.set_confirm {
             let (q, b) = if matches!(SETTINGS[self.set_i], SetE::Action { id: 7, .. }) {

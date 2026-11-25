@@ -94,6 +94,17 @@ sections.
   « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
 - [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
 
+### Paramètres par catégories (25 nov., demande de l'utilisateur)
+
+- [x] Deux niveaux : 8 catégories (Lecture, Télécommande et clavier, Affichage, Contenus, SponsorBlock, Compte et
+  historique, Cast, Système) avec à droite un aperçu (résumé + toutes les valeurs actuelles) ; dans une catégorie,
+  chaque entrée montre sa valeur sous son nom, le choix reste à droite ; en-tête « Paramètres › Catégorie ».
+  Vérifié sur la TV : liste des catégories et aperçu.
+- [ ] À vérifier sur la TV : entrée dans une catégorie, choix d'une valeur, Retour/gauche vers les catégories,
+  sous-menus Sections et SponsorBlock, confirmations (déconnexion, oubli de session).
+- [ ] Incident de test : la vidéo 60qYm520dlo a été lancée par erreur (~16 s, envoi à l'historique activé) le
+  25 nov. à 23 h 06 : probablement ajoutée à l'historique du compte.
+
 ### Shorts : petits bugs (25 nov., signalés par l'utilisateur)
 
 - [x] Menu Plus → « Piste audio » : s'ouvre toujours, avec « Originale » seule s'il n'y a qu'une piste (avant :
