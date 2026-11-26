@@ -569,6 +569,27 @@ pub fn fetch_pls(c: &super::Cfg, id: &str) {
 }
 
 /// Action d'écriture sur le compte (avis, playlist) : message de YouTube ou erreur.
+/// Avis « Pas intéressé » / « Ne pas recommander la chaîne » : refusé → la carte revient.
+fn menu_fb(c: &super::Cfg, id: &str, i: usize) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/menu_do?id={id}&i={i}")) {
+        Ok(s) => send(Ev::Msg(s.lines().find_map(|l| l.strip_prefix("ok ")).unwrap_or("C'est noté").to_owned())),
+        Err(e) => {
+            send(Ev::Unhide(id));
+            send(Ev::Msg(format!("Action impossible : {e}")));
+        }
+    });
+}
+
+/// Annulation d'un avis (bouton « Annuler » de la carte masquée).
+pub fn menu_undo(c: &super::Cfg, id: &str, i: usize) {
+    let (c, id) = (c.clone(), id.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/menu_undo?id={id}&i={i}")) {
+        Ok(_) => send(Ev::Msg("Annulé".into())),
+        Err(e) => send(Ev::Msg(format!("Annulation impossible : {e}"))),
+    });
+}
+
 fn menu_act(c: &super::Cfg, path: String, ok: Option<String>) {
     let c = c.clone();
     thread::spawn(move || match q(&c, &path) {
@@ -1346,6 +1367,10 @@ impl St {
         }
         if self.tab != 2 {
             self.prev = Some((self.tab, self.r, self.cols.clone()));
+            self.chan_stack.clear();
+        } else if let Some(k) = self.chan.clone().filter(|k| k.id != ch) {
+            // chaîne ouverte depuis une chaîne : Retour reviendra sur celle-ci, à la même place
+            self.chan_stack.push((k, self.chan_rows.clone(), self.r, self.cols.clone()));
         }
         self.tab = 2;
         self.rail = false;
@@ -1364,6 +1389,26 @@ impl St {
     }
 
     pub(super) fn close_channel(&mut self) {
+        // chaîne ouverte depuis une autre chaîne : retour à la précédente
+        if let Some((k, rows, r, cols)) = self.chan_stack.pop() {
+            let id = k.id.clone();
+            self.chan = Some(k);
+            self.chan_rows = rows;
+            self.hdr = r == 0;
+            self.hb = 0;
+            self.rdrop = None;
+            self.chan_about = false;
+            self.rnotif_asked = id.clone();
+            fetch_notif(&self.c, &id, self.web_cookie.clone());
+            self.reset_focus();
+            if cols.len() == self.chan_rows.len() {
+                self.r = r;
+                self.cols = cols;
+                self.ax.clear();
+                self.ay.snap(r as f32);
+            }
+            return;
+        }
         let (tab, r, cols) = self.prev.take().unwrap_or((0, 0, vec![]));
         self.tab = tab;
         self.chan = None;
@@ -4258,9 +4303,15 @@ impl St {
         } else {
             let lines = wrap(gl, &title, 32, 2, 564.0, 3);
             let n = lines.len().max(1);
-            let c = row(gl, bottom - 90.0 - 48.0 * (n - 1) as f32, 90.0 + 48.0 * (n - 1) as f32, self.rfoc == 7);
+            let ty = bottom - 90.0 - 48.0 * (n - 1) as f32;
+            let c = row(gl, ty, 90.0 + 48.0 * (n - 1) as f32, self.rfoc == 7);
             for (k, l) in lines.iter().enumerate() {
                 gl.text(l, 1278.0, bottom - 33.0 - 48.0 * (n - 1 - k) as f32, 32, 2, c, 564.0);
+            }
+            // son doublé automatiquement par YouTube : étiquette au-dessus du titre (appli TV)
+            if self.res.get(id).is_some_and(|r| r.0.adub) {
+                gl.icon(ic::LANGUAGE, 1292.0, ty - 26.0, 28, false, TXT);
+                gl.text("Doublée automatiquement", 1316.0, ty - 17.0, 24, 1, TXT, 500.0);
             }
         }
         // boutons : J'aime, commentaires, défilement automatique (à la place du Remix de l'appli TV), plus
@@ -4308,6 +4359,7 @@ impl St {
     /// Rubrique du menu (Jeux vidéo, Musique, En direct…) : page de l'appli TV, comme la Bibliothèque.
     pub(super) fn open_topic(&mut self, b: &str) {
         self.tab = 4;
+        self.chan_tab_ret = None;
         self.rail = false;
         self.hbar = 0;
         // l'historique change à chaque vidéo regardée : gardé 30 s seulement
@@ -4324,6 +4376,7 @@ impl St {
 
     pub(super) fn open_library(&mut self) {
         self.tab = 4;
+        self.chan_tab_ret = None;
         self.rail = false;
         if self.lstack.is_empty() {
             self.lstack.push(LPage { b: "FElibrary".into(), loading: true, ..Default::default() });
@@ -4489,6 +4542,8 @@ impl St {
                 self.hist_more();
             }
             21 if c > 0 => self.cols[self.r] = c - 1,
+            // page « Vidéos » / « Playlists » d'une chaîne : pas de menu de gauche (appli TV)
+            21 if self.chan_tab_ret.is_some() => {}
             21 => {
                 self.rail = true;
                 self.ri = self.rail_here();
@@ -4572,7 +4627,8 @@ impl St {
         if page.b.starts_with("VL") {
             return self.draw_playlist(gl, sx, &page);
         }
-        let x0 = 156.0 + sx;
+        // page d'une chaîne (Vidéos, Playlists) : sans menu de gauche, le contenu commence plus à gauche
+        let x0 = if self.chan_tab_ret.is_some() && self.tab == 4 { 96.0 } else { 156.0 + sx };
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let head = if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') { 100.0 } else { 0.0 };
         let rows = page.rows;
@@ -4695,7 +4751,7 @@ impl St {
             && self.pending_play.is_none()
             && matches!(self.tab, 0 | 1 | 3 | 4);
         let fc = self.foc_card.borrow().clone();
-        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && !c.live && !c.short));
+        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && !c.live && !c.short) && !self.hidden.contains_key(&f.0));
         if let Some(p) = &self.pv {
             let same = target.as_ref().is_some_and(|t| t.0 == p.id && (t.1 - p.rect.0).abs() < 2.0 && (t.2 - p.rect.1).abs() < 2.0 && (t.3 - p.rect.2).abs() < 2.0);
             if !same {
@@ -7912,7 +7968,8 @@ impl St {
                 if conf {
                     self.menu = None;
                     if let Some(i) = i {
-                        menu_act(&self.c, format!("/v1/menu_do?id={id}&i={i}"), None);
+                        self.hidden.insert(id.clone(), (i, "Chaîne masquée".into()));
+                        menu_fb(&self.c, &id, i);
                     }
                 } else {
                     m.mode = 0;
@@ -7946,6 +8003,12 @@ impl St {
                                 self.stop_playing();
                             }
                             self.open_channel(&extra);
+                        }
+                        // « Pas intéressé » (avis) : la carte est remplacée par l'encart « Vidéo masquée »
+                        "fb" => {
+                            self.menu = None;
+                            self.hidden.insert(id.clone(), (i, "Vidéo masquée".into()));
+                            menu_fb(&self.c, &id, i);
                         }
                         _ => {
                             self.menu = None;
@@ -8381,6 +8444,12 @@ impl St {
         match self.tex.get(&format!("s/{}", it.id)) {
             Some(&t) => gl.rimage(t, x, y, w, h, 13.0, 1.0),
             None => gl.rrect(x, y, w, h, 13.0, [0.15, 0.15, 0.15, 1.0]),
+        }
+        // badge en haut à gauche (« Nouveauté »), mesuré sur l'appli TV (ref 01f) : étiquette blanche de 32 px
+        if !it.badges.is_empty() && self.pref("c_badge") != "0" {
+            let bw = gl.measure(&it.badges, 23, 1) + 16.0;
+            gl.rrect(x + 12.0, y + 13.0, bw, 32.0, 6.0, [0.945, 0.945, 0.945, 1.0]);
+            gl.text(&it.badges, x + 20.0, y + 37.0, 23, 1, BLACK, bw);
         }
         if foc {
             gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, 21.5, 9.0, FOC);

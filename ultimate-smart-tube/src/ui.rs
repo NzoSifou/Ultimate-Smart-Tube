@@ -70,6 +70,8 @@ pub enum Ev {
     /// motifs de signalement : (id, libellé, motifs secondaires (id, libellé))
     Reasons(Vec<(String, String, Vec<(String, String)>)>),
     Msg(String),
+    /// avis refusé par le serveur : la carte masquée revient
+    Unhide(String),
     /// planches de miniatures : (vidéo, largeur, hauteur, nombre, colonnes, lignes, intervalle ms, adresse)
     Sb(String, yt::Sb),
     /// pistes de sous-titres d'une vidéo (indice, langue, nom, automatiques), texte d'une piste
@@ -961,6 +963,9 @@ struct St {
     /// (rangée, colonne, menu ouvert : 0 aucun / 1 actions / 2 couleurs, choix dans le menu)
     sb_prompt: Option<(usize, i64, i64, String)>,
     sb_muted: bool,
+    /// cartes masquées par « Pas intéressé » / « Ne pas recommander la chaîne » : vidéo → (entrée du menu, libellé) ;
+    /// la carte devient un encart avec « Annuler » (comme l'appli TV)
+    hidden: HashMap<String, (usize, String)>,
     sbp: (usize, usize, u8, usize),
     /// dictée en cours pour : 0 la recherche, 1 un commentaire
     vfor: u8,
@@ -1059,6 +1064,8 @@ struct St {
     chan: Option<yt::Chan>,
     chan_rows: Vec<Row>,
     prev: Option<(usize, usize, Vec<usize>)>,
+    /// chaînes ouvertes depuis une chaîne : (chaîne, rangées, rangée, colonnes) de la précédente, pour Retour
+    chan_stack: Vec<(yt::Chan, Vec<Row>, usize, Vec<usize>)>,
     hdr: bool,
     chan_for_video: Option<String>,
     /// chaîne ouverte depuis le lecteur : vidéo à reprendre (même position) en quittant la chaîne
@@ -1423,6 +1430,11 @@ impl St {
     }
 
     fn play(&mut self, id: String, at: Option<(usize, usize)>) {
+        // carte masquée (« Pas intéressé ») : OK = Annuler
+        if let Some((i, _)) = self.hidden.remove(&id) {
+            yt::menu_undo(&self.c, &id, i);
+            return;
+        }
         // vidéo 4K en cours : on l'arrête et on attend la nouvelle surface avant d'enchaîner
         if self.playing.is_some() && self.big_video() {
             // Short : l'interface ouverte (commentaires, réponses, menu Plus) reste pour le Short suivant
@@ -2094,6 +2106,24 @@ impl St {
             gl.rrect(x + 24.0, y - 14.0, w - 48.0, 20.0, 8.0, [0.42, 0.42, 0.42, 1.0]);
             gl.rrect(x + 12.0, y - 7.0, w - 24.0, 20.0, 8.0, [0.6, 0.6, 0.6, 1.0]);
         }
+        // carte masquée : encart « Vidéo masquée » et bouton « Annuler » (OK)
+        if let Some((_, label)) = self.hidden.get(&it.id) {
+            gl.rrect(x, y, w, h, RAD, [0.13, 0.13, 0.13, 1.0]);
+            gl.ring(x, y, w, h, RAD, 2.0, [1.0, 1.0, 1.0, 0.12]);
+            gl.icon(ic::VISIBILITY_OFF, x + w / 2.0, y + h * 0.3, (56.0 * sc) as u16, false, TXT);
+            let px = (28.0 * sc) as u16;
+            let lw = gl.measure(label, px, 1).min(w - 40.0);
+            gl.text(label, x + w / 2.0 - lw / 2.0, y + h * 0.52, px, 1, FOC, w - 40.0);
+            let b = "Annuler";
+            let bw = gl.measure(b, px, 1) + 56.0 * sc;
+            let (bx, by, bh) = (x + w / 2.0 - bw / 2.0, y + h * 0.64, 60.0 * sc);
+            gl.rrect(bx, by, bw, bh, bh / 2.0, if foc { FOC } else { [0.25, 0.25, 0.25, 1.0] });
+            gl.text(b, bx + 28.0 * sc, by + bh / 2.0 + px as f32 * 0.36, px, 1, if foc { BLACK } else { FOC }, bw);
+            if foc {
+                gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
+            }
+            return;
+        }
         if foc && !pl && it.id.len() == 11 {
             *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, w, h));
         }
@@ -2255,7 +2285,10 @@ impl St {
             }
         }
         }
-        self.draw_rail(gl);
+        // page « Vidéos » / « Playlists » d'une chaîne : pas de menu de gauche (appli TV)
+        if !(self.tab == 4 && self.chan_tab_ret.is_some()) {
+            self.draw_rail(gl);
+        }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
         self.draw_menu(gl);
@@ -2419,7 +2452,9 @@ impl St {
         gl.alpha = a;
         let (w, h) = (gl.w, gl.h);
         gl.grad(0.0, 0.0, w, 330.0, [0.0, 0.0, 0.0, 0.8], [0.0, 0.0, 0.0, 0.0]);
-        gl.grad(0.0, 540.0, w, h - 540.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.88]);
+        // bas assombri plus tôt et plus fort (comme l'appli TV) : 0 → 55 % de 440 à 760, puis jusqu'à 92 %
+        gl.grad(0.0, 440.0, w, 320.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.55]);
+        gl.grad(0.0, 760.0, w, h - 760.0, [0.0, 0.0, 0.0, 0.55], [0.0, 0.0, 0.0, 0.92]);
         // titre en gras 40 px (ligne de base 138), méta 23 px juste dessous, comme l'appli TV
         let tg = self.asg.v;
         if tg > 0.0 {
@@ -2830,6 +2865,7 @@ fn new_st(c: Cfg) -> St {
         lchip: None,
         sb_prompt: None,
         sb_muted: false,
+        hidden: HashMap::new(),
         sbp: (0, 0, 0, 0),
         vfor: 0,
         confirm_text: None,
@@ -2901,6 +2937,7 @@ fn new_st(c: Cfg) -> St {
         chan: None,
         chan_rows: vec![],
         prev: None,
+        chan_stack: vec![],
         hdr: false,
         chan_for_video: None,
         chan_ret: None,
@@ -3110,6 +3147,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::UpdChecked(m) => {
                     st.upd_busy = false;
                     st.toast(m);
+                    dirty = true;
+                }
+                Ev::Unhide(id) => {
+                    st.hidden.remove(&id);
                     dirty = true;
                 }
                 Ev::Msg(s) => {
@@ -3626,15 +3667,22 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if id.starts_with("s/") && px.len() >= 3 {
                         let n = (px.len() / 3).max(1);
                         let step = (n / 400).max(1);
-                        let (mut r, mut g, mut b, mut k) = (0u64, 0u64, 0u64, 0u64);
+                        // couleur du fond d'un Short : moyenne pondérée par la saturation (les pixels colorés
+                        // comptent plus que les gris), puis saturation renforcée : fonds plus variés, comme YouTube
+                        let (mut r, mut g, mut b, mut k) = (0f32, 0f32, 0f32, 0f32);
                         for i in (0..n).step_by(step) {
-                            r += px[i * 3] as u64;
-                            g += px[i * 3 + 1] as u64;
-                            b += px[i * 3 + 2] as u64;
-                            k += 1;
+                            let (pr, pg, pb) = (px[i * 3] as f32, px[i * 3 + 1] as f32, px[i * 3 + 2] as f32);
+                            let w = 0.08 + (pr.max(pg).max(pb) - pr.min(pg).min(pb)) / 255.0;
+                            r += pr * w;
+                            g += pg * w;
+                            b += pb * w;
+                            k += w;
                         }
-                        let k = k.max(1) as f32 * 255.0;
-                        st.tcol.insert(id.clone(), [r as f32 / k, g as f32 / k, b as f32 / k, 1.0]);
+                        let k = k.max(1e-3) * 255.0;
+                        let (r, g, b) = (r / k, g / k, b / k);
+                        let l = 0.3 * r + 0.59 * g + 0.11 * b;
+                        let sat = |c: f32| (l + (c - l) * 1.6).clamp(0.0, 1.0);
+                        st.tcol.insert(id.clone(), [sat(r), sat(g), sat(b), 1.0]);
                         dirty |= st.reel;
                     }
                     if let Some(g) = gl.as_ref() {

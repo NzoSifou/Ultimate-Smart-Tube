@@ -758,6 +758,22 @@ pub fn dbg_comments(dev: &str, v: &str) -> Result<String, String> {
             }
         }
     }
+    for m in &muts {
+        if let Some(t) = m["payload"].get("engagementToolbarSurfaceEntityPayload") {
+            println!("DIAGCM2 keys {:?}", t.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()));
+            println!("DIAGCM2 reply {}", find_key(t, "createReplyParams").map(|x| x.to_string()).unwrap_or("-".into()));
+            if let Some(p) = find_key(t, "showEngagementPanelEndpoint") {
+                let params = p["globalConfiguration"]["params"].as_str().unwrap_or("");
+                for ep in ["get_panel", "flag/get_form"] {
+                    match innertube(ep, &c, json!({"panelId": "PAabuse_report", "params": params})) {
+                        Ok(r) => println!("DIAGCM2 {ep} {}", r.to_string().chars().take(6000).collect::<String>()),
+                        Err(e) => println!("DIAGCM2 {ep} ERR {e}"),
+                    }
+                }
+            }
+            break;
+        }
+    }
     // rendu du fil (commentThreadRenderer) : premier exemple
     if let Some(t) = find_key(&r2, "commentThreadRenderer") {
         println!("DIAGCM thread {}", t.to_string().chars().take(2500).collect::<String>());
