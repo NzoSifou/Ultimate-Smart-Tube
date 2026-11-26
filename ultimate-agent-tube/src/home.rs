@@ -542,9 +542,10 @@ fn browse(tok: &str, body: Value) -> Result<Value, String> {
 }
 
 fn call(ep: &str, tok: &str, body: Value) -> Result<Value, String> {
-    let mut r = agent()
-        .post(&format!("https://www.youtube.com/youtubei/v1/{ep}?prettyPrint=false"))
-        .header("Authorization", &format!("Bearer {tok}"))
+    let rq = agent().post(&format!("https://www.youtube.com/youtubei/v1/{ep}?prettyPrint=false"));
+    // invité : appel anonyme
+    let rq = if tok.is_empty() { rq } else { rq.header("Authorization", &format!("Bearer {tok}")) };
+    let mut r = rq
         .header("User-Agent", TV_UA)
         .header("Content-Type", "application/json")
         .header("X-Youtube-Client-Name", "7")
@@ -566,7 +567,28 @@ fn ctx() -> Value {
 
 const MAX_PAGES: usize = 4;
 
+/// Accueil invité : vidéos tendance en France (API officielle, clé du projet) : générales, puis par catégorie.
+fn fetch_guest() -> Result<Vec<Shelf>, String> {
+    let cats = [("Tendances", ""), ("Musique", "10"), ("Jeux vidéo", "20"), ("Divertissement", "24"), ("Sport", "17"), ("Actualités", "25")];
+    let mut rows = Vec::new();
+    for (title, cat) in cats {
+        let c = if cat.is_empty() { String::new() } else { format!("&videoCategoryId={cat}") };
+        let Ok(v) = acct::api_get(&format!("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&chart=mostPopular&regionCode=FR&hl=fr&maxResults=24{c}"), "") else { continue };
+        let items: Vec<Tile> = v["items"].as_array().into_iter().flatten().filter_map(|it| crate::api::popular_tile(it)).collect();
+        if !items.is_empty() {
+            rows.push(Shelf { title: title.into(), items });
+        }
+    }
+    if rows.is_empty() {
+        return Err("aucune vidéo pour l'invité".into());
+    }
+    Ok(rows)
+}
+
 fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
+    if a.id == acct::GUEST {
+        return fetch_guest();
+    }
     let t0 = Instant::now();
     let tok = acct::token(a)?;
     let v = browse(&tok, json!({"context": ctx(), "browseId": "default"}))?;

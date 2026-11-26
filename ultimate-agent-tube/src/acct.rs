@@ -86,7 +86,14 @@ fn post_form(url: &str, form: &[(&str, &str)]) -> Result<Value, String> {
 }
 
 pub fn api_get(url: &str, tok: &str) -> Result<Value, String> {
-    let mut r = agent().get(url).header("Authorization", &format!("Bearer {tok}")).call().map_err(|e| e.to_string())?;
+    // sans jeton (invité) : clé d'API du projet (contenus publics)
+    let mut r = if tok.is_empty() {
+        let key = fs::read_to_string("secrets/api_key.txt").map(|k| k.trim().to_owned()).unwrap_or_default();
+        agent().get(&format!("{url}{}key={key}", if url.contains('?') { '&' } else { '?' })).call()
+    } else {
+        agent().get(url).header("Authorization", &format!("Bearer {tok}")).call()
+    }
+    .map_err(|e| e.to_string())?;
     let st = r.status().as_u16();
     let s = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
@@ -223,7 +230,24 @@ pub fn logout(dev: &str) {
 }
 
 pub fn account_of(dev: &str) -> Option<Acct> {
-    with_db(|db| db.dev.get(dev).and_then(|a| db.acc.get(a)).cloned())
+    with_db(|db| match db.dev.get(dev).map(String::as_str) {
+        // « Regarder en tant qu'invité » : pas de compte Google, contenus publics seulement
+        Some(GUEST) => Some(Acct { id: GUEST.into(), name: "Invité".into(), refresh: String::new() }),
+        Some(a) => db.acc.get(a).cloned(),
+        None => None,
+    })
+}
+
+/// Identifiant du « compte » invité.
+pub const GUEST: &str = "guest";
+
+/// TV (profil) en invité.
+pub fn set_guest(dev: &str) {
+    with_db(|db| {
+        db.dev.insert(dev.to_owned(), GUEST.into());
+        save(db);
+    });
+    println!("TV {dev} : invité");
 }
 
 pub fn accounts() -> Vec<Acct> {
@@ -232,6 +256,10 @@ pub fn accounts() -> Vec<Acct> {
 
 /// Jeton d'accès valide pour un compte (renouvelé via le refresh token si besoin).
 pub fn token(a: &Acct) -> Result<String, String> {
+    // invité : pas de jeton (appels anonymes, ou clé d'API pour l'API officielle)
+    if a.id == GUEST {
+        return Ok(String::new());
+    }
     if let Some((t, exp)) = TOK.lock().unwrap().get_or_insert_default().get(&a.id) {
         if *exp > Instant::now() {
             return Ok(t.clone());

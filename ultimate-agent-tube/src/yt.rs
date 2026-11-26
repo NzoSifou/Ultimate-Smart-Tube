@@ -182,7 +182,11 @@ fn parse(v: &Value) -> Result<Player, String> {
             Some((t["languageCode"].as_str()?.to_owned(), name, t["baseUrl"].as_str()?.to_owned(), t["kind"].as_str() == Some("asr")))
         })
         .collect();
-    let sb = v["storyboards"]["playerStoryboardSpecRenderer"]["spec"].as_str().unwrap_or("").to_owned();
+    // planches de miniatures ; direct : « live: » + spécification du direct (une image par segment)
+    let sb = match v["storyboards"]["playerStoryboardSpecRenderer"]["spec"].as_str() {
+        Some(s) => s.to_owned(),
+        None => v["storyboards"]["playerLiveStoryboardSpecRenderer"]["spec"].as_str().map(|s| format!("live:{s}")).unwrap_or_default(),
+    };
     let f0 = &sd["adaptiveFormats"][0];
     let numv = |x: &Value| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
     Ok(Player {
@@ -468,6 +472,14 @@ pub fn cc_text(id: &str, i: usize) -> Result<String, String> {
 /// avec $N à remplacer par le numéro de planche (la TV la demande via /v1/img).
 pub fn storyboard(id: &str) -> Result<String, String> {
     let (p, _) = player(id)?;
+    // direct : « adresse#largeur#hauteur#colonnes#lignes », $M = numéro de planche ; « l 1 » : image n° = segment
+    if let Some(spec) = p.sb.strip_prefix("live:") {
+        let f: Vec<&str> = spec.split('#').collect();
+        if f.len() < 5 {
+            return Err("miniatures illisibles".into());
+        }
+        return Ok(format!("s {} {} 0 {} {} 0\nu {}\nl 1\n", f[1], f[2], f[3], f[4], f[0].replace("$M", "$N")));
+    }
     let mut parts = p.sb.split('|');
     let base = parts.next().filter(|b| !b.is_empty()).ok_or("pas de miniatures")?;
     let lv: Vec<&str> = parts.collect();

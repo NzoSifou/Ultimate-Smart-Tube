@@ -273,6 +273,12 @@ fn handle(s: &Screen, name: &str, p: &Value) {
             push(s, format!("vol\t{v}"));
             send(s, &[("onVolumeChanged", vec![("volume", v), ("muted", "false".into())])]);
         }
+        // sous-titres choisis sur le téléphone : langue transmise à la TV (vide = désactivés)
+        "setSubtitlesTrack" => {
+            let lang = field(p, "languageCode");
+            push(s, format!("cc\t{lang}"));
+            send(s, &[("onSubtitlesTrackChanged", vec![("videoId", field(p, "videoId")), ("languageCode", lang)])]);
+        }
         "getVolume" => send(s, &[("onVolumeChanged", vec![("volume", "100".into()), ("muted", "false".into())])]),
         "setAutoplayMode" => send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]),
         "noop" => {}

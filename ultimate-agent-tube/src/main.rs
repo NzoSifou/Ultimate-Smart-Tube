@@ -47,6 +47,44 @@ fn dev<'a>(q: &HashMap<&str, &'a str>) -> Result<&'a str, String> {
         .ok_or_else(|| "dev manquant".to_owned())
 }
 
+/// Notes de la version publiée : celles de sa release GitHub (modifiables après coup sur GitHub) pour une version
+/// officielle, avec le jeton GitHub du serveur (ACCESS_TOKEN, dépôt de GIT_ADDRESS) ; sinon dist/changelog.txt.
+/// Gardées 10 min.
+fn changelog() -> String {
+    static C: std::sync::Mutex<Option<(std::time::Instant, String, String)>> = std::sync::Mutex::new(None);
+    let file = std::fs::read_to_string("dist/changelog.txt").unwrap_or_default();
+    let ver = std::fs::read_to_string("dist/version.txt").ok().and_then(|v| v.split_whitespace().nth(1).map(str::to_owned)).unwrap_or_default();
+    let tok = std::env::var("ACCESS_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN")).unwrap_or_default();
+    let repo = std::env::var("GIT_ADDRESS").ok().and_then(|g| g.trim_end_matches(".git").split("github.com/").nth(1).map(str::to_owned)).unwrap_or_default();
+    if ver.is_empty() || ver.contains("-dev") || tok.is_empty() || repo.split('/').count() != 2 {
+        return file;
+    }
+    if let Some((t, v, b)) = C.lock().unwrap().clone() {
+        if v == ver && t.elapsed().as_secs() < 600 {
+            return b;
+        }
+    }
+    let body = (|| -> Option<String> {
+        let mut r = yt::agent()
+            .get(&format!("https://api.github.com/repos/{repo}/releases/tags/v{ver}"))
+            .header("Authorization", &format!("Bearer {tok}"))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "ultimate-agent-tube")
+            .call()
+            .ok()?;
+        if r.status().as_u16() != 200 {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().ok()?).ok()?;
+        v["body"].as_str().map(|b| b.replace("
+", "
+")).filter(|b| !b.trim().is_empty())
+    })();
+    let b = body.unwrap_or(file);
+    *C.lock().unwrap() = Some((std::time::Instant::now(), ver, b.clone()));
+    b
+}
+
 fn acct_of(q: &HashMap<&str, &str>) -> Result<acct::Acct, String> {
     acct::account_of(dev(q)?).ok_or_else(|| "TV non connectée à un compte".to_owned())
 }
@@ -304,7 +342,7 @@ fn handle(mut s: TcpStream) {
     let r = match path {
         "/health" => Ok("ok".to_owned()),
         // notes de la dernière version publiée (description de sa release GitHub)
-        "/v1/app/changelog" => Ok(std::fs::read_to_string("dist/changelog.txt").unwrap_or_default()),
+        "/v1/app/changelog" => Ok(changelog()),
         // identification : la TV (accueil, Paramètres › Serveur) vérifie qu'elle parle bien à ce serveur
         "/v1/hello" => Ok(format!("ultimate-agent-tube {}
 ", env!("CARGO_PKG_VERSION"))),
@@ -315,6 +353,11 @@ fn handle(mut s: TcpStream) {
         "/v1/logout" => dev(&q).map(|d| {
             acct::logout(d);
             "s none\n".to_owned()
+        }),
+        // « Regarder en tant qu'invité » : la TV (profil invité) passe sans compte Google
+        "/v1/guest" => dev(&q).map(|d| {
+            acct::set_guest(d);
+            "s ok\n".to_owned()
         }),
         "/v1/me" => acct_of(&q).map(|a| {
             // @identifiant et e-mail : « Qui regarde ? », écrans du code de verrouillage

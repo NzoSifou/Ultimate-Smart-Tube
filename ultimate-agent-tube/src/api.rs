@@ -22,6 +22,32 @@ fn num(v: &Value) -> u64 {
     v.as_str().and_then(|s| s.parse().ok()).or(v.as_u64()).unwrap_or(0)
 }
 
+/// Carte d'une vidéo de l'API officielle (vidéos tendance de l'accueil invité).
+pub fn popular_tile(it: &Value) -> Option<crate::home::Tile> {
+    let id = it["id"].as_str()?.to_owned();
+    let sn = &it["snippet"];
+    let views = num(&it["statistics"]["viewCount"]);
+    let v = match views {
+        0..1000 => format!("{views} vues"),
+        1000..1_000_000 => format!("{} k vues", views / 1000),
+        _ => format!("{},{} M de vues", views / 1_000_000, views % 1_000_000 / 100_000),
+    };
+    let live = sn["liveBroadcastContent"].as_str() == Some("live");
+    Some(crate::home::Tile {
+        id,
+        title: clean(sn["localized"]["title"].as_str().or(sn["title"].as_str()).unwrap_or("")).replace('\n', " "),
+        ch: clean(sn["channelTitle"].as_str().unwrap_or("")),
+        meta: v.replace(".", " "),
+        dur: if live { String::new() } else { iso_dur(it["contentDetails"]["duration"].as_str().unwrap_or("")) },
+        live,
+        short: false,
+        pct: 0,
+        th: String::new(),
+        start: 0,
+        badges: String::new(),
+    })
+}
+
 /// "PT1H2M3S" -> "1:02:03"
 fn iso_dur(s: &str) -> String {
     let (mut h, mut m, mut sec, mut n) = (0u64, 0u64, 0u64, 0u64);
@@ -89,8 +115,11 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
     let ch = sn["channelId"].as_str().ok_or("vidéo introuvable")?.to_owned();
     let st = &it["statistics"];
     let c = channel_info(&tok, &ch, "snippet,statistics")?;
-    let rating = api_get(&format!("{API}/videos/getRating?id={id}"), &tok)?["items"][0]["rating"].as_str().unwrap_or("none").to_owned();
-    let subbed = subscription_id(&tok, &ch)?.is_some();
+    let (rating, subbed) = if tok.is_empty() {
+        ("none".to_owned(), false)
+    } else {
+        (api_get(&format!("{API}/videos/getRating?id={id}"), &tok)?["items"][0]["rating"].as_str().unwrap_or("none").to_owned(), subscription_id(&tok, &ch)?.is_some())
+    };
     let mut o = format!(
         "t {}\nc {}\nn {}\ns {}\nS {}\nv {}\nl {}\nr {}\np {}\n",
         clean(sn["localized"]["title"].as_str().or(sn["title"].as_str()).unwrap_or("")).replace('\n', " "),
