@@ -873,6 +873,40 @@ pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Resu
     Ok("ok\n".into())
 }
 
+/// Notifications YouTube du compte (cloche des chaînes, comme sur le téléphone), par la session web : vidéos
+/// annoncées (identifiant, texte de la notification), les plus récentes d'abord. Lecture seule (la liste n'est
+/// pas marquée comme lue).
+pub fn notifications(dev: &str) -> Result<Vec<(String, String)>, String> {
+    let c = session(dev, "")?;
+    let v = innertube("notification/get_notification_menu", &c, json!({"notificationsMenuRequestType": "NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX"}))?;
+    fn all<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(n) = m.get("notificationRenderer") {
+                    out.push(n);
+                    return;
+                }
+                m.values().for_each(|x| all(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| all(x, out)),
+            _ => {}
+        }
+    }
+    let mut ns = Vec::new();
+    all(&v, &mut ns);
+    let txt = |v: &Value| -> String {
+        v["simpleText"].as_str().map(str::to_owned).unwrap_or_else(|| v["runs"].as_array().map(|r| r.iter().filter_map(|x| x["text"].as_str()).collect()).unwrap_or_default())
+    };
+    Ok(ns
+        .into_iter()
+        .filter_map(|n| {
+            let id = n["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str()?.to_owned();
+            Some((id, txt(&n["shortMessage"]).replace(['\t', '\n', '\r'], " ")))
+        })
+        .take(20)
+        .collect())
+}
+
 /// Change les notifications d'une chaîne (jeton d'un choix donné par `notif_get`).
 pub fn notif_set(dev: &str, c: &str, params: &str) -> Result<String, String> {
     let c = session(dev, c)?;

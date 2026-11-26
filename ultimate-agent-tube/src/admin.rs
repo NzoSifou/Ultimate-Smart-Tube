@@ -94,10 +94,6 @@ fn with_tvs<R>(f: impl FnOnce(&mut HashMap<String, Tv>) -> R) -> R {
     f(g.as_mut().unwrap())
 }
 
-/// TV d'un profil (dernière vue avec cet identifiant).
-pub fn tv_of(dev: &str) -> Option<String> {
-    with_tvs(|m| m.iter().filter(|(_, t)| t.devs.iter().any(|d| d == dev)).max_by_key(|(_, t)| t.seen).map(|(k, _)| k.clone()))
-}
 
 /// Requête d'une TV (en-tête X-UT-TV) pour un de ses profils : mémorisée (liste des TV, droits).
 pub fn seen(hdr: &str, dev: &str) {
@@ -246,6 +242,24 @@ pub fn get_u64(k: &str) -> u64 {
     get(k).parse().unwrap_or(0)
 }
 
+/// Réglage écrit tel quel (clés techniques : ha_key…).
+pub fn set_raw(k: &str, v: &str) -> Result<(), String> {
+    set(k, v)
+}
+
+/// Profils (identifiants serveur) des TV désignées : nom de code, nom défini dans admins.txt, ou « all ».
+pub fn devs_of(tv: &str) -> Vec<String> {
+    let tv = tv.trim().to_lowercase();
+    let names: HashMap<String, String> = fs::read_to_string(RULES)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .filter_map(|l| l.split_once('=').map(|(n, c)| (n.trim().to_lowercase(), c.trim().to_lowercase())))
+        .collect();
+    let want = names.get(&tv).cloned().unwrap_or(tv);
+    with_tvs(|m| m.iter().filter(|(k, _)| want == "all" || want == "*" || code(k) == want).flat_map(|(_, t)| t.devs.clone()).collect())
+}
+
 fn set(k: &str, v: &str) -> Result<(), String> {
     let s = fs::read_to_string(CFG).unwrap_or_else(|_| "# Réglages du serveur Ultimate Agent Tube (clé = valeur), aussi modifiables depuis une TV administratrice.\n".into());
     let mut found = false;
@@ -302,8 +316,9 @@ pub fn page(tv: &str, dev: &str) -> Result<String, String> {
         o.push_str(&format!("c\t{k}\t{t}\t{d}\t{cur}\t{}\n", opts.iter().map(|(l, v)| format!("{l}={v}")).collect::<Vec<_>>().join("|")));
     }
     // informations
-    let ha = if get("ha_url").is_empty() { "Non configuré (ha_url et ha_token dans data/server.txt)".to_owned() } else { format!("Relié à {}", get("ha_url")) };
+    let ha = if get("ha_url").is_empty() || get("ha_webhook").is_empty() { "Non configuré (ha_url et ha_webhook dans data/server.txt)".to_owned() } else { format!("Webhook {} sur {}", get("ha_webhook"), get("ha_url")) };
     o.push_str(&format!("i\tHome Assistant\t{ha}\n"));
+    o.push_str(&format!("i\tClé des commandes de Home Assistant\t{}\n", get("ha_key")));
     let (n, sz) = crate::preload::stats();
     o.push_str(&format!("i\tVidéos préchargées\t{n} ({:.1} Go)\n", sz as f64 / 1e9));
     let snap = with_tvs(|m| m.clone());

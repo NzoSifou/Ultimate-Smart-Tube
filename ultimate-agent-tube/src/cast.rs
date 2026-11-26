@@ -580,6 +580,18 @@ pub fn tele_dev(key: &str) -> Result<String, String> {
     devs.into_iter().find(|d| tele_key(d) == key).ok_or_else(|| "TV inconnue : actualisez la liste".to_owned())
 }
 
+/// Commande pour une TV (Home Assistant) : refusée si l'appli n'y est pas ouverte.
+pub fn push_cmd(dev: &str, cmd: &str) -> Result<(), String> {
+    let s = SCREENS.lock().unwrap().get_or_insert_default().get(dev).cloned().ok_or("TV jamais vue par le cast")?;
+    let mut g = s.st.lock().unwrap();
+    if g.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(40)) {
+        return Err("appli fermée".into());
+    }
+    g.cmds.push_back(cmd.to_owned());
+    s.cv.notify_all();
+    Ok(())
+}
+
 /// Commande de la page pour une TV : « p » + vidéo (lecture), play, pause, next, prev, stop.
 pub fn tele_send(key: &str, c: &str, id: &str) -> Result<String, String> {
     let dev = tele_dev(key)?;

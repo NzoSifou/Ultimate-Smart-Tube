@@ -26,6 +26,7 @@ mod chat;
 mod lyrics;
 mod dearrow;
 mod endscreen;
+mod ha;
 mod history;
 mod link;
 mod preload;
@@ -385,6 +386,23 @@ fn handle(mut s: TcpStream) {
         "/v1/app/version" => std::fs::read_to_string("dist/version.txt").map_err(|_| "aucune version publiée".to_owned()),
         "/v1/play" => play(&q, &host),
         // administration du serveur (droits : data/admins.txt, sur le serveur seulement)
+        // Home Assistant : commandes pour les TV (clé ha_key), et changements de lecture des TV vers Home Assistant
+        "/v1/ha" => ha::cmd(q.get("key").copied().unwrap_or(""), q.get("do").copied().unwrap_or(""), &pct(q.get("tv").copied().unwrap_or("all")), q.get("id").copied().unwrap_or("")),
+        "/v1/ha/state" => dev(&q).map(|d| {
+            ha::state(&tvh, d, q.get("v").copied().unwrap_or(""), q.get("st").and_then(|s| s.parse().ok()).unwrap_or(-1));
+            String::new()
+        }),
+        // nouvelles vidéos à annoncer sur la TV (réglage du serveur « notify ») : « n id TAB texte »
+        "/v1/new" => acct_of(&q).and_then(|a| {
+            let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+            match admin::get("notify").as_str() {
+                "0" => Ok(String::new()),
+                // toutes les chaînes : fil des abonnements (vidéos publiées depuis `since`, sans les Shorts)
+                "all" => feed::get(&a).map(|v| v.iter().filter(|x| x.ts > since && !x.short).take(8).map(|x| format!("n {}\t{} a mis en ligne : {}\n", x.id, clean(&x.ch), clean(&x.title))).collect()),
+                // chaînes avec la cloche : les notifications YouTube du compte (session web)
+                _ => history::notifications(dev(&q)?).map(|v| v.iter().map(|(id, t)| format!("n {id}\t{}\n", clean(t))).collect()),
+            }
+        }),
         // réglages synchronisés entre les TV d'un compte, sauvegarde et restauration
         "/v1/prefs" => acct_of(&q).map(|a| prefs::get(&a.id)),
         "/v1/prefs/put" => acct_of(&q).and_then(|a| prefs::put(&a.id, &body_in)),
@@ -634,6 +652,7 @@ fn main() {
     let l = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|e| panic!("bind port {port}: {e}"));
     println!("ut-agent {} ({})", env!("CARGO_PKG_VERSION"), env!("UT_RUSTC"));
     admin::init();
+    ha::init();
     thread::spawn(yt::warm);
     thread::spawn(preload::background);
     thread::spawn(feed::background);

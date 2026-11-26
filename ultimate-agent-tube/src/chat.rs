@@ -45,7 +45,9 @@ fn runs(v: &Value) -> String {
         .map(|r| match r["text"].as_str() {
             Some(t) => t.to_owned(),
             // émoji : son raccourci (« :face-with-tears-of-joy: ») ou le caractère lui-même
-            None => r["emoji"]["emojiId"].as_str().filter(|e| e.chars().count() <= 4).map(str::to_owned).or_else(|| r["emoji"]["shortcuts"][0].as_str().map(str::to_owned)).unwrap_or_default(),
+            // (émojis propres à la chaîne : images, pas de caractère : ignorés)
+            None if r["emoji"]["isCustomEmoji"].as_bool() == Some(true) => String::new(),
+            None => r["emoji"]["emojiId"].as_str().filter(|e| e.chars().count() <= 4).map(str::to_owned).unwrap_or_default(),
         })
         .collect()
 }
