@@ -303,6 +303,9 @@ fn handle(mut s: TcpStream) {
         "/health" => Ok("ok".to_owned()),
         // notes de la dernière version publiée (description de sa release GitHub)
         "/v1/app/changelog" => Ok(std::fs::read_to_string("dist/changelog.txt").unwrap_or_default()),
+        // identification : la TV (accueil, Paramètres › Serveur) vérifie qu'elle parle bien à ce serveur
+        "/v1/hello" => Ok(format!("ultimate-agent-tube {}
+", env!("CARGO_PKG_VERSION"))),
         "/v1/app/version" => std::fs::read_to_string("dist/version.txt").map_err(|_| "aucune version publiée".to_owned()),
         "/v1/play" => play(&q),
         "/v1/login/start" => dev(&q).and_then(acct::login_start).map(|(c, u, x)| format!("c {c}\nu {u}\nx {x}\n")),
