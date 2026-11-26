@@ -662,10 +662,15 @@ pub fn watched(a: &Acct) -> std::collections::HashMap<String, u8> {
     m
 }
 
+/// Accueil en mémoire oublié (administration : toutes les TV le rechargent).
+pub fn clear_cache() {
+    *CACHE.lock().unwrap() = None;
+}
+
 /// Accueil du compte, gardé 5 min (`fresh` : redemandé à YouTube, la progression des vidéos a pu changer).
 pub fn get(a: &Acct, fresh: bool) -> Result<Arc<Vec<Shelf>>, String> {
     if let Some((t, v)) = CACHE.lock().unwrap().get_or_insert_default().get(&a.id) {
-        if !fresh && t.elapsed() < Duration::from_secs(300) {
+        if !fresh && t.elapsed() < Duration::from_secs(crate::admin::get_u64("home_cache").max(30)) {
             return Ok(v.clone());
         }
     }

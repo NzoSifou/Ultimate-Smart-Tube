@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const REFRESH: Duration = Duration::from_secs(10 * 60);
+/// Actualisation des abonnements (réglage du serveur « feed_refresh », en minutes).
+fn every() -> Duration {
+    Duration::from_secs(crate::admin::get_u64("feed_refresh").clamp(1, 120) * 60)
+}
 const SUBS_TTL: Duration = Duration::from_secs(6 * 3600);
 const KEEP: usize = 400;
 
@@ -224,7 +227,7 @@ pub fn background() {
         for a in acct::accounts() {
             kick(&a.id);
         }
-        thread::sleep(REFRESH);
+        thread::sleep(every());
     }
 }
 
@@ -236,7 +239,7 @@ pub fn get(a: &Acct) -> Result<Arc<Vec<Vid>>, String> {
             let mut g = FEEDS.lock().unwrap();
             let f = g.get_or_insert_default().entry(a.id.clone()).or_default();
             if f.at.is_some() {
-                if f.at.is_some_and(|x| x.elapsed() > REFRESH) && !f.busy {
+                if f.at.is_some_and(|x| x.elapsed() > every()) && !f.busy {
                     drop(g);
                     kick(&a.id);
                     continue;

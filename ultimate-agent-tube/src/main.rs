@@ -16,6 +16,7 @@
 //! GET /v1/thumb?id=..          -> JPEG 320x180 (cache)
 //! Erreur : "e <message>"
 mod acct;
+mod admin;
 mod api;
 mod feed;
 mod home;
@@ -25,6 +26,8 @@ mod dearrow;
 mod endscreen;
 mod history;
 mod link;
+mod preload;
+mod prefs;
 mod ryd;
 mod sponsor;
 mod yt;
@@ -125,7 +128,7 @@ fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ")
 }
 
-fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
+fn play(q: &HashMap<&str, &str>, host: &str) -> Result<String, String> {
     let id = q.get("id").filter(|s| s.len() == 11).ok_or("id manquant")?;
     let caps = yt::Caps {
         codecs: q.get("c").unwrap_or(&"av01,vp9,avc1").split(',').map(str::to_owned).collect(),
@@ -140,6 +143,16 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
     let (p, cached) = yt::player(id)?;
     let (v, a) = yt::pick(&p, &caps);
     let (v, a) = (v.ok_or("aucune vidéo compatible")?, a.ok_or("aucune audio")?);
+    // préchargement « À regarder plus tard » : formats choisis par les TV de ce compte, et adresses locales
+    let acc = q.get("dev").and_then(|d| acct::account_of(d));
+    if let Some(acc) = &acc {
+        preload::note_caps(&acc.id, &caps);
+    }
+    let pl = if p.live { None } else { preload::local(id, v, a, host) };
+    let (vurl, aurl) = match &pl {
+        Some((x, y)) => (x.as_str(), y.as_str()),
+        None => (v.url.as_str(), a.url.as_str()),
+    };
     if p.live {
         println!("play {id} : direct, segments de {} s, DVR {} ({} s)", p.seg, p.dvr, p.maxdvr);
     }
@@ -152,7 +165,7 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         if v.hdr { " HDR" } else { "" },
         if a.atrack.is_empty() { a.codec.clone() } else { format!("{} [{}]", a.codec, a.atrack) },
         t.elapsed().as_millis(),
-        if cached { ", cache" } else { "" }
+        if pl.is_some() { ", préchargée" } else if cached { ", cache" } else { "" }
     );
     // « #L » (jamais envoyé à googlevideo) : direct en cours, la TV démarre au bord du direct
     let tag = if p.live { "#L" } else { "" };
@@ -167,12 +180,12 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         v.h,
         v.fps,
         v.clen,
-        v.url,
+        vurl,
         a.itag,
         a.mime,
         a.codec,
         a.clen,
-        a.url
+        aurl
     ) + &if p.live { format!("L {} {} {}\n", p.seg.max(1), p.dvr as u8, p.maxdvr) } else { String::new() }
         + &format!("g {:.2}
 ", a.loud)
@@ -248,7 +261,7 @@ fn handle(mut s: TcpStream) {
         return;
     }
     // lire tous les en-têtes : fermer avec des octets non lus provoque un RST qui écrase la réponse
-    let (mut h, mut clen, mut host, mut tok, mut view, mut sess) = (String::new(), 0usize, String::new(), String::new(), String::new(), String::new());
+    let (mut h, mut clen, mut host, mut tok, mut view, mut sess, mut tvh) = (String::new(), 0usize, String::new(), String::new(), String::new(), String::new(), String::new());
     while rd.read_line(&mut h).is_ok_and(|n| n > 2) {
         if let Some((k, v)) = h.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
@@ -259,11 +272,19 @@ fn handle(mut s: TcpStream) {
                 sess = v.trim().chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect();
             } else if k.trim().eq_ignore_ascii_case("x-ut-view") {
                 view = v.trim().chars().filter(|c| !c.is_control()).take(200).collect();
+            } else if k.trim().eq_ignore_ascii_case("x-ut-tv") {
+                // identité de la TV : « identifiant version nom » (droits d'administrateur, liste des TV)
+                tvh = v.trim().chars().filter(|c| !c.is_control()).take(200).collect();
             } else if k.trim().eq_ignore_ascii_case("host") {
                 host = v.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']')).take(100).collect();
             }
         }
         h.clear();
+    }
+    // vidéo préchargée (« À regarder plus tard ») servie à la TV, connexion gardée ouverte
+    if line.starts_with("GET /v1/pl/") || line.starts_with("HEAD /v1/pl/") {
+        preload::serve(&s, &mut rd, &line);
+        return;
     }
     // corps : 32 Ko au plus, 1 Mo pour la page de liaison (fichier cookies.txt complet)
     let big = line.starts_with("POST /lier ") || line.starts_with("POST /v1/web/push ");
@@ -273,6 +294,12 @@ fn handle(mut s: TcpStream) {
     }
     let body_in = String::from_utf8_lossy(&body_in).into_owned();
     let (path, q) = query(line.split(' ').nth(1).unwrap_or("/"));
+    let tv: String = tvh.split(' ').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
+    if !tv.is_empty() {
+        if let Some(d) = q.get("dev").copied().filter(|d| !d.is_empty() && d.len() <= 64 && d.bytes().all(|b| b.is_ascii_alphanumeric())) {
+            admin::seen(&tvh, d);
+        }
+    }
     // DeArrow demandé par la TV : 1 titres, 2 miniatures
     let da: u8 = q.get("da").and_then(|v| v.parse().ok()).unwrap_or(0);
     // page de liaison de la session web (historique), ouverte depuis un ordinateur
@@ -347,7 +374,16 @@ fn handle(mut s: TcpStream) {
         "/v1/hello" => Ok(format!("ultimate-agent-tube {}
 ", env!("CARGO_PKG_VERSION"))),
         "/v1/app/version" => std::fs::read_to_string("dist/version.txt").map_err(|_| "aucune version publiée".to_owned()),
-        "/v1/play" => play(&q),
+        "/v1/play" => play(&q, &host),
+        // administration du serveur (droits : data/admins.txt, sur le serveur seulement)
+        // réglages synchronisés entre les TV d'un compte, sauvegarde et restauration
+        "/v1/prefs" => acct_of(&q).map(|a| prefs::get(&a.id)),
+        "/v1/prefs/put" => acct_of(&q).and_then(|a| prefs::put(&a.id, &body_in)),
+        "/v1/prefs/backup" => acct_of(&q).and_then(|a| prefs::backup(&a.id, &body_in)),
+        "/v1/prefs/restore" => acct_of(&q).and_then(|a| prefs::restore(&a.id)),
+        "/v1/admin" => dev(&q).and_then(|d| admin::page(&tv, d)),
+        "/v1/admin/set" => dev(&q).and_then(|d| admin::set_opt(&tv, d, q.get("k").copied().unwrap_or(""), &pct(q.get("v").copied().unwrap_or("")))),
+        "/v1/admin/do" => dev(&q).and_then(|d| admin::act(&tv, d, q.get("a").copied().unwrap_or(""))),
         "/v1/login/start" => dev(&q).and_then(acct::login_start).map(|(c, u, x)| format!("c {c}\nu {u}\nx {x}\n")),
         "/v1/login/status" => dev(&q).map(|d| format!("s {}\n", acct::login_status(d))),
         "/v1/logout" => dev(&q).map(|d| {
@@ -355,9 +391,12 @@ fn handle(mut s: TcpStream) {
             "s none\n".to_owned()
         }),
         // « Regarder en tant qu'invité » : la TV (profil invité) passe sans compte Google
-        "/v1/guest" => dev(&q).map(|d| {
+        "/v1/guest" => dev(&q).and_then(|d| {
+            if admin::get("guest") == "0" {
+                return Err("mode invité désactivé sur ce serveur".into());
+            }
             acct::set_guest(d);
-            "s ok\n".to_owned()
+            Ok("s ok\n".to_owned())
         }),
         "/v1/me" => acct_of(&q).map(|a| {
             // @identifiant et e-mail : « Qui regarde ? », écrans du code de verrouillage
@@ -567,7 +606,9 @@ fn main() {
     let port: u16 = std::env::var("SERVER_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(47820);
     let l = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|e| panic!("bind port {port}: {e}"));
     println!("ut-agent {} ({})", env!("CARGO_PKG_VERSION"), env!("UT_RUSTC"));
+    admin::init();
     thread::spawn(yt::warm);
+    thread::spawn(preload::background);
     thread::spawn(feed::background);
     thread::spawn(history::keeper);
     thread::spawn(dearrow::warm_loop);

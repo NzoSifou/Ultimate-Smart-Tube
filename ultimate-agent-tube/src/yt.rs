@@ -225,6 +225,7 @@ pub fn player(id: &str) -> Result<(Player, bool), String> {
 }
 
 /// Capacités de l'appareil, transmises par la TV.
+#[derive(Clone)]
 pub struct Caps {
     pub codecs: Vec<String>, // ordre de préférence : av01, vp9, avc1
     pub max_h: i64,
