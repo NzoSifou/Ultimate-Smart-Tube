@@ -99,6 +99,15 @@ fn tile(t: &Value) -> Option<Tile> {
     }
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
     let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
+    // DIAG temporaire : structure des tuiles Shorts (badge « Nouveauté »)
+    if short {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4 {
+            let mut h = t["header"].clone();
+            if let Some(o) = h.as_object_mut() { for (_, v) in o.iter_mut() { if let Some(m) = v.as_object_mut() { m.remove("thumbnail"); } } }
+            println!("DIAG short header {}", h.to_string().chars().take(1500).collect::<String>());
+        }
+    }
     let chan = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.len() == 24 && b.starts_with("UC"));
     if let (Some(ch), Some(p)) = (chan, oc["browseEndpoint"]["params"].as_str()) {
         if t["style"].as_str() == Some("TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR") {

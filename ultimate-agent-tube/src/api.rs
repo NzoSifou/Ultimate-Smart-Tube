@@ -336,8 +336,17 @@ pub fn avatar(a: &Acct, ch: &str) -> Result<Vec<u8>, String> {
         Some(u) => u,
         None => {
             let tok = acct::token(a)?;
-            channel_info(&tok, ch, "snippet")?;
-            AVATARS.lock().unwrap().get_or_insert_default().get(ch).cloned().ok_or("avatar introuvable")?
+            let found = channel_info(&tok, ch, "snippet").ok().and_then(|_| AVATARS.lock().unwrap().get_or_insert_default().get(ch).cloned());
+            match found {
+                Some(u) => u,
+                // compte de la TV sans chaîne YouTube : photo de son compte Google
+                None => {
+                    let acc = acct::accounts().into_iter().find(|x| x.id == ch).ok_or("avatar introuvable")?;
+                    let u = crate::home::account_ids(&acc)?.photo.ok_or("avatar introuvable")?;
+                    AVATARS.lock().unwrap().get_or_insert_default().insert(ch.to_owned(), u.clone());
+                    u
+                }
+            }
         }
     };
     square_jpeg(&u)

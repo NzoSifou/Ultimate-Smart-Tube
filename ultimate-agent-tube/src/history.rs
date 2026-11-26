@@ -526,6 +526,8 @@ pub struct Ids {
     pub gaia: Option<String>,
     /// @identifiant de la chaîne
     pub handle: Option<String>,
+    /// photo du compte Google (compte sans chaîne YouTube : avatar de « Qui regarde ? »)
+    pub photo: Option<String>,
 }
 
 pub fn ids_of(v: &Value) -> Ids {
@@ -551,6 +553,9 @@ pub fn ids_of(v: &Value) -> Ids {
                 }
                 if o.handle.is_none() {
                     o.handle = m.get("channelHandle").and_then(txt).filter(|h| h.starts_with('@'));
+                }
+                if o.photo.is_none() {
+                    o.photo = m.get("accountPhoto").and_then(|p| p["thumbnails"].as_array()).and_then(|t| t.last()).and_then(|t| t["url"].as_str()).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() });
                 }
                 // client TV : l'e-mail est la ligne sous le nom du compte (« accountByline »)
                 if o.email.is_none() {

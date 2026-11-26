@@ -143,6 +143,8 @@ fn play(q: &HashMap<&str, &str>) -> Result<String, String> {
         // pistes audio (doublages) : « A identifiant TAB nom TAB défaut », puis celle choisie
         + &yt::atracks(&p).iter().map(|t| format!("A {}\t{}\t{}\n", clean(&t.0), clean(&t.1), t.2 as u8)).collect::<String>()
         + &if a.atrack.is_empty() { String::new() } else { format!("k {}\n", a.atrack) }
+        // piste son doublée automatiquement par YouTube (étiquette « Doublée automatiquement » des Shorts)
+        + if a.url.contains("acont%3Ddubbed-auto") { "D 1\n" } else { "" }
         // qualités disponibles (⚙ → Qualité ne propose que celles-ci)
         + &format!("q {}
 ", yt::quals(&p, &caps).iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")))

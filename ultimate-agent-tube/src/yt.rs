@@ -250,6 +250,9 @@ pub fn atracks(p: &Player) -> Vec<(String, String, bool)> {
             v.push((f.atrack.clone(), if orig { format!("{name} original") } else { name }, f.def_audio));
         }
     }
+    // ordre alphabétique des noms, accents ignorés (comme l'appli TV)
+    let key = |n: &str| n.to_lowercase().chars().map(|c| match c { 'à' | 'â' | 'ä' => 'a', 'é' | 'è' | 'ê' | 'ë' => 'e', 'î' | 'ï' => 'i', 'ô' | 'ö' => 'o', 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c', c => c }).collect::<String>();
+    v.sort_by_key(|t| key(&t.1));
     v
 }
 
