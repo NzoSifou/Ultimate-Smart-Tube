@@ -22,6 +22,8 @@ mod feed;
 mod home;
 mod cast;
 mod chapters;
+mod chat;
+mod lyrics;
 mod dearrow;
 mod endscreen;
 mod history;
@@ -148,7 +150,14 @@ fn play(q: &HashMap<&str, &str>, host: &str) -> Result<String, String> {
     if let Some(acc) = &acc {
         preload::note_caps(&acc.id, &caps);
     }
-    let pl = if p.live { None } else { preload::local(id, v, a, host) };
+    // vidéo préchargée lisible par la TV : servie par ce serveur (réseau local)
+    let pre = if p.live { None } else { preload::pick(id, &p, &caps) };
+    let (v, a) = pre.unwrap_or((v, a));
+    let pl = pre.and_then(|(v, a)| preload::local(id, v, a, host));
+    // clip musical : paroles synchronisées cherchées tout de suite (piste de sous-titres « Paroles »)
+    if !p.live {
+        lyrics::warm(id, &p.title, p.dur_ms);
+    }
     let (vurl, aurl) = match &pl {
         Some((x, y)) => (x.as_str(), y.as_str()),
         None => (v.url.as_str(), a.url.as_str()),
@@ -406,9 +415,19 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         "/v1/next" => next(&q),
-        "/v1/cc" => vid(&q).and_then(|id| match q.get("i").and_then(|i| i.parse::<usize>().ok()) {
-            Some(i) => yt::cc_text(id, i),
-            None => yt::cc_list(id),
+        "/v1/cc" => vid(&q).and_then(|id| {
+            // paroles synchronisées (LRCLIB) : piste de plus pour les clips musicaux
+            let lyr = || yt::player(id).ok().and_then(|(p, _)| lyrics::find(id, &p.title, p.dur_ms));
+            match q.get("i").and_then(|i| i.parse::<usize>().ok()) {
+                Some(lyrics::LYRICS) => lyr().ok_or_else(|| "paroles introuvables".to_owned()),
+                Some(i) => yt::cc_text(id, i),
+                None => yt::cc_list(id).map(|s| s + &if lyr().is_some() { format!("t {}\tparoles\tParoles synchronisées\t0\n", lyrics::LYRICS) } else { String::new() }),
+            }
+        }),
+        // chat d'un direct (lecture seule)
+        "/v1/chat" => vid(&q).and_then(|id| {
+            let c = pct(q.get("c").copied().unwrap_or(""));
+            if c.len() > 2000 || c.contains(['\n', '\r', '\t']) { Err("jeton invalide".into()) } else { chat::get(id, &c) }
         }),
         "/v1/menu" => acct_of(&q).and_then(|a| home::menu(&a, vid(&q)?)),
         "/v1/menu_do" => acct_of(&q).and_then(|a| home::menu_do(&a, vid(&q)?, q.get("i").and_then(|i| i.parse().ok()).ok_or("i")?)),
@@ -533,8 +552,10 @@ fn handle(mut s: TcpStream) {
                 thread::spawn(move || chapters::get(&id))
             };
             let mut s = api::video(&a, id)?;
-            if let Ok(c) = ch.join() {
-                s.push_str(&c);
+            match ch.join() {
+                Ok(c) if !c.is_empty() => s.push_str(&c),
+                // pas de chapitres YouTube : ceux de la communauté SponsorBlock
+                _ => s.push_str(&sponsor::chapters(id)),
             }
             if let Some(d) = rd.and_then(|h| h.join().ok().flatten()) {
                 s.push_str(&format!("x {d}
@@ -589,6 +610,12 @@ fn handle(mut s: TcpStream) {
     };
     let r = if da & 1 != 0 && matches!(path, "/v1/home" | "/v1/next" | "/v1/subs" | "/v1/browse" | "/v1/history/page" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
         r.map(dearrow::apply)
+    } else {
+        r
+    };
+    // SponsorBlock : vidéos entièrement sponsorisées / en accès exclusif étiquetées sur les cartes
+    let r = if matches!(path, "/v1/home" | "/v1/next" | "/v1/browse" | "/v1/history/page" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
+        r.map(sponsor::badges)
     } else {
         r
     };

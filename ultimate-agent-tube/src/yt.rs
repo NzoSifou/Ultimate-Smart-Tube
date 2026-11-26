@@ -303,7 +303,7 @@ fn lang_fr(l: &str) -> Option<&'static str> {
     })
 }
 
-fn fam(codec: &str) -> &'static str {
+pub fn fam(codec: &str) -> &'static str {
     if codec.starts_with("av01") {
         "av01"
     } else if codec.starts_with("vp9") || codec.starts_with("vp09") {

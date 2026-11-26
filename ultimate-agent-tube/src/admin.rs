@@ -274,7 +274,7 @@ pub const OPTS: &[Opt] = &[
     ("home_cache", "Accueil gardé en mémoire", "Durée pendant laquelle l'accueil d'un compte est resservi sans redemander à YouTube", &[("1 minute", "60"), ("5 minutes", "300"), ("15 minutes", "900")], "300"),
     ("guest", "Mode invité", "Les TV peuvent « Regarder en tant qu'invité » (sans compte Google)", &[("Autorisé", "1"), ("Interdit", "0")], "1"),
     ("preload", "Préchargement « À regarder plus tard »", "Le serveur télécharge à l'avance les vidéos de la playlist « À regarder plus tard » de chaque compte : démarrage immédiat depuis le réseau local", &[("Désactivé", "0"), ("Début des vidéos (2 minutes)", "start"), ("Vidéos entières", "full")], "0"),
-    ("preload_q", "Qualité préchargée", "Qualité maximale des vidéos préchargées (les TV qui demandent plus lisent YouTube directement)", &[("720p", "720"), ("1080p", "1080"), ("1440p", "1440"), ("2160p (4K)", "2160")], "1080"),
+    ("preload_q", "Qualité préchargée", "Comme les TV : la qualité qu'elles choisiraient (jusqu'à la 4K). Sinon, qualité maximale : la version préchargée est lue à la place d'une meilleure (démarrage immédiat)", &[("Comme les TV", "tv"), ("720p", "720"), ("1080p", "1080"), ("1440p", "1440")], "tv"),
     ("preload_gb", "Place du préchargement", "Au-delà, les vidéos préchargées les plus anciennes sont effacées", &[("2 Go", "2"), ("5 Go", "5"), ("10 Go", "10"), ("20 Go", "20"), ("50 Go", "50")], "10"),
     ("notify", "Nouvelles vidéos des abonnements", "Les TV affichent une notification pour chaque nouvelle vidéo d'une chaîne dont la cloche est activée, ou de toutes les chaînes", &[("Chaînes avec la cloche", "bell"), ("Toutes les chaînes", "all"), ("Aucune notification", "0")], "bell"),
 ];

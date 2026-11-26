@@ -57,14 +57,25 @@ pub fn clear() {
     let _ = fs::remove_dir_all(DIR);
 }
 
-/// Lecture : adresses locales si la vidéo et l'audio choisis sont préchargés (au moins le début).
-pub fn local(id: &str, v: &yt::Fmt, a: &yt::Fmt, host: &str) -> Option<(String, String)> {
-    if admin::get("preload") == "0" || host.is_empty() {
+/// Lecture : la meilleure vidéo et l'audio préchargés que la TV sait lire (au moins le début), à la place de
+/// ceux qu'elle aurait eus de YouTube.
+pub fn pick<'a>(id: &str, p: &'a yt::Player, c: &yt::Caps) -> Option<(&'a yt::Fmt, &'a yt::Fmt)> {
+    if admin::get("preload") == "0" || !c.atrack.is_empty() {
         return None;
     }
-    let (gv, _) = have(id, v.itag)?;
-    let (ga, _) = have(id, a.itag)?;
-    if gv < 1 << 20 || ga < 64 << 10 {
+    let ok = |f: &yt::Fmt, min: u64| have(id, f.itag).is_some_and(|(g, _)| g >= min);
+    let v = p
+        .fmts
+        .iter()
+        .filter(|f| f.mime.starts_with("video/") && c.codecs.iter().any(|x| x == yt::fam(&f.codec)) && yt::qual(f) <= c.max_h && f.fps <= c.max_fps && (c.hdr || !f.hdr) && ok(f, 1 << 20))
+        .max_by_key(|f| (yt::qual(f), f.fps))?;
+    let a = p.fmts.iter().filter(|f| f.mime.starts_with("audio/") && c.audio.iter().any(|x| f.codec.starts_with(x.as_str())) && ok(f, 64 << 10)).max_by_key(|f| f.br)?;
+    Some((v, a))
+}
+
+/// Adresses locales d'une vidéo et d'un audio préchargés.
+pub fn local(id: &str, v: &yt::Fmt, a: &yt::Fmt, host: &str) -> Option<(String, String)> {
+    if host.is_empty() {
         return None;
     }
     // date d'accès : les plus anciennes partent en premier quand la place manque
@@ -172,7 +183,10 @@ pub fn background() {
                     drc: false,
                     atrack: String::new(),
                 });
-                let caps = yt::Caps { max_h: caps.max_h.min(admin::get_u64("preload_q").max(360) as i64), ..caps };
+                let caps = match admin::get_u64("preload_q") {
+                    0 => caps,
+                    q => yt::Caps { max_h: caps.max_h.min(q.max(360) as i64), ..caps },
+                };
                 let ids: Vec<String> = match crate::home::page(&a, "VLWL") {
                     Ok(s) => s.lines().filter_map(|l| l.strip_prefix("h\t")).filter_map(|l| l.split('\t').next()).filter(|id| id.len() == 11).map(str::to_owned).take(MAX_VIDEOS).collect(),
                     Err(e) => {
