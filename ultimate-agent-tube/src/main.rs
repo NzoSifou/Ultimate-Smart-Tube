@@ -472,6 +472,7 @@ fn handle(mut s: TcpStream) {
             let t = pct(q.get("t").copied().unwrap_or("")).replace(['\r'], "");
             if t.trim().is_empty() || t.len() > 9000 { Err("texte vide".into()) } else { history::comment_post(d, &body_in, vid(&q)?, t.trim()) }
         }),
+        "/v1/dbg_cm" => dev(&q).and_then(|d| history::dbg_comments(d, vid(&q)?)),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
         "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),
         "/v1/sub" => acct_of(&q).and_then(|a| api::subscribe(&a, chan(&q)?, q.get("on") == Some(&"1"))),

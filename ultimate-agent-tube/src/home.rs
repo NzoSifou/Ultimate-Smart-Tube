@@ -99,15 +99,6 @@ fn tile(t: &Value) -> Option<Tile> {
     }
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
     let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
-    // DIAG temporaire : structure des tuiles Shorts (badge « Nouveauté »)
-    if short {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4 {
-            let mut h = t["header"].clone();
-            if let Some(o) = h.as_object_mut() { for (_, v) in o.iter_mut() { if let Some(m) = v.as_object_mut() { m.remove("thumbnail"); } } }
-            println!("DIAG short header {}", h.to_string().chars().take(1500).collect::<String>());
-        }
-    }
     let chan = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.len() == 24 && b.starts_with("UC"));
     if let (Some(ch), Some(p)) = (chan, oc["browseEndpoint"]["params"].as_str()) {
         if t["style"].as_str() == Some("TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR") {
@@ -149,6 +140,16 @@ fn tile(t: &Value) -> Option<Tile> {
         .filter_map(|i| i["lineItemRenderer"]["badge"]["metadataBadgeRenderer"]["label"].as_str())
         .collect::<Vec<_>>()
         .join(",");
+    // Short : badge en haut à gauche de la miniature (« Nouveauté »), à la place des badges de la ligne
+    let badges = if short {
+        find(&t["header"], "thumbnailOverlayBadgeViewModel")
+            .filter(|b| b["position"].as_str().is_some_and(|p| p.ends_with("TOP_START")))
+            .and_then(|b| b["thumbnailBadges"][0]["thumbnailBadgeViewModel"]["text"].as_str())
+            .map(str::to_owned)
+            .unwrap_or_default()
+    } else {
+        badges
+    };
     note_menu(&id, t);
     Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th: String::new(), start, badges })
 }

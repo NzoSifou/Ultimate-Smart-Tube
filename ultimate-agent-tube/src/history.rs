@@ -726,6 +726,46 @@ pub fn comment_post(dev: &str, c: &str, v: &str, text: &str) -> Result<String, S
     Ok("ok Commentaire publié\n".into())
 }
 
+/// DIAG temporaire : structure des commentaires du site (jetons d'action), dans le journal.
+pub fn dbg_comments(dev: &str, v: &str) -> Result<String, String> {
+    let c = session(dev, "")?;
+    let r = innertube("next", &c, json!({"videoId": v}))?;
+    let tok = {
+        fn sections<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(s) = m.get("itemSectionRenderer") { out.push(s); }
+                    m.values().for_each(|x| sections(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| sections(x, out)),
+                _ => {}
+            }
+        }
+        let mut ss = Vec::new();
+        sections(&r, &mut ss);
+        let sec = ss.into_iter().find(|s| s["sectionIdentifier"].as_str() == Some("comment-item-section")).ok_or("pas de section")?;
+        find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).ok_or("fermés")?.to_owned()
+    };
+    let r2 = innertube("next", &c, json!({"continuation": tok}))?;
+    let muts = r2["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().cloned().unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    for m in &muts {
+        if let Some(p) = m["payload"].as_object() {
+            for (k, val) in p {
+                if seen.insert(k.clone()) {
+                    println!("DIAGCM {k} {}", val.to_string().chars().take(3000).collect::<String>());
+                }
+            }
+        }
+    }
+    // rendu du fil (commentThreadRenderer) : premier exemple
+    if let Some(t) = find_key(&r2, "commentThreadRenderer") {
+        println!("DIAGCM thread {}", t.to_string().chars().take(2500).collect::<String>());
+    }
+    Ok(format!("{} mutations
+", muts.len()))
+}
+
 /// Change les notifications d'une chaîne (jeton d'un choix donné par `notif_get`).
 pub fn notif_set(dev: &str, c: &str, params: &str) -> Result<String, String> {
     let c = session(dev, c)?;
