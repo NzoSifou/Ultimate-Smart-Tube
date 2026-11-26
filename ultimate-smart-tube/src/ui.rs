@@ -84,6 +84,8 @@ pub enum Ev {
     /// clavier TV : texte saisi ; fermé (true : Rechercher)
     ImeText(String),
     ImeDone(bool),
+    /// test d'une adresse de serveur : (adresse testée, version du serveur ou raison de l'échec)
+    SrvTest(String, Result<String, String>),
     /// mise à jour téléchargée, prête à installer (chemin, nom de version)
     Update(String, String),
     /// notes de la dernière version publiée ; recherche de mise à jour terminée (message)
@@ -175,10 +177,15 @@ pub struct Cfg {
     pub dev0: String,
     pub files: String,
     pub srv: String,
+    /// premier lancement : écran d'accueil (choix du serveur) avant tout le reste
+    pub onb: bool,
     pub dev: String,
     pub auto: Option<String>,
     pub caps: String,
 }
+
+/// Serveur proposé à l'écran d'accueil (nom publié en mDNS par le serveur du home lab).
+pub const SRV_DEFAULT: &str = "ultimate-smart-tube.local";
 
 static TX: OnceLock<Mutex<Sender<Ev>>> = OnceLock::new();
 /// 0 = connexion/chargement, 1 = navigation, 2 = lecture
@@ -323,9 +330,13 @@ pub fn start(c: Cfg) {
     let (tx, rx) = channel();
     let _ = TX.set(Mutex::new(tx));
     let c2 = c.clone();
+    let onb = c.onb;
     thread::Builder::new().name("ui".into()).spawn(move || run(c, rx)).unwrap();
-    spawn_boot(c2, 0);
-    crate::cast::start();
+    // écran d'accueil : rien ne part vers un serveur pas encore choisi
+    if !onb {
+        spawn_boot(c2, 0);
+        crate::cast::start();
+    }
 }
 
 /// Horloge en millisecondes (animations sans état : roue de chargement, squelettes).
@@ -1026,6 +1037,8 @@ struct St {
     acct_panel: Option<(String, usize, Option<Instant>)>,
     /// écran du code de verrouillage
     pin: Option<yt::Pin>,
+    /// adresse du serveur en cours de modification (écran d'accueil, ou Paramètres › Système › Serveur)
+    sed: Option<yt::SrvEd>,
     /// compte courant déverrouillé par son code (ou sans verrou)
     unlocked: bool,
     /// recherche vocale : écoute en cours, texte entendu, niveau sonore (lissé)
@@ -1790,6 +1803,9 @@ impl St {
     }
 
     fn key(&mut self, k: i32) -> bool {
+        if self.sed.as_ref().is_some_and(|e| e.onb) {
+            return self.key_sed(k);
+        }
         if self.pin.is_some() {
             return self.key_pin(k);
         }
@@ -2306,8 +2322,8 @@ impl St {
             let c = if sel { mix(FOC, BLACK, t) } else { FOC };
             gl.icon(icon, 78.0, y, 42, active, c);
             // mise à jour disponible : pastille rouge en haut à droite de l'icône
-            if id == R_UPD && self.update.is_some() {
-                gl.circle(97.0, y - 18.0, 8.0, [1.0, 0.13, 0.13, 1.0]);
+            if (id == R_UPD && self.update.is_some()) || (id == R_SET && self.web_alert()) {
+                gl.circle(97.0, y - 18.0, 8.0, yt::RED_DOT);
             }
             if t > 0.01 {
                 gl.alpha = t * a;
@@ -2585,6 +2601,9 @@ impl St {
     fn draw(&mut self, gl: &mut Gl) {
         gl.ox = 0.0;
         *self.foc_card.borrow_mut() = None;
+        if self.sed.as_ref().is_some_and(|e| e.onb) {
+            return self.draw_onb(gl);
+        }
         if self.pin.is_some() {
             return self.draw_pin(gl);
         }
@@ -2867,6 +2886,7 @@ fn new_st(c: Cfg) -> St {
         pinfo: HashMap::new(),
         acct_panel: None,
         pin: None,
+        sed: None,
         unlocked: false,
         vlisten: false,
         skips: vec![],
@@ -2897,8 +2917,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         thread::Builder::new().name(format!("thumb{i}")).spawn(move || thumbs(s, r)).unwrap();
     }
     let mut st = new_st(c.clone());
-    // plusieurs comptes, ou compte verrouillé : « Qui regarde ? » au démarrage
-    if profiles(&c).len() > 1 || prof_locked(&c, &c.dev) {
+    // premier lancement : choix du serveur (puis « Qui regarde ? ») ; plusieurs comptes, ou compte verrouillé :
+    // « Qui regarde ? » au démarrage
+    if c.onb {
+        st.sed = Some(yt::SrvEd::new(SRV_DEFAULT, true));
+    } else if profiles(&c).len() > 1 || prof_locked(&c, &c.dev) {
         st.open_picker(true);
     }
     let mut auto = c.auto.clone();
@@ -3034,6 +3057,25 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.skips = v;
                         dirty = true;
                     }
+                }
+                Ev::ImeText(t) if st.sed.is_some() => {
+                    if let Some(e) = st.sed.as_mut() {
+                        e.edited(&t);
+                    }
+                    dirty = true;
+                }
+                Ev::ImeDone(_) if st.sed.is_some() => {
+                    st.ime_open = false;
+                    if let Some(e) = st.sed.as_mut() {
+                        e.foc = 1;
+                    }
+                    dirty = true;
+                }
+                Ev::SrvTest(t, r) => {
+                    if let Some(e) = st.sed.as_mut().filter(|e| net::srv_norm(&e.text) == t) {
+                        e.result(r);
+                    }
+                    dirty = true;
                 }
                 Ev::ImeText(t) => {
                     if st.tab == 3 && st.ime_open {

@@ -94,6 +94,29 @@ sections.
   « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
 - [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
 
+### Paramètres, serveur et accueil (26 nov., demande de l'utilisateur)
+
+- [x] Icône à gauche de chaque réglage (comme les catégories). Vérifié sur la TV.
+- [x] Choix : boutons de 760 px (« Lecteur en permanence seulement » tient en entier) ; 5 choix et plus : boutons
+  moins hauts (les 5 de l'Horloge sont visibles) ; liste plus longue (couleurs) : chevron + « +6 » sous le dernier
+  bouton visible, chevron vers le haut quand des choix sont cachés au-dessus. Vérifié sur la TV.
+- [x] Pastille rouge quand aucune session web n'est liée (ou session expirée) : sur Paramètres (menu de gauche), sur
+  la catégorie « Compte et historique » et sur « Lier la session web ». **Pas vu sur la TV** (session liée).
+- [x] Aperçu vidéo avec le son (volume normalisé), réglage « Son de l'aperçu vidéo » (Affichage, activé par
+  défaut). Vérifié dans les journaux de la TV (piste opus décodée avec l'aperçu).
+- [x] Paramètres › Système › Serveur modifiable : champ (clavier de la TV, en mode adresse, champ affiché au-dessus
+  du clavier), « Tester » puis « Valider » (grisé tant que l'adresse n'est pas reconnue). Retour sans valider :
+  l'ancienne adresse reste. Le test exige le serveur Ultimate Agent Tube (/v1/hello) : un autre service web est
+  refusé. Valider : l'adresse est enregistrée (server.txt), l'appli bascule dessus sans redémarrer et reste sur
+  Système. Vérifié sur la TV (adresse fausse, autre service web sur :3000, .local, IP, Retour, Valider).
+- [x] Écran d'accueil au premier lancement (aucun fichier de compte) : « Bienvenue sur Ultimate Smart Tube »,
+  ultimate-smart-tube.local proposé, Tester puis Suivant (grisé avant un test réussi), puis « Qui regarde ? ».
+  Les TV déjà utilisées gardent 192.168.1.124 sans voir cet écran. Test forcé : `am start -n u.t/u.t.A --es srv
+  onboard`. Vérifié sur la TV.
+- [x] Résolution mDNS des noms .local dans l'appli (Android 10 ne la fait pas) : 2 ms sur la TV.
+- Note : un vrai redémarrage de l'appli est impossible (Android 10 bloque la relance d'une appli fermée) ; d'où la
+  bascule sur place.
+
 ### Paramètres par catégories (25 nov., demande de l'utilisateur)
 
 - [x] Deux niveaux : 8 catégories (Lecture, Télécommande et clavier, Affichage, Contenus, SponsorBlock, Compte et
@@ -588,6 +611,9 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
 Historique et liaison :
+- [ ] 26 nov. : icônes des réglages, boutons de choix plus larges et flèche « + N » quand il y a d'autres choix,
+  pastille rouge « session web à lier » (non vue sur la TV), son de l'aperçu (réglage), serveur modifiable
+  (Tester / Valider), écran d'accueil (choix du serveur) au premier lancement.
 - [ ] Paramètres par catégories (25-26 nov.) : 8 catégories avec aperçu des valeurs, puis entrées avec leur
   valeur actuelle, en-tête « Paramètres › Catégorie ».
 - [ ] Shorts (25 nov.) : « Piste audio » toujours ouvrable (« Originale » seule), sous-titres « Désactivés »,

@@ -42,7 +42,7 @@ fn addr4(host: &str) -> io::Result<SocketAddr> {
         }
         let srvs: [[u8; 4]; 2] = if m == 1 { [[8, 8, 8, 8], [8, 8, 4, 4]] } else { [[1, 1, 1, 1], [1, 0, 0, 1]] };
         for s in srvs {
-            match query_a(host, s) {
+            match query_a(host, SocketAddr::from((s, 53))) {
                 Ok((ip, ttl)) => {
                     crate::l!("DNS {}.{}.{}.{} : {host} → {ip} en {} ms", s[0], s[1], s[2], s[3], now.elapsed().as_millis());
                     let mut g = DCACHE.lock().unwrap();
@@ -62,7 +62,7 @@ fn addr4(host: &str) -> io::Result<SocketAddr> {
 }
 
 /// Requête DNS de type A (UDP, 400 ms au plus) : (adresse, durée de vie en s).
-fn query_a(host: &str, srv: [u8; 4]) -> io::Result<(Ipv4Addr, u64)> {
+fn query_a(host: &str, srv: impl Into<SocketAddr>) -> io::Result<(Ipv4Addr, u64)> {
     let s = UdpSocket::bind("0.0.0.0:0")?;
     s.set_read_timeout(Some(std::time::Duration::from_millis(400)))?;
     let id = (crate::now_ns() >> 10) as u16;
@@ -75,7 +75,7 @@ fn query_a(host: &str, srv: [u8; 4]) -> io::Result<(Ipv4Addr, u64)> {
         q.extend_from_slice(l.as_bytes());
     }
     q.extend_from_slice(&[0, 0, 1, 0, 1]);
-    s.send_to(&q, SocketAddr::from((srv, 53)))?;
+    s.send_to(&q, srv.into())?;
     let mut buf = [0u8; 1500];
     loop {
         let (n, _) = s.recv_from(&mut buf)?;
@@ -344,9 +344,83 @@ impl Conn {
     }
 }
 
+/// Adresse du serveur telle que saisie (« 192.168.1.124 », « ultimate-smart-tube.local:47820 », « http://…/ »)
+/// mise sous la forme « hôte:port » (port 47820 par défaut).
+pub fn srv_norm(s: &str) -> String {
+    let s = s.trim().trim_start_matches("http://").trim_end_matches('/');
+    if s.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok()) { s.to_owned() } else { format!("{s}:47820") }
+}
+
+/// Serveur changé en cours de route (accueil, Paramètres) : (ancienne adresse, nouvelle). Les fils lancés avec
+/// l'ancienne (miniatures…) passent ainsi sur la nouvelle.
+static ALIAS: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+pub fn srv_alias(old: &str, new: &str) {
+    *ALIAS.lock().unwrap() = (old != new).then(|| (old.to_owned(), new.to_owned()));
+}
+
+fn srv_real(srv: &str) -> String {
+    match &*ALIAS.lock().unwrap() {
+        Some((o, n)) if o == srv => n.clone(),
+        _ => srv.to_owned(),
+    }
+}
+
+/// Noms « .local » déjà résolus (mDNS) : (adresse, instant de la résolution).
+static MDNS: std::sync::Mutex<Option<std::collections::HashMap<String, (Ipv4Addr, std::time::Instant)>>> = std::sync::Mutex::new(None);
+
+/// Résolution mDNS d'un nom « .local » (Android 10 ne la fait pas) : question envoyée au groupe 224.0.0.251:5353
+/// depuis un port quelconque, le répondeur (avahi) répond directement à ce port. Gardée 10 min.
+fn mdns(host: &str) -> io::Result<Ipv4Addr> {
+    let now = std::time::Instant::now();
+    if let Some((ip, t)) = MDNS.lock().unwrap().get_or_insert_default().get(host).copied() {
+        if now.duration_since(t).as_secs() < 600 {
+            return Ok(ip);
+        }
+    }
+    let mut last = io::Error::other("pas de réponse mDNS");
+    for _ in 0..3 {
+        match query_a(host, SocketAddr::from(([224, 0, 0, 251], 5353))) {
+            Ok((ip, _)) => {
+                crate::l!("mDNS : {host} → {ip} en {} ms", now.elapsed().as_millis());
+                MDNS.lock().unwrap().get_or_insert_default().insert(host.to_owned(), (ip, now));
+                return Ok(ip);
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Connexion au serveur (« hôte:port ») : nom « .local » résolu en mDNS, 4 s au plus pour se connecter.
+fn connect_srv(srv: &str) -> io::Result<TcpStream> {
+    let (h, p) = srv.rsplit_once(':').ok_or_else(|| io::Error::other("adresse sans port"))?;
+    let port: u16 = p.parse().map_err(|_| io::Error::other("port invalide"))?;
+    let addr = if h.ends_with(".local") {
+        SocketAddr::from((mdns(h)?, port))
+    } else {
+        (h, port).to_socket_addrs()?.find(|a| a.is_ipv4()).ok_or_else(|| io::Error::other("adresse introuvable"))?
+    };
+    TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(4))
+}
+
+/// Le serveur répond-il, et est-ce bien Ultimate Agent Tube ? Ok(version) / Err(raison, en clair).
+pub fn srv_hello(srv: &str) -> Result<String, String> {
+    match http(srv, "/v1/hello") {
+        Ok(b) => {
+            let t = String::from_utf8_lossy(&b).trim().to_owned();
+            t.strip_prefix("ultimate-agent-tube").map(|v| v.trim().to_owned()).ok_or_else(|| "Ce serveur n'est pas Ultimate Agent Tube".to_owned())
+        }
+        Err(e) if e.starts_with("serveur injoignable") => Err("Serveur injoignable à cette adresse".to_owned()),
+        Err(_) => Err("Ce serveur n'est pas Ultimate Agent Tube".to_owned()),
+    }
+}
+
 /// GET HTTP clair vers le serveur ut-agent (réseau local). Corps si 200, sinon le message d'erreur du serveur.
 /// POST au serveur avec un corps texte (session web de l'historique : jamais dans l'adresse).
 pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
+    let srv = srv_real(srv);
+    let srv = srv.as_str();
     let da = DA.load(std::sync::atomic::Ordering::Relaxed);
     let pq;
     let path = if da > 0 {
@@ -356,7 +430,7 @@ pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
         path
     };
     let r = (|| -> io::Result<Vec<u8>> {
-        let mut s = TcpStream::connect(srv)?;
+        let mut s = connect_srv(srv)?;
         s.set_nodelay(true)?;
         s.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
         write!(s, "POST {path} HTTP/1.1\r\nHost: {srv}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
@@ -374,6 +448,8 @@ pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
 }
 
 pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
+    let srv = srv_real(srv);
+    let srv = srv.as_str();
     let da = DA.load(std::sync::atomic::Ordering::Relaxed);
     let pq;
     let path = if da > 0 {
@@ -383,7 +459,7 @@ pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
         path
     };
     let r = (|| -> io::Result<Vec<u8>> {
-        let mut s = TcpStream::connect(srv)?;
+        let mut s = connect_srv(srv)?;
         s.set_nodelay(true)?;
         s.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
         write!(s, "GET {path} HTTP/1.1\r\nHost: {srv}\r\nConnection: close\r\n\r\n")?;

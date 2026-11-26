@@ -70,7 +70,8 @@ fn stop() {
 }
 
 /// Aperçu muet sur une carte : vidéo seule, sans son ni sortie audio.
-pub fn play_preview(v: String) {
+/// Aperçu sur une carte : vidéo, avec le son si `a` est donné (réglage « Son de l'aperçu vidéo »).
+pub fn play_preview(v: String, a: Option<String>) {
     *CUR.lock().unwrap() = None;
     play::PENDING_MS.store(-1, Relaxed);
     play::SKIP_US.store(-1, Relaxed);
@@ -85,7 +86,7 @@ pub fn play_preview(v: String) {
         return;
     }
     unsafe { ffi::ANativeWindow_acquire(w as _) };
-    *TH.lock().unwrap() = play::start(w, v, None, false, [None, None]);
+    *TH.lock().unwrap() = play::start(w, v, a, false, [None, None]);
 }
 
 /// Arrêt sans attendre (aperçu quitté en parcourant les cartes) : les fils finissent en arrière-plan.
@@ -285,11 +286,28 @@ pub unsafe extern "system" fn Java_u_t_A_i(env: *mut JNIEnv, c: jclass, files: j
     let (files, srv, dev, auto, caps) = unsafe { (jstr(env, files), jstr(env, srv), jstr(env, dev), jstr(env, auto), jstr(env, caps)) };
     l!("init ({} ms)", ms());
     let (files, dev) = (files.unwrap_or_default(), dev.unwrap_or_default());
+    // serveur : imposé au lancement (tests ; « onboard » montre l'écran d'accueil), sinon celui choisi à
+    // l'accueil ou dans Paramètres › Système (server.txt) ; TV déjà utilisée avant ce fichier : l'adresse d'origine
+    let saved = std::fs::read_to_string(format!("{files}/server.txt")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    let used = ["current.txt", "profiles.txt", "me.txt"].iter().any(|f| std::path::Path::new(&format!("{files}/{f}")).exists());
+    let (srv, onb) = match (srv, saved) {
+        (Some(x), _) if x == "onboard" => (net::srv_norm(ui::SRV_DEFAULT), true),
+        (Some(x), _) => (net::srv_norm(&x), false),
+        (None, Some(s)) => (s, false),
+        (None, None) if used => {
+            let s = "192.168.1.124:47820".to_owned();
+            let _ = std::fs::write(format!("{files}/server.txt"), &s);
+            (s, false)
+        }
+        (None, None) => (net::srv_norm(ui::SRV_DEFAULT), true),
+    };
+    l!("serveur {srv}{}", if onb { " (écran d'accueil)" } else { "" });
     ui::start(ui::Cfg {
         base: files.clone(),
         dev0: dev.clone(),
         files,
-        srv: srv.unwrap_or_else(|| "192.168.1.124:47820".into()),
+        srv,
+        onb,
         dev,
         auto,
         // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR

@@ -1,2 +1,5 @@
-- Paramètres rangés par catégories : Lecture, Télécommande et clavier, Affichage, Contenus, SponsorBlock, Compte et historique, Cast, Système
-- Chaque catégorie montre un aperçu de toutes ses valeurs ; chaque réglage affiche sa valeur actuelle sous son nom
+- Paramètres : une icône pour chaque réglage, boutons de choix plus larges, flèche quand d'autres choix sont cachés
+- Pastille rouge sur Paramètres quand aucune session web n'est liée (ou qu'elle a expiré)
+- Aperçu des vidéos avec le son (réglage « Son de l'aperçu vidéo »)
+- Paramètres › Système › Serveur : adresse modifiable, avec Tester puis Valider
+- Premier lancement : écran d'accueil pour choisir le serveur (ultimate-smart-tube.local proposé)

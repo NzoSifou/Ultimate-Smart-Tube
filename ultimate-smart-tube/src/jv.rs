@@ -188,11 +188,16 @@ pub fn voice(on: bool) {
 
 /// Clavier TV (clavier du système) : ouvert avec le texte `t`, ou fermé.
 pub fn ime(on: bool, t: &str) {
+    ime_mode(on as i32, t);
+}
+
+/// Clavier TV : 0 fermé, 1 recherche, 2 saisie d'une adresse (clavier d'adresse, touche OK).
+pub fn ime_mode(mode: i32, t: &str) {
     unsafe {
         let e = env();
         let c = CString::new(t.replace('\0', "")).unwrap();
         let js = ((**e).NewStringUTF.unwrap())(e, c.as_ptr());
-        let a = [jvalue { i: on as i32 }, jvalue { l: js }];
+        let a = [jvalue { i: mode }, jvalue { l: js }];
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(13), a.as_ptr());
         ((**e).DeleteLocalRef.unwrap())(e, js);
         exc(e);

@@ -100,7 +100,7 @@ public final class A extends Activity {
         String tn = null;
         try { tn = android.provider.Settings.Global.getString(getContentResolver(), "device_name"); } catch (Exception e) {}
         nm((tn == null ? "" : tn) + "|" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
-        i(getFilesDir().getPath(), srv != null ? srv : "192.168.1.124:47820", dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
+        i(getFilesDir().getPath(), srv, dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
         // résultat de l'installation d'une mise à jour : Android demande la confirmation de l'utilisateur
         registerReceiver(new android.content.BroadcastReceiver() {
             public void onReceive(Context c, Intent r) {
@@ -141,7 +141,13 @@ public final class A extends Activity {
         a.runOnUiThread(new Runnable() {
             public void run() {
                 android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (on == 1) {
+                if (on >= 1) {
+                    // 2 : saisie d'une adresse (serveur) : clavier d'adresse, touche « OK » ; 1 : recherche
+                    int ty = android.text.InputType.TYPE_CLASS_TEXT | (on == 2 ? android.text.InputType.TYPE_TEXT_VARIATION_URI : android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                    int act = on == 2 ? android.view.inputmethod.EditorInfo.IME_ACTION_DONE : android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH;
+                    if (a.et.getInputType() != ty) a.et.setInputType(ty);
+                    a.et.setImeOptions(act | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+                    im.restartInput(a.et);
                     a.etQuiet = true;
                     a.et.setText(t == null ? "" : t);
                     a.et.setSelection(a.et.getText().length());

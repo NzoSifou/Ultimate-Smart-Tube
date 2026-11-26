@@ -775,6 +775,7 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("kbd", "def"),
     ("barcolor", "yt"),
     ("preview", "1"),
+    ("pv_sound", "1"),
     ("hist", "1"),
     ("ryd", "1"),
     ("cast", "1"),
@@ -1034,6 +1035,58 @@ enum SetE {
     Sponsor,
 }
 
+/// Adresse du serveur en cours de modification : champ (clavier de la TV), « Tester », puis « Valider » (Paramètres)
+/// ou « Suivant » (écran d'accueil), possible seulement une fois l'adresse testée et reconnue comme un serveur
+/// Ultimate Agent Tube. Retour sans valider : l'ancienne adresse reste.
+pub struct SrvEd {
+    pub text: String,
+    /// 0 à tester, 1 test en cours, 2 serveur reconnu, 3 échec
+    pub st: u8,
+    pub msg: String,
+    /// 0 champ, 1 Tester, 2 Valider / Suivant
+    pub foc: u8,
+    pub onb: bool,
+}
+
+impl SrvEd {
+    pub fn new(text: &str, onb: bool) -> SrvEd {
+        SrvEd { text: text.to_owned(), st: 0, msg: String::new(), foc: if onb { 1 } else { 0 }, onb }
+    }
+
+    /// Texte modifié au clavier : à tester de nouveau.
+    pub fn edited(&mut self, t: &str) {
+        let t: String = t.chars().filter(|c| !c.is_whitespace()).take(80).collect();
+        if t != self.text {
+            self.text = t;
+            self.st = 0;
+            self.msg.clear();
+        }
+    }
+
+    pub fn result(&mut self, r: Result<String, String>) {
+        match r {
+            Ok(v) => {
+                self.st = 2;
+                self.msg = format!("Ultimate Agent Tube {v} trouvé");
+                self.foc = 2;
+            }
+            Err(e) => {
+                self.st = 3;
+                self.msg = e;
+            }
+        }
+    }
+}
+
+/// Fond uni des écrans plein cadre.
+const BGC0: Rgba = [0.059, 0.059, 0.059, 1.0];
+
+/// Pastille rouge (mise à jour disponible, session web à lier).
+pub const RED_DOT: Rgba = [1.0, 0.13, 0.13, 1.0];
+
+/// Largeur des boutons de choix des Paramètres (les libellés longs, « Lecteur en permanence seulement », tiennent).
+const PILL_W: f32 = 760.0;
+
 /// Indices des catégories dans SETTINGS.
 fn set_cats() -> Vec<usize> {
     SETTINGS.iter().enumerate().filter(|e| matches!(e.1, SetE::Cat { .. })).map(|e| e.0).collect()
@@ -1065,7 +1118,8 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "kbd", title: "Clavier de recherche", desc: "Clavier de l'appli ; avec le clavier TV : Haut jusqu'à la barre, puis OK ; ou clavier TV seul, ouvert dès la recherche", icon: ic::SEARCH, opts: &[("Clavier par défaut", "def"), ("Clavier par défaut + clavier TV", "both"), ("Clavier TV uniquement", "tv")] },
     SetE::Cat { name: "Affichage", icon: ic::PALETTE, desc: "Menu, aperçu des vidéos, cartes, barre de lecture et horloge" },
     SetE::Sections,
-    SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre sans le son à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
+    SetE::Choice { key: "pv_sound", title: "Son de l'aperçu vidéo", desc: "L'aperçu d'une carte se lit avec le son, ou sans", icon: ic::VOLUME_UP, opts: &[("Avec le son", "1"), ("Sans le son", "0")] },
     SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "c_dur", title: "Durée sur les cartes", desc: "Durée de la vidéo en bas à droite de la miniature", icon: ic::SCHEDULE, opts: &[("Affichée", "1"), ("Masquée", "0")] },
     SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
@@ -1097,7 +1151,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Cat { name: "Système", icon: ic::INFO, desc: "Réseau, version de l'application et serveur" },
     SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
     SetE::Info { id: 1, title: "Version de l'application", desc: "Ultimate Smart Tube", icon: ic::SMART_DISPLAY },
-    SetE::Info { id: 2, title: "Serveur", desc: "API du home lab utilisée par cette TV", icon: ic::SETTINGS },
+    SetE::Action { id: 8, title: "Serveur", desc: "Adresse du serveur Ultimate Agent Tube de cette TV (nom .local, adresse IP, port)", icon: ic::DNS, button: "Modifier l'adresse" },
 ];
 
 /// Durée de l'animation vidéo plein écran <-> cadre (identique côté Java).
@@ -4664,7 +4718,13 @@ impl St {
                     let (x, y, w, h) = p.rect;
                     crate::l!("aperçu {} ({}x{})", p.id, r.w, r.h);
                     crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
-                    crate::play_preview(r.v);
+                    // son de l'aperçu (réglage) : volume normalisé comme une lecture normale
+                    let a = (self.pref("pv_sound") != "0").then(|| r.a.clone());
+                    if a.is_some() {
+                        crate::set_mute(false);
+                        crate::set_gain(10f32.powf((-r.loud).min(0.0) / 20.0));
+                    }
+                    crate::play_preview(r.v, a);
                     self.pv.as_mut().unwrap().started = true;
                 }
             }
@@ -6132,6 +6192,9 @@ impl St {
 
     /// Touches des Paramètres : liste à gauche, choix à droite (OK applique).
     pub(super) fn key_settings(&mut self, k: i32) -> bool {
+        if self.sed.is_some() {
+            return self.key_sed(k);
+        }
         let ok = matches!(k, 23 | 66 | 96);
         // écran de liaison : OK génère un nouveau code (et QR code), Retour le ferme
         if self.link_scr {
@@ -6185,6 +6248,10 @@ impl St {
                         web_code(&self.c);
                     }
                     SetE::Action { id: 7, .. } => self.set_confirm = true,
+                    SetE::Action { id: 8, .. } => {
+                        self.sed = Some(SrvEd::new(self.c.srv.trim_end_matches(":47820"), false));
+                        self.set_in = false;
+                    }
                     SetE::Action { id: 4, .. } => {
                         if self.pref("cast") != "1" {
                             self.toast("Activez d'abord le cast");
@@ -6244,6 +6311,10 @@ impl St {
             19 | 20 => {
                 let (a, b) = cat_range(self.set_c);
                 self.set_i = if k == 19 { self.set_i.saturating_sub(1).max(a) } else { (self.set_i + 1).min(b - 1) };
+            }
+            // Serveur : l'éditeur s'ouvre directement
+            _ if (ok || k == 22) && matches!(SETTINGS[self.set_i], SetE::Action { id: 8, .. }) => {
+                self.sed = Some(SrvEd::new(self.c.srv.trim_end_matches(":47820"), false));
             }
             _ if ok || k == 22 => {
                 if self.set_opts() > 0 {
@@ -6339,7 +6410,7 @@ impl St {
             match super::prof_me(&c, &d) {
                 Some((ch, name)) => acc.push((d, ch, name)),
                 // profil sans compte : seul le courant est gardé (connexion en cours)
-                None if d == c.dev => acc.push((d, String::new(), "Compte à connecter".into())),
+                None if d == c.dev && !start => acc.push((d, String::new(), "Compte à connecter".into())),
                 None => {}
             }
         }
@@ -6447,7 +6518,10 @@ impl St {
             23 | 66 | 96 => {
                 if *sel == acc.len() {
                     self.picker = None;
-                    self.add_account();
+                    // compte courant pas encore connecté (premier lancement) : son écran de code est déjà là
+                    if super::prof_me(&self.c, &self.c.dev).is_some() {
+                        self.add_account();
+                    }
                 } else {
                     let dev = acc[*sel].0.clone();
                     self.pick_account(&dev);
@@ -6971,6 +7045,157 @@ impl St {
 
     /// Page Paramètres (mise en page de l'appli TV) : titre gras 45, liste à gauche (intertitres, pastille
     /// blanche 420×76 sur l'entrée sélectionnée), trait à 589, à droite icône, titre, description et choix.
+    /// Touches de l'éditeur d'adresse du serveur : haut/bas entre le champ et les boutons, gauche/droite entre
+    /// les boutons, OK sur le champ ouvre le clavier de la TV.
+    pub(super) fn key_sed(&mut self, k: i32) -> bool {
+        let ok = matches!(k, 23 | 66 | 96);
+        let Some(e) = self.sed.as_mut() else { return false };
+        match k {
+            // Retour : écran d'accueil = quitter l'appli (Android) ; Paramètres = l'ancienne adresse reste
+            4 | 111 if e.onb => return false,
+            4 | 111 => {
+                self.sed = None;
+                self.set_in = false;
+            }
+            19 => e.foc = 0,
+            20 if e.foc == 0 => e.foc = 1,
+            21 if e.foc == 2 => e.foc = 1,
+            21 if !e.onb && e.foc <= 1 => {
+                self.sed = None;
+                self.set_in = false;
+            }
+            22 if e.foc == 1 => e.foc = 2,
+            _ if ok && e.foc == 0 => {
+                let t = e.text.clone();
+                self.ime_open = true;
+                crate::jv::ime_mode(2, &t);
+            }
+            _ if ok && e.foc == 1 => {
+                if e.st != 1 {
+                    e.st = 1;
+                    e.msg = "Test en cours…".into();
+                    let t = net::srv_norm(&e.text);
+                    thread::spawn(move || {
+                        let r = net::srv_hello(&t);
+                        send(Ev::SrvTest(t, r));
+                    });
+                }
+            }
+            _ if ok && e.foc == 2 && e.st == 2 => {
+                // adresse retenue : enregistrée, puis tout repart dessus sans redémarrer l'appli (Android 10 interdit
+                // à une appli fermée de se relancer) : les fils déjà lancés suivent l'alias, le compte est rechargé
+                let (t, onb) = (net::srv_norm(&e.text), e.onb);
+                let _ = std::fs::write(format!("{}/server.txt", self.c.base), &t);
+                crate::l!("serveur choisi : {t}");
+                net::srv_alias(&self.c.srv, &t);
+                self.c.srv = t.clone();
+                self.c.onb = false;
+                let (dev, sc, si) = (self.c.dev.clone(), self.set_c, self.set_i);
+                self.switch_profile(&dev);
+                crate::cast::start();
+                if !onb {
+                    // on reste sur Paramètres › Système › Serveur
+                    self.open_settings();
+                    (self.set_c, self.set_i, self.set_lv) = (sc, si, true);
+                }
+                if onb {
+                    // accueil terminé : « Qui regarde ? » (ajouter un compte, ou regarder en tant qu'invité)
+                    self.open_picker(true);
+                } else {
+                    self.toast(format!("Serveur : {}", t.trim_end_matches(":47820")));
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Champ, boutons et état de l'éditeur d'adresse, centrés sur `cx` à partir de `y`.
+    pub(super) fn draw_sed(&self, gl: &mut Gl, e: &SrvEd, cx: f32, y: f32) {
+        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
+        let (fw, fx) = (PILL_W, cx - PILL_W / 2.0);
+        // saisie au clavier de la TV (il couvre le bas de l'écran) : le champ seul, au-dessus du clavier
+        if self.ime_open {
+            gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.82]);
+            let (fx, y) = (gl.w / 2.0 - fw / 2.0, 430.0);
+            let l = "Adresse du serveur";
+            let lw = gl.measure(l, 26, 1);
+            gl.text(l, gl.w / 2.0 - lw / 2.0, y - 30.0, 26, 1, TXT, fw);
+            gl.rrect(fx, y, fw, 96.0, 20.0, FOC);
+            let tw = gl.measure(&e.text, 32, 1).min(fw - 80.0);
+            gl.text(&e.text, fx + 36.0, y + 60.0, 32, 1, BLACK, fw - 80.0);
+            // curseur
+            gl.rect(fx + 38.0 + tw, y + 26.0, 3.0, 44.0, BLACK);
+            return;
+        }
+        // champ : adresse, crayon à droite
+        let f0 = e.foc == 0;
+        gl.rrect(fx, y, fw, 96.0, 20.0, if f0 { FOC } else { OPT });
+        if !f0 {
+            gl.ring(fx, y, fw, 96.0, 20.0, 2.0, [1.0, 1.0, 1.0, 0.25]);
+        }
+        let c = if f0 { BLACK } else { FOC };
+        let t = if e.text.is_empty() { "Adresse du serveur" } else { e.text.as_str() };
+        gl.text(t, fx + 36.0, y + 60.0, 32, 1, if e.text.is_empty() { TXT } else { c }, fw - 120.0);
+        gl.icon(ic::KEYBOARD, fx + fw - 56.0, y + 48.0, 38, false, c);
+        // boutons
+        let by = y + 132.0;
+        let bw = (fw - 24.0) / 2.0;
+        let next = if e.onb { "Suivant" } else { "Valider" };
+        for (i, label) in [(1u8, "Tester"), (2u8, next)] {
+            let bx = fx + (bw + 24.0) * (i - 1) as f32;
+            let on = i == 1 || e.st == 2;
+            let foc = e.foc == i;
+            let bg = if foc && on { FOC } else if foc { [0.45, 0.45, 0.45, 1.0] } else { OPT };
+            gl.rrect(bx, by, bw, 84.0, 42.0, bg);
+            let col = if foc && on { BLACK } else if on { FOC } else { [0.5, 0.5, 0.5, 1.0] };
+            let w = gl.measure(label, 30, 1);
+            gl.text(label, bx + (bw - w) / 2.0, by + 53.0, 30, 1, col, bw);
+        }
+        // état du test
+        if !e.msg.is_empty() {
+            let (ic_, col) = match e.st {
+                2 => (ic::CHECK, [0.35, 0.85, 0.45, 1.0]),
+                3 => (ic::CLOSE, [1.0, 0.42, 0.42, 1.0]),
+                _ => (ic::REFRESH, TXT),
+            };
+            let w = gl.measure(&e.msg, 26, 1).min(fw - 60.0);
+            let x = cx - (w + 44.0) / 2.0;
+            gl.icon(ic_, x + 16.0, by + 150.0, 32, false, col);
+            gl.text(&e.msg, x + 44.0, by + 160.0, 26, 1, col, fw - 60.0);
+        } else if e.st == 0 {
+            let h = "Testez l'adresse avant de continuer";
+            let w = gl.measure(h, 24, 0);
+            gl.text(h, cx - w / 2.0, by + 160.0, 24, 0, TXT, fw);
+        }
+    }
+
+    /// Écran d'accueil (premier lancement) : bienvenue, choix du serveur, Tester puis Suivant.
+    pub(super) fn draw_onb(&mut self, gl: &mut Gl) {
+        let Some(e) = self.sed.take() else { return };
+        gl.grad(0.0, 0.0, gl.w, gl.h, [0.06, 0.06, 0.07, 1.0], [0.2, 0.03, 0.05, 1.0]);
+        let cx = gl.w / 2.0;
+        gl.circle(cx, 250.0, 90.0, [1.0, 0.0, 0.2, 1.0]);
+        gl.icon(ic::SMART_DISPLAY, cx, 250.0, 100, true, WHITE);
+        let center = |gl: &mut Gl, t: &str, y: f32, px: u16, f: u8, c: Rgba| {
+            let w = gl.measure(t, px, f).min(1600.0);
+            gl.text(t, cx - w / 2.0, y, px, f, c, 1600.0);
+        };
+        center(gl, "Bienvenue sur Ultimate Smart Tube", 432.0, 52, 2, FOC);
+        center(gl, "Choisissez le serveur Ultimate Agent Tube de votre réseau. L'adresse proposée convient à la plupart", 492.0, 26, 0, TXT);
+        center(gl, "des installations : testez-la, puis continuez.", 530.0, 26, 0, TXT);
+        self.draw_sed(gl, &e, cx, 590.0);
+        let h = "OK sur le champ : modifier l'adresse  •  Retour : quitter";
+        center(gl, h, 1010.0, 22, 0, [0.55, 0.55, 0.55, 1.0]);
+        self.sed = Some(e);
+        gl.present(BGC0);
+    }
+
+    /// Session web à lier (aucune liée, ou expirée) : pastilles rouges sur Paramètres (menu), la catégorie et l'entrée.
+    pub(super) fn web_alert(&self) -> bool {
+        self.web_bad || self.web_cookie.is_none()
+    }
+
     /// Valeur actuelle d'une entrée, affichée sous son nom (liste) et dans l'aperçu d'une catégorie.
     fn set_value(&self, e: &SetE) -> String {
         match e {
@@ -6987,6 +7212,7 @@ impl St {
                 _ => "Aucune session liée".into(),
             },
             SetE::Info { id: 1, .. } => format!("v{}", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))),
+            SetE::Action { id: 8, .. } => self.c.srv.trim_end_matches(":47820").to_owned(),
             SetE::Info { .. } => self.c.srv.clone(),
             _ => String::new(),
         }
@@ -7018,6 +7244,11 @@ impl St {
                 gl.icon(icon, x0 + 18.0, y, 36, foc, col);
                 gl.text(name, x0 + 62.0, y + 11.0, 30, 1, col, lw - 110.0);
                 gl.icon(ic::CHEVRON_RIGHT, lx + lw - 34.0, y, 32, false, if foc { BLACK } else { DIM });
+                // catégorie qui contient la session web à lier : pastille rouge
+                let (a, b) = cat_range(c);
+                if self.web_alert() && SETTINGS[a..b].iter().any(|e| matches!(e, SetE::Action { id: 6, .. })) {
+                    gl.circle(lx + lw - 72.0, y, 9.0, RED_DOT);
+                }
             }
         } else {
             // entrées de la catégorie : nom, puis valeur actuelle en gris
@@ -7032,25 +7263,33 @@ impl St {
                     continue;
                 }
                 let e = &SETTINGS[i];
-                let title = match e {
-                    SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
-                    SetE::Sponsor => "SponsorBlock",
-                    SetE::Sections => "Sections du menu",
+                let (title, icon) = match e {
+                    SetE::Choice { title, icon, .. } | SetE::Info { title, icon, .. } | SetE::Action { title, icon, .. } => (*title, *icon),
+                    SetE::Sponsor => ("SponsorBlock", ic::SKIP_NEXT),
+                    SetE::Sections => ("Sections du menu", ic::VIEW_LIST),
                     SetE::Cat { .. } => continue,
                 };
-                let foc = i == self.set_i && !self.set_in && !self.rail;
-                let shown = i == self.set_i && (self.set_in || self.rail);
+                let inside = self.set_in || self.sed.is_some();
+                let foc = i == self.set_i && !inside && !self.rail;
+                let shown = i == self.set_i && (inside || self.rail);
                 if foc {
                     gl.rrect(lx, y - 42.0, lw, 84.0, 16.0, FOC);
                 } else if shown {
                     gl.rrect(lx, y - 42.0, lw, 84.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
                 }
                 let v = self.set_value(e);
+                let col = if foc { BLACK } else { FOC };
+                gl.icon(icon, x0 + 18.0, y, 36, foc, col);
+                let tx = x0 + 62.0;
                 if v.is_empty() {
-                    gl.text(title, x0, y + 10.0, 28, 1, if foc { BLACK } else { FOC }, lw - 48.0);
+                    gl.text(title, tx, y + 10.0, 28, 1, col, lw - 110.0);
                 } else {
-                    gl.text(title, x0, y - 2.0, 28, 1, if foc { BLACK } else { FOC }, lw - 48.0);
-                    gl.text(&v, x0, y + 30.0, 22, 0, if foc { [0.25, 0.25, 0.25, 1.0] } else { DIM }, lw - 48.0);
+                    gl.text(title, tx, y - 2.0, 28, 1, col, lw - 110.0);
+                    gl.text(&v, tx, y + 30.0, 22, 0, if foc { [0.25, 0.25, 0.25, 1.0] } else { DIM }, lw - 110.0);
+                }
+                // session web à lier (aucune, ou expirée) : pastille rouge
+                if matches!(e, SetE::Action { id: 6, .. }) && self.web_alert() {
+                    gl.circle(lx + lw - 30.0, y, 9.0, RED_DOT);
                 }
             }
         }
@@ -7116,34 +7355,59 @@ impl St {
             gl.text(l, cx - w / 2.0, 540.0 + 38.0 * k as f32, 26, 0, TXT, 900.0);
         }
         let oy = 600.0 + if desc.len() > 70 { 38.0 } else { 0.0 };
+        // boutons de 760 px (les libellés longs tiennent) ; 5 choix et plus : boutons moins hauts pour en montrer
+        // davantage (l'horloge en a 5, tous visibles)
+        let many = matches!(&SETTINGS[self.set_i], SetE::Choice { opts, .. } if opts.len() as f32 * 108.0 > 1075.0 - oy);
+        let (ph, pp) = if many { (80.0, 92.0) } else { (96.0, 108.0) };
+        let (pw, px) = (PILL_W, cx - PILL_W / 2.0);
         let pill = |gl: &mut Gl, i: usize, label: &str, on: bool, foc: bool, sw: Option<Rgba>| {
-            let y = oy + 108.0 * i as f32;
-            gl.rrect(cx - 313.0, y, 626.0, 96.0, 48.0, if foc { FOC } else { OPT });
+            let y = oy + pp * i as f32;
+            gl.rrect(px, y, pw, ph, ph / 2.0, if foc { FOC } else { OPT });
             let c = if foc { BLACK } else { FOC };
-            let mut lx = cx - 313.0 + 58.0;
+            let mut lx = px + 58.0;
             if let Some(s) = sw {
                 // pastille de la couleur (liseré sombre pour le blanc sur fond blanc)
-                gl.circle(lx + 14.0, y + 48.0, 17.0, [0.0, 0.0, 0.0, 0.5]);
-                gl.circle(lx + 14.0, y + 48.0, 15.0, s);
+                gl.circle(lx + 14.0, y + ph / 2.0, 17.0, [0.0, 0.0, 0.0, 0.5]);
+                gl.circle(lx + 14.0, y + ph / 2.0, 15.0, s);
                 lx += 48.0;
             }
-            gl.text(label, lx, y + 58.0, 30, 1, c, 440.0);
+            gl.text(label, lx, y + ph / 2.0 + 10.0, 30, 1, c, px + pw - 110.0 - lx);
             if on {
-                gl.icon(ic::CHECK, cx + 313.0 - 66.0, y + 48.0, 40, false, c);
+                gl.icon(ic::CHECK, px + pw - 66.0, y + ph / 2.0, 40, false, c);
             }
         };
         match &SETTINGS[self.set_i] {
             SetE::Choice { key, opts, .. } => {
                 let cur = self.pref(key).to_owned();
-                // longues listes (couleurs) : défilement pour garder le choix visé à l'écran
-                let vis = (((1075.0 - oy) / 108.0) as usize).max(1);
+                // longues listes (couleurs) : défilement pour garder le choix visé à l'écran, flèches haut / bas
+                // quand des choix sont cachés au-dessus ou au-dessous
+                let vis = (((1075.0 - oy) / pp) as usize).max(1);
                 let at = if self.set_in { self.set_o } else { opts.iter().position(|o| o.1 == cur).unwrap_or(0) };
                 let first = if opts.len() > vis { (at + 1).saturating_sub(vis) } else { 0 };
                 for (i, (l, v)) in opts.iter().enumerate().skip(first).take(vis) {
                     let sw = (*key == "barcolor").then(|| if *v == "yt" { [1.0, 0.0, 0.2, 1.0] } else { bar_rgba(v) });
                     pill(gl, i - first, l, *v == cur, self.set_in && self.set_o == i, sw);
                 }
+                // chevron (haut ou bas) à droite des boutons
+                let chev = |gl: &mut Gl, x: f32, y: f32, up: bool| {
+                    let d = if up { -9.0 } else { 9.0 };
+                    gl.line((x - 14.0, y - d / 2.0), (x, y + d), 4.0, TXT);
+                    gl.line((x, y + d), (x + 14.0, y - d / 2.0), 4.0, TXT);
+                };
+                if first > 0 {
+                    chev(gl, px + pw + 44.0, oy + ph / 2.0, true);
+                }
+                if first + vis < opts.len() {
+                    let yl = oy + pp * (vis - 1) as f32 + ph / 2.0;
+                    chev(gl, px + pw + 44.0, yl, false);
+                    let more = format!("+{}", opts.len() - first - vis);
+                    gl.text(&more, px + pw + 26.0, yl + 50.0, 22, 1, TXT, 80.0);
+                }
             }
+            SetE::Action { id: 8, button, .. } => match &self.sed {
+                Some(e) => self.draw_sed(gl, e, cx, oy),
+                None => pill(gl, 0, button, false, self.set_in, None),
+            },
             SetE::Action { button, id, .. } => {
                 pill(gl, 0, button, false, self.set_in, None);
                 if *id == 6 {
@@ -7173,9 +7437,9 @@ impl St {
                     1 => format!("Version {}", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))),
                     _ => self.c.srv.clone(),
                 };
-                let w = gl.measure(&v, 32, 2);
-                gl.rrect(cx - 313.0, oy, 626.0, 96.0, 48.0, OPT);
-                gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, 600.0);
+                let w = gl.measure(&v, 32, 2).min(PILL_W - 60.0);
+                gl.rrect(cx - PILL_W / 2.0, oy, PILL_W, 96.0, 48.0, OPT);
+                gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, PILL_W - 60.0);
             }
             SetE::Cat { .. } | SetE::Sections | SetE::Sponsor => {}
         }
