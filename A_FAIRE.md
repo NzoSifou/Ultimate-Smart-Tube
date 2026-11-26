@@ -23,8 +23,6 @@ sections.
   l'ajouter. Le laisser retiré ?
 - **Cast : oublier un seul appareil** : YouTube ne permet que « tout oublier » côté écran (nouvel identifiant).
   Pas de solution connue.
-- **Son de l'aperçu sur les cartes** : l'aperçu est lu sans piste son (il faudrait la télécharger aussi : plus de
-  débit, démarrage plus lent). Le vouloir, et à quel volume ?
 - **Signaler une vidéo** : la liste de motifs de l'API officielle est plus courte que celle de l'appli TV (pas de
   « Spam », « Problème juridique »…). Garder l'API officielle, ou passer par la session web (motifs de l'appli, mais
   plus fragile) ?
@@ -350,8 +348,7 @@ sections.
 - [x] Clic sur une chaîne de « Vos chaînes préférées » : la TV la lançait comme une vidéo (« pas d'identifiant »),
   ouvre maintenant la page de la chaîne ; un Short de la rangée « Shorts » ouvre le lecteur de Shorts.
   À vérifier par l'utilisateur (la rangée des chaînes n'était pas sur l'accueil pendant le test).
-- [ ] Logo de la rangée Shorts : on utilise l'icône « smart_display » (comme notre menu) ; le vrai logo Shorts
-  n'est pas dans la police d'icônes, à dessiner.
+- [x] Logo de la rangée Shorts : vrai logo ajouté le 25 nov. (voir « Historique : Shorts à part »).
 - [ ] Badge « Nouveauté » sur les Shorts de l'accueil (appli TV) : pas encore repris.
 - [x] ⚙ → Qualité : ne propose plus que les qualités de la vidéo (« q 1080,720,… » envoyé par le serveur) ;
   avant, 2160p était proposé pour une vidéo 1080p et ne changeait rien. Qualité d'une vidéo verticale = petit côté
@@ -516,7 +513,7 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   cours s'il a commencé depuis plus de 3 s) ; sans chapitres, vidéo suivante / précédente de la file. Vérifié
   avec la touche « suivant » envoyée par adb (0:35 → 1:10 « Making the core ») ; à essayer avec la télécommande.
 - [ ] **Chat en direct** pour les directs (lu via InnerTube), affiché sur le côté, réglable (taille, transparence).
-- [ ] **Pistes audio doublées** : choix de la langue audio quand YouTube en propose plusieurs (doublage auto).
+- [x] **Pistes audio doublées** : fait le 23 nov. (⚙ du lecteur et Plus des Shorts → Piste audio).
 - [x] **Volume des vidéos** (22 nov.) : Paramètres → « Volume des vidéos » : Comme YouTube (défaut : les vidéos plus
   fortes que la cible de YouTube sont baissées), Volume stable (les trop faibles sont aussi remontées, jusqu'à
   +4 dB), Sans normalisation. Le serveur transmet le « loudnessDb » de la piste son, la TV applique le gain aux
