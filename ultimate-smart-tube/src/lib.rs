@@ -302,6 +302,7 @@ pub unsafe extern "system" fn Java_u_t_A_i(env: *mut JNIEnv, c: jclass, files: j
         (None, None) => (net::srv_norm(ui::SRV_DEFAULT), true),
     };
     l!("serveur {srv}{}", if onb { " (écran d'accueil)" } else { "" });
+    net::set_tv(&dev);
     ui::start(ui::Cfg {
         base: files.clone(),
         dev0: dev.clone(),
@@ -394,6 +395,15 @@ pub unsafe extern "system" fn Java_u_t_A_kt(env: *mut JNIEnv, _c: jclass, t: jst
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_kd(_env: *mut JNIEnv, _c: jclass, st: jint) {
     ui::send(ui::Ev::ImeDone(st == 1));
+}
+
+/// Vidéo à ouvrir (rangée « Continuer à regarder » d'Android TV, notification d'une nouvelle vidéo).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_op(env: *mut JNIEnv, _c: jclass, id: jstring) {
+    if let Some(id) = unsafe { jstr(env, id) }.filter(|i| i.len() == 11) {
+        l!("vidéo demandée par Android TV : {id}");
+        ui::send(ui::Ev::Open(id));
+    }
 }
 
 /// Recherche transmise par l'Assistant Google.

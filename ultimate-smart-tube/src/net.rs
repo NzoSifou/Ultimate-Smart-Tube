@@ -11,6 +11,28 @@ static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
 static DNS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static DCACHE: std::sync::Mutex<Option<std::collections::HashMap<String, (Ipv4Addr, std::time::Instant)>>> = std::sync::Mutex::new(None);
 
+/// Identifiant de la TV (celui du profil d'origine), envoyé au serveur dans l'en-tête X-UT-TV avec la version et
+/// le nom de la TV : droits d'administrateur du serveur, liste des TV.
+static TVID: OnceLock<String> = OnceLock::new();
+
+pub fn set_tv(id: &str) {
+    let _ = TVID.set(id.to_owned());
+}
+
+/// Nom de code de la TV (6 premiers caractères de son identifiant), à donner dans data/admins.txt du serveur.
+pub fn tv_code() -> String {
+    TVID.get().map(|t| t.chars().take(6).collect::<String>().to_ascii_lowercase()).unwrap_or_default()
+}
+
+fn tv_hdr() -> String {
+    let Some(id) = TVID.get() else { return String::new() };
+    let name: String = crate::tv_name()
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    format!("X-UT-TV: {id} {} {name}\r\n", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION")))
+}
+
 /// DeArrow demandé au serveur (1 titres, 2 miniatures), ajouté à chaque requête.
 static DA: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -150,7 +172,7 @@ pub fn cfg() -> Arc<ClientConfig> {
 
 /// "https://host/path?q" -> (host, "/path?q")
 pub fn split(url: &str) -> (String, String) {
-    let u = url.strip_prefix("https://").unwrap_or(url);
+    let u = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
     let i = u.find('/').unwrap_or(u.len());
     (u[..i].to_owned(), if i < u.len() { u[i..].to_owned() } else { "/".to_owned() })
 }
@@ -218,8 +240,38 @@ pub struct Resp {
     pub chunked: bool,
 }
 
+/// Flux d'une connexion : TLS (googlevideo) ou en clair (vidéo préchargée servie par le serveur du réseau local).
+enum St {
+    T(Box<StreamOwned<ClientConnection, TcpStream>>),
+    P(TcpStream),
+}
+
+impl Read for St {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        match self {
+            St::T(s) => s.read(b),
+            St::P(s) => s.read(b),
+        }
+    }
+}
+
+impl Write for St {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        match self {
+            St::T(s) => s.write(b),
+            St::P(s) => s.write(b),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            St::T(s) => s.flush(),
+            St::P(s) => s.flush(),
+        }
+    }
+}
+
 pub struct Conn {
-    s: StreamOwned<ClientConnection, TcpStream>,
+    s: St,
     pub host: String,
     rb: Box<[u8]>,
     rp: usize,
@@ -230,18 +282,28 @@ pub struct Conn {
 
 impl Conn {
     pub fn open(host: &str) -> io::Result<Self> {
-        // IPv4 forcé : les URL googlevideo sont liées à l'IP (cf. NAT IPv4 partagé avec le serveur)
-        let a = addr4(host)?;
-        let t = TcpStream::connect(a)?;
+        // « hôte:port » : le serveur du réseau local (vidéo préchargée), en clair
+        let plain = host.contains(':');
+        let t = if plain {
+            connect_srv(&srv_real(host))?
+        } else {
+            // IPv4 forcé : les URL googlevideo sont liées à l'IP (cf. NAT IPv4 partagé avec le serveur)
+            TcpStream::connect(addr4(host)?)?
+        };
         t.set_nodelay(true)?;
         t.set_read_timeout(Some(std::time::Duration::from_millis(300)))?;
         unsafe {
             let v: libc::c_int = 4 << 20;
             libc::setsockopt(t.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &v as *const _ as *const libc::c_void, 4);
         }
-        let sn = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
-        let c = ClientConnection::new(cfg(), sn).map_err(io::Error::other)?;
-        Ok(Self { s: StreamOwned::new(c, t), host: host.to_owned(), rb: vec![0; 1 << 16].into_boxed_slice(), rp: 0, rl: 0, wait: 20 })
+        let s = if plain {
+            St::P(t)
+        } else {
+            let sn = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
+            let c = ClientConnection::new(cfg(), sn).map_err(io::Error::other)?;
+            St::T(Box::new(StreamOwned::new(c, t)))
+        };
+        Ok(Self { s, host: host.to_owned(), rb: vec![0; 1 << 16].into_boxed_slice(), rp: 0, rl: 0, wait: 20 })
     }
 
     pub fn get(&mut self, path: &str) -> io::Result<Resp> {
@@ -447,7 +509,7 @@ pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
         let mut s = connect_srv(srv)?;
         s.set_nodelay(true)?;
         s.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
-        write!(s, "POST {path} HTTP/1.1\r\nHost: {srv}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+        write!(s, "POST {path} HTTP/1.1\r\nHost: {srv}\r\n{}Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", tv_hdr(), body.len())?;
         let mut b = Vec::with_capacity(4096);
         s.read_to_end(&mut b)?;
         Ok(b)
@@ -476,7 +538,7 @@ pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
         let mut s = connect_srv(srv)?;
         s.set_nodelay(true)?;
         s.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
-        write!(s, "GET {path} HTTP/1.1\r\nHost: {srv}\r\nConnection: close\r\n\r\n")?;
+        write!(s, "GET {path} HTTP/1.1\r\nHost: {srv}\r\n{}Connection: close\r\n\r\n", tv_hdr())?;
         let mut b = Vec::with_capacity(64 << 10);
         s.read_to_end(&mut b)?;
         Ok(b)

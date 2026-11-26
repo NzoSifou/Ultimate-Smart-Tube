@@ -101,6 +101,7 @@ public final class A extends Activity {
         try { tn = android.provider.Settings.Global.getString(getContentResolver(), "device_name"); } catch (Exception e) {}
         nm((tn == null ? "" : tn) + "|" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         i(getFilesDir().getPath(), srv, dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
+        open(it);
         // cast à l'écoute même appli fermée ou en arrière-plan
         S.start(this);
         // résultat de l'installation d'une mise à jour : Android demande la confirmation de l'utilisateur
@@ -125,6 +126,79 @@ public final class A extends Activity {
         super.onNewIntent(i);
         setIntent(i);
         query(i);
+        open(i);
+    }
+
+    static native void op(String id);
+
+    /** Vidéo demandée par Android TV (« Continuer à regarder », notification) : extra « wn ». */
+    static void open(Intent i) {
+        String w = i == null ? null : i.getStringExtra("wn");
+        if (w != null) {
+            i.removeExtra("wn");
+            op(w);
+        }
+    }
+
+    /** Rangée « Continuer à regarder » de l'accueil d'Android TV (Watch Next) : lignes « id TAB titre TAB
+     *  position_ms TAB durée_ms TAB date_ms ». Les anciennes entrées de l'appli sont remplacées. */
+    static void wn(final String data) {
+        final Context c = me != null ? me : S.me;
+        if (c == null || android.os.Build.VERSION.SDK_INT < 26) return;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    android.content.ContentResolver cr = c.getContentResolver();
+                    android.net.Uri u = android.media.tv.TvContract.WatchNextPrograms.CONTENT_URI;
+                    cr.delete(u, null, null);
+                    for (String l : data.split("\n")) {
+                        String[] f = l.split("\t");
+                        if (f.length < 5) continue;
+                        android.content.ContentValues v = new android.content.ContentValues();
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_TYPE, android.media.tv.TvContract.WatchNextPrograms.TYPE_CLIP);
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, android.media.tv.TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE);
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_TITLE, f[1]);
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI, "https://i.ytimg.com/vi/" + f[0] + "/hqdefault.jpg");
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, android.media.tv.TvContract.WatchNextPrograms.ASPECT_RATIO_16_9);
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, Integer.parseInt(f[2]));
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS, Integer.parseInt(f[3]));
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS, Long.parseLong(f[4]));
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, f[0]);
+                        Intent i = new Intent(c, A.class);
+                        i.putExtra("wn", f[0]);
+                        v.put(android.media.tv.TvContract.WatchNextPrograms.COLUMN_INTENT_URI, i.toUri(Intent.URI_INTENT_SCHEME));
+                        cr.insert(u, v);
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("ut", "Continuer à regarder : " + e);
+                }
+            }
+        }).start();
+    }
+
+    /** Notification d'une nouvelle vidéo des abonnements (OK : la vidéo s'ouvre dans l'appli). */
+    static void notif(String id, String title, String text) {
+        Context c = me != null ? me : S.me;
+        if (c == null || android.os.Build.VERSION.SDK_INT < 26) return;
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            nm.createNotificationChannel(new android.app.NotificationChannel("new", "Nouvelles vidéos", android.app.NotificationManager.IMPORTANCE_HIGH));
+            Intent i = new Intent(c, A.class);
+            i.putExtra("wn", id);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(c, id.hashCode(), i, android.app.PendingIntent.FLAG_UPDATE_CURRENT | 0x04000000);
+            android.app.Notification n = new android.app.Notification.Builder(c, "new")
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new android.app.Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(c.getApplicationInfo().icon)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build();
+            nm.notify(id.hashCode(), n);
+        } catch (Exception e) {
+            android.util.Log.w("ut", "notification : " + e);
+        }
     }
 
     static void query(Intent i) {
@@ -145,8 +219,9 @@ public final class A extends Activity {
                 android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (on >= 1) {
                     // 2 : saisie d'une adresse (serveur) : clavier d'adresse, touche « OK » ; 1 : recherche
-                    int ty = android.text.InputType.TYPE_CLASS_TEXT | (on == 2 ? android.text.InputType.TYPE_TEXT_VARIATION_URI : android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-                    int act = on == 2 ? android.view.inputmethod.EditorInfo.IME_ACTION_DONE : android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH;
+                    // 3 : saisie libre (mot-clé de la liste noire) : clavier texte, touche « OK »
+                    int ty = android.text.InputType.TYPE_CLASS_TEXT | (on == 2 ? android.text.InputType.TYPE_TEXT_VARIATION_URI : on == 3 ? 0 : android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                    int act = on >= 2 ? android.view.inputmethod.EditorInfo.IME_ACTION_DONE : android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH;
                     if (a.et.getInputType() != ty) a.et.setInputType(ty);
                     a.et.setImeOptions(act | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
                     im.restartInput(a.et);

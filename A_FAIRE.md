@@ -129,6 +129,9 @@ sections.
   aperçu jusqu'à 9 entrées (Lecture en a 9).
 - [ ] Incident de test : la vidéo 60qYm520dlo a été lancée par erreur (~16 s, envoi à l'historique activé) le
   25 nov. à 23 h 06 : probablement ajoutée à l'historique du compte.
+- [ ] Incident de test : la vidéo ZD4EUs5dz9s (« Je dois faire entrer toute l'HUMANITÉ par cette PORTE », Dr_Horse)
+  a été lancée par erreur le 26 nov. à 23 h 07 (12 s, envoi à l'historique activé) : ajoutée à l'historique du
+  compte (journal du serveur : « ajoutée à l'historique », 12 s / 2039 s).
 
 ### Shorts : petits bugs (25 nov., signalés par l'utilisateur)
 
@@ -432,8 +435,18 @@ sections.
 - [x] Retirer le journal de diagnostic `direct : isLiveDvrEnabled = …` (yt.rs).
 - [x] Très grandes playlists (22 nov.) : 165 premières vidéos, puis la suite en descendant (20 pages à la fois).
   Vérifié : 182/182 ; « À regarder plus tard » 255 sur 301 annoncées (vidéos supprimées/privées non renvoyées).
-- [ ] **Configuration du serveur depuis la TV** (compte administrateur protégé par un mot de passe) :
-  réglages du serveur (DNS du serveur, durée des caches, comptes…) modifiables depuis une page de l'appli.
+- [x] **Administration du serveur depuis la TV** (26 nov.) : Paramètres › Système › Administration du serveur.
+  Droits définis seulement sur le serveur, dans data/admins.txt (relu à chaque demande, mode d'emploi dedans) :
+  une règle = un compte (e-mail, ou * pour tous) et une ou plusieurs TV (nom de code, nom défini « salon =
+  45e3cc », ou * pour toutes). Nom de code de la TV = 6 premiers caractères de son identifiant, affiché sur la
+  page ; data/tvs.txt (écrit par le serveur) liste les TV, leur version et les e-mails de leurs comptes. Sans
+  droits : la page dit quoi ajouter. Avec : réglages du serveur (actualisation des abonnements, accueil en mémoire,
+  mode invité, préchargement, notifications), informations (TV connues, comptes, avis, Home Assistant) et actions
+  (vider l'accueil, effacer le préchargement). Réglages gardés dans data/server.txt. Vérifié sur la TV (sans
+  droits, puis avec ; préchargement changé depuis la TV). Règle ajoutée pour le test : « nzosifou@gmail.com salon »
+  (salon = 45e3cc), à garder ou modifier.
+- [ ] Administration : les TV s'identifient par un en-tête (X-UT-TV) que n'importe quel appareil du réseau local
+  pourrait imiter (même confiance que le reste du serveur) ; à durcir si le serveur sort du réseau local.
 
 ## Interface
 
@@ -515,8 +528,12 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   sélectionnée, Haut y va. Validé par l'utilisateur le 22 nov.
 - [x] Passages SponsorBlock dans la barre (22 nov., 2e version) : le liseré sombre « pas joli » remplacé par un
   passage arrondi détaché du reste de la barre par deux fines coupures, comme les chapitres de YouTube.
-- [ ] **SponsorBlock, le reste de l'API** : étiquette « vidéo entièrement sponsorisée / accès exclusif » sur les
-  cartes, passages « remplissage » (filler) et chapitres de la communauté quand la vidéo n'en a pas.
+- [x] **SponsorBlock, le reste de l'API** (26 nov.) : catégorie « Remplissage, digression » (filler) ; vidéos
+  entièrement sponsorisées / autopromotion / accès exclusif : étiquette sur les cartes (« Sponsorisée »,
+  « Autopromotion », « Accès exclusif », demandée en arrière-plan, visible au chargement suivant) et dans le
+  lecteur, ou masquées (Paramètres › SponsorBlock › Vidéos entièrement sponsorisées) ; chapitres de la communauté
+  quand YouTube n'en donne pas. Vérifié côté serveur (passages « filler » reçus) ; aucune vidéo entièrement
+  sponsorisée trouvée dans l'accueil pour voir l'étiquette.
 - [x] **Chapitres YouTube** (22 nov.) : coupures dans la barre, titre du chapitre en cours (ou visé en avance
   rapide) à côté du temps. Ne fonctionnait pas chez l'utilisateur : la lecture de la description ratait la plupart
   des vidéos (horodatage en fin de ligne, chapitre de moins de 10 s…), et la fiche déjà chargée ne redonnait pas
@@ -526,7 +543,10 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Chapitres : touches média suivant / précédent (22 nov.) : chapitre suivant / précédent (début du chapitre en
   cours s'il a commencé depuis plus de 3 s) ; sans chapitres, vidéo suivante / précédente de la file. Vérifié
   avec la touche « suivant » envoyée par adb (0:35 → 1:10 « Making the core ») ; à essayer avec la télécommande.
-- [ ] **Chat en direct** pour les directs (lu via InnerTube), affiché sur le côté, réglable (taille, transparence).
+- [x] **Chat en direct** (26 nov.) : colonne à droite pendant un direct (commandes masquées), le plus récent en
+  bas, Super Chats en doré ; Paramètres › Lecture : Chat des directs (affiché / masqué), Taille, Fond (sombre,
+  translucide, transparent). Lecture seule. Vérifié sur la TV (LA CASA DE ALOFOKE). Émojis propres aux chaînes
+  retirés (ils s'affichaient en « :texte: ») ; le chat descend sous l'horloge permanente (pas revu à l'écran).
 - [x] **Pistes audio doublées** : fait le 23 nov. (⚙ du lecteur et Plus des Shorts → Piste audio).
 - [x] **Volume des vidéos** (22 nov.) : Paramètres → « Volume des vidéos » : Comme YouTube (défaut : les vidéos plus
   fortes que la cible de YouTube sont baissées), Volume stable (les trop faibles sont aussi remontées, jusqu'à
@@ -534,26 +554,47 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   échantillons. Les pistes « DRC » ne sont pas servies aux clients utilisés (vérifié sur plusieurs vidéos) ; le
   serveur les préfère quand même si elles existent et que « Volume stable » est choisi. Vérifié dans le journal
   (« volume : -0.3 dB ») ; l'effet à l'oreille reste à juger.
-- [ ] **Paroles synchronisées** (API LRCLIB, libre) pour les clips musicaux, affichées comme des sous-titres.
+- [x] **Paroles synchronisées** (26 nov.) : LRCLIB, piste de sous-titres « Paroles synchronisées » pour les clips
+  musicaux (titre « Artiste - Titre » nettoyé ; gardées seulement si la durée du morceau colle à 6 s près, sinon
+  elles seraient décalées). Vérifié côté serveur (Rick Astley : paroles calées) ; pas vu sur la TV.
 - [ ] **Traduction des sous-titres en local** : un LibreTranslate sur le home lab (Proxmox) au lieu de Google.
+  Plus tard (décision de l'utilisateur, 26 nov. : il faut installer un service).
 - [ ] **Sous-titres générés** quand une vidéo n'en a aucun : whisper.cpp sur le home lab (lent sur le CPU, à mesurer).
-- [ ] **Home Assistant** (déjà sur le home lab) : la vidéo se met en pause quand on sonne, lumières tamisées à la
-  lecture, « Lire sur la TV » depuis HA ; via un webhook du serveur.
+- [x] **Home Assistant** (26 nov.) : TV → HA : chaque lecture / pause / arrêt est envoyé au webhook de HA
+  (data/server.txt : ha_url, ha_webhook) avec la TV, la vidéo et son titre (lumières tamisées par une
+  automatisation). HA → TV : /v1/ha?key=<ha_key>&do=pause|play|stop|next|prev|open&tv=<nom de code, nom, all>
+  [&id=vidéo] (ha_key créée au démarrage, affichée dans l'administration) : sonnette → pause. Vérifié : clé
+  refusée si fausse, « pause » reçue par la TV du salon. Webhook pas essayé (HA pas encore configuré).
+- [ ] Home Assistant : configurer ha_url / ha_webhook et les automatisations côté HA (à faire par l'utilisateur).
 - [x] **Page web de télécommande** (22 nov.) : http://192.168.1.124:47820/tele (ou ultimate-smart-tube.local/tele) :
   liste des TV à l'écoute (appli ouverte, cast activé), recherche avec miniatures, clic = lecture sur la TV,
   boutons lecture / pause / précédente / suivante / arrêter (par le canal du cast). La page ne voit jamais
   l'identifiant des TV (clé dérivée). Vérifié : recherche, commande « arrêter » reçue par la TV ; lancement d'une
   vidéo pas essayé (ajouterait à l'historique).
-- [ ] **Rangée « Prochaines vidéos » sur l'écran d'accueil d'Android TV** (canaux Leanback / Watch Next) et
-  notification des nouvelles vidéos des abonnements.
-- [ ] **Vidéos « À regarder plus tard » préchargées sur le serveur** (début ou totalité) : démarrage instantané
-  depuis le réseau local même si la connexion est lente.
+- [x] **« Continuer à regarder » sur l'accueil d'Android TV** (Watch Next, 26 nov.) : la vidéo quittée en cours de
+  route y entre (10 au plus, miniature, position) ; OK dessus ouvre la vidéo dans l'appli (après « Qui regarde ? »).
+  Écriture vérifiée (permission WRITE_EPG_DATA ajoutée, plus d'erreur) et ouverture d'une vidéo demandée par
+  Android vérifiée ; le lanceur actuel de la TV n'affiche pas cette rangée (Google TV ou un lanceur qui la gère).
+- [x] **Notifications des nouvelles vidéos** (26 nov.) : réglage du serveur « Nouvelles vidéos des abonnements » :
+  chaînes avec la cloche (les notifications YouTube du compte, lues par la session web), toutes les chaînes (fil
+  des abonnements) ou aucune. La TV demande toutes les 10 min (aussi appli fermée, service du cast) : notification
+  Android (OK : ouvre la vidéo) et bulle dans l'appli. Rien d'annoncé au premier passage. Route vérifiée (une
+  notification YouTube lue) ; notification à l'écran pas encore vue.
+- [x] **Vidéos « À regarder plus tard » préchargées sur le serveur** (26 nov.) : réglage du serveur (désactivé,
+  début des vidéos (2 min), vidéos entières), qualité (comme les TV, ou 720p à 1440p au plus), place (2 à 50 Go,
+  les plus anciennes effacées). Le serveur sert lui-même la vidéo à la TV (réseau local, relais depuis YouTube
+  au-delà de la partie préchargée). Vérifié : 120 fichiers préchargés, lecture et aperçu d'une vidéo préchargée
+  sur la TV (« préchargée » dans le journal, 0 image perdue). Laissé activé en « Début des vidéos » après le test.
 - [x] **Filtres de contenu** (22 nov.) : Paramètres → Filtres : masquer les Shorts, les vidéos déjà vues (≥ 90 %),
   les directs, durée minimale (1, 3, 10 min) ; accueil, abonnements, pages, recherche (pas les playlists) ;
   appliqués tout de suite. Vérifié : « Masquer les directs » retire le direct de l'accueil (remis sur Non).
-- [ ] Filtres : liste noire de chaînes et de mots-clés (demande une saisie de texte sur la TV).
-- [ ] **Profil enfant / code PIN** par compte, avec les filtres ci-dessus imposés.
-- [ ] **Synchronisation des réglages** entre les TV via le serveur (et sauvegarde / restauration).
+- [x] Filtres : liste noire (26 nov.) : Paramètres › Contenus › Liste noire (mots-clés au clavier TV, OK pour
+  retirer) ; « Bloquer la chaîne » dans le menu d'une carte (appui long sur OK). Accueil, abonnements, recherche,
+  suggestions. Vérifié sur la TV (mot-clé ajouté / retiré, chaîne Dr_Horse bloquée puis débloquée).
+- [x] **Synchronisation des réglages** (26 nov.) : réglages d'un compte identiques sur toutes ses TV (sauf DNS,
+  qualité, formats, HDR, cast, clavier) ; Paramètres › Compte et historique : Synchroniser (activée par défaut),
+  Sauvegarder les réglages (5 sauvegardes sur le serveur), Restaurer la sauvegarde. Vérifié : réglages envoyés au
+  serveur à chaque changement. Pas essayé avec une 2e TV ; sauvegarde / restauration pas essayées.
 
 ### Lecteur
 
@@ -620,6 +661,15 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 ## À faire valider par l'utilisateur (fait, pas encore vérifié par lui) — liste à jour du 24 nov.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
+
+Grosses fonctionnalités (26 nov., soir) :
+- [ ] Administration du serveur (droits dans data/admins.txt : tes TV et comptes, toutes les TV, tous les comptes).
+- [ ] Préchargement « À regarder plus tard » : démarrage immédiat d'une vidéo de la playlist.
+- [ ] Chat des directs (taille, fond), paroles synchronisées d'un clip (sous-titres → Paroles synchronisées).
+- [ ] SponsorBlock : remplissage, étiquettes des vidéos entièrement sponsorisées, chapitres de la communauté.
+- [ ] Liste noire (mots-clés, chaînes), synchronisation des réglages entre deux TV, sauvegarde / restauration.
+- [ ] Notifications des nouvelles vidéos (cloche), « Continuer à regarder » (avec un lanceur qui l'affiche).
+- [ ] Home Assistant : webhook (lumières) et commandes (sonnette → pause).
 
 Petits restes (26 nov.) :
 - [ ] Mode invité (accueil des tendances, menu sans Abonnements / Historique), puis retour au compte.

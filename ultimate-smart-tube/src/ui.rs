@@ -88,6 +88,16 @@ pub enum Ev {
     ImeDone(bool),
     /// test d'une adresse de serveur : (adresse testée, version du serveur ou raison de l'échec)
     SrvTest(String, Result<String, String>),
+    /// page d'administration du serveur (réponse de /v1/admin)
+    Admin(Result<String, String>),
+    /// chat d'un direct : vidéo, nouveaux messages (auteur, texte, montant d'un Super Chat)
+    Chat(String, Vec<(String, String, String)>),
+    /// vidéo demandée par Android TV (« Continuer à regarder », notification)
+    Open(String),
+    /// nouvelles vidéos à annoncer (profil, [(vidéo, texte)])
+    NewVids(String, Vec<(String, String)>),
+    /// réglages du compte reçus du serveur (synchronisation, restauration) : profil, réglages, horodatage, message
+    Prefs(String, Vec<(String, String)>, u64, Option<String>),
     /// mise à jour téléchargée, prête à installer (chemin, nom de version)
     Update(String, String),
     /// notes de la dernière version publiée ; recherche de mise à jour terminée (message)
@@ -427,6 +437,9 @@ fn subs_rows(v: &[Item]) -> Vec<Row> {
 
 /// Caches disque (affichage immédiat), connexion, puis rafraîchissements depuis le serveur.
 fn boot(c: Cfg, bg: u64) {
+    // réglages du compte synchronisés entre ses TV ; nouvelles vidéos annoncées
+    yt::pull_prefs(&c, false);
+    yt::new_vids_loop(&c, bg);
     let alive = || BOOT_GEN.load(Relaxed) == bg;
     let send = |e: Ev| bsend(bg, e);
     let (fs, fh) = (format!("{}/feed.txt", c.files), format!("{}/home.txt", c.files));
@@ -780,6 +793,8 @@ struct St {
     cast_wait: Option<String>,
     cast_at: Option<(String, i64)>,
     cast_sig: (String, i32),
+    /// dernier état de lecture envoyé au serveur pour Home Assistant (vidéo, état)
+    ha_sig: (String, i32),
     cast_sent: Instant,
     cast_code: Option<String>,
     /// historique YouTube : session web du compte (cookies), nom du compte web, adresse de la page de liaison,
@@ -969,6 +984,12 @@ struct St {
     /// la carte devient un encart avec « Annuler » (comme l'appli TV)
     hidden: HashMap<String, (usize, String)>,
     sbp: (usize, usize, u8, usize),
+    /// Paramètres › Système › Administration du serveur
+    adm: yt::Adm,
+    /// réglages en cours d'application depuis le serveur (pas renvoyés)
+    syncing: bool,
+    /// Paramètres › Contenus › Liste noire : ligne choisie, saisie d'un mot-clé au clavier TV (texte en cours)
+    blk: (usize, Option<String>),
     /// dictée en cours pour : 0 la recherche, 1 un commentaire
     vfor: u8,
     /// avis donnés aux commentaires depuis cette TV : commentaire → 1 J'aime, -1 Je n'aime pas
@@ -1055,6 +1076,13 @@ struct St {
     /// SponsorBlock : segments de la vidéo en cours, déjà sautés (on peut y revenir à la main)
     skips: Vec<(i64, i64, String)>,
     skips_for: Option<String>,
+    /// SponsorBlock : vidéo en cours entièrement sponsorisée / en accès exclusif (catégorie)
+    sb_full: Option<String>,
+    /// chat du direct en cours : vidéo suivie, derniers messages (auteur, texte, montant d'un Super Chat)
+    chat_for: Option<String>,
+    chat: std::collections::VecDeque<(String, String, String)>,
+    /// vidéo demandée par Android TV, lancée dès que l'écran est prêt (après « Qui regarde ? »)
+    open_req: Option<String>,
     skipped: HashSet<usize>,
     vtext: String,
     vlvl: Anim,
@@ -1373,8 +1401,19 @@ impl St {
             self.sheet = 0;
             self.menu = None;
         }
+        // direct : chat à droite (réglage « Chat des directs »)
+        if self.chat_for.as_deref() != Some(id) {
+            self.chat.clear();
+            self.chat_for = None;
+            yt::chat_stop();
+            if it.live && !self.reel && self.pref("chat") != "0" {
+                self.chat_for = Some(id.to_owned());
+                yt::chat_start(&self.c, id);
+            }
+        }
         if self.skips_for.as_deref() != Some(id) {
             self.skips.clear();
+            self.sb_full = None;
             self.skipped.clear();
             self.skips_for = Some(id.to_owned());
             if !it.live && !self.reel && self.sb_any() {
@@ -1785,6 +1824,11 @@ impl St {
     }
 
     fn stop_playing(&mut self) {
+        // chat du direct arrêté
+        if self.chat_for.take().is_some() {
+            yt::chat_stop();
+            self.chat.clear();
+        }
         // SponsorBlock : son rétabli, fenêtre fermée
         if self.sb_muted {
             self.sb_muted = false;
@@ -1799,6 +1843,7 @@ impl St {
         }
         self.note_pos(false);
         self.save_pos();
+        self.watch_next();
         let big = self.playing.is_some() && self.big_video();
         crate::play_stop();
         self.stopped_at = Instant::now();
@@ -2423,6 +2468,11 @@ impl St {
             Some(i) if self.playing_id.as_deref() == Some(i.id.as_str()) => format!("{} • {} • {}", i.ch_name, yt::views(i.views), age(i.ts)),
             _ => self.playing.as_ref().map(|p| p.meta.clone()).unwrap_or_default(),
         };
+        // SponsorBlock : vidéo entièrement sponsorisée / en accès exclusif
+        let meta = match &self.sb_full {
+            Some(c) if self.pref("sb_full") != "0" && self.skips_for == self.playing_id => format!("{meta} • {} (SponsorBlock)", yt::sb_full_label(c)),
+            _ => meta,
+        };
         let Some(p) = &self.playing else { return };
         // vidéo pas au format de l'écran (verticale, 4:3…) : bandes noires autour du plan vidéo
         if !self.reel && self.vid_p() <= 0.0 {
@@ -2444,6 +2494,7 @@ impl St {
             gl.alpha = ga;
         }
         if a <= 0.0 {
+            self.draw_chat(gl);
             self.draw_cc(gl, false);
             self.draw_sheet(gl);
             self.draw_endscreen(gl);
@@ -2752,6 +2803,7 @@ fn new_st(c: Cfg) -> St {
         cast_wait: None,
         cast_at: None,
         cast_sig: (String::new(), -9),
+        ha_sig: (String::new(), -1),
         cast_sent: now,
         cast_code: None,
         // ancienne copie des cookies (avant le 21 nov.) : la session est maintenant gardée par le serveur
@@ -2873,6 +2925,9 @@ fn new_st(c: Cfg) -> St {
         sb_muted: false,
         hidden: HashMap::new(),
         sbp: (0, 0, 0, 0),
+        adm: Default::default(),
+        syncing: false,
+        blk: (0, None),
         vfor: 0,
         cm_vote: HashMap::new(),
         confirm_text: None,
@@ -2934,6 +2989,10 @@ fn new_st(c: Cfg) -> St {
         vlisten: false,
         skips: vec![],
         skips_for: None,
+        sb_full: None,
+        chat_for: None,
+        chat: Default::default(),
+        open_req: None,
         skipped: HashSet::new(),
         vtext: String::new(),
         vlvl: Anim { v: 0.0, to: 0.0 },
@@ -3058,7 +3117,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         if let Some(h) = items.iter().find(|x| x.1 == "H") {
                             m.sub = h.2.clone();
                         }
-                        let items = items.into_iter().filter(|x| x.1 != "H").collect();
+                        let mut items: Vec<_> = items.into_iter().filter(|x| x.1 != "H").collect();
+                        if !m.ch.is_empty() {
+                            items.push((usize::MAX, "blk".into(), format!("Bloquer la chaîne « {} »", m.ch), m.ch.clone()));
+                        }
                         m.items = items;
                         m.loading = false;
                         dirty = true;
@@ -3096,11 +3158,52 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         dirty = true;
                     }
                 }
-                Ev::Skip(id, v) => {
+                Ev::Open(id) => {
+                    st.open_req = Some(id);
+                    dirty = true;
+                }
+                Ev::NewVids(dev, v) => {
+                    if dev == st.c.dev {
+                        for (id, t) in &v {
+                            crate::jv::notif(id, "Nouvelle vidéo", t);
+                        }
+                        // appli ouverte, pas en lecture : aussi une bulle
+                        if st.playing.is_none() {
+                            if let Some((_, t)) = v.first() {
+                                st.toast(t.clone());
+                            }
+                        }
+                    }
+                    dirty = true;
+                }
+                Ev::Chat(id, v) => {
+                    if st.chat_for.as_deref() == Some(id.as_str()) {
+                        st.chat.extend(v);
+                        while st.chat.len() > 60 {
+                            st.chat.pop_front();
+                        }
+                        dirty = true;
+                    }
+                }
+                Ev::Skip(id, mut v) => {
                     if st.skips_for.as_deref() == Some(id.as_str()) {
+                        st.sb_full = v.iter().find_map(|x| x.2.strip_prefix("full:").map(str::to_owned));
+                        v.retain(|x| !x.2.starts_with("full:"));
                         st.skips = v;
                         dirty = true;
                     }
+                }
+                Ev::ImeText(t) if st.blk.1.is_some() => {
+                    st.blk.1 = Some(t.chars().take(60).collect());
+                    dirty = true;
+                }
+                Ev::ImeDone(ok) if st.blk.1.is_some() => {
+                    st.ime_open = false;
+                    let t = st.blk.1.take().unwrap_or_default();
+                    if ok {
+                        st.block_add(false, &t);
+                    }
+                    dirty = true;
                 }
                 Ev::ImeText(t) if st.sed.is_some() => {
                     if let Some(e) = st.sed.as_mut() {
@@ -3114,6 +3217,16 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         e.foc = 1;
                     }
                     dirty = true;
+                }
+                Ev::Admin(r) => {
+                    st.adm.load(r);
+                    dirty = true;
+                }
+                Ev::Prefs(dev, v, t, m) => {
+                    if dev == st.c.dev {
+                        st.apply_prefs(v, t, m);
+                        dirty = true;
+                    }
                 }
                 Ev::SrvTest(t, r) => {
                     if let Some(e) = st.sed.as_mut().filter(|e| net::srv_norm(&e.text) == t) {
@@ -3844,6 +3957,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             st.play(id, None);
             dirty = true;
         }
+        // vidéo demandée par Android TV : une fois le compte choisi
+        if st.open_req.is_some() && st.picker.is_none() && st.sed.is_none() && gl.is_some() && crate::vwin_ready() {
+            let id = st.open_req.take().unwrap_or_default();
+            if st.playing.is_some() {
+                st.stop_playing();
+            }
+            st.play(id, None);
+            dirty = true;
+        }
         dirty |= st.tick_preview(animating);
         dirty |= st.tick_live_speed();
         if st.cast_wait.is_some() && gl.is_some() && crate::vwin_ready() {
@@ -3868,6 +3990,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             st.empty_since = Some(Instant::now());
         }
         st.cast_tick();
+        st.ha_tick();
         // session web : vérifiée (et renouvelée) au démarrage puis toutes les heures, même sans regarder de vidéo
         if st.web_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
             st.web_checked = Some(Instant::now());

@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
+static M: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
 
-const SIG: [(&str, &str); 16] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V")];
+const SIG: [(&str, &str); 18] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V"), ("wn", "(Ljava/lang/String;)V"), ("notif", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -183,6 +183,35 @@ pub fn ver() -> i64 {
 }
 
 /// Installe l'APK téléchargé (Android demande confirmation).
+/// Rangée « Continuer à regarder » de l'accueil d'Android TV (lignes « id TAB titre TAB position TAB durée TAB
+/// date », en ms). À appeler depuis le fil de l'interface (attaché à Java pour toute sa vie).
+pub fn watch_next(data: &str) {
+    unsafe {
+        let e = env();
+        let c = CString::new(data.replace('\0', "")).unwrap();
+        let js = ((**e).NewStringUTF.unwrap())(e, c.as_ptr());
+        let a = [jvalue { l: js }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(16), a.as_ptr());
+        ((**e).DeleteLocalRef.unwrap())(e, js);
+        exc(e);
+    }
+}
+
+/// Notification Android d'une nouvelle vidéo (ouvre la vidéo). Fil de l'interface seulement.
+pub fn notif(id: &str, title: &str, text: &str) {
+    unsafe {
+        let e = env();
+        let s: Vec<_> = [id, title, text].iter().map(|t| CString::new(t.replace('\0', "")).unwrap()).collect();
+        let js: Vec<_> = s.iter().map(|c| ((**e).NewStringUTF.unwrap())(e, c.as_ptr())).collect();
+        let a = [jvalue { l: js[0] }, jvalue { l: js[1] }, jvalue { l: js[2] }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(17), a.as_ptr());
+        for j in js {
+            ((**e).DeleteLocalRef.unwrap())(e, j);
+        }
+        exc(e);
+    }
+}
+
 pub fn inst(path: &str) {
     unsafe {
         let e = env();

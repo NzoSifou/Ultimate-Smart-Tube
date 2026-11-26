@@ -1,10 +1,10 @@
-- Mode invité : « Regarder en tant qu'invité » affiche les tendances, sans compte Google
-- Commentaires : J'aime, Je n'aime pas et Répondre (dictée)
-- Pas intéressé / Ne pas recommander : la carte est masquée, avec « Annuler »
-- Avis sur l'appli : dicter un message ; Signaler et Commentaires dans le menu ⚙ du lecteur
-- Shorts : badge « Nouveauté », étiquette « Doublée automatiquement », fond plus varié, pistes audio triées par nom
-- Directs : miniatures de l'avance rapide, vitesse de lecture quand on est en retard sur le direct
-- Cast : volume et sous-titres du téléphone appliqués ; écoute même appli fermée
-- Chaînes : page « Vidéos » sans menu, Retour après une chaîne ouverte depuis une chaîne
-- Rubriques : barre de recherche en haut
-- Bas de l'image plus assombri, résolutions DNS fusionnées
+- Administration du serveur depuis la TV (Paramètres › Système), droits définis sur le serveur par compte et par TV
+- Préchargement des vidéos « À regarder plus tard » sur le serveur : démarrage immédiat
+- Chat des directs à droite de la vidéo (taille et fond réglables)
+- Paroles synchronisées des clips musicaux (sous-titres › Paroles synchronisées)
+- SponsorBlock : remplissage, vidéos entièrement sponsorisées (étiquette ou masquées), chapitres de la communauté
+- Liste noire de chaînes et de mots-clés (Paramètres › Contenus, ou appui long sur une vidéo)
+- Réglages synchronisés entre les TV d'un compte, sauvegarde et restauration
+- Notifications des nouvelles vidéos des abonnements
+- « Continuer à regarder » sur l'accueil d'Android TV
+- Home Assistant : lecture et pause signalées, commandes depuis Home Assistant
