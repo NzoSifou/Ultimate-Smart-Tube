@@ -472,7 +472,12 @@ fn handle(mut s: TcpStream) {
             let t = pct(q.get("t").copied().unwrap_or("")).replace(['\r'], "");
             if t.trim().is_empty() || t.len() > 9000 { Err("texte vide".into()) } else { history::comment_post(d, &body_in, vid(&q)?, t.trim()) }
         }),
-        "/v1/dbg_cm" => dev(&q).and_then(|d| history::dbg_comments(d, vid(&q)?)),
+        // action sur un commentaire (J'aime, Je n'aime pas, réponse dictée), par la session web du compte
+        "/v1/comment_act" => dev(&q).and_then(|d| {
+            let c = q.get("c").copied().filter(|c| !c.is_empty() && c.len() < 80 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))).ok_or("commentaire manquant")?;
+            let t = pct(q.get("t").copied().unwrap_or("")).replace('\r', "");
+            history::comment_act(d, vid(&q)?, c, q.get("a").copied().unwrap_or(""), t.trim())
+        }),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
         "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),
         "/v1/sub" => acct_of(&q).and_then(|a| api::subscribe(&a, chan(&q)?, q.get("on") == Some(&"1"))),

@@ -726,60 +726,151 @@ pub fn comment_post(dev: &str, c: &str, v: &str, text: &str) -> Result<String, S
     Ok("ok Commentaire publié\n".into())
 }
 
-/// DIAG temporaire : structure des commentaires du site (jetons d'action), dans le journal.
-pub fn dbg_comments(dev: &str, v: &str) -> Result<String, String> {
-    let c = session(dev, "")?;
-    let r = innertube("next", &c, json!({"videoId": v}))?;
-    let tok = {
-        fn sections<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+/// Jetons d'action d'un commentaire du site (« engagementToolbarSurfaceEntityPayload ») : J'aime, ne plus aimer,
+/// Je n'aime pas, ne plus ne pas aimer (performCommentActionEndpoint), réponse (createReplyParams).
+#[derive(Clone, Default)]
+struct CmTok {
+    like: String,
+    unlike: String,
+    dislike: String,
+    undislike: String,
+    reply: String,
+}
+
+/// Jetons des commentaires déjà vus : (compte TV, commentaire) → (instant, jetons). Valables 30 min.
+static CMTOK: Mutex<Option<HashMap<String, (std::time::Instant, CmTok)>>> = Mutex::new(None);
+
+/// Jetons d'un commentaire (identifiant commun à l'API officielle et au site) : pages des commentaires du site
+/// parcourues (6 au plus, ordre « Meilleurs commentaires », proche de celui de l'API) jusqu'à le trouver.
+fn cm_tokens(dev: &str, c: &str, v: &str, cid: &str) -> Result<CmTok, String> {
+    let k = format!("{dev}/{cid}");
+    if let Some((t, x)) = CMTOK.lock().unwrap().get_or_insert_default().get(&k).cloned() {
+        if t.elapsed().as_secs() < 1800 {
+            return Ok(x);
+        }
+    }
+    let r = innertube("next", c, json!({"videoId": v}))?;
+    fn sections<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(s) = m.get("itemSectionRenderer") {
+                    out.push(s);
+                }
+                m.values().for_each(|x| sections(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| sections(x, out)),
+            _ => {}
+        }
+    }
+    let mut ss = Vec::new();
+    sections(&r, &mut ss);
+    let sec = ss.into_iter().find(|s| s["sectionIdentifier"].as_str() == Some("comment-item-section")).ok_or("commentaires introuvables")?;
+    let mut tok = find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).ok_or("commentaires fermés")?.to_owned();
+    let cmd = |x: &Value, key: &str| x[key]["innertubeCommand"]["performCommentActionEndpoint"]["action"].as_str().unwrap_or("").to_owned();
+    for _ in 0..6 {
+        let r2 = innertube("next", c, json!({"continuation": tok}))?;
+        // barres d'actions, par clé d'entité
+        let mut bars: HashMap<String, CmTok> = HashMap::new();
+        for m in r2["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().into_iter().flatten() {
+            if let Some(t) = m["payload"].get("engagementToolbarSurfaceEntityPayload") {
+                let key = m["entityKey"].as_str().or(t["key"].as_str()).unwrap_or("").to_owned();
+                let reply = find_key(&t["replyCommand"], "createReplyParams").and_then(|x| x.as_str()).unwrap_or("").to_owned();
+                bars.insert(key, CmTok { like: cmd(t, "likeCommand"), unlike: cmd(t, "unlikeCommand"), dislike: cmd(t, "dislikeCommand"), undislike: cmd(t, "undislikeCommand"), reply });
+            }
+        }
+        // commentaires de la page : identifiant → barre
+        fn vms<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
             match v {
                 Value::Object(m) => {
-                    if let Some(s) = m.get("itemSectionRenderer") { out.push(s); }
-                    m.values().for_each(|x| sections(x, out));
+                    if m.contains_key("commentId") && m.contains_key("toolbarSurfaceKey") {
+                        out.push(v);
+                    }
+                    m.values().for_each(|x| vms(x, out));
                 }
-                Value::Array(a) => a.iter().for_each(|x| sections(x, out)),
+                Value::Array(a) => a.iter().for_each(|x| vms(x, out)),
                 _ => {}
             }
         }
-        let mut ss = Vec::new();
-        sections(&r, &mut ss);
-        let sec = ss.into_iter().find(|s| s["sectionIdentifier"].as_str() == Some("comment-item-section")).ok_or("pas de section")?;
-        find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).ok_or("fermés")?.to_owned()
-    };
-    let r2 = innertube("next", &c, json!({"continuation": tok}))?;
-    let muts = r2["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().cloned().unwrap_or_default();
-    let mut seen = std::collections::HashSet::new();
-    for m in &muts {
-        if let Some(p) = m["payload"].as_object() {
-            for (k, val) in p {
-                if seen.insert(k.clone()) {
-                    println!("DIAGCM {k} {}", val.to_string().chars().take(3000).collect::<String>());
-                }
-            }
-        }
-    }
-    for m in &muts {
-        if let Some(t) = m["payload"].get("engagementToolbarSurfaceEntityPayload") {
-            println!("DIAGCM2 keys {:?}", t.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()));
-            println!("DIAGCM2 reply {}", find_key(t, "createReplyParams").map(|x| x.to_string()).unwrap_or("-".into()));
-            if let Some(p) = find_key(t, "showEngagementPanelEndpoint") {
-                let params = p["globalConfiguration"]["params"].as_str().unwrap_or("");
-                for ep in ["get_panel", "flag/get_form"] {
-                    match innertube(ep, &c, json!({"panelId": "PAabuse_report", "params": params})) {
-                        Ok(r) => println!("DIAGCM2 {ep} {}", r.to_string().chars().take(6000).collect::<String>()),
-                        Err(e) => println!("DIAGCM2 {ep} ERR {e}"),
+        let mut vs = Vec::new();
+        vms(&r2, &mut vs);
+        let now = std::time::Instant::now();
+        let mut found = None;
+        {
+            let mut g = CMTOK.lock().unwrap();
+            let map = g.get_or_insert_default();
+            for x in vs {
+                let (Some(id), Some(sk)) = (x["commentId"].as_str(), x["toolbarSurfaceKey"].as_str()) else { continue };
+                if let Some(t) = bars.get(sk) {
+                    map.insert(format!("{dev}/{id}"), (now, t.clone()));
+                    if id == cid {
+                        found = Some(t.clone());
                     }
                 }
             }
-            break;
+        }
+        if let Some(t) = found {
+            return Ok(t);
+        }
+        // page suivante : dernier élément « continuation » des commentaires (pas ceux des réponses)
+        let next = r2["onResponseReceivedEndpoints"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|e| {
+                [&e["reloadContinuationItemsCommand"]["continuationItems"], &e["appendContinuationItemsAction"]["continuationItems"]]
+                    .into_iter()
+                    .filter_map(|x| x.as_array())
+                    .flatten()
+                    .collect::<Vec<_>>()
+            })
+            .filter_map(|it| it["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str())
+            .last()
+            .map(str::to_owned);
+        match next {
+            Some(t) => tok = t,
+            None => break,
         }
     }
-    // rendu du fil (commentThreadRenderer) : premier exemple
-    if let Some(t) = find_key(&r2, "commentThreadRenderer") {
-        println!("DIAGCM thread {}", t.to_string().chars().take(2500).collect::<String>());
+    Err("commentaire introuvable sur le site".into())
+}
+
+/// Action sur un commentaire avec la session web du compte : like / unlike / dislike / undislike, reply (texte),
+/// check (jetons trouvés, rien n'est envoyé).
+pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Result<String, String> {
+    let c = session(dev, "")?;
+    let t = cm_tokens(dev, &c, v, cid)?;
+    let action = match act {
+        "like" => &t.like,
+        "unlike" => &t.unlike,
+        "dislike" => &t.dislike,
+        "undislike" => &t.undislike,
+        "check" => {
+            return Ok(format!(
+                "ok jetons : j'aime {} / je n'aime pas {} / réponse {}\n",
+                !t.like.is_empty() && !t.unlike.is_empty(),
+                !t.dislike.is_empty() && !t.undislike.is_empty(),
+                !t.reply.is_empty()
+            ))
+        }
+        "reply" => {
+            if t.reply.is_empty() {
+                return Err("réponses fermées".into());
+            }
+            let res = innertube("comment/create_comment_reply", &c, json!({"createReplyParams": t.reply, "commentText": text}))?;
+            if !res.to_string().contains("STATUS_SUCCEEDED") {
+                return Err("YouTube a refusé la réponse".into());
+            }
+            println!("réponse publiée au commentaire {cid} de {v} ({dev})");
+            return Ok("ok Réponse publiée\n".into());
+        }
+        _ => return Err("action inconnue".into()),
+    };
+    if action.is_empty() {
+        return Err("action indisponible".into());
     }
-    Ok(format!("{} mutations
-", muts.len()))
+    innertube("comment/perform_comment_action", &c, json!({"actions": [action]}))?;
+    println!("commentaire {cid} de {v} : {act} ({dev})");
+    Ok("ok\n".into())
 }
 
 /// Change les notifications d'une chaîne (jeton d'un choix donné par `notif_get`).
