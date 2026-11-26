@@ -494,9 +494,8 @@ sections.
 - [x] Cast quand l'appli est fermée ou en arrière-plan (26 nov.) : service de premier plan (lancé à l'ouverture et
   au démarrage de la TV), une vidéo reçue ramène l'appli devant. Service vu en marche ; retour au premier plan pas
   essayé.
-- [ ] Cast en arrière-plan : Android 10 exige l'autorisation « Afficher par-dessus d'autres applis » pour ramener
-  l'appli devant (Paramètres › Applis › Accès spécial, ou adb appops SYSTEM_ALERT_WINDOW) : à accorder (accord de
-  l'utilisateur).
+- [x] Cast en arrière-plan : autorisation « Afficher par-dessus d'autres applis » accordée sur la TV du salon le
+  26 nov. (adb appops SYSTEM_ALERT_WINDOW allow). Une autre TV devra l'accorder (Paramètres › Applis › Accès spécial).
 - [x] Cast : volume du téléphone appliqué à la TV, sous-titres choisis sur le téléphone appliqués (26 nov.). Pas essayé.
 - [x] **DeArrow** : titres (serveur) et miniatures (image de la vidéo), activables séparément.
 - [x] DeArrow (22 nov.) : accueil des comptes concernés préchauffé toutes les 45 min (cache de 1 h) ; titre DeArrow
