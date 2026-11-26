@@ -100,8 +100,9 @@ sections.
   historique, Cast, Système) avec à droite un aperçu (résumé + toutes les valeurs actuelles) ; dans une catégorie,
   chaque entrée montre sa valeur sous son nom, le choix reste à droite ; en-tête « Paramètres › Catégorie ».
   Vérifié sur la TV : liste des catégories et aperçu.
-- [ ] À vérifier sur la TV : entrée dans une catégorie, choix d'une valeur, Retour/gauche vers les catégories,
-  sous-menus Sections et SponsorBlock, confirmations (déconnexion, oubli de session).
+- [x] Vérifié sur la TV (26 nov.) : entrée dans une catégorie, choix d'une valeur (puis remise), Retour / gauche
+  vers les catégories, sous-menus Sections et SponsorBlock, confirmation de déconnexion annulée par Retour ;
+  aperçu jusqu'à 9 entrées (Lecture en a 9).
 - [ ] Incident de test : la vidéo 60qYm520dlo a été lancée par erreur (~16 s, envoi à l'historique activé) le
   25 nov. à 23 h 06 : probablement ajoutée à l'historique du compte.
 
@@ -587,6 +588,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
 Historique et liaison :
+- [ ] Paramètres par catégories (25-26 nov.) : 8 catégories avec aperçu des valeurs, puis entrées avec leur
+  valeur actuelle, en-tête « Paramètres › Catégorie ».
 - [ ] Shorts (25 nov.) : « Piste audio » toujours ouvrable (« Originale » seule), sous-titres « Désactivés »,
   réponses d'un commentaire → commentaires du Short suivant en défilement automatique.
 - [ ] Historique (25 nov.) : chaque jour = une rangée de Shorts (titrée du jour) puis une rangée de vidéos sans

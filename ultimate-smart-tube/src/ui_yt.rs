@@ -7077,9 +7077,9 @@ impl St {
             gl.text(desc, cx - dw / 2.0, 540.0, 26, 0, TXT, 1100.0);
             let (a, b) = cat_range(self.set_c);
             let (bx, bw) = (cx - 400.0, 800.0);
-            let n = (b - a).min(8);
+            let n = (b - a).min(9);
             if n > 0 {
-                gl.rrect(bx, 590.0, bw, 30.0 + 54.0 * n as f32, 24.0, [0.13, 0.13, 0.13, 1.0]);
+                gl.rrect(bx, 584.0, bw, 30.0 + 50.0 * n as f32, 24.0, [0.13, 0.13, 0.13, 1.0]);
             }
             for (j, e) in SETTINGS[a..b].iter().take(n).enumerate() {
                 let title = match e {
@@ -7088,7 +7088,7 @@ impl St {
                     SetE::Sections => "Sections du menu",
                     SetE::Cat { .. } => continue,
                 };
-                let y = 642.0 + 54.0 * j as f32;
+                let y = 634.0 + 50.0 * j as f32;
                 let v = self.set_value(e);
                 let vw = gl.measure(&v, 24, 1).min(330.0);
                 gl.text(title, bx + 32.0, y, 24, 0, TXT, bw - vw - 90.0);

@@ -1,5 +1,2 @@
-- Shorts : le menu « Piste audio » s'ouvre toujours (« Originale » seule s'il n'y a qu'une piste)
-- Shorts : menus Piste audio et Sous-titres mis à jour proprement au Short suivant
-- Shorts : les réponses d'un commentaire reviennent aux commentaires du Short suivant
-- Shorts : le panneau ouvert ne se ferme plus au passage d'un Short en très haute définition
-- Lecture : un flux dont YouTube refuse la fin s'arrête proprement (plus de Short sans le son)
+- Paramètres rangés par catégories : Lecture, Télécommande et clavier, Affichage, Contenus, SponsorBlock, Compte et historique, Cast, Système
+- Chaque catégorie montre un aperçu de toutes ses valeurs ; chaque réglage affiche sa valeur actuelle sous son nom
