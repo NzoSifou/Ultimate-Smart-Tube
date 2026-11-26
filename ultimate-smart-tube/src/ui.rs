@@ -90,6 +90,8 @@ pub enum Ev {
     SrvTest(String, Result<String, String>),
     /// page d'administration du serveur (réponse de /v1/admin)
     Admin(Result<String, String>),
+    /// SponsorBlock : vidéos vérifiées (catégorie si entièrement sponsorisée / en accès exclusif)
+    SbFull(Vec<(String, Option<String>)>),
     /// chat d'un direct : vidéo, nouveaux messages (auteur, texte, montant d'un Super Chat)
     Chat(String, Vec<(String, String, String)>),
     /// vidéo demandée par Android TV (« Continuer à regarder », notification)
@@ -574,6 +576,8 @@ fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
         let Ok(id) = rx.lock().unwrap().recv() else { return };
         let path = match id.strip_prefix("s/") {
             Some(v) => format!("/v1/thumb?id={v}&s=1"),
+            // couverture propre d'une playlist (adresse de l'image) : réduite par le serveur
+            None if id.starts_with("https://") => format!("/v1/img?u={}&w=640&h=360", id.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()),
             None => format!("/v1/thumb?id={id}&w=640"),
         };
         let Ok(b) = net::http(&srv, &path) else { continue };
@@ -1078,6 +1082,11 @@ struct St {
     skips_for: Option<String>,
     /// SponsorBlock : vidéo en cours entièrement sponsorisée / en accès exclusif (catégorie)
     sb_full: Option<String>,
+    /// SponsorBlock : vidéos entièrement sponsorisées / autopromotion / accès exclusif (catégorie ; None : vérifiée,
+    /// rien), et vidéos déjà demandées au serveur ; pastille du lecteur affichée jusqu'à
+    sbf: HashMap<String, Option<String>>,
+    sbf_asked: HashSet<String>,
+    sbf_until: Instant,
     /// chat du direct en cours : vidéo suivie, derniers messages (auteur, texte, montant d'un Super Chat)
     chat_for: Option<String>,
     chat: std::collections::VecDeque<(String, String, String)>,
@@ -1414,6 +1423,10 @@ impl St {
         if self.skips_for.as_deref() != Some(id) {
             self.skips.clear();
             self.sb_full = None;
+            self.sbf_until = Instant::now() + Duration::from_secs(10);
+            if !self.sbf.contains_key(id) && self.sbf_asked.insert(id.to_owned()) {
+                yt::fetch_sbfull(&self.c, vec![id.to_owned()]);
+            }
             self.skipped.clear();
             self.skips_for = Some(id.to_owned());
             if !it.live && !self.reel && self.sb_any() {
@@ -2103,6 +2116,16 @@ impl St {
             }
         }
         need.retain(|id| !(id.len() == 24 && id.starts_with("UC")));
+        // SponsorBlock : vidéos entièrement sponsorisées parmi les cartes proches (pastille sur la miniature)
+        if self.pref("sb_full") != "0" {
+            let mut ask: Vec<String> = keep.iter().map(|k| k.trim_start_matches("s/").to_owned()).chain(self.playing_id.clone()).filter(|i| i.len() == 11 && !i.contains('/')).filter(|i| !self.sbf.contains_key(i) && !self.sbf_asked.contains(i)).collect();
+            ask.sort();
+            ask.dedup();
+            if !ask.is_empty() {
+                self.sbf_asked.extend(ask.iter().cloned());
+                yt::fetch_sbfull(&self.c, ask);
+            }
+        }
         for id in need {
             if !self.tex.contains_key(&id) && self.want.insert(id.clone()) {
                 let _ = tx.send(id);
@@ -2200,6 +2223,11 @@ impl St {
                     gl.rrect_part(x, y + h - 5.0, w, 5.0, x, y, w, h, RAD, [1.0, 1.0, 1.0, 0.3]);
                     gl.rrect_part(x, y + h - 5.0, w * f, 5.0, x, y, w, h, RAD, [1.0, 0.0, 0.2, 1.0]);
                 }
+            }
+        }
+        if !pl && !pv {
+            if let Some(Some(cat)) = self.sbf.get(&it.id) {
+                self.draw_sb_pill(gl, cat, x + 12.0 * sc, y + 12.0 * sc, sc);
             }
         }
         if it.pct > 0 && !pl && !pv {
@@ -2469,9 +2497,9 @@ impl St {
             _ => self.playing.as_ref().map(|p| p.meta.clone()).unwrap_or_default(),
         };
         // SponsorBlock : vidéo entièrement sponsorisée / en accès exclusif
-        let meta = match &self.sb_full {
-            Some(c) if self.pref("sb_full") != "0" && self.skips_for == self.playing_id => format!("{meta} • {} (SponsorBlock)", yt::sb_full_label(c)),
-            _ => meta,
+        let meta = match self.sb_now() {
+            Some(c) => format!("{meta} • {} (SponsorBlock)", yt::sb_full_label(&c)),
+            None => meta,
         };
         let Some(p) = &self.playing else { return };
         // vidéo pas au format de l'écran (verticale, 4:3…) : bandes noires autour du plan vidéo
@@ -2492,6 +2520,15 @@ impl St {
             gl.alpha = 1.0 - a;
             self.draw_clock(gl, 1824.0, 138.0, true);
             gl.alpha = ga;
+        }
+        // commandes masquées : la pastille SponsorBlock reste 10 s en haut à gauche au début de la vidéo
+        if a < 1.0 && Instant::now() < self.sbf_until && !self.reel {
+            if let Some(c) = self.sb_now() {
+                let ga = gl.alpha;
+                gl.alpha = 1.0 - a;
+                self.draw_sb_pill(gl, &c, 96.0, 70.0, 1.15);
+                gl.alpha = ga;
+            }
         }
         if a <= 0.0 {
             self.draw_chat(gl);
@@ -2517,8 +2554,14 @@ impl St {
             gl.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55 * tg]);
         }
         let scrubbing = self.seek_wait && self.seek.is_some() && self.scrub_min;
+        let sbcat = self.sb_now();
         if !scrubbing {
-            let lines = gl.text_wrap(&p.title, 96.0, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1300.0, 2).max(1);
+            // vidéo entièrement sponsorisée / en accès exclusif : pastille SponsorBlock à gauche du titre
+            let tx = match &sbcat {
+                Some(c) => 96.0 + self.draw_sb_pill(gl, c, 96.0, 100.0, 1.15) + 18.0,
+                None => 96.0,
+            };
+            let lines = gl.text_wrap(&p.title, tx, 138.0, 50.0, 40, 2, [0.95, 0.95, 0.95, 1.0], 1396.0 - tx, 2).max(1);
             gl.text(&meta, 96.0, 138.0 + (lines - 1) as f32 * 50.0 + 51.0, 23, 0, [0.93, 0.93, 0.93, 1.0], 1300.0);
         }
         if matches!(self.pref("clock"), "2" | "3" | "4") && (!scrubbing || matches!(self.pref("clock"), "3" | "4")) {
@@ -2991,6 +3034,9 @@ fn new_st(c: Cfg) -> St {
         skips_for: None,
         sb_full: None,
         chat_for: None,
+        sbf: HashMap::new(),
+        sbf_asked: HashSet::new(),
+        sbf_until: Instant::now(),
         chat: Default::default(),
         open_req: None,
         skipped: HashSet::new(),
@@ -3157,6 +3203,25 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.es = v;
                         dirty = true;
                     }
+                }
+                Ev::SbFull(v) => {
+                    let hide = st.pref("sb_full") == "hide";
+                    let gone: HashSet<String> = v.iter().filter(|x| x.1.is_some()).map(|x| x.0.clone()).collect();
+                    st.sbf.extend(v);
+                    if st.sbf.len() > 5000 {
+                        st.sbf.clear();
+                        st.sbf_asked.clear();
+                    }
+                    // « Masquées » : ces vidéos quittent les listes déjà affichées
+                    if hide && !gone.is_empty() {
+                        for rows in [&mut st.home, &mut st.subs, &mut st.srows, &mut st.sres] {
+                            for r in rows.iter_mut() {
+                                r.items.retain(|x| !gone.contains(&x.id));
+                            }
+                            rows.retain(|r| !r.items.is_empty());
+                        }
+                    }
+                    dirty = true;
                 }
                 Ev::Open(id) => {
                     st.open_req = Some(id);

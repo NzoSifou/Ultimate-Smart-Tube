@@ -273,6 +273,9 @@ sections.
 - [x] Page « Vidéos » d'une chaîne : boutons de tri « Les plus récentes / Populaires / Les plus anciennes » en haut à
   droite (72 px, fin à 1772, mesuré ; avant l'horloge si elle est affichée). Haut depuis la première rangée, OK
   recharge la page triée (continuation du bouton). Vérifié sur la TV (Populaires = même ordre que l'appli TV).
+- [x] Couvertures des « Shows » d'une chaîne (27 nov., signalé sur GLITCH) : les séries ont une image propre
+  (tvfilm_banner) au lieu d'une miniature de vidéo ; elle est maintenant demandée par son adresse. Vérifié sur la
+  TV (The Amazing Digital Circus, Murder Drones, Knights of Guinevere…).
 - [x] Page « Vidéos » d'une chaîne : sans menu de gauche (26 nov.), Retour revient sur la chaîne. Vérifié sur la TV.
 - [x] Chaîne ouverte depuis une chaîne (26 nov.) : pile des chaînes, Retour revient à la première. Pas vérifié.
 
@@ -532,8 +535,14 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   entièrement sponsorisées / autopromotion / accès exclusif : étiquette sur les cartes (« Sponsorisée »,
   « Autopromotion », « Accès exclusif », demandée en arrière-plan, visible au chargement suivant) et dans le
   lecteur, ou masquées (Paramètres › SponsorBlock › Vidéos entièrement sponsorisées) ; chapitres de la communauté
-  quand YouTube n'en donne pas. Vérifié côté serveur (passages « filler » reçus) ; aucune vidéo entièrement
-  sponsorisée trouvée dans l'accueil pour voir l'étiquette.
+  quand YouTube n'en donne pas. Vérifié côté serveur (passages « filler » reçus).
+- [x] Vidéos entièrement sponsorisées, refait (27 nov., retour de l'utilisateur : visible seulement dans le lecteur,
+  et peu visible) : pastille SponsorBlock (logo « passer » + « Sponsor » / « Autopromo » / « Exclusif ») sur la
+  miniature, en haut à gauche, dans toutes les listes, de la couleur de la catégorie (Paramètres › SponsorBlock ;
+  accès exclusif : vert foncé). La TV demande au serveur les cartes affichées par groupes (/v1/sbfull, 8 requêtes
+  SponsorBlock en parallèle, ~1 s pour 60 vidéos). Lecteur : même pastille à gauche du titre, et 10 s en haut à
+  gauche au début de la vidéo quand les commandes sont masquées. Vérifié sur la TV avec la chaîne GLITCH
+  (autopromotion en jaune : recherche, page de chaîne, lecteur).
 - [x] **Chapitres YouTube** (22 nov.) : coupures dans la barre, titre du chapitre en cours (ou visé en avance
   rapide) à côté du temps. Ne fonctionnait pas chez l'utilisateur : la lecture de la description ratait la plupart
   des vidéos (horodatage en fin de ligne, chapitre de moins de 10 s…), et la fiche déjà chargée ne redonnait pas
@@ -662,12 +671,18 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 27 nov. :
+- [ ] Pastille SponsorBlock colorée sur les cartes et dans le lecteur (GLITCH : autopromotion en jaune) ;
+  couleur changée dans Paramètres › SponsorBlock → la pastille suit ; « Masquées » retire ces vidéos.
+- [ ] Couvertures des Shows de la chaîne GLITCH.
+
 Grosses fonctionnalités (26 nov., soir) :
 - [ ] Administration du serveur (droits dans data/admins.txt : tes TV et comptes, toutes les TV, tous les comptes).
 - [ ] Préchargement « À regarder plus tard » : démarrage immédiat d'une vidéo de la playlist.
 - [ ] Chat des directs (taille, fond), paroles synchronisées d'un clip (sous-titres → Paroles synchronisées).
 - [ ] SponsorBlock : remplissage, étiquettes des vidéos entièrement sponsorisées, chapitres de la communauté.
 - [ ] Liste noire (mots-clés, chaînes), synchronisation des réglages entre deux TV, sauvegarde / restauration.
+  (Reprise d'une version plus récente du serveur vérifiée le 27 nov. : la TV l'applique au démarrage.)
 - [ ] Notifications des nouvelles vidéos (cloche), « Continuer à regarder » (avec un lanceur qui l'affiche).
 - [ ] Home Assistant : webhook (lumières) et commandes (sonnette → pause).
 

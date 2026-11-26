@@ -1,10 +1,2 @@
-- Administration du serveur depuis la TV (Paramètres › Système), droits définis sur le serveur par compte et par TV
-- Préchargement des vidéos « À regarder plus tard » sur le serveur : démarrage immédiat
-- Chat des directs à droite de la vidéo (taille et fond réglables)
-- Paroles synchronisées des clips musicaux (sous-titres › Paroles synchronisées)
-- SponsorBlock : remplissage, vidéos entièrement sponsorisées (étiquette ou masquées), chapitres de la communauté
-- Liste noire de chaînes et de mots-clés (Paramètres › Contenus, ou appui long sur une vidéo)
-- Réglages synchronisés entre les TV d'un compte, sauvegarde et restauration
-- Notifications des nouvelles vidéos des abonnements
-- « Continuer à regarder » sur l'accueil d'Android TV
-- Home Assistant : lecture et pause signalées, commandes depuis Home Assistant
+- SponsorBlock : pastille colorée sur les miniatures des vidéos entièrement sponsorisées, d'autopromotion ou en accès exclusif, et à gauche du titre dans le lecteur
+- Pages de chaîne : couvertures des séries (Shows)

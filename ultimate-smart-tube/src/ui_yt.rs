@@ -743,6 +743,19 @@ pub fn new_vids_loop(c: &super::Cfg, bg: u64) {
     });
 }
 
+/// SponsorBlock : vérifie un groupe de vidéos (entièrement sponsorisées / autopromotion / accès exclusif).
+pub fn fetch_sbfull(c: &super::Cfg, ids: Vec<String>) {
+    let c = c.clone();
+    thread::spawn(move || {
+        for chunk in ids.chunks(60) {
+            let Ok(b) = net::http(&c.srv, &format!("/v1/sbfull?ids={}", chunk.join(","))) else { continue };
+            let s = String::from_utf8_lossy(&b);
+            let found: std::collections::HashMap<&str, &str> = s.lines().filter_map(|l| l.strip_prefix("F ")).filter_map(|l| l.split_once(' ')).collect();
+            send(Ev::SbFull(chunk.iter().map(|i| (i.clone(), found.get(i.as_str()).map(|c| c.trim().to_owned()))).collect()));
+        }
+    });
+}
+
 /// Chat du direct suivi (identifiant de la vidéo ; vide : arrêté).
 static CHAT_ID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -5687,6 +5700,47 @@ impl St {
         }
     }
 
+    /// Catégorie SponsorBlock de la vidéo en cours si elle est entièrement sponsorisée / en accès exclusif.
+    pub(super) fn sb_now(&self) -> Option<String> {
+        if self.pref("sb_full") == "0" {
+            return None;
+        }
+        let id = self.playing_id.as_ref()?;
+        let a = self.sb_full.clone().filter(|_| self.skips_for.as_ref() == Some(id));
+        a.or_else(|| self.sbf.get(id).cloned().flatten())
+    }
+
+    /// Couleur d'une catégorie « vidéo entière » : celle choisie dans Paramètres › SponsorBlock (accès exclusif :
+    /// vert foncé de SponsorBlock).
+    pub(super) fn sb_full_color(&self, cat: &str) -> Rgba {
+        match cat {
+            "exclusive_access" => [0.0, 0.54, 0.36, 1.0],
+            c => self.sb_cfg(c).2,
+        }
+    }
+
+    /// Pastille SponsorBlock (vidéo entièrement sponsorisée / autopromotion / accès exclusif) : fond de la couleur
+    /// de la catégorie, logo (passer) et nom court, à l'échelle `sc`. Renvoie sa largeur.
+    pub(super) fn draw_sb_pill(&self, gl: &mut Gl, cat: &str, x: f32, y: f32, sc: f32) -> f32 {
+        let col = self.sb_full_color(cat);
+        // texte noir sur les couleurs claires, blanc sur les foncées
+        let lum = 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2];
+        let ink = if lum > 0.55 { BLACK } else { WHITE };
+        let label = match cat {
+            "exclusive_access" => "Exclusif",
+            "selfpromo" => "Autopromo",
+            _ => "Sponsor",
+        };
+        let h = 40.0 * sc;
+        let px = (22.0 * sc) as u16;
+        let w = 46.0 * sc + gl.measure(label, px, 1) + 16.0 * sc;
+        gl.rrect(x - 1.5, y - 1.5, w + 3.0, h + 3.0, h / 2.0 + 1.5, [0.0, 0.0, 0.0, 0.45 * gl.alpha]);
+        gl.rrect(x, y, w, h, h / 2.0, col);
+        gl.icon(ic::SKIP_NEXT, x + 24.0 * sc, y + h / 2.0, (26.0 * sc) as u16, false, ink);
+        gl.text(label, x + 42.0 * sc, y + h / 2.0 + px as f32 * 0.36, px, 1, ink, w);
+        w
+    }
+
     /// Chat du direct (commandes masquées) : colonne à droite, les messages les plus récents en bas ; nom de
     /// l'auteur en gris (doré pour un Super Chat, avec le montant), texte en blanc.
     pub(super) fn draw_chat(&self, gl: &mut Gl) {
@@ -6630,10 +6684,10 @@ impl St {
         let bch: Vec<String> = bl.iter().filter(|b| b.0).map(|b| fold(&b.1)).collect();
         let bw: Vec<String> = bl.iter().filter(|b| !b.0).map(|b| fold(&b.1)).filter(|w| !w.is_empty()).collect();
         let sbf = self.pref("sb_full").to_owned();
-        if !shorts && !seen && !live && min == 0 && bl.is_empty() && sbf != "hide" && sbf != "0" {
+        if !shorts && !seen && !live && min == 0 && bl.is_empty() && sbf != "hide" {
             return rows;
         }
-        let full = |x: &Item| x.badges.split(',').any(|b| SB_FULL.contains(&b));
+        let full = |x: &Item| self.sbf.get(&x.id).is_some_and(|c| c.is_some());
         let blocked = |x: &Item| {
             (!bch.is_empty() && !x.ch.is_empty() && bch.contains(&fold(&x.ch))) || (!bw.is_empty() && {
                 let t = fold(&x.title);
@@ -6657,12 +6711,6 @@ impl St {
                         && !(live && x.live)
                         && !(min > 0 && !x.live && !x.short && secs(&x.dur) > 0 && secs(&x.dur) < min)
                 });
-                // « Rien » : étiquettes SponsorBlock retirées des cartes
-                if sbf == "0" {
-                    for x in r.items.iter_mut().filter(|x| full(x)) {
-                        x.badges = x.badges.split(',').filter(|b| !SB_FULL.contains(b)).collect::<Vec<_>>().join(",");
-                    }
-                }
                 r
             })
             .filter(|r| !r.items.is_empty())
