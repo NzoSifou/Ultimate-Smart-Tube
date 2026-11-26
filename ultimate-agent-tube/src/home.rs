@@ -99,6 +99,9 @@ fn tile(t: &Value) -> Option<Tile> {
             hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() }).unwrap_or_default()
         });
         let count = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").map(|o| text(&o["text"])).unwrap_or_default();
+        if cover.is_empty() {
+            println!("DIAG couverture {b} : {}", t.to_string().chars().take(2500).collect::<String>());
+        }
         return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0, badges: String::new() });
     }
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
