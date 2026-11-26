@@ -193,7 +193,13 @@ pub fn background() {
             }
             trim(&keep);
         }
-        std::thread::sleep(Duration::from_secs(20 * 60));
+        // 20 min, ou tout de suite si le réglage change (activé depuis une TV)
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_secs(30));
+            if admin::get("preload") != mode {
+                break;
+            }
+        }
     }
 }
 

@@ -107,7 +107,14 @@ pub fn seen(hdr: &str, dev: &str) {
         return;
     }
     let ver: String = it.next().unwrap_or("").chars().filter(|c| !c.is_control()).take(40).collect();
-    let name = crate::pct(it.next().unwrap_or("")).chars().filter(|c| !c.is_control()).take(60).collect::<String>();
+    // « nom donné à la TV|fabricant modèle » : « nom (modèle) »
+    let name = crate::pct(it.next().unwrap_or(""));
+    let name = match name.split_once('|') {
+        Some((n, m)) if !n.trim().is_empty() => format!("{} ({})", n.trim(), m.trim()),
+        Some((_, m)) => m.trim().to_owned(),
+        None => name,
+    };
+    let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
     let changed = with_tvs(|m| {
         let t = m.entry(tv.clone()).or_default();
         let new = !t.devs.iter().any(|d| d == dev) || t.ver != ver || (t.name != name && !name.is_empty());
