@@ -93,7 +93,11 @@ fn tile(t: &Value) -> Option<Tile> {
         // playlist : couverture = première vidéo, badge « 1 288 vidéos »
         let md = &t["metadata"]["tileMetadataRenderer"];
         let lines: Vec<String> = md["lines"].as_array().into_iter().flatten().map(|l| l["lineRenderer"]["items"].as_array().into_iter().flatten().map(|i| text(&i["lineItemRenderer"]["text"])).filter(|s| !s.trim().is_empty() && s.trim() != "•").collect::<Vec<_>>().join(" • ")).filter(|s| !s.is_empty()).collect();
-        let cover = find(&hd["thumbnail"], "url").and_then(|u| u.as_str()).and_then(|u| u.split("/vi/").nth(1)).and_then(|r| r.get(..11)).unwrap_or("").to_owned();
+        // couverture : la première vidéo, sinon l'image propre de la playlist (séries d'une chaîne : « Shows »),
+        // la plus grande, demandée par son adresse
+        let cover = find(&hd["thumbnail"], "url").and_then(|u| u.as_str()).and_then(|u| u.split("/vi/").nth(1)).and_then(|r| r.get(..11)).map(str::to_owned).unwrap_or_else(|| {
+            hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() }).unwrap_or_default()
+        });
         let count = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").map(|o| text(&o["text"])).unwrap_or_default();
         return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0, badges: String::new() });
     }

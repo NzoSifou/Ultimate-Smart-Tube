@@ -527,6 +527,8 @@ fn handle(mut s: TcpStream) {
         }),
         "/v1/sb" => vid(&q).and_then(yt::storyboard),
         "/v1/skip" => vid(&q).and_then(sponsor::segments),
+        // SponsorBlock : vidéos entièrement sponsorisées / en accès exclusif parmi les cartes affichées
+        "/v1/sbfull" => Ok(sponsor::full_many(&q.get("ids").copied().unwrap_or("").split(',').filter(|i| i.len() == 11 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).take(80).collect::<Vec<_>>())),
         "/v1/shorts" => acct_of(&q).and_then(|a| {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if c.len() > 2000 || c.contains(['\n', '\r', '\t']) { Err("jeton invalide".into()) } else { home::shorts(&a, &c) }
@@ -628,12 +630,6 @@ fn handle(mut s: TcpStream) {
     };
     let r = if da & 1 != 0 && matches!(path, "/v1/home" | "/v1/next" | "/v1/subs" | "/v1/browse" | "/v1/history/page" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
         r.map(dearrow::apply)
-    } else {
-        r
-    };
-    // SponsorBlock : vidéos entièrement sponsorisées / en accès exclusif étiquetées sur les cartes
-    let r = if matches!(path, "/v1/home" | "/v1/next" | "/v1/browse" | "/v1/history/page" | "/v1/search" | "/v1/subspage" | "/v1/subtab" | "/v1/channel") {
-        r.map(sponsor::badges)
     } else {
         r
     };

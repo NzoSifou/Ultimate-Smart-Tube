@@ -101,66 +101,30 @@ pub fn chapters(id: &str) -> String {
     info(id).map(|i| i.chaps).unwrap_or_default()
 }
 
-fn label(cat: &str) -> &'static str {
-    match cat {
-        "exclusive_access" => "Accès exclusif",
-        "selfpromo" => "Autopromotion",
-        _ => "Sponsorisée",
-    }
-}
-
-static PENDING: Mutex<Option<std::collections::VecDeque<String>>> = Mutex::new(None);
-static WORKER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Cartes (lignes « h ») : étiquette SponsorBlock ajoutée aux badges des vidéos entièrement sponsorisées / en
-/// accès exclusif déjà connues ; les autres sont demandées en arrière-plan (visibles au chargement suivant).
-pub fn badges(body: String) -> String {
-    let mut miss = Vec::new();
-    let mut o = String::with_capacity(body.len() + 64);
-    for l in body.lines() {
-        let f: Vec<&str> = l.split('\t').collect();
-        if f.first() == Some(&"h") && f.len() >= 10 && f[1].len() == 11 {
-            match cached(f[1]) {
-                Some(i) => {
-                    if let Some(c) = i.full {
-                        let mut g: Vec<String> = f.iter().map(|x| x.to_string()).collect();
-                        g[9] = if g[9].is_empty() { label(&c).to_owned() } else { format!("{},{}", label(&c), g[9]) };
-                        o.push_str(&g.join("\t"));
-                        o.push('\n');
-                        continue;
+/// Vidéos entièrement sponsorisées / autopromotion / accès exclusif parmi `ids` : « F id catégorie ». Les vidéos
+/// pas encore connues sont demandées à SponsorBlock en parallèle (8 à la fois ; une réponse couvre tout un
+/// préfixe, donc souvent plusieurs cartes d'un coup).
+pub fn full_many(ids: &[&str]) -> String {
+    let todo: std::collections::VecDeque<String> = ids.iter().filter(|i| cached(i).is_none()).map(|i| i.to_string()).collect();
+    if !todo.is_empty() {
+        let q = std::sync::Arc::new(Mutex::new(todo));
+        let hs: Vec<_> = (0..8)
+            .map(|_| {
+                let q = q.clone();
+                std::thread::spawn(move || {
+                    loop {
+                        let id = q.lock().unwrap().pop_front();
+                        let Some(id) = id else { break };
+                        if cached(&id).is_none() {
+                            let _ = info(&id);
+                        }
                     }
-                }
-                None => miss.push(f[1].to_owned()),
-            }
-        }
-        o.push_str(l);
-        o.push('\n');
-    }
-    if !miss.is_empty() {
-        {
-            let mut g = PENDING.lock().unwrap();
-            let q = g.get_or_insert_default();
-            for id in miss.into_iter().take(60) {
-                if !q.contains(&id) {
-                    q.push_back(id);
-                }
-            }
-            q.truncate(400);
-        }
-        if !WORKER.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            std::thread::spawn(|| {
-                loop {
-                    let id = PENDING.lock().unwrap().get_or_insert_default().pop_front();
-                    let Some(id) = id else { break };
-                    if cached(&id).is_none() {
-                        let _ = info(&id);
-                        // poli avec l'API publique de SponsorBlock
-                        std::thread::sleep(Duration::from_millis(150));
-                    }
-                }
-                WORKER.store(false, std::sync::atomic::Ordering::SeqCst);
-            });
+                })
+            })
+            .collect();
+        for h in hs {
+            let _ = h.join();
         }
     }
-    o
+    ids.iter().filter_map(|i| cached(i).and_then(|x| x.full).map(|c| format!("F {i} {c}\n"))).collect()
 }
