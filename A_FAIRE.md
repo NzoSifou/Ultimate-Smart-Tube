@@ -75,8 +75,10 @@ sections.
   dentée sous le compte sélectionné (Bas), « Regarder en tant qu'invité » en bas au centre, autres comptes
   atténués, cadenas sur l'avatar d'un compte verrouillé ; démarrage : nom de l'appli en haut, fond
   who_tube_gradient de l'appli TV. Vérifié sur la TV.
-- [ ] « Regarder en tant qu'invité » : bouton présent, mode invité pas encore fait (« pas encore disponible ») :
-  il faudrait que le serveur serve l'accueil / la recherche / la lecture sans compte.
+- [x] « Regarder en tant qu'invité » (26 nov.) : profil invité de la TV (« g » + identifiant, /v1/guest), appels
+  sans compte ; accueil = tendances France de l'API officielle (Tendances, Musique, Jeux vidéo, Divertissement,
+  Sport, Actualités : l'accueil TV anonyme ne propose plus que « Se connecter ») ; pas d'Abonnements /
+  Bibliothèque / Historique ; pas de pastille rouge ; l'invité n'apparaît pas dans « Qui regarde ? ». Vérifié sur la TV.
 - [x] Paramètres du compte (roue) : panneau comme l'appli TV (avatar, nom, e-mail, Verrouillage du compte Activé /
   Désactivé, Supprimer le compte — deuxième OK pour confirmer). Vérifié sur la TV (suppression non essayée).
 - [x] Code de verrouillage : créer, « Tapez de nouveau le code pour confirmer », chiffres de la télécommande
@@ -90,7 +92,8 @@ sections.
   le compte verrouillé). Écran de connexion : « Déverrouiller votre compte ». À valider (vraie connexion).
 - [x] Navigation (24 nov.) : sur « Regarder en tant qu'invité », @identifiant et roue masqués ; gauche depuis
   « invité » ou depuis la roue du compte le plus à gauche → menu de gauche. Vérifié sur la TV.
-- [ ] Avatar du 2e compte (Nzo Serveur) : lettre au lieu de l'image (à regarder).
+- [x] Avatar du 2e compte (Nzo Serveur) : compte sans chaîne → photo du compte Google (accounts_list) à la place
+  de la lettre (26 nov.). Pas vérifié sur la TV (le 2e compte n'y est pas).
 
 ### Paramètres, serveur et accueil (26 nov., demande de l'utilisateur)
 
@@ -175,8 +178,9 @@ sections.
   « ./build.sh publish » = version de développement pour les TV « A.B.C.D-dev.MMJJ.HHMM », sans release GitHub.
   Page : « Aucune mise à jour · Actuelle : v… », « Mise à jour disponible · v… » + « Actuelle : v… ».
 - [ ] Première release officielle v1.0.0.0 : quand l'application sortira (décision de l'utilisateur).
-- [ ] Notes modifiées ensuite sur GitHub : pas reprises (la TV lit dist/changelog.txt ; dépôt privé, le serveur
-  n'a pas de jeton GitHub).
+- [x] Notes modifiées ensuite sur GitHub (26 nov.) : le serveur lit le texte de la release GitHub (jeton du .env,
+  10 min de cache), sinon dist/changelog.txt. Seulement pour les versions officielles : pas vérifiable avant la
+  première release.
 
 ### Clavier de recherche (24 nov., demande de l'utilisateur)
 
@@ -197,8 +201,13 @@ sections.
   lance la dictée (texte entendu affiché dans la case), puis confirmation « Publier ce commentaire ? » ; publication
   par la session web du compte (createCommentParams de la section, comment/create_comment). Case ajoutée aussi au
   lecteur classique. Dictée vérifiée ; publication non essayée (écrirait un vrai commentaire public).
-- [ ] Répondre à un commentaire (« Répondre en tant que … ») : pas encore (jeton de réponse à trouver).
-- [ ] J'aime / Je n'aime pas / Signaler sur un commentaire : boutons affichés, actions pas encore.
+- [x] Répondre à un commentaire (26 nov.) : dictée puis confirmation, envoyé par la session web (createReplyParams
+  du commentaire, /v1/comment_act). Jetons trouvés pour 8 commentaires (lecture seule) ; envoi jamais essayé
+  (réponse publique). Certains commentaires n'acceptent pas de réponse : message.
+- [x] J'aime / Je n'aime pas sur un commentaire (26 nov.) : session web (performCommentActionEndpoint), icône
+  pleine une fois appliqué, nouvel appui = retrait. Jamais appuyé pendant les tests (écrirait sur le compte).
+- [ ] Signaler un commentaire : parcours en plusieurs étapes de YouTube (abuse_report_flow), pas fait ; le bouton
+  affiche « pas encore disponible ».
 - [x] Commentaire ouvert (24 nov., captures ref/youtube/08c à 08g) : panneau « Réponses » : auteur, texte entier en
   12 lignes avec barre de défilement (Bas : 4 lignes de plus), boutons ronds J'aime / Je n'aime pas / Signaler,
   « Répondre en tant que … », puis les réponses (API officielle, comments?parentId). Vérifié sur la TV.
@@ -218,8 +227,8 @@ sections.
   get_panel, nouveau format de l'appui long — avec leurs actions : Lire, À regarder plus tard, playlist, chaîne,
   Pas intéressé, Ne pas recommander la chaîne avec sa confirmation Confirmer / Retour). Vérifié sur la TV.
   Le menu de la page Abonnements (ancien format, « Masquer ») ne remplace plus celui de l'accueil.
-- [ ] Pas intéressé / Ne pas recommander : l'appli TV retire la carte de la rangée (« hideEnclosingContainer ») et
-  propose « Annuler » ; chez nous, seulement un message. Annulation prête côté serveur (/v1/menu_undo).
+- [x] Pas intéressé / Ne pas recommander (26 nov.) : la carte est remplacée par « Vidéo masquée · Annuler » (OK =
+  annuler, /v1/menu_undo). Jamais essayé (écrirait sur le compte).
 - (ancienne description) Le refaire comme l'appli TV, au pixel : panneau à droite (même cadre que Notifications : ~1201..1881 ×
   37..1042, gris 0,094, arrondi ~32) sur la page assombrie ; en haut, la miniature 16:9 (~1237..1848 × 72..414,
   arrondie), le titre en gras sur 3 lignes, « Chaîne • @identifiant » en gris ; puis 6 cartes 610×95 (blanche sous
@@ -261,8 +270,8 @@ sections.
 - [x] Page « Vidéos » d'une chaîne : boutons de tri « Les plus récentes / Populaires / Les plus anciennes » en haut à
   droite (72 px, fin à 1772, mesuré ; avant l'horloge si elle est affichée). Haut depuis la première rangée, OK
   recharge la page triée (continuation du bouton). Vérifié sur la TV (Populaires = même ordre que l'appli TV).
-- [ ] Page « Vidéos » d'une chaîne : sans menu de gauche dans l'appli TV (chez nous, le menu replié reste).
-- [ ] Chaîne ouverte depuis une chaîne (« main channel ») : Retour revient à l'écran d'avant la première chaîne.
+- [x] Page « Vidéos » d'une chaîne : sans menu de gauche (26 nov.), Retour revient sur la chaîne. Vérifié sur la TV.
+- [x] Chaîne ouverte depuis une chaîne (26 nov.) : pile des chaînes, Retour revient à la première. Pas vérifié.
 
 ### Lecteur de Shorts comme l'appli TV (23 nov., captures de l'utilisateur)
 
@@ -309,9 +318,9 @@ sections.
 - [x] Shorts / Plus → Commentaires : YouTube n'a pas d'API pour ses « Commentaires » (avis Google). À la place :
   avis sur Ultimate Smart Tube (problème de lecture, d'image, de son, d'affichage, autre), gardés par le serveur
   dans data/feedback.txt avec la vidéo et la version de l'appli. Vérifié (une ligne de test « Problème de lecture »).
-- [ ] Avis sur l'appli : dicter un message (micro) en plus du motif.
-- [ ] Piste audio : ordre de la liste (YouTube met l'originale en dernier ; l'appli TV trie par nom).
-- [ ] Shorts : sous-titres dessinés dans le cadre (taille et position à comparer avec l'appli TV).
+- [x] Avis sur l'appli : « Dicter un message » (26 nov.), dictée puis confirmation. Entrée vue ; dictée pas essayée.
+- [x] Piste audio : triée par nom comme l'appli TV (26 nov.).
+- [x] Shorts : sous-titres dans le cadre (fait plus tôt ; taille à juger à l'œil).
 
 ### Accueil (22 nov. au soir, signalé par l'utilisateur)
 
@@ -344,12 +353,14 @@ sections.
   séance correcte → quelque chose d'autre l'a marquée « vue en entier » (autre appareil, appli officielle, test
   HDR ?). Confirmé par l'utilisateur : vidéo déjà lancée ailleurs avant. À refaire sur une vidéo longue jamais
   regardée nulle part.
-- [ ] Shorts : étiquette « Doublée automatiquement » au-dessus du titre (appli TV), à reprendre.
+- [x] Shorts : étiquette « Doublée automatiquement » au-dessus du titre (26 nov., piste audio « dubbed-auto »).
+  Pas vue sur la TV (aucun Short doublé trouvé).
 - [x] Clic sur une chaîne de « Vos chaînes préférées » : la TV la lançait comme une vidéo (« pas d'identifiant »),
   ouvre maintenant la page de la chaîne ; un Short de la rangée « Shorts » ouvre le lecteur de Shorts.
   À vérifier par l'utilisateur (la rangée des chaînes n'était pas sur l'accueil pendant le test).
 - [x] Logo de la rangée Shorts : vrai logo ajouté le 25 nov. (voir « Historique : Shorts à part »).
-- [ ] Badge « Nouveauté » sur les Shorts de l'accueil (appli TV) : pas encore repris.
+- [x] Badge « Nouveauté » sur les Shorts de l'accueil (26 nov., badge de la miniature de l'appli TV). Pas vu sur
+  la TV (pas de rangée Shorts sur l'accueil pendant le test).
 - [x] ⚙ → Qualité : ne propose plus que les qualités de la vidéo (« q 1080,720,… » envoyé par le serveur) ;
   avant, 2160p était proposé pour une vidéo 1080p et ne changeait rien. Qualité d'une vidéo verticale = petit côté
   (1080×1920 = 1080p), comme YouTube, aussi pour le réglage général.
@@ -409,11 +420,12 @@ sections.
 - [x] **Avance rapide en maintenant la touche** (22 nov.) : 10 s par appui ; maintenue, le pas grandit (10 s, puis
   30 s après 1,5 s, 1 min après 3,5 s, 2 min après 6 s ; 8 pas/s au plus ; au plus 1/20 de la durée pour une vidéo
   courte), aussi en direct. Pas testé sur la TV (adb ne sait pas maintenir une touche).
-- [ ] Direct : miniatures de l'avance rapide (pas de planches pour un direct : image clé du segment visé ?).
-- [ ] Direct : vitesse de lecture quand on est en retard sur le direct (bloquée en direct aujourd'hui).
+- [x] Direct : miniatures de l'avance rapide (26 nov.) : planches des directs (une image par segment). Pas vu.
+- [x] Direct : vitesse possible quand on est en retard (direct avec retour arrière), remise à 1× en rattrapant le
+  direct (26 nov.). Pas vu.
 - [ ] Direct : tester une longue pause (plusieurs minutes) puis la reprise.
-- [ ] Shorts : fond un peu plus varié (YouTube varie la couleur).
-- [ ] Assombrissement du bas de l'image un peu plus fort chez YouTube.
+- [x] Shorts : fond plus varié (couleur pondérée par la saturation, 26 nov.).
+- [x] Assombrissement du bas de l'image plus fort (26 nov.). Vu sur la TV.
 
 ## Serveur
 
@@ -431,9 +443,8 @@ sections.
   de recherche ; recherche ouverte depuis l'accueil : bouton ← (gauche), plus de menu invisible ; recherche
   ouverte depuis le menu : menu de gauche visible ; compte dans le menu : « Qui regarde ? » à droite (panneau),
   droite pour y entrer, gauche pour revenir.
-- [ ] Écarts restants avec l'appli TV : « Qui regarde ? » plein écran (YouTube : comptes alignés à gauche,
-  @identifiant, roue des réglages du compte, « Regarder en tant qu'invité ») ; recherche ouverte depuis le menu :
-  le contenu ne glisse pas quand le menu s'ouvre ; pages des rubriques sans barre de recherche en haut.
+- [x] Écarts avec l'appli TV : « Qui regarde ? » plein écran et recherche qui glisse (faits plus tôt) ; barre de
+  recherche en haut des pages des rubriques (26 nov., Retour revient à la rubrique). Vérifié sur la TV.
 - [x] Audit du lecteur, de la page de chaîne et de la recherche de chaîne (21 nov.) : corrigés le titre absent
   (vidéo hors des rangées, cast), « il y a 207 mois » → « il y a 17 ans », libellé « J'aime / Je n'aime pas »
   coupé, résultats de recherche masqués et cadre de sélection resté sur une carte avec le bouton ←.
@@ -471,7 +482,7 @@ sections.
 - [x] Touche OK pendant la lecture : commandes, pause, ou pause + commandes.
 - [x] Retour : 1 ou 2 appuis pour quitter une vidéo ; 1 ou 2 appuis pour quitter l'appli.
 - [x] Barre verte (22 nov.) : liseré sombre autour des passages SponsorBlock (visibles quelle que soit la couleur).
-- [ ] DNS : plusieurs connexions simultanées résolvent le même nom en parallèle (fusionner les requêtes).
+- [x] DNS : les résolutions simultanées d'un même nom sont fusionnées (verrou par nom, 26 nov.).
 - [x] Réglages de personnalisation (couleur de barre, etc.) : faits.
 
 ## Demandés le 19 nov. 2026
@@ -480,9 +491,13 @@ sections.
   visible dans la liste de diffusion (DIAL/SSDP, port 56791 : 56790 est pris par le DIAL MediaTek de la TV).
   Liste de lecture, lecture/pause, avance, suivante/précédente, arrêt ; état renvoyé aux téléphones.
   Réglages : activer, visible (DIAL), associer avec un code TV, oublier tous les appareils.
-- [ ] Cast quand l'appli est fermée ou en arrière-plan : service Android + autorisation de premier plan
-  (aujourd'hui l'appli doit être ouverte).
-- [ ] Cast : volume du téléphone (setVolume) non appliqué à la TV ; sous-titres demandés par le téléphone ignorés.
+- [x] Cast quand l'appli est fermée ou en arrière-plan (26 nov.) : service de premier plan (lancé à l'ouverture et
+  au démarrage de la TV), une vidéo reçue ramène l'appli devant. Service vu en marche ; retour au premier plan pas
+  essayé.
+- [ ] Cast en arrière-plan : Android 10 exige l'autorisation « Afficher par-dessus d'autres applis » pour ramener
+  l'appli devant (Paramètres › Applis › Accès spécial, ou adb appops SYSTEM_ALERT_WINDOW) : à accorder (accord de
+  l'utilisateur).
+- [x] Cast : volume du téléphone appliqué à la TV, sous-titres choisis sur le téléphone appliqués (26 nov.). Pas essayé.
 - [x] **DeArrow** : titres (serveur) et miniatures (image de la vidéo), activables séparément.
 - [x] DeArrow (22 nov.) : accueil des comptes concernés préchauffé toutes les 45 min (cache de 1 h) ; titre DeArrow
   aussi dans la fiche du lecteur (vérifié) ; page de chaîne : déjà fait.
@@ -606,6 +621,17 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 ## À faire valider par l'utilisateur (fait, pas encore vérifié par lui) — liste à jour du 24 nov.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
+
+Petits restes (26 nov.) :
+- [ ] Mode invité (accueil des tendances, menu sans Abonnements / Historique), puis retour au compte.
+- [ ] Pas intéressé / Ne pas recommander → « Vidéo masquée · Annuler ».
+- [ ] Commentaires : J'aime / Je n'aime pas, Répondre (dictée + confirmation ; réponse publique).
+- [ ] Avis sur l'appli : « Dicter un message » (⚙ du lecteur ou Plus des Shorts → Commentaires).
+- [ ] Shorts : « Nouveauté » sur l'accueil, « Doublée automatiquement », fond plus varié.
+- [ ] Directs : miniatures de l'avance rapide, vitesse quand on est en retard.
+- [ ] Cast : volume du téléphone, sous-titres du téléphone, vidéo envoyée appli fermée / en arrière-plan.
+- [ ] Chaîne ouverte depuis une chaîne → Retour ; page « Vidéos » sans menu ; barre de recherche des rubriques.
+- [ ] Avatar du compte Nzo Serveur (photo au lieu de la lettre).
 
 Historique et liaison :
 - [ ] 26 nov. : icônes des réglages, boutons de choix plus larges et flèche « + N » quand il y a d'autres choix,
@@ -732,7 +758,7 @@ rangée), vitesse par chaîne, horloge, avance rapide / rangée des chapitres / 
   relue à la même position, vérifié 1080p → 480p) et « Audio » (Comme YouTube / Volume stable / Sans
   normalisation, appliqué tout de suite).
 - [x] Menu ⚙ : Piste audio (doublages) ajoutée le 23 nov. ; Signaler et Commentaires sont dans Plus des Shorts.
-- [ ] Menu ⚙ du lecteur classique : Signaler et Commentaires (avis) à ajouter aussi.
+- [x] Menu ⚙ du lecteur classique : Signaler et Commentaires (avis) ajoutés (26 nov.). Vérifié sur la TV.
 - [x] Avance rapide : courbe « les plus regardés » et rangée des chapitres en miniatures : faites.
 - [ ] Aperçu sur les cartes : pas pu comparer avec celui de YouTube (l'appli reprend directement la dernière vidéo).
 - Sans équivalent chez YouTube (gardés en plus) : Remplir l'écran, réglage du volume des vidéos (YouTube normalise

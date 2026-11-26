@@ -514,6 +514,8 @@ pub struct Sb {
     pub rows: usize,
     pub every: i64,
     pub url: String,
+    /// direct : image n° = numéro du segment (planche = segment / (colonnes × lignes))
+    pub live: bool,
 }
 
 pub fn fetch_menu(c: &super::Cfg, id: &str) {
@@ -605,10 +607,11 @@ pub fn fetch_sb(c: &super::Cfg, id: &str) {
         let Some(f) = s.lines().find_map(|l| l.strip_prefix("s ")).map(|l| l.split(' ').map(str::to_owned).collect::<Vec<_>>()) else { return };
         let Some(url) = s.lines().find_map(|l| l.strip_prefix("u ")) else { return };
         let p = |i: usize| f.get(i).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
-        if p(0) <= 0.0 || p(3) <= 0.0 || p(4) <= 0.0 {
+        if p(0) <= 0.0 || p(3) <= 0.0 || p(4) <= 0.0 || (p(2) <= 0.0 && !s.lines().any(|l| l == "l 1")) {
             return;
         }
-        send(Ev::Sb(id, Sb { w: p(0) as f32, h: p(1) as f32, n: p(2) as usize, cols: p(3) as usize, rows: p(4) as usize, every: p(5) as i64, url: url.to_owned() }));
+        let live = s.lines().any(|l| l == "l 1");
+        send(Ev::Sb(id, Sb { w: p(0) as f32, h: p(1) as f32, n: p(2) as usize, cols: p(3) as usize, rows: p(4) as usize, every: p(5) as i64, url: url.to_owned(), live }));
     });
 }
 
@@ -1245,6 +1248,26 @@ pub fn fetch_replies(c: &super::Cfg, id: &str) {
     });
 }
 
+/// Action sur un commentaire (J'aime, Je n'aime pas, réponse), par la session web du compte côté serveur ;
+/// réponse publiée : réponses rechargées.
+fn comment_act(c: &super::Cfg, vid: &str, cid: &str, act: &str, text: &str, ok: Option<String>) {
+    let (c, vid, cid, act, text) = (c.clone(), vid.to_owned(), cid.to_owned(), act.to_owned(), text.to_owned());
+    thread::spawn(move || {
+        let path = format!("/v1/comment_act?dev={}&id={vid}&c={}&a={act}&t={}", c.dev, enc(&cid), enc(&text));
+        match q(&c, &path) {
+            Ok(_) => {
+                if let Some(m) = ok {
+                    send(Ev::Msg(m));
+                }
+                if act == "reply" {
+                    fetch_replies(&c, &cid);
+                }
+            }
+            Err(e) => send(Ev::Msg(format!("Action impossible : {e}"))),
+        }
+    });
+}
+
 /// Publication d'un commentaire dicté (session web du compte, côté serveur), puis commentaires rechargés.
 fn post_comment(c: &super::Cfg, vid: &str, text: &str, ck: Option<String>) {
     let (c, vid, text) = (c.clone(), vid.to_owned(), text.to_owned());
@@ -1461,7 +1484,13 @@ impl St {
         if let Some((ch, name)) = self.confirm.take() {
             self.confirm_text = Some(name);
             if matches!(k, 23 | 66 | 96) {
-                if let Some(vid) = ch.strip_prefix("comment:") {
+                if let Some(id) = ch.strip_prefix("fb:") {
+                    let text = self.confirm_text.take().unwrap_or_default();
+                    menu_act(&self.c, format!("/v1/feedback?id={id}&v={}&k={}&t={}", enc(option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))), enc("Message dicté"), enc(&text)), Some("Merci ! Avis envoyé".into()));
+                } else if let Some((vid, cid)) = ch.strip_prefix("reply:").and_then(|r| r.split_once(':')) {
+                    let text = self.confirm_text.take().unwrap_or_default();
+                    comment_act(&self.c, vid, cid, "reply", &text, Some("Réponse publiée".into()));
+                } else if let Some(vid) = ch.strip_prefix("comment:") {
                     let text = self.confirm_text.take().unwrap_or_default();
                     post_comment(&self.c, vid, &text, self.web_cookie.clone());
                 } else if let Some(r) = ch.strip_prefix("report:") {
@@ -1482,6 +1511,10 @@ impl St {
         let report = key.starts_with("report:");
         let (q, btn) = if key.starts_with("comment:") {
             (format!("Publier ce commentaire ? « {name} »"), "Publier")
+        } else if key.starts_with("reply:") {
+            (format!("Publier cette réponse ? « {name} »"), "Répondre")
+        } else if key.starts_with("fb:") {
+            (format!("Envoyer cet avis sur l'appli ? « {name} »"), "Envoyer")
         } else if report {
             (format!("Signaler cette vidéo à YouTube pour « {name} » ?"), "Signaler")
         } else {
@@ -1710,8 +1743,35 @@ impl St {
                     (19, 4) => self.pfocus = 1,
                     (19, f) if f > 4 => self.pfocus = f - 1,
                     (22, 1 | 2) => self.pfocus += 1,
-                    _ if ok && (1..=3).contains(&self.pfocus) => self.toast("J'aime / Je n'aime pas / Signaler un commentaire : pas encore disponible"),
-                    _ if ok && self.pfocus == 4 => self.toast("Répondre à un commentaire : pas encore disponible"),
+                    // J'aime / Je n'aime pas : bascule (un second appui retire l'avis), par la session web
+                    _ if ok && matches!(self.pfocus, 1 | 2) => {
+                        let Some(c) = self.comments.get(self.copen).cloned() else { return true };
+                        let vid = self.comments_for.clone().unwrap_or_default();
+                        if self.web_cookie.is_none() || c.id.is_empty() {
+                            self.toast("Liez la session web dans les Paramètres pour réagir aux commentaires");
+                            return true;
+                        }
+                        let want: i8 = if self.pfocus == 1 { 1 } else { -1 };
+                        let cur = self.cm_vote.get(&c.id).copied().unwrap_or(0);
+                        let (act, new) = match (want, cur) {
+                            (1, 1) => ("unlike", 0),
+                            (-1, -1) => ("undislike", 0),
+                            (1, _) => ("like", 1),
+                            _ => ("dislike", -1),
+                        };
+                        self.cm_vote.insert(c.id.clone(), new);
+                        comment_act(&self.c, &vid, &c.id, act, "", None);
+                    }
+                    _ if ok && self.pfocus == 3 => self.toast("Signaler un commentaire : pas encore disponible"),
+                    // Répondre : dictée (comme « Commenter »), puis confirmation
+                    _ if ok && self.pfocus == 4 => {
+                        if self.web_cookie.is_none() {
+                            self.toast("Liez la session web dans les Paramètres pour répondre");
+                        } else {
+                            self.vfor = 2;
+                            self.start_voice();
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -2324,14 +2384,14 @@ impl St {
                         self.want_avatar(&me.0);
                         self.avatar(gl, &me.0, &me.1, PTX, 120.0 + sh + 20.0, 54.0);
                         // dictée en cours : ce qui est entendu, sinon l'invitation
-                        let t = if self.vlisten && self.vfor == 1 {
+                        let t = if self.vlisten && self.vfor >= 1 {
                             if self.vtext.is_empty() { "Parlez, je vous écoute…".to_owned() } else { self.vtext.clone() }
                         } else {
                             format!("Commenter en tant que {}", me.1)
                         };
                         gl.text(&t, 1350.0, 120.0 + sh + 57.0, 26, 0, a, 420.0);
                     }
-                    let mic = self.vlisten && self.vfor == 1;
+                    let mic = self.vlisten && self.vfor >= 1;
                     gl.icon(if mic { ic::MIC } else { ic::ADD_COMMENT }, 1823.0, 120.0 + sh + 47.0, 36, mic, a);
                 }
                 let mut top = first + sh;
@@ -2416,10 +2476,12 @@ impl St {
                     gl.rrect(1825.0, ky, 13.0, kh, 6.5, if self.pfocus == 0 { FOC } else { [0.75, 0.75, 0.75, 1.0] });
                 }
                 // J'aime, Je n'aime pas, Signaler
+                let vote = self.cm_vote.get(&c.id).copied().unwrap_or(0);
                 for (b, (x, icon)) in [(1296.0, ic::THUMB_UP), (1380.0, ic::THUMB_DOWN), (1464.0, ic::FLAG)].iter().enumerate() {
                     let foc = self.pfocus == b + 1;
+                    let on = (b == 0 && vote == 1) || (b == 1 && vote == -1);
                     gl.circle(*x, 666.0 + sh, 36.0, if foc { FOC } else { [1.0, 1.0, 1.0, 0.1] });
-                    gl.icon(*icon, *x, 666.0 + sh, 36, false, if foc { BLACK } else { FOC });
+                    gl.icon(*icon, *x, 666.0 + sh, 36, on, if foc { BLACK } else { FOC });
                 }
                 // Répondre en tant que …
                 let (a, _) = Self::pcard(gl, 738.0 + sh, 95.0, self.pfocus == 4);
@@ -2917,6 +2979,26 @@ impl St {
             }
             3 if self.vlisten => self.vtext = t,
             6 if self.vlisten => self.vlvl.set(lvl),
+            4 if self.vlisten && self.vfor == 3 => {
+                self.vlisten = false;
+                self.vfor = 0;
+                if t.trim().is_empty() {
+                    self.toast("Je n'ai pas compris");
+                } else {
+                    let id = self.playing_id.clone().unwrap_or_default();
+                    self.confirm = Some((format!("fb:{id}"), t.trim().to_owned()));
+                }
+            }
+            4 if self.vlisten && self.vfor == 2 => {
+                self.vlisten = false;
+                self.vfor = 0;
+                if t.trim().is_empty() {
+                    self.toast("Je n'ai pas compris");
+                } else if let Some(c) = self.comments.get(self.copen) {
+                    let id = self.comments_for.clone().unwrap_or_default();
+                    self.confirm = Some((format!("reply:{id}:{}", c.id), t.trim().to_owned()));
+                }
+            }
             4 if self.vlisten && self.vfor == 1 => {
                 self.vlisten = false;
                 self.vfor = 0;
@@ -3365,7 +3447,9 @@ impl St {
                             self.sheet = 6;
                             self.sheet_i = VOLS.iter().position(|v| v.1 == self.pref("drc")).unwrap_or(0);
                         }
-                        3 if self.playing.as_ref().is_some_and(|p| p.live) => self.toast("Vitesse : indisponible en direct"),
+                        // direct : vitesse seulement quand on est en retard (retour en arrière), pour rattraper le direct
+                        3 if self.playing.as_ref().is_some_and(|p| p.live && p.dvr == 0) => self.toast("Vitesse : indisponible en direct"),
+                        3 if self.playing.as_ref().is_some_and(|p| p.live) && self.live_lag().1 => self.toast("Vitesse : seulement en retard sur le direct"),
                         3 => {
                             self.sheet_back = Some(3);
                             self.sheet = 2;
@@ -3382,6 +3466,20 @@ impl St {
                             // format de l'image : d'origine (bandes noires) ou remplir l'écran (bords coupés)
                             let z = if self.pref("zoom") == "1" { "0" } else { "1" };
                             self.set_pref("zoom", z);
+                        }
+                        // Signaler la vidéo (motifs de l'API officielle) et avis sur l'appli, comme dans les Shorts
+                        7 => {
+                            if self.reasons.is_empty() {
+                                fetch_reasons(&self.c);
+                            }
+                            self.sheet_back = Some(7);
+                            self.sheet = 9;
+                            self.sheet_i = 0;
+                        }
+                        8 => {
+                            self.sheet_back = Some(8);
+                            self.sheet = 11;
+                            self.sheet_i = 0;
                         }
                         _ => self.geek = !self.geek,
                     }
@@ -3438,7 +3536,7 @@ impl St {
         if foc {
             gl.ring(x - 8.5, y - 8.5, 317.0, 183.0, 24.5, 9.0, FOC);
         }
-        let icon = if it.badges.contains("PLAYLIST") { ic::PLAYLIST_PLAY } else { ic::SMART_DISPLAY };
+        let icon = if it.badges.contains("PLAYLIST") { ic::PLAYLIST_PLAY } else if it.badges.contains("SHORTS") { ic::SHORTS } else { ic::SMART_DISPLAY };
         gl.icon(icon, x + 42.0, y + 40.0, 36, false, FOC);
         gl.text(&it.title, x + 24.0, y + 135.0, 30, 2, FOC, 260.0);
     }
@@ -4406,6 +4504,14 @@ impl St {
         self.tab == 4 && self.lstack.last().is_some_and(|p| p.b == "FEhistory")
     }
 
+    /// Rubrique du menu (Jeux vidéo, Podcasts, En direct…) : micro et barre « Rechercher » en haut, comme l'accueil.
+    fn on_topic(&self) -> bool {
+        self.tab == 4
+            && self.lstack.len() == 1
+            && self.chan_tab_ret.is_none()
+            && self.lstack.first().is_some_and(|p| !matches!(p.b.as_str(), "FElibrary" | "FEhistory") && !p.b.starts_with("VL") && !p.b.contains('~'))
+    }
+
     /// Jours suivants de l'historique quand on approche du bas.
     fn hist_more(&mut self) {
         let r = self.r;
@@ -4441,8 +4547,9 @@ impl St {
     pub(super) fn key_lib(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
         let hist = self.on_history();
-        // haut de l'historique : micro et « Rechercher dans l'historique » (comme la barre de l'accueil)
-        if hist && self.hbar > 0 {
+        let topic = self.on_topic();
+        // haut de l'historique (« Rechercher dans l'historique ») et des rubriques (« Rechercher ») : micro et barre
+        if (hist || topic) && self.hbar > 0 {
             match k {
                 20 | 4 | 111 => self.hbar = 0,
                 21 if self.hbar == 2 => self.hbar = 1,
@@ -4455,7 +4562,13 @@ impl St {
                 _ if ok => {
                     let mic = self.hbar == 1;
                     self.hbar = 0;
-                    self.open_hist_search();
+                    if hist {
+                        self.open_hist_search();
+                    } else {
+                        // Retour (bouton ←) ramènera à la rubrique, comme depuis l'accueil
+                        self.search_back = Some((self.tab, self.r, self.cols.clone()));
+                        self.open_search();
+                    }
                     if mic {
                         self.start_voice();
                     }
@@ -4523,7 +4636,7 @@ impl St {
         }
         let n = self.rows().len();
         if n == 0 {
-            if hist && k == 19 {
+            if (hist || topic) && k == 19 {
                 self.hbar = 1;
             }
             if k == 19 && !chips.is_empty() {
@@ -4535,7 +4648,7 @@ impl St {
         let len = self.rows().get(self.r).map_or(0, |r| r.items.len());
         match k {
             19 if self.r > 0 => self.r -= 1,
-            19 if hist => self.hbar = 1,
+            19 if hist || topic => self.hbar = 1,
             19 if !chips.is_empty() => self.lchip = Some(chips.iter().position(|c| c.2).unwrap_or(0)),
             20 if self.r + 1 < n => {
                 self.r += 1;
@@ -4630,7 +4743,8 @@ impl St {
         // page d'une chaîne (Vidéos, Playlists) : sans menu de gauche, le contenu commence plus à gauche
         let x0 = if self.chan_tab_ret.is_some() && self.tab == 4 { 96.0 } else { 156.0 + sx };
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
-        let head = if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') { 100.0 } else { 0.0 };
+        let topic = self.on_topic();
+        let head = if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') || topic { 100.0 } else { 0.0 };
         let rows = page.rows;
         // historique : la rangée des vidéos d'un jour (sans titre) suit de près celle de ses Shorts
         let hist = page.b == "FEhistory";
@@ -4697,7 +4811,7 @@ impl St {
                 }
             }
         }
-        if head > 0.0 && page.b == "FEhistory" {
+        if head > 0.0 && (page.b == "FEhistory" || topic) {
             // micro + « Rechercher dans l'historique » (même barre que l'accueil)
             const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
             gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
@@ -4705,7 +4819,7 @@ impl St {
             gl.circle(192.0 + sx, 102.0, 36.0, if hb == 1 { FOC } else { SB });
             gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
             gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, if hb == 2 { FOC } else { SB });
-            gl.text("Rechercher dans l'historique", 278.0 + sx, 114.0, 36, 2, match hb {
+            gl.text(if topic { "Rechercher" } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, match hb {
                 2 => BLACK,
                 1 => FOC,
                 _ => TXT,
@@ -4739,6 +4853,17 @@ impl St {
 
     /// Aperçu vidéo de la carte sélectionnée : démarre après 1,5 s d'immobilité, s'arrête dès que la sélection
     /// bouge. true = à redessiner.
+    /// Direct regardé en accéléré pour rattraper le retard : vitesse normale une fois le direct rejoint.
+    pub(super) fn tick_live_speed(&mut self) -> bool {
+        if self.speed > 1.0 && self.playing.as_ref().is_some_and(|p| p.live) && self.live_lag().1 {
+            self.speed = 1.0;
+            crate::set_speed(1.0);
+            self.toast("Direct rejoint : vitesse normale");
+            return true;
+        }
+        false
+    }
+
     pub(super) fn tick_preview(&mut self, animating: bool) -> bool {
         let ok = self.pref("preview") == "1"
             && self.playing.is_none()
@@ -4806,6 +4931,33 @@ impl St {
         let f: Vec<&str> = l.split('\t').collect();
         let arg = |i: usize| f.get(i).copied().unwrap_or("");
         match arg(0) {
+            // volume réglé sur le téléphone : volume de la TV
+            "vol" => {
+                if let Ok(v) = arg(1).trim().parse::<f64>() {
+                    crate::jv::volume(v.round() as i32);
+                }
+            }
+            // sous-titres choisis sur le téléphone : langue (vide = désactivés)
+            "cc" => {
+                let lang = arg(1).trim().to_owned();
+                if lang.is_empty() {
+                    self.cc_sel = None;
+                    self.cues.clear();
+                } else if let Some((i, ..)) = self
+                    .cc_tracks
+                    .iter()
+                    .find(|t| t.1 == lang)
+                    .or_else(|| self.cc_tracks.iter().find(|t| t.1.split('-').next() == lang.split('-').next()))
+                    .cloned()
+                {
+                    self.cc_sel = Some(i);
+                    self.cues.clear();
+                    let id = self.cc_for.clone().unwrap_or_default();
+                    fetch_cc(&self.c, &id, i);
+                } else {
+                    self.toast("Sous-titres demandés par le téléphone : indisponibles pour cette vidéo");
+                }
+            }
             "p" => {
                 let id = arg(1).to_owned();
                 if id.len() != 11 {
@@ -4978,7 +5130,9 @@ impl St {
 
     /// Entrées affichées du menu de gauche (indices de RAIL), Paramètres en dernier.
     pub(super) fn rail_order(&self) -> Vec<usize> {
-        let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1).map(|x| x.0).collect();
+        // invité : pas d'Abonnements, de Bibliothèque ni d'Historique (il faut un compte)
+        let guest = self.guest();
+        let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1 && !(guest && matches!(x.0, super::R_SUBS | super::R_LIB | super::R_HIST))).map(|x| x.0).collect();
         o.push(super::R_UPD);
         o.push(super::R_SET);
         o
@@ -6462,7 +6616,7 @@ impl St {
     pub(super) fn open_picker(&mut self, start: bool) {
         let c = self.c.clone();
         let mut acc: Vec<(String, String, String)> = Vec::new();
-        for d in super::profiles(&c) {
+        for d in super::profiles(&c).into_iter().filter(|d| !d.starts_with('g')) {
             match super::prof_me(&c, &d) {
                 Some((ch, name)) => acc.push((d, ch, name)),
                 // profil sans compte : seul le courant est gardé (connexion en cours)
@@ -6544,8 +6698,19 @@ impl St {
                 }
                 return true;
             }
+            // « Regarder en tant qu'invité » : profil invité de cette TV (« g » + identifiant), sans compte Google
             (2, 23 | 66 | 96) => {
-                self.toast("Mode invité : pas encore disponible");
+                let g = format!("g{}", self.c.dev0);
+                match net::http(&self.c.srv, &format!("/v1/guest?dev={g}")) {
+                    Ok(_) => {
+                        self.picker = None;
+                        self.pk_row = 0;
+                        if self.c.dev != g {
+                            self.switch_profile(&g);
+                        }
+                    }
+                    Err(e) => self.toast(format!("Mode invité impossible : {e}")),
+                }
                 return true;
             }
             (2, 21 | 22) => return true,
@@ -6597,7 +6762,7 @@ impl St {
             Some((a, s, _)) => (a, s, true),
             None => {
                 let mut a: Vec<(String, String, String)> = Vec::new();
-                for d in super::profiles(&c) {
+                for d in super::profiles(&c).into_iter().filter(|d| !d.starts_with('g')) {
                     if let Some((ch, name)) = super::prof_me(&c, &d) {
                         a.push((d, ch, name));
                     }
@@ -7249,7 +7414,12 @@ impl St {
 
     /// Session web à lier (aucune liée, ou expirée) : pastilles rouges sur Paramètres (menu), la catégorie et l'entrée.
     pub(super) fn web_alert(&self) -> bool {
-        self.web_bad || self.web_cookie.is_none()
+        !self.guest() && (self.web_bad || self.web_cookie.is_none())
+    }
+
+    /// Profil invité (« Regarder en tant qu'invité ») : identifiant « g » + celui de la TV.
+    pub(super) fn guest(&self) -> bool {
+        self.c.dev.starts_with('g')
     }
 
     /// Valeur actuelle d'une entrée, affichée sous son nom (liste) et dans l'aperçu d'une catégorie.
@@ -7552,14 +7722,14 @@ impl St {
         match self.sheet {
             1 => self.cc_tracks.len() + 1,
             3 => SLEEPS.len(),
-            4 => 8 + (self.cur_tracks().len() > 1) as usize,
+            4 => 10 + (self.cur_tracks().len() > 1) as usize,
             5 => self.qual_opts().len(),
             6 => VOLS.len(),
             7 => 6,
             8 => self.menu_tracks().len(),
             9 => self.reasons.len().max(1),
             10 => self.reasons.get(self.reason_i).map_or(1, |r| r.2.len()),
-            11 => FEEDBACK.len(),
+            11 => FEEDBACK.len() + 1,
             12 => self.spls.len().max(1),
             _ => SPEEDS.len(),
         }
@@ -7671,6 +7841,14 @@ impl St {
                         let msg = if on { format!("Enregistrée dans « {name} »") } else { format!("Retirée de « {name} »") };
                         menu_act(&self.c, format!("/v1/pl_set?id={id}&pl={pl}&on={}", on as u8), Some(msg));
                     }
+                    return true;
+                }
+                if self.sheet == 11 && self.sheet_i >= FEEDBACK.len() {
+                    // message dicté : écoute, puis confirmation avant l'envoi
+                    self.sheet = 0;
+                    self.vfor = 3;
+                    self.start_voice();
+                    self.toast("Je vous écoute : dites votre message");
                     return true;
                 }
                 if self.sheet == 11 {
@@ -7848,6 +8026,7 @@ impl St {
                 for k in FEEDBACK {
                     items.push((None, k.to_string(), String::new(), 0));
                 }
+                items.push((Some(ic::MIC), "Dicter un message".into(), String::new(), 0));
                 "Envoyer un avis sur l'appli"
             }
             7 => {
@@ -7884,6 +8063,8 @@ impl St {
                 items.push((Some(ic::BEDTIME), "Minuteur de mise en veille".into(), sl, 1));
                 items.push((Some(ic::REPEAT), "Lire en boucle".into(), String::new(), if self.looping.is_some() { 3 } else { 2 }));
                 items.push((Some(ic::ASPECT_RATIO), "Remplir l'écran".into(), String::new(), if self.pref("zoom") == "1" { 3 } else { 2 }));
+                items.push((Some(ic::FLAG), "Signaler".into(), String::new(), 1));
+                items.push((Some(ic::FEEDBACK), "Commentaires".into(), String::new(), 1));
                 items.push((Some(ic::BUG_REPORT), "Stats pour les nerds".into(), String::new(), if self.geek { 3 } else { 2 }));
                 "Paramètres"
             }
@@ -8116,7 +8297,15 @@ impl St {
     /// Image de la planche de miniatures à l'instant t (avance rapide), dans le cadre donné.
     fn sb_frame(&mut self, gl: &mut Gl, t: i64, dur: i64, x: f32, y: f32, w: f32, h: f32) {
         let Some((id, sb)) = self.sb.clone() else { return };
-        let idx = if sb.every > 0 { (t / sb.every) as usize } else { (t * sb.n as i64 / dur.max(1)) as usize }.min(sb.n.saturating_sub(1));
+        let idx = if sb.live {
+            // direct : segment de la position visée
+            let seg = self.playing.as_ref().map_or(5000, |p| p.seg).max(1000);
+            crate::play::live_seq(t, seg) as usize
+        } else if sb.every > 0 {
+            ((t / sb.every) as usize).min(sb.n.saturating_sub(1))
+        } else {
+            ((t * sb.n as i64 / dur.max(1)) as usize).min(sb.n.saturating_sub(1))
+        };
         let per = (sb.cols * sb.rows).max(1);
         let (sheet, cell) = (idx / per, idx % per);
         let key = format!("sb/{id}/{sheet}");
@@ -8248,7 +8437,15 @@ impl St {
             }
         }
         let Some((id, sb)) = sbi else { return };
-        let idx = if sb.every > 0 { (t / sb.every) as usize } else { (t * sb.n as i64 / dur.max(1)) as usize }.min(sb.n.saturating_sub(1));
+        let idx = if sb.live {
+            // direct : segment de la position visée
+            let seg = self.playing.as_ref().map_or(5000, |p| p.seg).max(1000);
+            crate::play::live_seq(t, seg) as usize
+        } else if sb.every > 0 {
+            ((t / sb.every) as usize).min(sb.n.saturating_sub(1))
+        } else {
+            ((t * sb.n as i64 / dur.max(1)) as usize).min(sb.n.saturating_sub(1))
+        };
         let per = (sb.cols * sb.rows).max(1);
         let (sheet, cell) = (idx / per, idx % per);
         let key = format!("sb/{id}/{sheet}");

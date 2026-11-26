@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 14] = [const { AtomicUsize::new(0) }; 14];
+static M: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
 
-const SIG: [(&str, &str); 14] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V")];
+const SIG: [(&str, &str); 16] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -116,6 +116,25 @@ pub fn ar() {
 }
 
 /// Garder l'écran allumé (lecture) ou laisser la veille de la TV se déclencher.
+/// Volume de la TV (son Android, 0 à 100 %), réglé depuis le téléphone (cast).
+pub fn volume(pct: i32) {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: pct.clamp(0, 100) }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(14), a.as_ptr());
+        exc(e);
+    }
+}
+
+/// Appli ramenée au premier plan (vidéo reçue d'un téléphone alors qu'elle était fermée ou en arrière-plan).
+pub fn front() {
+    unsafe {
+        let e = env();
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(15), [].as_ptr());
+        exc(e);
+    }
+}
+
 pub fn keep_on(on: bool) {
     unsafe {
         let e = env();

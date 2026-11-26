@@ -1,5 +1,10 @@
-- Paramètres : une icône pour chaque réglage, boutons de choix plus larges, flèche quand d'autres choix sont cachés
-- Pastille rouge sur Paramètres quand aucune session web n'est liée (ou qu'elle a expiré)
-- Aperçu des vidéos avec le son (réglage « Son de l'aperçu vidéo »)
-- Paramètres › Système › Serveur : adresse modifiable, avec Tester puis Valider
-- Premier lancement : écran d'accueil pour choisir le serveur (ultimate-smart-tube.local proposé)
+- Mode invité : « Regarder en tant qu'invité » affiche les tendances, sans compte Google
+- Commentaires : J'aime, Je n'aime pas et Répondre (dictée)
+- Pas intéressé / Ne pas recommander : la carte est masquée, avec « Annuler »
+- Avis sur l'appli : dicter un message ; Signaler et Commentaires dans le menu ⚙ du lecteur
+- Shorts : badge « Nouveauté », étiquette « Doublée automatiquement », fond plus varié, pistes audio triées par nom
+- Directs : miniatures de l'avance rapide, vitesse de lecture quand on est en retard sur le direct
+- Cast : volume et sous-titres du téléphone appliqués ; écoute même appli fermée
+- Chaînes : page « Vidéos » sans menu, Retour après une chaîne ouverte depuis une chaîne
+- Rubriques : barre de recherche en haut
+- Bas de l'image plus assombri, résolutions DNS fusionnées

@@ -101,6 +101,8 @@ public final class A extends Activity {
         try { tn = android.provider.Settings.Global.getString(getContentResolver(), "device_name"); } catch (Exception e) {}
         nm((tn == null ? "" : tn) + "|" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         i(getFilesDir().getPath(), srv, dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
+        // cast à l'écoute même appli fermée ou en arrière-plan
+        S.start(this);
         // résultat de l'installation d'une mise à jour : Android demande la confirmation de l'utilisateur
         registerReceiver(new android.content.BroadcastReceiver() {
             public void onReceive(Context c, Intent r) {
@@ -280,11 +282,43 @@ public final class A extends Activity {
     @Override protected void onStop() { x(); super.onStop(); }
 
     /** Identifiant persistant de cette TV (multi-comptes côté serveur). */
-    String dev() {
-        android.content.SharedPreferences p = getSharedPreferences("u", MODE_PRIVATE);
+    String dev() { return devOf(this); }
+
+    /** Cœur Rust lancé sans écran (service du cast, au démarrage de la TV). */
+    static void boot(Context c) {
+        String tn = null;
+        try { tn = android.provider.Settings.Global.getString(c.getContentResolver(), "device_name"); } catch (Exception e) {}
+        nm((tn == null ? "" : tn) + "|" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+        i(c.getFilesDir().getPath(), null, devOf(c), null, null);
+    }
+
+    /** Appli au premier plan (vidéo reçue d'un téléphone). Android 10 : permission « par-dessus d'autres applis ». */
+    static void front() {
+        Context c = me != null ? me : S.me;
+        if (c == null) return;
+        try {
+            Intent i = new Intent(c, A.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            c.startActivity(i);
+        } catch (Exception e) {
+            android.util.Log.w("ut", "premier plan : " + e);
+        }
+    }
+
+    static String devOf(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("u", MODE_PRIVATE);
         String d = p.getString("dev", null);
         if (d == null) { d = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16); p.edit().putString("dev", d).apply(); }
         return d;
+    }
+
+    /** Volume de la TV (son multimédia) en % : réglé depuis le téléphone pendant un cast, barre de volume d'Android. */
+    static void vol(final int pct) {
+        final A a = me;
+        if (a == null) return;
+        android.media.AudioManager am = (android.media.AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
+        int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(pct * max / 100f), android.media.AudioManager.FLAG_SHOW_UI);
     }
 
     /** Écran gardé allumé pendant la lecture uniquement (la veille de la TV reste possible sur l'accueil). */

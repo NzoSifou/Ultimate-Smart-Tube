@@ -776,6 +776,8 @@ struct St {
     foc_card: std::cell::RefCell<Option<(String, f32, f32, f32, f32)>>,
     /// cast : un téléphone pilote la TV ; position de départ demandée ; dernier état envoyé ; code affiché
     cast_active: bool,
+    /// vidéo reçue d'un téléphone pendant que l'appli était fermée ou en arrière-plan : lancée une fois l'écran prêt
+    cast_wait: Option<String>,
     cast_at: Option<(String, i64)>,
     cast_sig: (String, i32),
     cast_sent: Instant,
@@ -969,6 +971,8 @@ struct St {
     sbp: (usize, usize, u8, usize),
     /// dictée en cours pour : 0 la recherche, 1 un commentaire
     vfor: u8,
+    /// avis donnés aux commentaires depuis cette TV : commentaire → 1 J'aime, -1 Je n'aime pas
+    cm_vote: HashMap<String, i8>,
     /// commentaire ouvert (panneau « Réponses ») : indice, texte découpé, réponses et leur découpage
     copen: usize,
     cowrap: Vec<String>,
@@ -1379,7 +1383,8 @@ impl St {
         }
         if self.sb.as_ref().is_none_or(|s| s.0 != id) {
             self.sb = None;
-            if !it.live && !self.reel {
+            // direct compris : planches du direct (une image par segment)
+            if !self.reel {
                 yt::fetch_sb(&self.c, id);
             }
         }
@@ -2744,6 +2749,7 @@ fn new_st(c: Cfg) -> St {
         pv: None,
         foc_card: std::cell::RefCell::new(None),
         cast_active: false,
+        cast_wait: None,
         cast_at: None,
         cast_sig: (String::new(), -9),
         cast_sent: now,
@@ -2868,6 +2874,7 @@ fn new_st(c: Cfg) -> St {
         hidden: HashMap::new(),
         sbp: (0, 0, 0, 0),
         vfor: 0,
+        cm_vote: HashMap::new(),
         confirm_text: None,
         copen: 0,
         cowrap: vec![],
@@ -3251,7 +3258,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
                 Ev::Cast(l) => {
-                    st.on_cast(&l);
+                    if gl.is_none() && l.starts_with("p\t") {
+                        crate::l!("cast : vidéo reçue appli en arrière-plan, retour au premier plan");
+                        st.cast_wait = Some(l);
+                        crate::jv::front();
+                    } else {
+                        st.on_cast(&l);
+                    }
                     dirty = true;
                 }
                 Ev::LoginQr(n, m) => {
@@ -3832,6 +3845,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         dirty |= st.tick_preview(animating);
+        dirty |= st.tick_live_speed();
+        if st.cast_wait.is_some() && gl.is_some() && crate::vwin_ready() {
+            let l = st.cast_wait.take().unwrap_or_default();
+            st.on_cast(&l);
+            dirty = true;
+        }
         if st.rail && !st.rail_acct && st.rail_hover.is_some_and(|t| t.elapsed() >= Duration::from_millis(160)) {
             st.rail_hover = None;
             st.preview_section();

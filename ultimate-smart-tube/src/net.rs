@@ -34,6 +34,18 @@ pub fn set_dns(m: &str) {
 fn addr4(host: &str) -> io::Result<SocketAddr> {
     let m = DNS.load(std::sync::atomic::Ordering::Relaxed);
     if m > 0 {
+        // résolutions simultanées du même nom (vidéo et son en parallèle) : une seule requête, les autres
+        // attendent son résultat (mis en cache) au lieu d'interroger le DNS chacune de leur côté
+        let lk = {
+            static LOCKS: std::sync::Mutex<Option<std::collections::HashMap<String, Arc<std::sync::Mutex<()>>>>> = std::sync::Mutex::new(None);
+            let mut g = LOCKS.lock().unwrap();
+            let m = g.get_or_insert_default();
+            if m.len() > 200 {
+                m.retain(|_, l| Arc::strong_count(l) > 1);
+            }
+            m.entry(host.to_owned()).or_default().clone()
+        };
+        let _one = lk.lock().unwrap();
         let now = std::time::Instant::now();
         if let Some((ip, exp)) = DCACHE.lock().unwrap().get_or_insert_default().get(host).copied() {
             if exp > now {
