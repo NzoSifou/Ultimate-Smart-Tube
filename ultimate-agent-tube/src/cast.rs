@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use ureq::Agent;
 
 const BASE: &str = "https://www.youtube.com/api/lounge";
-const APP: &str = "ytcr";
+/// Nom d'appli de l'écran : celui de l'appli YouTube officielle sur TV (le téléphone en déduit ce qu'il propose)
+const APP: &str = "lb-v4";
 /// Capacités de l'écran : celles de l'appli YouTube officielle sur cette TV (lues dans son « loungeStatus »),
 /// plus « vsp » (vitesse). Sans elles, le téléphone grise qualité (« svq »), volume stable, file d'attente…
 const CAPS: &str = "dsp%2Cdpa%2Cmic%2Cntb%2Cvsp%2Cads%2Casw%2Capw%2Cpas%2Cdcn%2Cdcp%2Cdrq%2Csvq%2Csads%2Cque%2Cmus";
@@ -143,7 +144,7 @@ fn enc(s: &str) -> String {
         .collect()
 }
 
-const DEVINFO: &str = r#"{"brand":"Xiaomi","model":"Ultimate Smart Tube","year":0,"os":"Android","osVersion":"10","chipset":"","clientName":"TVHTML5","dialAdditionalDataSupportLevel":"unsupported","mdxDialServerType":"MDX_DIAL_SERVER_TYPE_UNKNOWN"}"#;
+const DEVINFO: &str = r#"{"brand":"Xiaomi","model":"Ultimate Smart Tube","year":0,"os":"Android","osVersion":"10","chipset":"","clientName":"TVHTML5","clientVersion":"7.20261123.19.00","dialAdditionalDataSupportLevel":"unsupported","mdxDialServerType":"MDX_DIAL_SERVER_TYPE_UNKNOWN"}"#;
 
 /// Paramètres de bind : 0 ouverture de session, 1 envoi, 2 écoute.
 fn bind_url(g: &mut St, kind: u8) -> String {

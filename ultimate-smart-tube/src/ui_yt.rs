@@ -5182,8 +5182,10 @@ impl St {
         self.tab = 4;
         self.chan_tab_ret = None;
         self.rail = false;
-        if self.lstack.is_empty() {
-            self.lstack.push(LPage { b: "FElibrary".into(), loading: true, ..Default::default() });
+        // pile vide ou partie d'une rubrique (Historique, Podcasts…) : page de la Bibliothèque neuve (sinon la
+        // réponse ne trouvait pas sa page et l'écran restait sur la rubrique, cache de plus de 5 min)
+        if self.lstack.first().is_none_or(|p| p.b != "FElibrary") {
+            self.lstack = vec![LPage { b: "FElibrary".into(), loading: true, ..Default::default() }];
         }
         self.lstack.truncate(1);
         match self.pcache.get("FElibrary").filter(|x| x.0.elapsed() < Duration::from_secs(300)) {
@@ -5583,7 +5585,7 @@ impl St {
             && self.pending_play.is_none()
             && matches!(self.tab, 0 | 1 | 3 | 4);
         let fc = self.foc_card.borrow().clone();
-        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && !c.live && !c.short) && !self.hidden.contains_key(&f.0));
+        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && c.id.len() == 11 && !c.live && !c.short) && !self.hidden.contains_key(&f.0));
         if let Some(p) = &self.pv {
             let same = target.as_ref().is_some_and(|t| t.0 == p.id && (t.1 - p.rect.0).abs() < 2.0 && (t.2 - p.rect.1).abs() < 2.0 && (t.3 - p.rect.2).abs() < 2.0);
             if !same {
