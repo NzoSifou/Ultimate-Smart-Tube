@@ -700,6 +700,7 @@ Retours du 27 nov., nuit (version 1.0.0.0-dev.1127.2223) :
 - [ ] Cast, sous-titres : retour au fonctionnement validé (sans « mlm »).
 - [ ] Rubriques (En direct, Jeux vidéo, Podcasts, Musique, Actualités, Sport…) : défilement sans fin vers la
   droite dans chaque rangée (« S » après la rangée, /v1/rowmore?f=p à 8 cartes du bout).
+  Vérifié côté serveur : En direct et Musique ont une suite ; Jeux vidéo n'en a pas (YouTube n'en donne aucune).
 - [ ] Paramètres : le fond blanc de la sélection glisse entre catégories et entre réglages (comme le menu de
   gauche) ; la colonne de droite défile vers le haut ou le bas selon le sens (l'ancienne part, la nouvelle
   arrive), plus de fondu « bouncy ».
