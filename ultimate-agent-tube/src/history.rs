@@ -879,7 +879,12 @@ pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Resu
         }
         let _ = walk;
         let m = r2["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().and_then(|a| a.iter().find(|m| m["payload"].get("engagementToolbarSurfaceEntityPayload").is_some())).cloned().unwrap_or_default();
-        out.push(m["payload"]["engagementToolbarSurfaceEntityPayload"]["menuCommand"].to_string().chars().take(6000).collect());
+        let params = find_key(&m["payload"]["engagementToolbarSurfaceEntityPayload"]["menuCommand"], "globalConfiguration").and_then(|g| g["params"].as_str()).unwrap_or("").to_owned();
+        let p = innertube("get_panel", &c, json!({"panelId": "PAabuse_report", "params": params}));
+        out.push(match p {
+            Ok(v) => v.to_string().chars().take(12000).collect(),
+            Err(e) => format!("erreur get_panel : {e}"),
+        });
         return Ok(out.join("\n") + "\n");
     }
     let t = cm_tokens(dev, &c, v, cid)?;
