@@ -860,7 +860,7 @@ pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Resu
             tok = find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).unwrap_or("").to_owned();
         }
         let r2 = innertube("next", &c, json!({"continuation": tok}))?;
-        let mut out = Vec::new();
+        let mut out: Vec<String> = Vec::new();
         fn walk(v: &Value, path: String, out: &mut Vec<String>) {
             match v {
                 Value::Object(m) => {
