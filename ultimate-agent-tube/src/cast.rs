@@ -11,6 +11,9 @@ use ureq::Agent;
 
 const BASE: &str = "https://www.youtube.com/api/lounge";
 const APP: &str = "ytcr";
+/// Capacités de l'écran : celles de l'appli YouTube officielle sur cette TV (lues dans son « loungeStatus »),
+/// plus « vsp » (vitesse). Sans elles, le téléphone grise qualité (« svq »), volume stable, file d'attente…
+const CAPS: &str = "dsp%2Cdpa%2Cmic%2Cntb%2Cvsp%2Cads%2Casw%2Capw%2Cpas%2Cdcn%2Cdcp%2Cdrq%2Csvq%2Csads%2Cque%2Cmus";
 
 fn agent() -> &'static Agent {
     static A: OnceLock<Agent> = OnceLock::new();
@@ -145,7 +148,7 @@ const DEVINFO: &str = r#"{"brand":"Xiaomi","model":"Ultimate Smart Tube","year":
 /// Paramètres de bind : 0 ouverture de session, 1 envoi, 2 écoute.
 fn bind_url(g: &mut St, kind: u8) -> String {
     let mut u = format!(
-        "{BASE}/bc/bind?device=LOUNGE_SCREEN&id={}&obfuscatedGaiaId=&name={}&app={APP}&theme=cl&capabilities=dsp%2Cmic%2Cdpa%2Cntb%2Cvsp%2Cmlm&cst=m&mdxVersion=2&loungeIdToken={}&VER=8&v=2&zx={}&t=1",
+        "{BASE}/bc/bind?device=LOUNGE_SCREEN&id={}&obfuscatedGaiaId=&name={}&app={APP}&theme=cl&capabilities={CAPS}&cst=m&mdxVersion=2&loungeIdToken={}&VER=8&v=2&zx={}&t=1",
         enc(&g.uuid),
         enc(&g.name),
         enc(&g.token),
@@ -278,7 +281,9 @@ fn mode_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
     } else {
         g.loop_mode.clone()
     };
-    ("onLoopModeChanged", vec![("loopMode", m)])
+    let _ = m;
+    // comme l'appli officielle : mode de la liste (boucle, lecture aléatoire)
+    ("onPlaylistModeChanged", vec![("shuffleEnabled", "false".into()), ("loopEnabled", g.looping.to_string())])
 }
 
 /// « loopMode » reçu (n'importe quel message) : boucle de la vidéo ou non.
@@ -369,6 +374,12 @@ fn handle(s: &Screen, name: &str, p: &Value) {
             let (v, t, i, ids, list) = (field(p, "videoId"), field(p, "currentTime"), field(p, "currentIndex"), field(p, "videoIds"), field(p, "listId"));
             // lecture en boucle choisie sur le téléphone (« loopMode » avec la liste)
             loop_in(s, name, p);
+            if let Some(m) = p.as_object() {
+                let extra: Vec<String> = m.iter().filter(|(k, _)| !matches!(k.as_str(), "videoId" | "currentTime" | "currentIndex" | "videoIds" | "listId" | "ctt" | "params" | "playerParams" | "eventDetails" | "audioOnly" | "prioritizeMobileSenderPlaybackStateOnConnection")).map(|(k, v)| format!("{k}={v}")).collect();
+                if !extra.is_empty() {
+                    println!("cast : {name} {}", extra.join(" ").chars().take(300).collect::<String>());
+                }
+            }
             s.st.lock().unwrap().list_id = list;
             if name == "setPlaylist" && v.len() == 11 {
                 push(s, format!("p\t{v}\t{}\t{}\t{ids}", t.parse::<f64>().unwrap_or(0.0), i.parse::<i64>().unwrap_or(0)));
@@ -449,7 +460,10 @@ fn handle(s: &Screen, name: &str, p: &Value) {
             }
         }
         "onUserActivity" | "getDiscoveryDeviceId" | "getPartyGamesMode" | "getReceiverStatus" => {}
-        "setAutoplayMode" => send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]),
+        "setAutoplayMode" => {
+            println!("cast : setAutoplayMode {p}");
+            send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]);
+        }
         "noop" => {}
         // boucle (« loopMode », « loopEnabled ») ou qualité (« qualityLevel »), quel que soit le nom du message
         _ if p.get("loopMode").is_some() => {

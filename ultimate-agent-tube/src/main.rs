@@ -443,7 +443,7 @@ fn handle(mut s: TcpStream) {
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
         // suite d'une rangée de l'accueil (défilement vers la droite)
-        "/v1/rowmore" => acct_of(&q).and_then(|a| home::row_more(&a, &pct(q.get("c").copied().filter(|c| !c.is_empty() && c.len() < 4000).ok_or("jeton manquant")?))),
+        "/v1/rowmore" => acct_of(&q).and_then(|a| home::row_more(&a, &pct(q.get("c").copied().filter(|c| !c.is_empty() && c.len() < 4000).ok_or("jeton manquant")?), q.get("f") == Some(&"p"))),
         "/v1/next" => next(&q),
         "/v1/cc" => vid(&q).and_then(|id| {
             // paroles synchronisées (LRCLIB) : piste de plus pour les clips musicaux

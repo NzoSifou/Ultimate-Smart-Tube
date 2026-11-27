@@ -100,6 +100,8 @@ pub struct Gl {
     pub alpha: f32,
     /// décalage horizontal de tout ce qui est dessiné (page qui glisse quand le menu s'ouvre)
     pub ox: f32,
+    /// décalage vertical de tout ce qui est dessiné (colonne des Paramètres qui défile)
+    pub oy: f32,
     prog: c_uint,
     um: c_int,
     us: c_int,
@@ -203,6 +205,7 @@ impl Gl {
                 h: 0.0,
                 alpha: 1.0,
             ox: 0.0,
+                oy: 0.0,
                 prog,
                 um,
                 us,
@@ -306,7 +309,7 @@ impl Gl {
 
     /// Quad générique : couleurs haut/bas (dégradé vertical), coins arrondis `rad`, contour `stroke` (0 = plein).
     fn quad2(&mut self, mode: i32, tex: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], ct: Rgba, cb: Rgba, rad: f32, stroke: f32) {
-        let x = x + self.ox;
+        let (x, y) = (x + self.ox, y + self.oy);
         let (ct, cb) = if mode == 1 { ([ct[3] * self.alpha; 4], [cb[3] * self.alpha; 4]) } else { (pm(ct, self.alpha), pm(cb, self.alpha)) };
         let st = (self.verts.len() / VF) as i32;
         let (x1, y1) = (x + w, y + h);
@@ -355,8 +358,9 @@ impl Gl {
         }
         let c = pm(c, self.alpha);
         let st = (self.verts.len() / VF) as i32;
-        let (gx, x1, y1) = (x + self.ox, x + w, y + h);
         let (lx0, ly0) = (x - bx, y - by);
+        let y = y + self.oy;
+        let (gx, x1, y1) = (x + self.ox, x + w, y + h);
         for (px, py, lx, ly) in [(gx, y, lx0, ly0), (x1 + self.ox, y, lx0 + w, ly0), (gx, y1, lx0, ly0 + h), (x1 + self.ox, y, lx0 + w, ly0), (x1 + self.ox, y1, lx0 + w, ly0 + h), (gx, y1, lx0, ly0 + h)] {
             self.verts.extend_from_slice(&[px, py, 0.0, 0.0, c[0], c[1], c[2], c[3], lx, ly, bw, bh, rad, 0.0]);
         }

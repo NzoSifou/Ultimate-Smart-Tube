@@ -96,6 +96,9 @@ pub enum Ev {
     Chat(String, Vec<yt::ChatMsg>),
     /// accueil : jetons de suite des rangées (titre, jeton) ; ou suite reçue (titre, cartes, jeton suivant)
     HomeMore(Vec<(String, String)>, Option<(String, Vec<Item>)>),
+    /// rubrique : jetons de suite des rangées (page, titre → jeton) ; suite reçue (page, titre, cartes, jeton suivant)
+    PageToks(String, HashMap<String, String>),
+    PageRowMore(String, String, Vec<Item>, String),
     /// chaînes de l'écran d'accueil d'Android TV à mettre à jour (voir jv::channels)
     Launcher(String),
     /// vidéo demandée par Android TV (« Continuer à regarder », notification)
@@ -1038,6 +1041,12 @@ struct St {
     page_seen: String,
     page_at: Instant,
     seti_seen: usize,
+    /// réglage (ou catégorie) affiché avant, et sens du déplacement (1 vers le bas, -1 vers le haut, 0 autre)
+    seti_prev: Option<usize>,
+    seti_dir: f32,
+    /// Paramètres : position (y) du fond de la sélection, qui glisse ; niveau/catégorie où il a été posé
+    aseth: Anim,
+    aseth_k: usize,
     seti_at: Instant,
     /// accueil : jeton de suite de chaque rangée (titre → jeton), demandes en cours
     hmore: HashMap<String, String>,
@@ -1331,13 +1340,17 @@ impl St {
         // réglage sélectionné, ou catégorie survolée (liste des catégories) : la colonne de droite change
         let si = if self.set_lv { self.set_i } else { 10_000 + self.set_c };
         if si != self.seti_seen {
+            // même niveau : la colonne de droite défile dans le sens du déplacement
+            let same = (si >= 10_000) == (self.seti_seen >= 10_000);
+            self.seti_prev = same.then_some(self.seti_seen);
+            self.seti_dir = if !same { 0.0 } else if si > self.seti_seen { 1.0 } else { -1.0 };
             self.seti_seen = si;
             self.seti_at = Instant::now();
         }
-        let mut any = self.page_at.elapsed() < Duration::from_millis(280) || self.seti_at.elapsed() < Duration::from_millis(200);
+        let mut any = self.page_at.elapsed() < Duration::from_millis(280) || self.seti_at.elapsed() < Duration::from_millis(300);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
-            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.arsel.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.arsel.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -2893,9 +2906,6 @@ impl St {
             return self.draw_reel(gl);
         }
         if self.playing.is_none() && self.replay.is_some() {
-            let s = "Chargement…";
-            let w = gl.measure(s, 32, 0);
-            gl.text(s, gl.w / 2.0 - w / 2.0, gl.h / 2.0, 32, 0, TXT, gl.w);
             gl.present(BLACK);
             return;
         }
@@ -3095,6 +3105,10 @@ fn new_st(c: Cfg) -> St {
         page_seen: String::new(),
         page_at: Instant::now(),
         seti_seen: 0,
+        seti_prev: None,
+        seti_dir: 0.0,
+        aseth: Anim::default(),
+        aseth_k: usize::MAX,
         seti_at: Instant::now(),
         hmore_busy: HashSet::new(),
         ridx: 0,
@@ -3824,6 +3838,32 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         dirty = true;
                     }
                 }
+                Ev::PageToks(b, t) => {
+                    if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
+                        p.rmore = t;
+                        p.rbusy.clear();
+                    }
+                }
+                Ev::PageRowMore(b, title, items, next) => {
+                    let add: Vec<Item> = if b.starts_with("VL") { items } else { st.filt(vec![Row { title: title.clone(), items }], yt::sbv_place(&b)).into_iter().flat_map(|r| r.items).collect() };
+                    if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
+                        p.rbusy.remove(&title);
+                        if next.is_empty() {
+                            p.rmore.remove(&title);
+                        } else {
+                            p.rmore.insert(title.clone(), next);
+                        }
+                        if let Some(r) = p.rows.iter_mut().find(|r| r.title == title) {
+                            let have: HashSet<String> = r.items.iter().map(|x| x.id.clone()).collect();
+                            r.items.extend(add.into_iter().filter(|x| !have.contains(&x.id)));
+                        }
+                        let pc = p.clone();
+                        if b.starts_with("FE") {
+                            st.pcache.insert(b.clone(), (Instant::now(), pc));
+                        }
+                        dirty = true;
+                    }
+                }
                 Ev::PageMore(b, rows, more) => {
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.busy = false;
@@ -4246,6 +4286,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         st.home_more_tick();
+        st.page_row_more_tick();
         dirty |= st.tick_preview(animating);
         dirty |= st.tick_live_speed();
         if st.cast_wait.is_some() && gl.is_some() && crate::vwin_ready() {

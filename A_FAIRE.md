@@ -690,19 +690,39 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 27 nov., nuit (version 1.0.0.0-dev.1127.2223) :
+- [ ] Cast, capacités : celles de l'appli YouTube officielle de la TV, lues dans son « loungeStatus » (télécommande
+  de test associée par code TV) : dsp,dpa,mic,ntb,ads,asw,apw,pas,dcn,dcp,drq,svq,sads,que,mus, plus vsp
+  (vitesse). « mlm » retiré (absent de l'appli officielle, a cassé les sous-titres). « svq » devrait débloquer la
+  qualité ; volume stable sans doute « asw »/« apw ».
+- [ ] Cast, boucle : comme l'appli officielle, « onPlaylistModeChanged » (shuffleEnabled, loopEnabled) ; champs
+  inconnus de setPlaylist et setAutoplayMode journalisés pour trouver le message du téléphone.
+- [ ] Cast, sous-titres : retour au fonctionnement validé (sans « mlm »).
+- [ ] Rubriques (En direct, Jeux vidéo, Podcasts, Musique, Actualités, Sport…) : défilement sans fin vers la
+  droite dans chaque rangée (« S » après la rangée, /v1/rowmore?f=p à 8 cartes du bout).
+- [ ] Paramètres : le fond blanc de la sélection glisse entre catégories et entre réglages (comme le menu de
+  gauche) ; la colonne de droite défile vers le haut ou le bas selon le sens (l'ancienne part, la nouvelle
+  arrive), plus de fondu « bouncy ».
+- [ ] Plus aucun « Chargement… » : squelettes gris (description, commentaires, réponses, menus Signaler /
+  playlists, nom de chaîne), écran noir avant une vidéo, notes de version et administration vides en attendant ;
+  plus de roue dans les Shorts (la miniature suffit).
+- [ ] Playlist : fond = miniature de la carte de la playlist (sa 1re vidéo) tout de suite, squelette du titre et de
+  la liste, tout s'affiche d'un coup à l'arrivée ; serveur : une seule page de suite au départ (le reste en
+  descendant), donc plus rapide (À regarder plus tard : 1,8 s avant).
+
 Retours du 27 nov., tard (version 1.0.0.0-dev.1127.2059) :
-- [ ] Cast, boucle : la télécommande web de YouTube (remote.js) montre la vraie forme : capacité « mlm » de
+- [ ] Refusé le 27 nov. (refait plus haut ; a cassé les sous-titres) : Cast, boucle : la télécommande web de YouTube (remote.js) montre la vraie forme : capacité « mlm » de
   l'écran (multi-state loop mode), « loopMode » envoyé avec la liste (LOOP_MODE_OFF, …), réponse
   « onLoopModeChanged ». Capacité ajoutée, loopMode lu dans tout message, état de la TV renvoyé.
-- [ ] Cast, qualité et « Volume stable » : toujours aucun message connu (le téléphone n'a rien envoyé). Le serveur
+- [ ] Refusé le 27 nov. (grisés sur le téléphone, refait plus haut) : Cast, qualité et « Volume stable » : toujours aucun message connu (le téléphone n'a rien envoyé). Le serveur
   journalise maintenant les capacités annoncées par le téléphone (« cast : téléphone … capacités ») pour trouver
   les bonnes ; à relire après le prochain essai.
-- [ ] Accueil, défilement sans fin : la suite échouait (« browse 400 » : jeton pas décodé par le serveur). Corrigé
+- [x] Validé le 27 nov. : Accueil, défilement sans fin : la suite échouait (« browse 400 » : jeton pas décodé par le serveur). Corrigé
   et vérifié côté serveur (suite de « Recommandations » reçue) ; pas vu sur la TV.
-- [ ] Animations : menu de gauche, le fond blanc de la sélection glisse d'une entrée à l'autre (texte noir quand
+- [x] Validé le 27 nov. pour le menu de gauche (Paramètres refaits plus haut) : Animations : menu de gauche, le fond blanc de la sélection glisse d'une entrée à l'autre (texte noir quand
   il passe dessous) ; Paramètres, passer d'une catégorie à l'autre ne rejoue plus l'entrée de page (seule la
   colonne de droite change en fondu), entrer dans une catégorie garde l'animation d'entrée.
-- [ ] Bulles retirées : « Recherche… », « Recherche dans l'historique… », « Shorts… », « Moment fort », vitesse
+- [x] Validé le 27 nov. : Bulles retirées : « Recherche… », « Recherche dans l'historique… », « Shorts… », « Moment fort », vitesse
   et recherche vocale venues du téléphone, chat affiché / masqué. Aides retirées : « OK : confirmer • Retour :
   annuler » (3 fenêtres), modes d'emploi des pages Sections, SponsorBlock, Vidéo entière, liste noire (sauf l'appui
   long pour bloquer une chaîne), écran d'accueil (« OK sur le champ… »), liaison (« Retour : fermer »), ajout de

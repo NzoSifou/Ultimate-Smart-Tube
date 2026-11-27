@@ -1,4 +1,4 @@
-- Cast : lecture en boucle depuis le téléphone.
-- Accueil : les rangées continuent vraiment vers la droite.
-- Menu de gauche : la sélection glisse d'une entrée à l'autre ; Paramètres : passer d'une catégorie à l'autre ne rejoue plus l'animation d'entrée.
-- Moins de bulles et plus d'aides évidentes (« OK : confirmer… »).
+- Cast : capacités de l'appli YouTube officielle (qualité, volume stable, boucle) ; sous-titres réparés.
+- Toutes les rubriques (En direct, Jeux vidéo…) : les rangées continuent sans fin vers la droite.
+- Paramètres : la sélection glisse d'une ligne à l'autre ; la colonne de droite défile vers le haut ou le bas.
+- Plus d'écran « Chargement… » : squelettes à la place ; playlist avec sa miniature en fond tout de suite, et plus rapide.

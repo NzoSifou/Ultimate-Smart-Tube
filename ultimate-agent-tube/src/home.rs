@@ -726,15 +726,20 @@ pub fn get(a: &Acct, fresh: bool) -> Result<Arc<Vec<Shelf>>, String> {
 }
 
 /// Suite d'une rangée de l'accueil (défilement vers la droite) : cartes « h » comme /v1/home, puis « S jeton ».
-pub fn row_more(a: &Acct, c: &str) -> Result<String, String> {
+/// `page` : format des pages (rubriques : « r », cartes comme `rows_txt`), sinon celui de l'accueil.
+pub fn row_more(a: &Acct, c: &str, page: bool) -> Result<String, String> {
     let tok = acct::token(a)?;
     let v = browse(&tok, json!({"context": ctx(), "continuation": c}))?;
     let mut items = Vec::new();
     tiles(&v["continuationContents"], &mut items);
     save_menus(a);
     let mut o = String::new();
-    for x in &items {
-        o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
+    if page {
+        rows_txt(&[(Shelf { title: String::new(), items: items.clone(), more: String::new() }, None)], &mut o);
+    } else {
+        for x in &items {
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
+        }
     }
     if let Some(n) = next_cont(find(&v["continuationContents"], "horizontalListContinuation").unwrap_or(&v["continuationContents"])) {
         o.push_str(&format!("S\t{n}\n"));
@@ -978,11 +983,15 @@ pub fn rows_text(rows: Vec<(String, Vec<Tile>)>, o: &mut String) -> usize {
 /// Rangées au format texte (« r TAB titre », puis « h TAB id TAB durée TAB direct TAB chaîne TAB méta TAB titre TAB short »).
 fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
     let mut n = 0;
-    for (sh, _) in rows.iter().filter(|r| !r.0.items.is_empty()) {
+    for (sh, cont) in rows.iter().filter(|r| !r.0.items.is_empty()) {
         o.push_str(&format!("r\t{}\n", clean(&sh.title)));
         for x in &sh.items {
             n += 1;
             o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8, x.pct, x.th, x.start, clean(&x.badges)));
+        }
+        // suite de la rangée (défilement sans fin vers la droite)
+        if let Some(c) = cont.as_deref().filter(|c| c.len() < 4000 && !c.contains(['\n', '\r', '\t'])) {
+            o.push_str(&format!("S\t{c}\n"));
         }
     }
     n
@@ -1091,7 +1100,8 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")).or_else(|| find(&v, "gridContinuation")) {
             tiles(g, &mut items);
             // suite de la liste (playlists, historique) : 10 pages tout de suite, le reste en descendant (« C »)
-            rest = list_more(&tok, next_cont(g), 10, &mut items);
+            // playlist : une page de suite seulement (affichage rapide), le reste en descendant
+            rest = list_more(&tok, next_cont(g), if b.starts_with("VL") { 1 } else { 10 }, &mut items);
         }
         // onglet trié (réponse de continuation) : cartes où qu'elles soient
         if items.is_empty() && params.as_deref().is_some_and(|p| p.starts_with("c:")) {

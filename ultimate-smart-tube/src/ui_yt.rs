@@ -294,6 +294,44 @@ pub struct LPage {
     pub busy: bool,
     /// onglet de chaîne : boutons de tri (titre, params, choisi)
     pub chips: Vec<(String, String, bool)>,
+    /// carte d'où la page a été ouverte (playlist : sa miniature, celle de la 1re vidéo, sert de fond tout de suite)
+    pub pre: Option<Item>,
+    /// suite de chaque rangée (titre → jeton) et demandes en cours : défilement sans fin vers la droite
+    pub rmore: HashMap<String, String>,
+    pub rbusy: HashSet<String>,
+}
+
+/// Jetons de suite des rangées d'une page (« S » après les cartes d'une rangée « r »).
+fn parse_row_toks(s: &str) -> HashMap<String, String> {
+    let mut title = "";
+    let mut m = HashMap::new();
+    for l in s.lines() {
+        if let Some(t) = l.strip_prefix("r\t") {
+            title = t;
+        } else if let Some(c) = l.strip_prefix("S\t") {
+            m.insert(title.to_owned(), c.to_owned());
+        }
+    }
+    m
+}
+
+/// Suite d'une rangée d'une rubrique (En direct, Jeux vidéo…) : cartes ajoutées au bout, jeton suivant.
+pub fn fetch_page_row_more(c: &super::Cfg, b: &str, title: &str, tok: &str) {
+    let (c, b, title, tok) = (c.clone(), b.to_owned(), title.to_owned(), tok.to_owned());
+    thread::spawn(move || {
+        let s = q(&c, &format!("/v1/rowmore?f=p&c={}", enc(&tok))).unwrap_or_default();
+        let items: Vec<Item> = parse_rows(&s).into_iter().flat_map(|r| r.items).collect();
+        let next = s.lines().find_map(|l| l.strip_prefix("S\t")).unwrap_or("").to_owned();
+        send(Ev::PageRowMore(b, title, items, next));
+    });
+}
+
+/// Gris d'un squelette de chargement (pulse doucement tant que l'écran se redessine) : jamais de « Chargement… ».
+pub(super) fn skel_c() -> Rgba {
+    let t = super::now_ms() as f32 / 1000.0;
+    let k = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
+    let g = 0.13 + 0.045 * k;
+    [g, g, g, 1.0]
 }
 
 /// Suite d'une rangée de l'accueil (défilement vers la droite, sans que ça se voie).
@@ -346,6 +384,7 @@ pub fn fetch_page(c: &super::Cfg, b: &str, ck: Option<String>) {
                 let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
                 // boutons de tri : 3e partie du titre (« titre \u{4} params \u{4} choisi », séparés par \u{3})
                 let chips: Vec<String> = s.lines().filter_map(|l| l.strip_prefix("K ")).map(|l| l.replace('\t', "\u{4}")).collect();
+                send(Ev::PageToks(b.clone(), parse_row_toks(&s)));
                 send(Ev::Page(b, format!("{title}\u{1}{by}\u{1}{}", chips.join("\u{3}")), parse_rows(&s), more));
             }
             Err(e) => send(Ev::Err(format!("Bibliothèque : {e}"))),
@@ -2715,7 +2754,11 @@ impl St {
                 let n = gl.text_wrap(&title, PTX, 72.0, 48.0, 36, 2, FOC, PTW, 2).max(1);
                 let dy = (n as f32 - 2.0) * 48.0;
                 let Some(i) = info else {
-                    gl.text("Chargement…", PTX, 200.0 + dy, 26, 0, TXT, PTW);
+                    let c = skel_c();
+                    gl.rrect(PTX, 176.0 + dy, PTW * 0.55, 28.0, 10.0, c);
+                    for k in 0..3 {
+                        gl.rrect(PTX, 240.0 + dy + 140.0 * k as f32, PTW, 112.0, 20.0, c);
+                    }
                     gl.alpha = 1.0;
                     return;
                 };
@@ -2774,7 +2817,14 @@ impl St {
                         gl.text(l, 1350.0, cy + 92.0 + 33.0 * k as f32, 23, 0, if k == 0 { a } else { a }, 492.0);
                     }
                 } else {
-                    gl.text(if self.cload { "Chargement…" } else { "Aucun commentaire" }, PTX, cy + 100.0, 23, 0, a2, PTW);
+                    if self.cload {
+                        let c = skel_c();
+                        gl.rrect(PTX, cy + 72.0, 52.0, 52.0, 26.0, c);
+                        gl.rrect(PTX + 70.0, cy + 78.0, PTW - 70.0, 22.0, 10.0, c);
+                        gl.rrect(PTX + 70.0, cy + 110.0, (PTW - 70.0) * 0.6, 22.0, 10.0, c);
+                    } else {
+                        gl.text("Aucun commentaire", PTX, cy + 100.0, 23, 0, a2, PTW);
+                    }
                 }
             }
             2 => {
@@ -2782,7 +2832,15 @@ impl St {
                     self.cwrap = self.comments.clone().iter().map(|c| wrap(gl, &c.text, 23, 0, PTW, 6)).collect();
                 }
                 if self.comments.is_empty() {
-                    gl.text(if self.cload { "Chargement…" } else { "Aucun commentaire" }, PX0, 160.0, 26, 0, TXT, PW);
+                    if self.cload {
+                        let c = skel_c();
+                        for k in 0..4 {
+                            let y = 130.0 + 220.0 * k as f32;
+                            gl.rrect(PX0, y, PW, 196.0, 20.0, c);
+                        }
+                    } else {
+                        gl.text("Aucun commentaire", PX0, 160.0, 26, 0, TXT, PW);
+                    }
                 }
                 // hauteur d'une carte : auteur +58, texte +114 (33 px/ligne), actions +52, bas +27
                 let hgt = |n: usize| 193.0 + 33.0 * (n.max(1) - 1) as f32;
@@ -2922,7 +2980,10 @@ impl St {
                 // réponses
                 let mut top = 846.0 + sh;
                 if self.creplies.is_empty() && c.replies > 0 {
-                    gl.text("Chargement…", PTX, top + 40.0, 23, 0, TXT, PTW);
+                    let s = skel_c();
+                    for k in 0..2 {
+                        gl.rrect(PTX, top + 10.0 + 150.0 * k as f32, PTW, 130.0, 20.0, s);
+                    }
                 }
                 for (j, x) in self.creplies.clone().iter().enumerate() {
                     let lines = self.crwrap.get(j).cloned().unwrap_or_default();
@@ -4185,8 +4246,9 @@ impl St {
     /// Ouvre un onglet de chaîne ou une playlist comme une page de la Bibliothèque ; Retour revient à la chaîne.
     fn open_from_chan(&mut self, b: String) {
         self.chan_tab_ret = Some((self.r, self.cols.clone()));
+        let pre = self.cur().filter(|x| x.id == b).cloned();
         self.tab = 4;
-        self.lstack = vec![LPage { b: b.clone(), loading: true, ..Default::default() }];
+        self.lstack = vec![LPage { b: b.clone(), loading: true, pre, ..Default::default() }];
         fetch_page(&self.c, &b, self.web_cookie.clone());
         self.reset_focus();
     }
@@ -4872,22 +4934,11 @@ impl St {
         true
     }
 
-    /// Roue de chargement (arc blanc qui tourne, comme YouTube).
-    fn spinner(gl: &mut Gl, cx: f32, cy: f32, r: f32) {
-        let t = super::now_ms() as f32 / 1000.0;
-        let a0 = t * 5.0;
-        let n = 28;
-        for i in 0..n {
-            let (u, v) = (a0 + i as f32 * 0.17, a0 + (i + 1) as f32 * 0.17);
-            gl.line((cx + r * u.cos(), cy + r * u.sin()), (cx + r * v.cos(), cy + r * v.sin()), 6.0, [1.0, 1.0, 1.0, 0.9]);
-        }
-    }
-
     /// Lecteur de Shorts (appli TV, mesuré) : vidéo dans un cadre arrondi (bord droit à 1200), contour de
     /// 9 px blanc 3 s puis gris quand elle est sélectionnée ; fond de la couleur du Short, bords assombris, uni
     /// et sombre quand la colonne de droite a la main ; à droite, de bas en haut : boutons (J'aime,
     /// commentaires, défilement automatique, plus), S'abonner, chaîne, titre ; cartes translucides, blanche sous
-    /// la sélection. Chargement : cadre noir avec la roue, squelette à droite (plus d'écran plein « Chargement »).
+    /// la sélection. Chargement : miniature du Short, squelette à droite (plus d'écran plein « Chargement »).
     pub(super) fn draw_reel(&mut self, gl: &mut Gl) {
         // arrivée par le menu : la première image s'affiche, puis pause jusqu'à ce qu'on entre dans les Shorts
         if self.rail && !self.paused && self.playing.is_some() && crate::video_ready() {
@@ -4925,16 +4976,13 @@ impl St {
             gl.rect(fx, vy + vh, fw, (fy + fh - vy - vh).max(0.0), BLACK);
         } else {
             // chargement : première image du Short (sa miniature, comme l'appli TV) recadrée au format du cadre ;
-            // sinon cadre noir ; la roue n'apparaît que si le chargement dure
+            // sinon cadre noir (pas de roue)
             gl.rect(fx, fy, fw, fh, BLACK);
             if let Some(&t) = self.tex.get(&format!("s/{id}")) {
                 // miniature 2:3 (340×510) → cadre plus étroit : on coupe les côtés
                 let r = (fw / fh) / (340.0 / 510.0);
                 let (u0, u1) = if r < 1.0 { ((1.0 - r) / 2.0, (1.0 + r) / 2.0) } else { (0.0, 1.0) };
                 gl.rimage_uv(t, fx, fy, fw, fh, fr, [u0, 0.0, u1, 1.0]);
-            }
-            if self.rload_at.elapsed() > Duration::from_millis(700) {
-                Self::spinner(gl, fx + fw / 2.0, fy + fh / 2.0, 34.0);
             }
         }
         // contour : blanc les 3 premières secondes, puis gris (blanc à 28 %)
@@ -5152,7 +5200,8 @@ impl St {
             p.r = r;
             p.cols = cols;
         }
-        self.lstack.push(LPage { b: b.into(), loading: true, ..Default::default() });
+        let pre = self.cur().filter(|x| x.id == b).cloned();
+        self.lstack.push(LPage { b: b.into(), loading: true, pre, ..Default::default() });
         fetch_page(&self.c, b, self.web_cookie.clone());
         self.reset_focus();
     }
@@ -6262,6 +6311,22 @@ impl St {
     }
 
     /// Accueil : à 8 cartes du bout de la rangée regardée, sa suite est demandée (défilement sans fin).
+    pub(super) fn page_row_more_tick(&mut self) {
+        if self.tab != 4 || self.rail || self.playing.is_some() {
+            return;
+        }
+        let (r, c) = (self.r, self.cols.get(self.r).copied().unwrap_or(0));
+        let Some(p) = self.lstack.last_mut() else { return };
+        let Some(row) = p.rows.get(r) else { return };
+        if c + 8 < row.items.len() || p.rbusy.contains(&row.title) {
+            return;
+        }
+        let Some(tok) = p.rmore.get(&row.title).cloned() else { return };
+        let (b, t) = (p.b.clone(), row.title.clone());
+        p.rbusy.insert(t.clone());
+        fetch_page_row_more(&self.c, &b, &t, &tok);
+    }
+
     pub(super) fn home_more_tick(&mut self) {
         if self.tab != 0 || self.rail || self.playing.is_some() {
             return;
@@ -6468,7 +6533,7 @@ impl St {
         let st = match a.st {
             2 => a.msg.clone(),
             3 => format!("Serveur : {}", a.msg),
-            _ => "Chargement…".into(),
+            _ => String::new(),
         };
         let desc = match a.rows.get(a.r) {
             Some(ARow::Choice { desc, .. } | ARow::Act { desc, .. }) if self.set_in => desc.clone(),
@@ -7397,7 +7462,7 @@ impl St {
         gl.text(&title, wx + ww / 2.0 - tw / 2.0, wy + bar / 2.0 + 7.0, 20, 5, DIMT, ww);
 
         let text = match self.changelog.as_ref().map(|c| c.split_once('\u{1}').map_or(c.as_str(), |x| x.1)) {
-            None => "Chargement…".to_owned(),
+            None => String::new(),
             Some(t) if t.trim().is_empty() => "Pas de notes pour cette version.".to_owned(),
             Some(t) => t.to_owned(),
         };
@@ -8733,27 +8798,31 @@ impl St {
     /// actuelle) avec, à droite, le choix comme avant (grande icône, description, pilules).
     pub(super) fn draw_settings(&mut self, gl: &mut Gl, sx: f32) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
-        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
         const DIM: Rgba = [0.67, 0.67, 0.67, 1.0];
         let (lx, lw) = (146.0 + sx, 520.0);
         let x0 = lx + 24.0;
         if !self.set_lv {
-            // catégories
+            // catégories ; le fond blanc glisse d'une catégorie à l'autre (comme le menu de gauche)
             self.aset.set(0.0);
-            for (n, &c) in set_cats().iter().enumerate() {
+            let cats = set_cats();
+            let at = cats.iter().position(|&c| c == self.set_c).unwrap_or(0);
+            let sy = self.set_hl(0, 250.0 + 92.0 * at as f32);
+            if !self.rail {
+                gl.rrect(lx, sy - 40.0, lw, 80.0, 16.0, FOC);
+            }
+            for (n, &c) in cats.iter().enumerate() {
                 let SetE::Cat { name, icon, .. } = SETTINGS[c] else { continue };
                 let y = 250.0 + 92.0 * n as f32;
                 let foc = c == self.set_c && !self.rail;
-                let shown = c == self.set_c && self.rail;
-                if foc {
-                    gl.rrect(lx, y - 40.0, lw, 80.0, 16.0, FOC);
-                } else if shown {
+                if c == self.set_c && self.rail {
                     gl.rrect(lx, y - 40.0, lw, 80.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
                 }
-                let col = if foc { BLACK } else { FOC };
+                // texte noir à mesure que le fond passe dessous
+                let over = if self.rail { 0.0 } else { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) };
+                let col = super::mix(FOC, BLACK, over);
                 gl.icon(icon, x0 + 18.0, y, 36, foc, col);
                 gl.text(name, x0 + 62.0, y + 11.0, 30, 1, col, lw - 110.0);
-                gl.icon(ic::CHEVRON_RIGHT, lx + lw - 34.0, y, 32, false, if foc { BLACK } else { DIM });
+                gl.icon(ic::CHEVRON_RIGHT, lx + lw - 34.0, y, 32, false, super::mix(DIM, BLACK, over));
                 // catégorie qui contient la session web à lier : pastille rouge
                 let (a, b) = cat_range(c);
                 if self.web_alert() && SETTINGS[a..b].iter().any(|e| matches!(e, SetE::Action { id: 6, .. })) {
@@ -8767,6 +8836,11 @@ impl St {
             let k = (self.set_i - a) as f32;
             self.aset.set((232.0 + pitch * k - 960.0).max(0.0));
             let off = self.aset.v;
+            let inside = self.set_in || self.sed.is_some();
+            let sy = self.set_hl(1_000_000 + self.set_c, 250.0 + pitch * k - off);
+            if !inside && !self.rail {
+                gl.rrect(lx, sy - 42.0, lw, 84.0, 16.0, FOC);
+            }
             for i in a..b {
                 let y = 250.0 + pitch * (i - a) as f32 - off;
                 if !(150.0..1120.0).contains(&y) {
@@ -8782,23 +8856,20 @@ impl St {
                     SetE::SbFull => ("Vidéo entière", ic::VISIBILITY),
                     SetE::Cat { .. } => continue,
                 };
-                let inside = self.set_in || self.sed.is_some();
                 let foc = i == self.set_i && !inside && !self.rail;
-                let shown = i == self.set_i && (inside || self.rail);
-                if foc {
-                    gl.rrect(lx, y - 42.0, lw, 84.0, 16.0, FOC);
-                } else if shown {
+                if i == self.set_i && (inside || self.rail) {
                     gl.rrect(lx, y - 42.0, lw, 84.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
                 }
                 let v = self.set_value(e);
-                let col = if foc { BLACK } else { FOC };
+                let over = if inside || self.rail { 0.0 } else { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) };
+                let col = super::mix(FOC, BLACK, over);
                 gl.icon(icon, x0 + 18.0, y, 36, foc, col);
                 let tx = x0 + 62.0;
                 if v.is_empty() {
                     gl.text(title, tx, y + 10.0, 28, 1, col, lw - 110.0);
                 } else {
                     gl.text(title, tx, y - 2.0, 28, 1, col, lw - 110.0);
-                    gl.text(&v, tx, y + 30.0, 22, 0, if foc { [0.25, 0.25, 0.25, 1.0] } else { DIM }, lw - 110.0);
+                    gl.text(&v, tx, y + 30.0, 22, 0, super::mix(DIM, [0.25, 0.25, 0.25, 1.0], over), lw - 110.0);
                 }
                 // session web à lier (aucune, ou expirée) : pastille rouge
                 if matches!(e, SetE::Action { id: 6, .. }) && self.web_alert() {
@@ -8817,14 +8888,50 @@ impl St {
             gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
         }
         gl.rect(lx + lw + 23.0, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
-        // colonne de droite : fondu et léger glissement à chaque réglage sélectionné
-        let t = (self.seti_at.elapsed().as_secs_f32() / 0.18).min(1.0);
-        if t < 1.0 {
-            let k = 1.0 - (1.0 - t).powi(3);
-            gl.alpha = gl.alpha.min(0.3 + 0.7 * k);
-            gl.ox += 24.0 * (1.0 - k);
-        }
+        // colonne de droite : défile vers le haut ou le bas, dans le sens du déplacement (l'ancienne part,
+        // la nouvelle arrive)
         let cx = 1305.0 + sx * 0.5;
+        let t = (self.seti_at.elapsed().as_secs_f32() / 0.26).min(1.0);
+        if t >= 1.0 {
+            return self.draw_set_right(gl, cx);
+        }
+        let k = 1.0 - (1.0 - t).powi(3);
+        let (a0, d) = (gl.alpha, 260.0 * self.seti_dir);
+        if let Some(p) = self.seti_prev.filter(|_| self.seti_dir != 0.0) {
+            let keep = (self.set_c, self.set_i);
+            if p >= 10_000 {
+                self.set_c = p - 10_000;
+            } else {
+                self.set_i = p;
+            }
+            gl.alpha = a0 * (1.0 - k);
+            gl.oy = -d * k;
+            self.draw_set_right(gl, cx);
+            (self.set_c, self.set_i) = keep;
+        }
+        gl.alpha = a0 * k;
+        gl.oy = d * (1.0 - k);
+        self.draw_set_right(gl, cx);
+        gl.alpha = a0;
+        gl.oy = 0.0;
+        // ce qui monte ne passe pas sur l'en-tête
+        gl.rect(1100.0 + sx, 0.0, 820.0, 170.0, BGC);
+    }
+
+    /// Paramètres : fond de la sélection (y visé) ; posé sans glisser en changeant de niveau ou de page.
+    fn set_hl(&mut self, key: usize, ty: f32) -> f32 {
+        if key != self.aseth_k || self.page_at.elapsed().as_secs_f32() < 0.05 {
+            self.aseth_k = key;
+            self.aseth.snap(ty);
+        } else {
+            self.aseth.set(ty);
+        }
+        self.aseth.v
+    }
+
+    /// Colonne de droite des Paramètres : aperçu de la catégorie, ou détail du réglage sélectionné.
+    fn draw_set_right(&self, gl: &mut Gl, cx: f32) {
+        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
         if !self.set_lv {
             // aperçu de la catégorie : icône, nom, résumé, puis chaque entrée avec sa valeur actuelle
             let SetE::Cat { name, icon, desc } = SETTINGS[self.set_c] else { return };
@@ -9312,7 +9419,7 @@ impl St {
             }
             9 => {
                 if self.reasons.is_empty() {
-                    items.push((None, "Chargement…".into(), String::new(), 0));
+                    items.push((None, String::new(), String::new(), 0));
                 }
                 for r in &self.reasons {
                     items.push((None, r.1.clone(), String::new(), if r.2.is_empty() { 0 } else { 1 }));
@@ -9327,7 +9434,7 @@ impl St {
             }
             12 => {
                 if self.spls.is_empty() {
-                    items.push((None, "Chargement…".into(), String::new(), 0));
+                    items.push((None, String::new(), String::new(), 0));
                 }
                 for p in &self.spls {
                     items.push((None, p.1.clone(), String::new(), if p.2 { 6 } else { 5 }));
@@ -9569,7 +9676,10 @@ impl St {
         let sel = m.sel.min(labels.len().saturating_sub(1));
         let scroll = (top + step * sel as f32 + 95.0 - 1007.0).max(0.0);
         if m.loading && labels.is_empty() {
-            gl.text("Chargement…", x, top + 50.0, 28, 0, TXT, w);
+            let c = skel_c();
+            for k in 0..3 {
+                gl.rrect(x, top + step * k as f32, w, step - 12.0, 16.0, c);
+            }
         }
         for (k, (l, chk)) in labels.iter().enumerate() {
             let y = top + step * k as f32 - scroll;
@@ -9788,7 +9898,9 @@ impl St {
         let x0 = 156.0 + sx;
         // fond : miniature de la vidéo sélectionnée, très assombrie (l'appli TV fait de même)
         let cur = self.r.min(items.len().saturating_sub(1));
-        if let Some(&t) = items.get(cur).and_then(|it| self.tex.get(&it.id)) {
+        // en attendant la liste : miniature de la carte de la playlist (sa 1re vidéo)
+        let bg = items.get(cur).map(|it| it.id.as_str()).or(page.pre.as_ref().filter(|_| items.is_empty()).map(|p| p.id.as_str()));
+        if let Some(&t) = bg.and_then(|k| self.tex.get(k)) {
             gl.rimage(t, 0.0, 0.0, 1920.0, 1080.0, 0.0, 1.0);
             gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.06, 0.06, 0.06, 0.86]);
             gl.hgrad(0.0, 0.0, 900.0, 1080.0, BGC, [0.06, 0.06, 0.06, 0.0]);
@@ -9803,7 +9915,25 @@ impl St {
             gl.text(l, x0, y + 8.0 + 38.0 * k as f32, 26, 0, TXT, 560.0);
         }
         if items.is_empty() {
-            gl.text(if page.loading { "Chargement…" } else { "Playlist vide" }, 780.0 + sx, 260.0, 28, 0, TXT, 900.0);
+            if !page.loading {
+                gl.text("Playlist vide", 780.0 + sx, 260.0, 28, 0, TXT, 900.0);
+                return;
+            }
+            // squelette : titre, chaîne et compteurs à gauche, liste à droite ; tout s'affiche d'un coup à l'arrivée
+            let c = skel_c();
+            gl.rrect(x0, 200.0, 520.0, 46.0, 12.0, c);
+            gl.rrect(x0, 262.0, 380.0, 46.0, 12.0, c);
+            gl.rrect(x0, 336.0, 300.0, 26.0, 10.0, c);
+            gl.rrect(x0, 376.0, 240.0, 26.0, 10.0, c);
+            let lx = 780.0 + sx * 0.5;
+            for i in 0..5 {
+                let y = 140.0 + i as f32 * 196.0;
+                gl.rrect(lx, y, 284.0, 160.0, 10.0, c);
+                gl.rrect(lx + 314.0, y + 14.0, 620.0, 30.0, 10.0, c);
+                gl.rrect(lx + 314.0, y + 54.0, 420.0, 30.0, 10.0, c);
+                gl.rrect(lx + 314.0, y + 100.0, 260.0, 22.0, 10.0, c);
+                gl.rrect(lx + 314.0, y + 134.0, 200.0, 22.0, 10.0, c);
+            }
             return;
         }
         // liste : défilement continu (animation de la rangée)
@@ -10030,8 +10160,11 @@ impl St {
                 Some(&t) => gl.rimage(t, 96.0, 527.0 + dyh, 72.0, 72.0, 36.0, 1.0),
                 None => gl.circle(132.0, 563.0 + dyh, 36.0, [0.2, 0.2, 0.2, 1.0]),
             }
-            let name = if k.name.is_empty() { "Chargement…" } else { k.name.as_str() };
-            gl.text(name, 187.0, 557.0 + dyh, 36, 2, FOC, 1500.0);
+            if k.name.is_empty() {
+                gl.rrect(187.0, 527.0 + dyh, 360.0, 36.0, 12.0, skel_c());
+            } else {
+                gl.text(&k.name, 187.0, 557.0 + dyh, 36, 2, FOC, 1500.0);
+            }
             let hw = gl.text(&k.handle, 187.0, 597.0 + dyh, 24, 0, TXT, 700.0);
             if !k.subs_txt.is_empty() {
                 let sep = if k.handle.is_empty() { k.subs_txt.clone() } else { format!(" • {}", k.subs_txt) };
