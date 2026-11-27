@@ -518,6 +518,11 @@ fn tiles(v: &Value, out: &mut Vec<Tile>) {
     }
 }
 
+/// Jeton de suite où qu'il soit (« nextContinuationData », ou « continuationCommand » des réponses récentes).
+fn any_cont(v: &Value) -> Option<String> {
+    find(v, "nextContinuationData").and_then(|c| c["continuation"].as_str()).or_else(|| find(v, "continuationCommand").and_then(|c| c["token"].as_str())).map(str::to_owned)
+}
+
 fn next_cont(v: &Value) -> Option<String> {
     v["continuations"].as_array()?.iter().find_map(|c| c["nextContinuationData"]["continuation"].as_str()).map(str::to_owned)
 }
@@ -540,7 +545,7 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
                     let title = find(&sh["headerRenderer"], "title").map(text).unwrap_or_default();
                     let mut items = Vec::new();
                     tiles(&sh["content"], &mut items);
-                    let cont = find(&sh["content"], "horizontalListRenderer").and_then(next_cont);
+                    let cont = find(&sh["content"], "horizontalListRenderer").and_then(next_cont).or_else(|| any_cont(&sh["content"]));
                     out.push((Shelf { title, items, more: String::new() }, cont));
                     return;
                 }
@@ -732,6 +737,9 @@ pub fn row_more(a: &Acct, c: &str, page: bool) -> Result<String, String> {
     let v = browse(&tok, json!({"context": ctx(), "continuation": c}))?;
     let mut items = Vec::new();
     tiles(&v["continuationContents"], &mut items);
+    if items.is_empty() {
+        tiles(&v["onResponseReceivedActions"], &mut items);
+    }
     save_menus(a);
     let mut o = String::new();
     if page {
@@ -741,7 +749,7 @@ pub fn row_more(a: &Acct, c: &str, page: bool) -> Result<String, String> {
             o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
         }
     }
-    if let Some(n) = next_cont(find(&v["continuationContents"], "horizontalListContinuation").unwrap_or(&v["continuationContents"])) {
+    if let Some(n) = next_cont(find(&v["continuationContents"], "horizontalListContinuation").unwrap_or(&v["continuationContents"])).or_else(|| any_cont(&v["continuationContents"])).or_else(|| any_cont(&v["onResponseReceivedActions"])) {
         o.push_str(&format!("S\t{n}\n"));
     }
     println!("accueil « {} » : suite de rangée, {} vidéos", a.name, items.len());
