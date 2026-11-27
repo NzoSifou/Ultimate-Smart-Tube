@@ -877,8 +877,10 @@ pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Resu
                 _ => {}
             }
         }
-        walk(&r2, String::new(), &mut out);
-        return Ok(out.into_iter().take(40).collect::<Vec<_>>().join("\n") + "\n");
+        let _ = walk;
+        let m = r2["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().and_then(|a| a.iter().find(|m| m["payload"].get("engagementToolbarSurfaceEntityPayload").is_some())).cloned().unwrap_or_default();
+        out.push(m["payload"]["engagementToolbarSurfaceEntityPayload"]["menuCommand"].to_string().chars().take(6000).collect());
+        return Ok(out.join("\n") + "\n");
     }
     let t = cm_tokens(dev, &c, v, cid)?;
     let action = match act {
