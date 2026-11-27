@@ -556,7 +556,7 @@ fn handle(mut s: TcpStream) {
                 .copied()
                 .filter(|b| {
                     ((b.starts_with("FE") || b.starts_with("VL")) && b.len() < 80 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
-                        || (b.starts_with("UC") && b.contains('~') && b.len() < 300 && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-~%.".contains(&c)))
+                        || ((b.starts_with("UC") || b.starts_with("FE")) && b.contains('~') && b.len() < 300 && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-~%.".contains(&c)))
                 })
                 .ok_or("page inconnue")?;
             match q.get("c").map(|c| pct(c)).filter(|c| !c.is_empty() && c.len() < 4000 && !c.contains(['\n', '\r', '\t'])) {

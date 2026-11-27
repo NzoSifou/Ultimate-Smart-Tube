@@ -96,7 +96,7 @@ fn tile(t: &Value) -> Option<Tile> {
         let title = find(&hd["thumbnailOverlays"], "title").map(text).unwrap_or_default();
         // onglet précisé par « params » (FEmy_youtube : À regarder plus tard, Vos vidéos…) : « id~params~titre »
         let id = match oc["browseEndpoint"]["params"].as_str().filter(|p| !p.is_empty()) {
-            Some(p) => format!("{b}~{}~{}", pct_enc(p), pct_enc(&title)),
+            Some(p) => format!("{b}~{}~{}", pct_enc(&crate::pct(p)), pct_enc(&title)),
             None => b.to_owned(),
         };
         return Some(Tile { id, title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" "), start: 0, badges: String::new() });
