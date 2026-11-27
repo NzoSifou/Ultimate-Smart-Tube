@@ -690,27 +690,46 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 27 nov., tard (version 1.0.0.0-dev.1127.2059) :
+- [ ] Cast, boucle : la télécommande web de YouTube (remote.js) montre la vraie forme : capacité « mlm » de
+  l'écran (multi-state loop mode), « loopMode » envoyé avec la liste (LOOP_MODE_OFF, …), réponse
+  « onLoopModeChanged ». Capacité ajoutée, loopMode lu dans tout message, état de la TV renvoyé.
+- [ ] Cast, qualité et « Volume stable » : toujours aucun message connu (le téléphone n'a rien envoyé). Le serveur
+  journalise maintenant les capacités annoncées par le téléphone (« cast : téléphone … capacités ») pour trouver
+  les bonnes ; à relire après le prochain essai.
+- [ ] Accueil, défilement sans fin : la suite échouait (« browse 400 » : jeton pas décodé par le serveur). Corrigé
+  et vérifié côté serveur (suite de « Recommandations » reçue) ; pas vu sur la TV.
+- [ ] Animations : menu de gauche, le fond blanc de la sélection glisse d'une entrée à l'autre (texte noir quand
+  il passe dessous) ; Paramètres, passer d'une catégorie à l'autre ne rejoue plus l'entrée de page (seule la
+  colonne de droite change en fondu), entrer dans une catégorie garde l'animation d'entrée.
+- [ ] Bulles retirées : « Recherche… », « Recherche dans l'historique… », « Shorts… », « Moment fort », vitesse
+  et recherche vocale venues du téléphone, chat affiché / masqué. Aides retirées : « OK : confirmer • Retour :
+  annuler » (3 fenêtres), modes d'emploi des pages Sections, SponsorBlock, Vidéo entière, liste noire (sauf l'appui
+  long pour bloquer une chaîne), écran d'accueil (« OK sur le champ… »), liaison (« Retour : fermer »), ajout de
+  compte (« Retour : annuler »). Gardés : « Appuyez sur OK pour passer » (SponsorBlock), confirmations à double
+  appui (Retour pour quitter, supprimer un compte).
+
 Retours du 27 nov., fin de soirée (version 1.0.0.0-dev.1127.2043) :
-- [ ] Commentaires : les siens toujours en tête, pour toujours (data/mycomments.txt sur le serveur : compte, vidéo,
+- [x] Validé le 27 nov. : Commentaires : les siens toujours en tête, pour toujours (data/mycomments.txt sur le serveur : compte, vidéo,
   identifiant). Trouvés à la publication depuis la TV, sur la 1re page du site (session web : commentaires dont
   l'auteur est le compte, ceux publiés depuis le site ou le téléphone) et dans les pages de l'API ; absents de la
   page : redemandés par identifiant ; supprimés : oubliés. Jamais vérifié avec un commentaire publié ailleurs.
-- [ ] Historique : rangée des vidéos d'un jour rapprochée de ses Shorts (110 px au lieu de 44).
-- [ ] Lecteur de Shorts : étiquettes et « Doublée automatiquement » alignées sur le bord gauche du bouton du titre.
-- [ ] Cast, sous-titres : onSubtitlesTrackChanged au format de l'appli TV (vss_id « .fr » ou « a.fr », kind,
+- [x] Validé le 27 nov. : Historique : rangée des vidéos d'un jour rapprochée de ses Shorts (110 px au lieu de 44).
+- [x] Validé le 27 nov. : Lecteur de Shorts : étiquettes et « Doublée automatiquement » alignées sur le bord gauche du bouton du titre.
+- [x] Validé le 27 nov. : Cast, sous-titres : onSubtitlesTrackChanged au format de l'appli TV (vss_id « .fr » ou « a.fr », kind,
   sourceLanguageCode, comme SmartTube) ; le téléphone recoupait faute de vss_id (vu au journal : « cc fr » puis
   « cc » 0,6 s après). L'état de la TV ne contredit plus un choix du téléphone pendant 8 s.
-- [ ] Cast, recherche vocale : la recherche ne part qu'au statut COMPLETED (avant : une recherche par mot reconnu) ;
+- [x] Validé le 27 nov. : Cast, recherche vocale : la recherche ne part qu'au statut COMPLETED (avant : une recherche par mot reconnu) ;
   le clavier TV ne s'ouvre plus (aussi pour l'Assistant).
-- [ ] Cast, boucle : la TV annonce onPlaylistModeChanged (loopEnabled) ; tout message du téléphone avec
+- [ ] Refusé le 27 nov. (refait plus haut) : Cast, boucle : la TV annonce onPlaylistModeChanged (loopEnabled) ; tout message du téléphone avec
   « loopEnabled » active ou coupe la boucle (nom du message inconnu : journalisé). « À suivre » ne s'affiche pas en
   boucle (déjà le cas).
 - [ ] Cast, qualité : la TV annonce onVideoQualityChanged (qualité, qualités proposées « [0,2160,…] ») ; tout
   message avec « qualityLevel » relit la vidéo à la même position avec cette limite (nom inconnu : journalisé).
 - [ ] Cast, « Volume stable » grisé : aucun message connu (ni Playlet, ni SmartTube, ni vibecast) ; rien fait.
-- [ ] Accueil : défilement sans fin vers la droite : le serveur garde le jeton de suite de chaque rangée (« S »),
+- [ ] Refusé le 27 nov. (refait plus haut) : Accueil : défilement sans fin vers la droite : le serveur garde le jeton de suite de chaque rangée (« S »),
   la TV demande la suite (/v1/rowmore) à 8 cartes du bout, cartes ajoutées sans doublon et filtrées.
-- [ ] Animations : entrée d'une page (rubrique, page de la Bibliothèque, catégorie des Paramètres, chaîne) en
+- [ ] Refusé en partie le 27 nov. (refait plus haut) : Animations : entrée d'une page (rubrique, page de la Bibliothèque, catégorie des Paramètres, chaîne) en
   fondu + glissement de 40 px (260 ms), menu de gauche fixe ; colonne de droite des Paramètres en fondu +
   glissement de 24 px (180 ms) à chaque réglage sélectionné.
 
