@@ -723,7 +723,9 @@ pub fn comment_post(dev: &str, c: &str, v: &str, text: &str) -> Result<String, S
         return Err("YouTube a refusé le commentaire".into());
     }
     println!("commentaire publié sous {v} ({dev})");
-    Ok("ok Commentaire publié\n".into())
+    // gardé pour l'afficher en tête des commentaires de ce compte (la liste de l'API ne le place pas devant)
+    let id = find_key(&res, "commentId").and_then(|x| x.as_str()).unwrap_or("").to_owned();
+    Ok(format!("i {id}\nok Commentaire publié\n"))
 }
 
 /// Jetons d'action d'un commentaire du site (« engagementToolbarSurfaceEntityPayload ») : J'aime, ne plus aimer,

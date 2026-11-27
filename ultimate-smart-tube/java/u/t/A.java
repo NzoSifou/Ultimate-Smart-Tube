@@ -176,6 +176,100 @@ public final class A extends Activity {
         }).start();
     }
 
+    /** Chaînes de l'appli sur l'écran d'accueil d'Android TV (« Continuer à regarder », « Recommandations »…) :
+     *  blocs « #clé TAB nom » puis les vidéos « id TAB titre TAB durée_ms TAB position_ms ». Chaque chaîne est
+     *  créée une fois (identifiant gardé), ses vidéos sont remplacées à chaque envoi. */
+    static void ch(final String data) {
+        final Context c = me != null ? me : S.me;
+        if (c == null || android.os.Build.VERSION.SDK_INT < 26) return;
+        new Thread(new Runnable() {
+            public void run() {
+                synchronized (A.class) {
+                    try {
+                        chRun(c, data);
+                    } catch (Exception e) {
+                        android.util.Log.w("ut", "chaînes de l'accueil : " + e);
+                    }
+                }
+            }
+        }).start();
+    }
+
+    static void chRun(Context c, String data) throws Exception {
+        android.content.ContentResolver cr = c.getContentResolver();
+        android.content.SharedPreferences sp = c.getSharedPreferences("ch", 0);
+        long id = -1;
+        for (String l : data.split("\n")) {
+            if (l.startsWith("#")) {
+                String[] f = l.substring(1).split("\t");
+                if (f.length < 2) { id = -1; continue; }
+                String key = f[0];
+                id = sp.getLong(key, -1);
+                if (id >= 0) {
+                    android.database.Cursor q = cr.query(android.media.tv.TvContract.buildChannelUri(id), new String[]{"_id"}, null, null, null);
+                    boolean ok = q != null && q.moveToFirst();
+                    if (q != null) q.close();
+                    if (!ok) id = -1;
+                }
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.media.tv.TvContract.Channels.COLUMN_TYPE, android.media.tv.TvContract.Channels.TYPE_PREVIEW);
+                v.put(android.media.tv.TvContract.Channels.COLUMN_DISPLAY_NAME, f[1]);
+                v.put(android.media.tv.TvContract.Channels.COLUMN_INTERNAL_PROVIDER_ID, key);
+                Intent i = new Intent(c, A.class);
+                i.putExtra("wn", "sec:" + key);
+                v.put(android.media.tv.TvContract.Channels.COLUMN_APP_LINK_INTENT_URI, i.toUri(Intent.URI_INTENT_SCHEME));
+                if (id < 0) {
+                    android.net.Uri u = cr.insert(android.media.tv.TvContract.Channels.CONTENT_URI, v);
+                    if (u == null) continue;
+                    id = android.content.ContentUris.parseId(u);
+                    sp.edit().putLong(key, id).apply();
+                    logo(c, id);
+                    try {
+                        android.media.tv.TvContract.requestChannelBrowsable(c, id);
+                    } catch (Exception e) {
+                        android.util.Log.w("ut", "chaîne « " + f[1] + " » : " + e);
+                    }
+                } else {
+                    cr.update(android.media.tv.TvContract.buildChannelUri(id), v, null, null);
+                }
+                cr.delete(android.media.tv.TvContract.buildPreviewProgramsUriForChannel(id), null, null);
+                continue;
+            }
+            String[] f = l.split("\t");
+            if (id < 0 || f.length < 4) continue;
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_CHANNEL_ID, id);
+            v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_TYPE, android.media.tv.TvContract.PreviewPrograms.TYPE_CLIP);
+            v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_TITLE, f[1]);
+            v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI, "https://i.ytimg.com/vi/" + f[0] + "/hqdefault.jpg");
+            v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, android.media.tv.TvContract.PreviewPrograms.ASPECT_RATIO_16_9);
+            v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID, f[0]);
+            long d = Long.parseLong(f[2]), p = Long.parseLong(f[3]);
+            if (d > 0) v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS, (int) d);
+            if (p > 0) v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, (int) p);
+            Intent i = new Intent(c, A.class);
+            i.putExtra("wn", f[0]);
+            v.put(android.media.tv.TvContract.PreviewPrograms.COLUMN_INTENT_URI, i.toUri(Intent.URI_INTENT_SCHEME));
+            cr.insert(android.media.tv.TvContract.PreviewPrograms.CONTENT_URI, v);
+        }
+    }
+
+    /** Logo d'une chaîne : l'icône de l'appli. */
+    static void logo(Context c, long id) {
+        try {
+            android.graphics.drawable.Drawable d = c.getPackageManager().getApplicationIcon(c.getPackageName());
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(192, 192, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas cv = new android.graphics.Canvas(b);
+            d.setBounds(0, 0, 192, 192);
+            d.draw(cv);
+            java.io.OutputStream os = c.getContentResolver().openOutputStream(android.media.tv.TvContract.buildChannelLogoUri(id));
+            b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, os);
+            os.close();
+        } catch (Exception e) {
+            android.util.Log.w("ut", "logo de chaîne : " + e);
+        }
+    }
+
     /** Notification d'une nouvelle vidéo des abonnements (OK : la vidéo s'ouvre dans l'appli). */
     static void notif(String id, String title, String text) {
         Context c = me != null ? me : S.me;
@@ -394,6 +488,15 @@ public final class A extends Activity {
         android.media.AudioManager am = (android.media.AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
         int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
         am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(pct * max / 100f), android.media.AudioManager.FLAG_SHOW_UI);
+    }
+
+    /** Volume multimédia de la TV en % (pour le téléphone pendant un cast). */
+    static int gv() {
+        Context c = me != null ? me : S.me;
+        if (c == null) return -1;
+        android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+        int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+        return max <= 0 ? -1 : Math.round(am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100f / max);
     }
 
     /** Écran gardé allumé pendant la lecture uniquement (la veille de la TV reste possible sur l'accueil). */

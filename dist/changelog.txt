@@ -1,3 +1,8 @@
-- Signaler un commentaire (motifs de YouTube, confirmation avant l'envoi)
-- Lecture : après des refus répétés de YouTube (403), adresses neuves et reprise au même endroit
-- Administration du serveur : chaque TV reçoit une clé secrète du serveur
+- Recherche : le clavier TV ne s'ouvre plus en arrivant sur « Rechercher » depuis le menu (droite deux fois, puis OK) ; Bas depuis la dernière ligne de la liste mène aux résultats.
+- Pas de bouton « S'abonner » sur sa propre chaîne ni sous ses propres vidéos.
+- SponsorBlock › Vidéo entière : étiquette et rubriques masquées réglables pour chaque catégorie (sponsor, autopromo, accès exclusif) ; masquage aussi dans les chaînes et les suggestions.
+- Chat des directs comme l'appli YouTube (cartes avec avatar, Super Chats en couleur) ; bouton « Chat en direct » dans le lecteur.
+- Chaînes sur l'écran d'accueil d'Android TV : Continuer à regarder, Recommandations, Abonnements, Shorts, rubriques, Bibliothèque, Historique.
+- Commentaires : le sien en tête, pouces pleins dans la liste.
+- Shorts : étiquettes (« Nouveauté »…) au-dessus du titre.
+- Cast : volume réel de la TV, vitesse, télécommande et recherche vocale du téléphone, sous-titres qui restent.

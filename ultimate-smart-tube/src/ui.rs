@@ -93,7 +93,9 @@ pub enum Ev {
     /// SponsorBlock : vidéos vérifiées (catégorie si entièrement sponsorisée / en accès exclusif)
     SbFull(Vec<(String, Option<String>)>),
     /// chat d'un direct : vidéo, nouveaux messages (auteur, texte, montant d'un Super Chat)
-    Chat(String, Vec<(String, String, String)>),
+    Chat(String, Vec<yt::ChatMsg>),
+    /// chaînes de l'écran d'accueil d'Android TV à mettre à jour (voir jv::channels)
+    Launcher(String),
     /// vidéo demandée par Android TV (« Continuer à regarder », notification)
     Open(String),
     /// nouvelles vidéos à annoncer (profil, [(vidéo, texte)])
@@ -506,6 +508,7 @@ fn boot(c: Cfg, bg: u64) {
         }
     }
     let mut offered = 0i64;
+    let mut launch_n = 0u32;
     loop {
         if !alive() {
             return;
@@ -534,12 +537,69 @@ fn boot(c: Cfg, bg: u64) {
                 send(Ev::Subs(parse_subs(&s), true));
             }
         }
+        // chaînes de l'écran d'accueil d'Android TV : toutes les 30 minutes (la première fois après 5 minutes)
+        if launch_n % 6 == 1 {
+            launcher(&c, &fh);
+        }
+        launch_n += 1;
         for _ in 0..300 {
             thread::sleep(Duration::from_secs(1));
             if !alive() {
                 return;
             }
         }
+    }
+}
+
+/// Chaînes de l'écran d'accueil d'Android TV, comme les listes de YouTube : Recommandations (accueil),
+/// Abonnements, Shorts, rubriques, Bibliothèque, Historique (15 vidéos chacune). « Continuer à regarder » est
+/// envoyée à part (vidéos commencées sur cette TV).
+fn launcher(c: &Cfg, fh: &str) {
+    fn ms(d: &str) -> u64 {
+        d.split(':').try_fold(0u64, |a, x| x.trim().parse::<u64>().ok().map(|v| a * 60 + v)).unwrap_or(0) * 1000
+    }
+    let mut o = String::new();
+    let mut add = |key: &str, name: &str, items: &mut dyn Iterator<Item = (String, String, u64)>| {
+        let v: Vec<(String, String, u64)> = items.filter(|x| x.0.len() == 11).take(15).collect();
+        if v.is_empty() {
+            return;
+        }
+        o.push_str(&format!("#{key}\t{name}\n"));
+        for (id, t, d) in v {
+            o.push_str(&format!("{id}\t{}\t{d}\t0\n", t.replace(['\t', '\n'], " ")));
+        }
+    };
+    let rows = |rows: &[Row]| -> Vec<(String, String, u64)> {
+        let mut seen = HashSet::new();
+        rows.iter().flat_map(|r| r.items.iter()).filter(|x| seen.insert(x.id.clone())).map(|x| (x.id.clone(), x.title.clone(), ms(&x.dur))).collect()
+    };
+    if let Ok(s) = std::fs::read_to_string(fh) {
+        add("home", "Recommandations", &mut rows(&parse_home(&s)).into_iter());
+    }
+    if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=30", c.dev)) {
+        let v = parse_subs(&String::from_utf8_lossy(&b));
+        add("subs", "Abonnements", &mut v.into_iter().filter(|x| !x.short).map(|x| (x.id, x.title, ms(&x.dur))));
+    }
+    if let Ok(b) = net::http(&c.srv, &format!("/v1/shorts?x=1&dev={}", c.dev)) {
+        let s = String::from_utf8_lossy(&b).into_owned();
+        add("shorts", "Shorts", &mut s.lines().filter_map(|l| l.strip_prefix("v ")).map(|id| (id.to_owned(), "Short".to_owned(), 0)));
+    }
+    for (key, name, b) in [
+        ("live", "En direct", "FEtopics_live"),
+        ("gaming", "Jeux vidéo", "FEtopics_gaming"),
+        ("music", "Musique", "FEtopics_music"),
+        ("news", "Actualités", "FEtopics_news"),
+        ("sports", "Sport", "FEtopics_sports"),
+        ("podcasts", "Podcasts", "FEtopics_podcasts"),
+        ("lib", "Bibliothèque", "FElibrary"),
+        ("hist", "Historique", "FEhistory"),
+    ] {
+        if let Ok(x) = net::http(&c.srv, &format!("/v1/browse?b={b}&dev={}", c.dev)) {
+            add(key, name, &mut rows(&yt::parse_rows(&String::from_utf8_lossy(&x))).into_iter());
+        }
+    }
+    if !o.is_empty() {
+        send(Ev::Launcher(o));
     }
 }
 
@@ -954,6 +1014,8 @@ struct St {
     /// 4 S'abonner, 5 chaîne, 6 titre), couleur dominante de chaque Short (tirée de sa miniature)
     reel: bool,
     rlist: Vec<String>,
+    /// étiquettes des Shorts venus d'une rangée (« Nouveauté »…), affichées au-dessus du titre dans le lecteur
+    rbadges: HashMap<String, String>,
     ridx: usize,
     rcont: Option<String>,
     rfoc: usize,
@@ -989,6 +1051,8 @@ struct St {
     /// la carte devient un encart avec « Annuler » (comme l'appli TV)
     hidden: HashMap<String, (usize, String)>,
     sbp: (usize, usize, u8, usize),
+    /// page « Vidéo entière » : ligne (0 étiquette, puis les rubriques), colonne (catégorie)
+    sbvp: (usize, usize),
     /// Paramètres › Système › Administration du serveur
     adm: yt::Adm,
     /// réglages en cours d'application depuis le serveur (pas renvoyés)
@@ -1092,7 +1156,9 @@ struct St {
     sbf_until: Instant,
     /// chat du direct en cours : vidéo suivie, derniers messages (auteur, texte, montant d'un Super Chat)
     chat_for: Option<String>,
-    chat: std::collections::VecDeque<(String, String, String)>,
+    chat: std::collections::VecDeque<yt::ChatMsg>,
+    /// chat du direct affiché (bouton « Chat en direct » du lecteur ; au départ : réglage « Chat des directs »)
+    chat_show: bool,
     /// vidéo demandée par Android TV, lancée dès que l'écran est prêt (après « Qui regarde ? »)
     open_req: Option<String>,
     skipped: HashSet<usize>,
@@ -1418,7 +1484,8 @@ impl St {
             self.chat.clear();
             self.chat_for = None;
             yt::chat_stop();
-            if it.live && !self.reel && self.pref("chat") != "0" {
+            self.chat_show = it.live && !self.reel && self.pref("chat") != "0";
+            if self.chat_show {
                 self.chat_for = Some(id.to_owned());
                 yt::chat_start(&self.c, id);
             }
@@ -1728,7 +1795,7 @@ impl St {
         self.hbar = 0;
         self.rail_acct = false;
         match id {
-            0 => self.open_search(),
+            0 => self.open_search_at(false),
             2 => self.open_shorts(),
             R_LIB => self.open_library(),
             R_SET => self.open_settings(),
@@ -2120,7 +2187,7 @@ impl St {
         }
         need.retain(|id| !(id.len() == 24 && id.starts_with("UC")));
         // SponsorBlock : vidéos entièrement sponsorisées parmi les cartes proches (pastille sur la miniature)
-        if self.pref("sb_full") != "0" {
+        if self.sbv_any() {
             let mut ask: Vec<String> = keep.iter().map(|k| k.trim_start_matches("s/").to_owned()).chain(self.playing_id.clone()).filter(|i| i.len() == 11 && !i.contains('/')).filter(|i| !self.sbf.contains_key(i) && !self.sbf_asked.contains(i)).collect();
             ask.sort();
             ask.dedup();
@@ -2229,7 +2296,7 @@ impl St {
             }
         }
         if !pl && !pv {
-            if let Some(Some(cat)) = self.sbf.get(&it.id) {
+            if let Some(Some(cat)) = self.sbf.get(&it.id).filter(|c| c.as_ref().is_some_and(|c| self.sbv_label(c))) {
                 self.draw_sb_pill(gl, cat, x + 12.0 * sc, y + 12.0 * sc, sc);
             }
         }
@@ -2951,6 +3018,7 @@ fn new_st(c: Cfg) -> St {
         lstack: vec![],
         reel: false,
         rlist: vec![],
+        rbadges: HashMap::new(),
         ridx: 0,
         rcont: None,
         rfoc: 0,
@@ -2971,6 +3039,7 @@ fn new_st(c: Cfg) -> St {
         sb_muted: false,
         hidden: HashMap::new(),
         sbp: (0, 0, 0, 0),
+        sbvp: (0, 0),
         adm: Default::default(),
         syncing: false,
         blk: (0, None),
@@ -3042,6 +3111,7 @@ fn new_st(c: Cfg) -> St {
         sbf_asked: HashSet::new(),
         sbf_until: Instant::now(),
         chat: Default::default(),
+        chat_show: false,
         open_req: None,
         skipped: HashSet::new(),
         vtext: String::new(),
@@ -3209,21 +3279,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::SbFull(v) => {
-                    let hide = st.pref("sb_full") == "hide";
-                    let gone: HashSet<String> = v.iter().filter(|x| x.1.is_some()).map(|x| x.0.clone()).collect();
-                    st.sbf.extend(v);
+                    let any = v.iter().any(|x| x.1.is_some());
                     if st.sbf.len() > 5000 {
                         st.sbf.clear();
                         st.sbf_asked.clear();
                     }
-                    // « Masquées » : ces vidéos quittent les listes déjà affichées
-                    if hide && !gone.is_empty() {
-                        for rows in [&mut st.home, &mut st.subs, &mut st.srows, &mut st.sres] {
-                            for r in rows.iter_mut() {
-                                r.items.retain(|x| !gone.contains(&x.id));
-                            }
-                            rows.retain(|r| !r.items.is_empty());
-                        }
+                    st.sbf.extend(v);
+                    // vidéos entières masquées : elles quittent les listes déjà affichées (selon la rubrique)
+                    if any {
+                        st.sbv_apply();
                     }
                     dirty = true;
                 }
@@ -3245,11 +3309,26 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                     dirty = true;
                 }
+                Ev::Launcher(s) => {
+                    if st.pref("launcher") != "0" {
+                        crate::jv::channels(&s);
+                    }
+                }
                 Ev::Chat(id, v) => {
                     if st.chat_for.as_deref() == Some(id.as_str()) {
+                        for m in &v {
+                            st.want_small(&m.photo);
+                        }
                         st.chat.extend(v);
-                        while st.chat.len() > 60 {
-                            st.chat.pop_front();
+                        while st.chat.len() > 40 {
+                            // avatar qui n'est plus affiché : texture libérée (un direct apporte des milliers d'auteurs)
+                            let m = st.chat.pop_front().unwrap();
+                            if !m.photo.is_empty() && !st.chat.iter().any(|x| x.photo == m.photo) {
+                                if let (Some(t), Some(g)) = (st.avatars.remove(&m.photo), gl.as_mut()) {
+                                    g.tex_free(t);
+                                }
+                                st.avatar_asked.remove(&m.photo);
+                            }
                         }
                         dirty = true;
                     }
@@ -3353,7 +3432,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Next(id, items, auto) => {
                     if st.playing_id.as_deref() == Some(id.as_str()) {
-                        st.sugg = items;
+                        st.sugg = items.into_iter().filter(|x| !st.sb_hide(&x.id, "sugg")).collect();
                         st.sugg_auto = auto;
                         dirty = true;
                     }
@@ -3572,7 +3651,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // « Tous » affiché tant que l'utilisateur n'a pas choisi une chaîne
                     let first = st.spage.is_none();
                     if first || st.ssel == 0 {
-                        st.srows = st.filt(p.all.clone());
+                        st.srows = st.filt(p.all.clone(), "subs");
                     }
                     st.spage = Some(p);
                     if first && st.tab == 1 {
@@ -3582,7 +3661,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
                 Ev::SubTab(tok, rows) => {
-                    let rows = st.filt(rows);
+                    let rows = st.filt(rows, "subs");
                     let cur = st.spage.as_ref().and_then(|p| p.list.get(st.ssel)).map(|e| e.tok.clone());
                     if cur.as_deref() == Some(tok.as_str()) && st.tab == 1 {
                         st.srows = rows.clone();
@@ -3628,7 +3707,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         // la sélection reste sur le clavier
                         let quiet = st.squiet == q;
                         st.squiet.clear();
-                        st.sres = st.filt(rows);
+                        st.sres = st.filt(rows, "search");
                         if !quiet {
                             st.sfoc = if st.sres.is_empty() { 1 } else { 2 };
                         }
@@ -3671,7 +3750,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Page(b, title, rows, more) => {
                     // playlists : la liste telle quelle ; ailleurs, filtres de contenu
-                    let mut rows = if b.starts_with("VL") { rows } else { st.filt(rows) };
+                    let mut rows = if b.starts_with("VL") { rows } else { st.filt(rows, yt::sbv_place(&b)) };
                     if b == "FEhistory" {
                         let mut h = Vec::with_capacity(rows.len() * 2);
                         for r in rows {
@@ -3774,6 +3853,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::Comments(id, v, next, append) => {
+                    if st.cm_vote.is_empty() {
+                        if let Ok(s) = std::fs::read_to_string(format!("{}/cmvote.txt", st.c.files)) {
+                            st.cm_vote = s.lines().filter_map(|l| l.split_once('\t')).filter_map(|(k, v)| Some((k.to_owned(), v.parse().ok()?))).collect();
+                        }
+                    }
                     if st.comments_for.as_deref() == Some(id.as_str()) {
                         if append {
                             st.comments.extend(v);
@@ -3789,8 +3873,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if st.chan.as_ref().is_some_and(|c| c.id == k.id) {
                         let b = k.banner.clone();
                         st.want_banner(&b);
-                        st.hb = if k.mix.is_some() { 0 } else { 1 };
-                        st.chan_rows = yt::chan_rows(&k);
+                        st.hb = if k.mix.is_some() { 0 } else if k.own { 2 } else { 1 };
+                        st.chan_rows = st.filt(yt::chan_rows(&k), "chan");
                         st.chan = Some(k);
                         st.reset_focus();
                         dirty = true;
@@ -3799,7 +3883,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Subs(v, net) => {
                     let keep = st.tab == 1 || st.home.is_empty();
                     let fid = if keep { st.cur().map(|x| x.id.clone()) } else { None };
-                    st.subs = st.filt(subs_rows(&v));
+                    st.subs = st.filt(subs_rows(&v), "subs");
                     if net && st.login.take().is_some() {
                         st.after_login();
                     }
@@ -3820,7 +3904,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Home(rows, net) => {
                     let first_home = st.home.is_empty();
-                    st.home = st.filt(rows);
+                    st.home = st.filt(rows, "home");
                     if net {
                         st.home_err = None;
                         if st.login.take().is_some() {
@@ -4032,7 +4116,29 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             if st.playing.is_some() {
                 st.stop_playing();
             }
-            st.play(id, None);
+            // chaîne de l'écran d'accueil : sa rubrique
+            if let Some(k) = id.strip_prefix("sec:") {
+                let sec = match k {
+                    "home" => Some(R_HOME),
+                    "subs" => Some(R_SUBS),
+                    "shorts" => Some(2),
+                    "lib" | "continue" => Some(R_LIB),
+                    "hist" => Some(R_HIST),
+                    "gaming" => Some(5),
+                    "podcasts" => Some(6),
+                    "live" => Some(7),
+                    "music" => Some(8),
+                    "news" => Some(9),
+                    "sports" => Some(10),
+                    _ => None,
+                };
+                if let Some(s) = sec {
+                    st.open_section(s);
+                    st.rail = false;
+                }
+            } else {
+                st.play(id, None);
+            }
             dirty = true;
         }
         dirty |= st.tick_preview(animating);

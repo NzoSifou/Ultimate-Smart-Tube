@@ -5,6 +5,7 @@ use super::{BLACK, DIM, Ev, FOC, Item, Row, St, TXT, WHITE, send};
 use crate::ic;
 use crate::gl::{Gl, Rgba};
 use crate::net;
+use std::collections::{HashMap, HashSet};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,8 @@ pub struct VInfo {
     pub ch_name: String,
     pub subs: u64,
     pub subbed: bool,
+    /// chaîne du compte lui-même : pas de bouton S'abonner
+    pub own: bool,
     pub views: u64,
     pub likes: u64,
     /// « Je n'aime pas » (Return YouTube Dislike), si demandé
@@ -65,6 +68,8 @@ pub struct Chan {
     pub name: String,
     pub subs: u64,
     pub subbed: bool,
+    /// chaîne du compte lui-même : pas de bouton S'abonner
+    pub own: bool,
     pub count: u64,
     pub handle: String,
     pub items: Vec<Item>,
@@ -116,6 +121,7 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
                 "n" => v.ch_name = x.into(),
                 "s" => v.subs = x.parse().unwrap_or(0),
                 "S" => v.subbed = x == "1",
+                "O" => v.own = x == "1",
                 "v" => v.views = x.parse().unwrap_or(0),
                 "l" => v.likes = x.parse().unwrap_or(0),
                 "x" => v.dislikes = x.parse().ok(),
@@ -243,7 +249,7 @@ pub struct SubsPage {
 }
 
 /// Rangées « r TAB titre » + cartes « h … TAB short ».
-fn parse_rows(s: &str) -> Vec<Row> {
+pub fn parse_rows(s: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     for l in s.lines() {
         let f: Vec<&str> = l.split('\t').collect();
@@ -771,6 +777,23 @@ pub fn fetch_sbfull(c: &super::Cfg, ids: Vec<String>) {
 /// Chat du direct suivi (identifiant de la vidéo ; vide : arrêté).
 static CHAT_ID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// Message du chat d'un direct : auteur, texte, montant (Super Chat), avatar, couleurs de l'en-tête et du corps
+/// (Super Chat).
+#[derive(Clone, Default)]
+pub struct ChatMsg {
+    pub a: String,
+    pub t: String,
+    pub paid: String,
+    pub photo: String,
+    pub hc: Rgba,
+    pub bc: Rgba,
+}
+
+fn argb(s: &str) -> Rgba {
+    let v = u32::from_str_radix(s.trim(), 16).unwrap_or(0xff1e88e5);
+    [((v >> 16) & 255) as f32 / 255.0, ((v >> 8) & 255) as f32 / 255.0, (v & 255) as f32 / 255.0, 1.0]
+}
+
 pub fn chat_stop() {
     CHAT_ID.lock().unwrap().clear();
 }
@@ -797,11 +820,13 @@ pub fn chat_start(c: &super::Cfg, id: &str) {
                         } else if let Some(x) = l.strip_prefix("w ") {
                             wait = x.trim().parse().unwrap_or(5000);
                         } else if let Some(x) = l.strip_prefix("m ") {
-                            let (a, t) = x.split_once('\t').unwrap_or(("", x));
-                            v.push((a.to_owned(), t.to_owned(), String::new()));
+                            let f: Vec<&str> = x.split('\t').collect();
+                            let g = |i: usize| f.get(i).unwrap_or(&"").to_string();
+                            v.push(ChatMsg { a: g(0), t: g(1), photo: g(2), ..Default::default() });
                         } else if let Some(x) = l.strip_prefix("$ ") {
-                            let f: Vec<&str> = x.splitn(3, '\t').collect();
-                            v.push((f[0].to_owned(), f.get(2).unwrap_or(&"").to_string(), f.get(1).unwrap_or(&"").to_string()));
+                            let f: Vec<&str> = x.split('\t').collect();
+                            let g = |i: usize| f.get(i).unwrap_or(&"").to_string();
+                            v.push(ChatMsg { a: g(0), paid: g(1), t: g(2), photo: g(3), hc: argb(&g(4)), bc: argb(&g(5)) });
                         }
                     }
                     if !v.is_empty() && on() {
@@ -828,6 +853,39 @@ pub fn chat_start(c: &super::Cfg, id: &str) {
 
 /// Étiquette d'une vidéo entièrement sponsorisée / en accès exclusif (cartes : badge ajouté par le serveur).
 pub const SB_FULL: [&str; 3] = ["Sponsorisée", "Autopromotion", "Accès exclusif"];
+
+/// Vidéo entière : catégories (clé SponsorBlock, nom).
+pub const SBV_CATS: [(&str, &str); 3] = [("sponsor", "Sponsor"), ("selfpromo", "Autopromo"), ("exclusive_access", "Accès exclusif")];
+/// Rubriques où une vidéo entière peut être masquée (« * » : partout).
+pub const SBV_PLACES: [(&str, &str); 13] = [
+    ("*", "Partout"),
+    ("home", "Accueil"),
+    ("subs", "Abonnements"),
+    ("chan", "Chaînes"),
+    ("search", "Recherche"),
+    ("sugg", "Suggestions du lecteur"),
+    ("gaming", "Jeux vidéo"),
+    ("music", "Musique"),
+    ("live", "En direct"),
+    ("news", "Actualités"),
+    ("sports", "Sport"),
+    ("podcasts", "Podcasts"),
+    ("lib", "Bibliothèque et historique"),
+];
+
+/// Rubrique d'une page InnerTube (filtre « vidéo entière »).
+pub fn sbv_place(b: &str) -> &'static str {
+    match b {
+        "FEtopics_gaming" => "gaming",
+        "FEtopics_podcasts" => "podcasts",
+        "FEtopics_live" => "live",
+        "FEtopics_music" => "music",
+        "FEtopics_news" => "news",
+        "FEtopics_sports" => "sports",
+        _ if b.starts_with("UC") => "chan",
+        _ => "lib",
+    }
+}
 
 pub fn sb_full_label(cat: &str) -> &'static str {
     match cat {
@@ -1264,6 +1322,8 @@ enum SetE {
     Admin,
     /// liste noire : chaînes et mots-clés masqués
     Block,
+    /// SponsorBlock, vidéo entière : par catégorie, étiquette et rubriques où ces vidéos sont masquées
+    SbFull,
 }
 
 /// Minuscules sans accents (comparaisons de la liste noire).
@@ -1436,7 +1496,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "drc", title: "Volume des vidéos", desc: "Normalisé (comme YouTube) : les vidéos trop fortes sont baissées. Volume stable : les vidéos trop faibles sont aussi remontées (jusqu'à +4 dB). Sans normalisation : le son tel quel", icon: ic::TUNE, opts: &[("Normalisé", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")] },
-    SetE::Choice { key: "chat", title: "Chat des directs", desc: "Messages du chat en direct affichés à droite de la vidéo pendant un direct (commandes masquées)", icon: ic::LIVE_TV, opts: &[("Affiché", "1"), ("Masqué", "0")] },
+    SetE::Choice { key: "chat", title: "Chat des directs", desc: "Chat affiché au départ d'un direct, à droite de la vidéo (commandes masquées) ; le bouton « Chat en direct » du lecteur l'affiche ou le masque", icon: ic::LIVE_TV, opts: &[("Affiché", "1"), ("Masqué", "0")] },
     SetE::Choice { key: "chat_w", title: "Taille du chat", desc: "Largeur de la colonne du chat et taille du texte", icon: ic::TUNE, opts: &[("Petite", "s"), ("Moyenne", "m"), ("Grande", "l")] },
     SetE::Choice { key: "chat_bg", title: "Fond du chat", desc: "Fond derrière les messages du chat (transparent : texte ombré directement sur la vidéo)", icon: ic::PALETTE, opts: &[("Sombre", "dark"), ("Translucide", "half"), ("Transparent", "none")] },
     SetE::Choice { key: "cc_auto", title: "Sous-titres automatiques", desc: "Dernier choix : comme la vidéo précédente. Langue étrangère : sous-titres dans votre langue seulement quand la vidéo est dans une autre langue", icon: ic::SUBTITLES, opts: &[("Dernier choix", "mem"), ("Langue étrangère", "foreign"), ("Jamais", "never")] },
@@ -1468,11 +1528,12 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "ryd", title: "Return YouTube Dislike", desc: "Affiche le nombre de « Je n'aime pas » masqué par YouTube (estimation de returnyoutubedislike.com)", icon: ic::THUMB_DOWN, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Cat { name: "SponsorBlock", icon: ic::SKIP_NEXT, desc: "Sponsors, intros, rappels… passés ou signalés automatiquement" },
     SetE::Sponsor,
-    SetE::Choice { key: "sb_full", title: "Vidéos entièrement sponsorisées", desc: "Vidéos signalées à SponsorBlock comme entièrement sponsorisées, de l'autopromotion ou en accès exclusif : étiquette sur les cartes et dans le lecteur, ou masquées", icon: ic::VISIBILITY, opts: &[("Étiquette", "1"), ("Masquées", "hide"), ("Rien", "0")] },
+    SetE::SbFull,
     SetE::Cat { name: "Compte et historique", icon: ic::ACCOUNT_CIRCLE, desc: "Historique YouTube, session web, positions de reprise, compte" },
     SetE::Choice { key: "hist", title: "Envoyer à l'historique YouTube", desc: "Les vidéos regardées ici apparaissent dans l'historique du compte et reprennent au même endroit ailleurs", icon: ic::HISTORY, opts: &[("Activé", "1"), ("Désactivé", "0")] },
     SetE::Action { id: 6, title: "Lier la session web", desc: "Nécessaire à l'historique : la session youtube.com de ce compte, donnée depuis un ordinateur sur la page du serveur", icon: ic::ACCOUNT_CIRCLE, button: "Lier la session" },
     SetE::Action { id: 7, title: "Oublier la session web", desc: "Le serveur efface la session web de ce compte (pour toutes ses TV) ; l'historique n'est plus envoyé", icon: ic::LOGOUT, button: "Oublier la session" },
+    SetE::Choice { key: "launcher", title: "Chaînes de l'écran d'accueil", desc: "Continuer à regarder, Recommandations, Abonnements, Shorts, rubriques, Bibliothèque et Historique sur l'écran d'accueil d'Android TV (à ajouter depuis le lanceur)", icon: ic::LIVE_TV, opts: &[("Activées", "1"), ("Désactivées", "0")] },
     SetE::Choice { key: "sync", title: "Synchroniser les réglages", desc: "Mêmes réglages sur toutes les TV de ce compte (sauf DNS, qualité, formats vidéo, HDR, cast et clavier, propres à chaque TV)", icon: ic::REFRESH, opts: &[("Activée", "1"), ("Désactivée", "0")] },
     SetE::Action { id: 9, title: "Sauvegarder les réglages", desc: "Une copie des réglages de cette TV est gardée sur le serveur (les 5 dernières)", icon: ic::ADD, button: "Sauvegarder" },
     SetE::Action { id: 10, title: "Restaurer la sauvegarde", desc: "Les réglages de la dernière sauvegarde remplacent ceux de cette TV", icon: ic::REPLAY, button: "Restaurer" },
@@ -1629,6 +1690,7 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
                         Err(_) => k.subs_txt = x.into(),
                     },
                     "S" => k.subbed = x == "1",
+                    "O" => k.own = x == "1",
                     "k" => k.count = x.parse().unwrap_or(0),
                     "h" | "H" => k.handle = x.into(),
                     "d" => k.desc = x.into(),
@@ -2081,6 +2143,8 @@ impl St {
                             _ => ("dislike", -1),
                         };
                         self.cm_vote.insert(c.id.clone(), new);
+                        let s: String = self.cm_vote.iter().filter(|x| *x.1 != 0).map(|(k, v)| format!("{k}\t{v}\n")).collect();
+                        let _ = std::fs::write(format!("{}/cmvote.txt", self.c.files), s);
                         comment_act(&self.c, &vid, &c.id, act, "", None);
                     }
                     // Signaler : motifs du site (session web), puis confirmation avant l'envoi
@@ -2306,8 +2370,13 @@ impl St {
                 self.scrub_min = true;
                 self.scrub(if k == 21 { -1 } else { 1 });
             }
-            21 => self.ov_focus = (self.ov_focus - 1).max(1),
-            22 => self.ov_focus = (self.ov_focus + 1).min(B_SET),
+            21 | 22 => {
+                self.ov_focus = if k == 21 { (self.ov_focus - 1).max(1) } else { (self.ov_focus + 1).min(B_SET) };
+                // vidéo de sa propre chaîne : pas de bouton S'abonner
+                if self.ov_focus == B_SUB && self.info.as_ref().is_some_and(|i| i.own) {
+                    self.ov_focus = if k == 21 { B_DESC } else { B_SUB + 1 };
+                }
+            }
             23 | 66 | 96 => match self.ov_focus {
                 B_CHAN => {
                     let ch = self.info.as_ref().map(|i| i.ch.clone()).unwrap_or_default();
@@ -2336,6 +2405,8 @@ impl St {
                 },
                 B_LIKE => self.toggle_rate("like"),
                 B_DISLIKE => self.toggle_rate("dislike"),
+                // direct : affiche / masque le chat (comme l'appli TV)
+                B_COMM if self.playing.as_ref().is_some_and(|p| p.live) => self.toggle_chat(),
                 B_COMM => self.open_panel(2),
                 B_SAVE => self.open_save(None),
                 B_CC => {
@@ -2500,7 +2571,8 @@ impl St {
         // description, abonnement
         let w = Self::pill(gl, 180.0, cy, "Description", None, f == B_DESC);
         let subbed = info.is_some_and(|i| i.subbed);
-        if subbed {
+        if info.is_some_and(|i| i.own) {
+        } else if subbed {
             Self::pill(gl, 180.0 + w + 12.0, cy, "Abonné", Some(ic::NOTIFICATIONS), f == B_SUB);
         } else {
             Self::pill(gl, 180.0 + w + 12.0, cy, "S’abonner", None, f == B_SUB);
@@ -2515,8 +2587,11 @@ impl St {
         gl.icon(if self.paused { ic::PLAY_ARROW } else { ic::PAUSE }, cx, cy, 50, true, c);
         // actions : j'aime, je n'aime pas, commentaires, enregistrer | sous-titres, paramètres
         let r = info.map_or("", |i| i.rating.as_str());
+        // direct : « Chat en direct » (bulle pleine quand le chat est affiché) à la place des commentaires
+        let live = self.playing.as_ref().is_some_and(|p| p.live);
+        let comm = if live { (B_COMM, ic::CHAT_BUBBLE, self.chat_show) } else { (B_COMM, ic::CHAT, false) };
         let groups: [&[(usize, u32, bool)]; 2] = [
-            &[(B_LIKE, ic::THUMB_UP, r == "like"), (B_DISLIKE, ic::THUMB_DOWN, r == "dislike"), (B_COMM, ic::CHAT, false), (B_SAVE, ic::BOOKMARK, false)],
+            &[(B_LIKE, ic::THUMB_UP, r == "like"), (B_DISLIKE, ic::THUMB_DOWN, r == "dislike"), comm, (B_SAVE, ic::BOOKMARK, false)],
             &[(B_CC, ic::CLOSED_CAPTION, false), (B_SET, ic::SETTINGS, false)],
         ];
         let mut right = 1824.0;
@@ -2542,6 +2617,7 @@ impl St {
             B_CHAN => info.map(|i| i.ch_name.clone()),
             B_LIKE => Some(info.map_or("J'aime".into(), |i| format!("J'aime • {}", count(i.likes)))),
             B_DISLIKE => Some(info.and_then(|i| i.dislikes).map_or("Je n'aime pas".into(), |d| format!("Je n'aime pas • {}", count(d)))),
+            B_COMM if live => Some("Chat en direct".into()),
             B_COMM => Some("Commentaires".into()),
             B_SAVE => Some("Enregistrer".into()),
             B_CC => Some("Sous-titres".into()),
@@ -2747,8 +2823,14 @@ impl St {
                             gl.text(l, PTX, top + 114.0 + 33.0 * j as f32, 23, 0, a, PTW);
                         }
                         let ab = top + 114.0 + 33.0 * (lines.len().max(1) - 1) as f32 + 52.0;
-                        gl.icon(ic::THUMB_UP, 1290.0, ab - 8.0, 26, false, a2);
-                        let mut ax = 1306.0 + gl.text(&count(c.likes), 1306.0, ab, 21, 0, a2, 120.0) + 28.0;
+                        // avis donné : pouce plein (comme l'appli), compté dans les J'aime
+                        let vote = self.cm_vote.get(&c.id).copied().unwrap_or(0);
+                        gl.icon(ic::THUMB_UP, 1290.0, ab - 8.0, 26, vote == 1, a2);
+                        let mut ax = 1306.0 + gl.text(&count(c.likes + (vote == 1) as u64), 1306.0, ab, 21, 0, a2, 120.0) + 28.0;
+                        if vote == -1 {
+                            gl.icon(ic::THUMB_DOWN, ax + 12.0, ab - 8.0, 26, true, a2);
+                            ax += 52.0;
+                        }
                         if c.replies > 0 {
                             gl.icon(ic::CHAT, ax + 12.0, ab - 7.0, 26, false, a2);
                             ax += 28.0;
@@ -2847,8 +2929,12 @@ impl St {
                             gl.text(l, PTX, top + 114.0 + 33.0 * i as f32, 23, 0, a, PTW);
                         }
                         let ab = top + 114.0 + 33.0 * (lines.len().max(1) - 1) as f32 + 52.0;
-                        gl.icon(ic::THUMB_UP, 1290.0, ab - 8.0, 26, false, a2);
-                        gl.text(&count(x.likes), 1306.0, ab, 21, 0, a2, 120.0);
+                        let vote = self.cm_vote.get(&x.id).copied().unwrap_or(0);
+                        gl.icon(ic::THUMB_UP, 1290.0, ab - 8.0, 26, vote == 1, a2);
+                        let w = gl.text(&count(x.likes + (vote == 1) as u64), 1306.0, ab, 21, 0, a2, 120.0);
+                        if vote == -1 {
+                            gl.icon(ic::THUMB_DOWN, 1306.0 + w + 40.0, ab - 8.0, 26, true, a2);
+                        }
                     }
                     top += hh + 14.0;
                 }
@@ -3175,7 +3261,7 @@ impl St {
         gl.alpha = ga;
     }
 
-    fn want_small(&mut self, u: &str) {
+    pub(super) fn want_small(&mut self, u: &str) {
         if !u.is_empty() && !self.avatars.contains_key(u) && self.avatar_asked.insert(u.to_owned()) {
             fetch_small_img(&self.c, u);
         }
@@ -3203,6 +3289,196 @@ impl St {
             }
         };
         (old != "off", act, def)
+    }
+
+    /// Vidéo entière d'une catégorie : (étiquette affichée, rubriques où elle est masquée). « sbv_<cat> » =
+    /// « 1 home,chan » (« - » : nulle part, « * » : partout) ; sans réglage : d'après l'ancien réglage global.
+    pub(super) fn sbv(&self, cat: &str) -> (bool, Vec<String>) {
+        let p = self.pref(&format!("sbv_{cat}"));
+        if let Some((l, pl)) = p.split_once(' ') {
+            return (l == "1", pl.split(',').filter(|x| !x.is_empty() && *x != "-").map(str::to_owned).collect());
+        }
+        match self.pref("sb_full") {
+            "0" => (false, vec![]),
+            "hide" => (true, vec!["*".into()]),
+            _ => (true, vec![]),
+        }
+    }
+
+    fn sbv_set(&mut self, cat: &str, label: bool, places: &[String]) {
+        let p = if places.is_empty() { "-".to_owned() } else { places.join(",") };
+        self.set_pref(&format!("sbv_{cat}"), &format!("{} {p}", label as u8));
+    }
+
+    /// Étiquette affichée pour cette catégorie ?
+    pub(super) fn sbv_label(&self, cat: &str) -> bool {
+        self.sbv(cat).0
+    }
+
+    /// Vidéo entière (catégorie connue par SponsorBlock) masquée dans cette rubrique ?
+    pub(super) fn sb_hide(&self, id: &str, place: &str) -> bool {
+        match self.sbf.get(id) {
+            Some(Some(c)) => self.sbv(c).1.iter().any(|x| x == "*" || x == place),
+            _ => false,
+        }
+    }
+
+    /// Une étiquette ou un masquage est actif : les vidéos entières des cartes sont demandées.
+    pub(super) fn sbv_any(&self) -> bool {
+        SBV_CATS.iter().any(|c| {
+            let (l, p) = self.sbv(c.0);
+            l || !p.is_empty()
+        })
+    }
+
+    /// Retire des listes déjà chargées les vidéos entières masquées dans leur rubrique.
+    pub(super) fn sbv_apply(&mut self) {
+        let cfg: Vec<(&str, Vec<String>)> = SBV_CATS.iter().map(|c| (c.0, self.sbv(c.0).1)).filter(|c| !c.1.is_empty()).collect();
+        if cfg.is_empty() {
+            return;
+        }
+        let full: Vec<(&String, &String)> = self.sbf.iter().filter_map(|(k, v)| v.as_ref().map(|c| (k, c))).collect();
+        let hidden = |place: &str| -> HashSet<String> {
+            full.iter()
+                .filter(|(_, c)| cfg.iter().any(|(k, p)| k == c && p.iter().any(|x| x == "*" || x == place)))
+                .map(|(id, _)| (*id).clone())
+                .collect()
+        };
+        let places = ["home", "subs", "search", "chan", "sugg", "gaming", "podcasts", "live", "music", "news", "sports", "lib"];
+        let h: HashMap<&str, HashSet<String>> = places.iter().map(|p| (*p, hidden(p))).collect();
+        drop(full);
+        fn strip(rows: &mut Vec<Row>, h: &HashSet<String>) {
+            if h.is_empty() {
+                return;
+            }
+            for r in rows.iter_mut() {
+                r.items.retain(|x| !h.contains(&x.id));
+            }
+            rows.retain(|r| !r.items.is_empty());
+        }
+        strip(&mut self.home, &h["home"]);
+        strip(&mut self.subs, &h["subs"]);
+        strip(&mut self.srows, &h["subs"]);
+        for v in self.stabs.values_mut() {
+            strip(v, &h["subs"]);
+        }
+        strip(&mut self.sres, &h["search"]);
+        strip(&mut self.chan_rows, &h["chan"]);
+        self.sugg.retain(|x| !h["sugg"].contains(&x.id));
+        for p in self.lstack.iter_mut().chain(self.pcache.values_mut().map(|x| &mut x.1)) {
+            if !p.b.starts_with("VL") {
+                strip(&mut p.rows, &h[sbv_place(&p.b)]);
+            }
+        }
+        // sélection gardée dans les listes raccourcies
+        let lens: Vec<usize> = self.rows().iter().map(|r| r.items.len()).collect();
+        self.cols.resize(lens.len(), 0);
+        for (c, l) in self.cols.iter_mut().zip(&lens) {
+            *c = (*c).min(l.saturating_sub(1));
+        }
+        self.r = self.r.min(lens.len().saturating_sub(1));
+    }
+
+    /// Page « Vidéo entière » : haut / bas choisit la ligne (étiquette, puis les rubriques), gauche / droite la
+    /// catégorie, OK coche ou décoche.
+    fn key_sbfull(&mut self, k: i32) -> bool {
+        let (mut r, mut c) = self.sbvp;
+        let n = SBV_PLACES.len() + 1;
+        match k {
+            19 => r = r.saturating_sub(1),
+            20 => r = (r + 1).min(n - 1),
+            21 if c > 0 => c -= 1,
+            21 | 4 | 111 => self.set_in = false,
+            22 => c = (c + 1).min(SBV_CATS.len() - 1),
+            23 | 66 | 96 => {
+                let cat = SBV_CATS[c].0;
+                let (mut l, mut p) = self.sbv(cat);
+                let all = p.iter().any(|x| x == "*");
+                if r == 0 {
+                    l = !l;
+                } else if r == 1 {
+                    p = if all { vec![] } else { vec!["*".into()] };
+                } else {
+                    let pl = SBV_PLACES[r - 1].0;
+                    if all {
+                        // « Partout » coché : décocher une rubrique garde toutes les autres
+                        p = SBV_PLACES[1..].iter().map(|x| x.0.to_owned()).filter(|x| x != pl).collect();
+                    } else if let Some(i) = p.iter().position(|x| x == pl) {
+                        p.remove(i);
+                    } else {
+                        p.push(pl.into());
+                    }
+                    if SBV_PLACES[1..].iter().all(|x| p.iter().any(|y| y == x.0)) {
+                        p = vec!["*".into()];
+                    }
+                }
+                self.sbv_set(cat, l, &p);
+                self.sbv_apply();
+            }
+            _ => {}
+        }
+        self.sbvp = (r, c);
+        true
+    }
+
+    /// Page « Vidéo entière » (colonne de droite des Paramètres) : une colonne par catégorie (pastille), une ligne
+    /// pour l'étiquette puis une par rubrique ; coche = masquées dans cette rubrique.
+    fn draw_sbfull(&self, gl: &mut Gl, cx: f32) {
+        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
+        const OFF: Rgba = [0.5, 0.5, 0.5, 1.0];
+        let t = "Vidéo entière";
+        let tw = gl.measure(t, 40, 2);
+        gl.text(t, cx - tw / 2.0, 236.0, 40, 2, FOC, 1200.0);
+        let h = if self.set_in {
+            "Flèches : choisir  •  OK : cocher ou décocher"
+        } else {
+            "Vidéos signalées à SponsorBlock comme entièrement sponsorisées, de l'autopromotion ou en accès exclusif"
+        };
+        let hw = gl.measure(h, 22, 0).min(1150.0);
+        gl.text(h, cx - hw / 2.0, 274.0, 22, 0, TXT, 1150.0);
+        let (r, c) = self.sbvp;
+        let (lx, lw) = (cx - 580.0, 520.0);
+        let col_x = |i: usize| cx + 30.0 + 190.0 * i as f32;
+        // en-têtes : pastille de chaque catégorie
+        for (i, (cat, _)) in SBV_CATS.iter().enumerate() {
+            let w = 46.0 * 0.8 + gl.measure(match *cat {
+                "exclusive_access" => "Exclusif",
+                "selfpromo" => "Autopromo",
+                _ => "Sponsor",
+            }, (22.0 * 0.8) as u16, 1) + 16.0 * 0.8;
+            self.draw_sb_pill(gl, cat, col_x(i) - w / 2.0, 296.0, 0.8);
+        }
+        let cfg: Vec<(bool, Vec<String>)> = SBV_CATS.iter().map(|x| self.sbv(x.0)).collect();
+        for row in 0..SBV_PLACES.len() + 1 {
+            let y = 344.0 + 50.0 * row as f32 + if row >= 2 { 12.0 } else { 0.0 };
+            let here = self.set_in && r == row;
+            let label = match row {
+                0 => "Étiquette sur les cartes et dans le lecteur",
+                1 => "Masquées partout",
+                _ => SBV_PLACES[row - 1].1,
+            };
+            if here {
+                gl.rrect(lx, y, cx + 450.0 - lx + 60.0, 46.0, 23.0, [1.0, 1.0, 1.0, 0.08]);
+            }
+            let ix = if row >= 2 { 60.0 } else { 26.0 };
+            gl.text(label, lx + ix, y + 32.0, 24, if row < 2 { 1 } else { 0 }, if here { FOC } else { TXT }, lw - ix);
+            for (i, (l, p)) in cfg.iter().enumerate() {
+                let all = p.iter().any(|x| x == "*");
+                let (on, dim) = match row {
+                    0 => (*l, false),
+                    1 => (all, false),
+                    _ => (all || p.iter().any(|x| x == SBV_PLACES[row - 1].0), all),
+                };
+                let f = here && c == i;
+                let x = col_x(i);
+                gl.circle(x, y + 23.0, 21.0, if f { FOC } else { OPT });
+                if row == 0 {
+                    gl.icon(if on { ic::VISIBILITY } else { ic::VISIBILITY_OFF }, x, y + 23.0, 26, false, if f { BLACK } else if on { FOC } else { OFF });
+                } else if on {
+                    gl.icon(ic::CHECK, x, y + 23.0, 28, false, if f { BLACK } else if dim { OFF } else { FOC });
+                }
+            }
+        }
     }
 
     fn sb_set(&mut self, cat: &str, vis: bool, act: u8, c: Rgba) {
@@ -3400,6 +3676,12 @@ impl St {
     }
 
     pub(super) fn open_search(&mut self) {
+        self.open_search_at(true);
+    }
+
+    /// Recherche ouverte (ime : le clavier TV s'ouvre tout de suite quand il est seul ; depuis le menu de gauche,
+    /// non : droite deux fois mène à la barre, OK l'ouvre).
+    pub(super) fn open_search_at(&mut self, ime: bool) {
         self.hsearch = false;
         self.tab = 3;
         self.rail = false;
@@ -3418,9 +3700,13 @@ impl St {
             }
         }
         self.reset_focus();
-        // clavier TV uniquement : il s'ouvre tout de suite sur la barre
+        // clavier TV uniquement : il s'ouvre tout de suite sur la barre (sauf depuis le menu : sur le micro)
         if self.kbd_mode() == 2 {
-            self.open_ime();
+            if ime {
+                self.open_ime();
+            } else {
+                self.sfoc = 3;
+            }
         }
     }
 
@@ -3633,7 +3919,14 @@ impl St {
                     }
                 }
                 19 => self.sli2 = self.sli2.saturating_sub(1),
-                20 => self.sli2 = (self.sli2 + 1).min(list.len().saturating_sub(1)),
+                // bas depuis la dernière ligne : les résultats affichés dessous
+                20 if self.sli2 + 1 >= list.len() => {
+                    if !self.rows().is_empty() {
+                        self.sfoc = 2;
+                        self.r = 0;
+                    }
+                }
+                20 => self.sli2 += 1,
                 22 => {
                     self.sfoc = 1;
                     self.skey = (self.sli2.min(3)) * 8;
@@ -4091,6 +4384,10 @@ impl St {
         let c = self.cols.get(self.r).copied().unwrap_or(0);
         let cur = row.items.get(c).map(|x| x.id.clone()).unwrap_or_default();
         self.rlist = row.items.iter().filter(|x| x.short).map(|x| x.id.clone()).collect();
+        if self.rbadges.len() > 500 {
+            self.rbadges.clear();
+        }
+        self.rbadges.extend(row.items.iter().filter(|x| x.short && !x.badges.is_empty()).map(|x| (x.id.clone(), x.badges.clone())));
         self.ridx = self.rlist.iter().position(|x| *x == cur).unwrap_or(0);
         self.rcont = None;
         self.reel = true;
@@ -4275,7 +4572,7 @@ impl St {
     /// Ligne « S'abonner » : chaîne pas encore suivie (ou suivie depuis ce Short : « Abonné »).
     fn reel_sub_shown(&self) -> bool {
         let id = self.reel_id();
-        self.info.as_ref().is_some_and(|i| i.id == id)
+        self.info.as_ref().is_some_and(|i| i.id == id && !i.own)
     }
 
     /// État de la cloche de la chaîne du Short (« all », « perso », « none » ; vide : inconnu).
@@ -4743,9 +5040,21 @@ impl St {
                 gl.text(l, 1278.0, bottom - 33.0 - 48.0 * (n - 1 - k) as f32, 32, 2, c, 564.0);
             }
             // son doublé automatiquement par YouTube : étiquette au-dessus du titre (appli TV)
+            let mut ey = ty - 26.0;
             if self.res.get(id).is_some_and(|r| r.0.adub) {
-                gl.icon(ic::LANGUAGE, 1292.0, ty - 26.0, 28, false, TXT);
-                gl.text("Doublée automatiquement", 1316.0, ty - 17.0, 24, 1, TXT, 500.0);
+                gl.icon(ic::LANGUAGE, 1292.0, ey, 28, false, TXT);
+                gl.text("Doublée automatiquement", 1316.0, ey + 9.0, 24, 1, TXT, 500.0);
+                ey -= 46.0;
+            }
+            // étiquettes de la carte (« Nouveauté »…), comme sur les miniatures
+            if let Some(b) = self.rbadges.get(id).filter(|_| self.pref("c_badge") != "0") {
+                let mut bx = 1278.0;
+                for s in b.split(',').filter(|s| !s.is_empty()) {
+                    let bw = gl.measure(s, 23, 1) + 16.0;
+                    gl.rrect(bx, ey - 16.0, bw, 32.0, 6.0, [0.945, 0.945, 0.945, 1.0]);
+                    gl.text(s, bx + 8.0, ey + 8.0, 23, 1, BLACK, bw);
+                    bx += bw + 10.0;
+                }
             }
         }
         // boutons : J'aime, commentaires, défilement automatique (à la place du Remix de l'appli TV), plus
@@ -5352,6 +5661,37 @@ impl St {
                 }
             }
             "stop" if self.playing.is_some() => self.stop_playing(),
+            // vitesse choisie sur le téléphone
+            "speed" if self.playing.is_some() => {
+                if let Ok(sp) = arg(1).parse::<f32>() {
+                    self.speed = sp.clamp(0.25, 4.0);
+                    crate::set_speed(self.speed);
+                    self.toast(format!("Vitesse : {}", format!("{}", self.speed).replace('.', ",")));
+                }
+            }
+            // lecture en boucle choisie sur le téléphone
+            "loop" => {
+                self.looping = if arg(1) == "1" { self.playing_id.clone() } else { None };
+                self.toast(if self.looping.is_some() { "Lecture en boucle activée" } else { "Lecture en boucle désactivée" });
+            }
+            // télécommande du téléphone : comme les touches de la télécommande de la TV
+            "key" => {
+                let k = match arg(1) {
+                    "UP" => 19,
+                    "DOWN" => 20,
+                    "LEFT" => 21,
+                    "RIGHT" => 22,
+                    "ENTER" => 23,
+                    _ => 4,
+                };
+                self.key(k);
+            }
+            // recherche vocale du téléphone : résultats sur la TV
+            "vq" if !arg(1).trim().is_empty() => {
+                let t = arg(1).trim().to_owned();
+                self.on_voice(10, t, 0.0);
+            }
+            "vlisten" => self.toast("Recherche vocale depuis le téléphone…"),
             "conn" => {
                 self.cast_active = true;
                 self.toast(format!("{} est connecté à la TV", if arg(1).is_empty() { "Un appareil" } else { arg(1) }));
@@ -5434,12 +5774,14 @@ impl St {
             _ => (String::new(), -1),
         };
         let same = self.cast_sig == (id.clone(), st);
-        if same && (st != 1 || self.cast_sent.elapsed() < Duration::from_secs(5)) {
+        // pause, rien : état renvoyé toutes les 5 s aussi (volume ou sous-titres changés sur la TV)
+        if same && self.cast_sent.elapsed() < Duration::from_secs(5) {
             return;
         }
         let t = crate::play_pos_ms().unwrap_or(0) as f64 / 1000.0;
         let d = self.playing.as_ref().map_or(0, |p| p.dur) as f64 / 1000.0;
-        crate::cast::state(&id, t, d, st, self.qpos);
+        let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|x| x.0 == s)).map(|x| x.1.clone()).unwrap_or_default();
+        crate::cast::state(&id, t, d, st, self.qpos, &cc);
         self.cast_sig = (id, st);
         self.cast_sent = Instant::now();
     }
@@ -5737,12 +6079,9 @@ impl St {
 
     /// Catégorie SponsorBlock de la vidéo en cours si elle est entièrement sponsorisée / en accès exclusif.
     pub(super) fn sb_now(&self) -> Option<String> {
-        if self.pref("sb_full") == "0" {
-            return None;
-        }
         let id = self.playing_id.as_ref()?;
         let a = self.sb_full.clone().filter(|_| self.skips_for.as_ref() == Some(id));
-        a.or_else(|| self.sbf.get(id).cloned().flatten())
+        a.or_else(|| self.sbf.get(id).cloned().flatten()).filter(|c| self.sbv_label(c))
     }
 
     /// Couleur d'une catégorie « vidéo entière » : celle choisie dans Paramètres › SponsorBlock (accès exclusif :
@@ -5776,56 +6115,107 @@ impl St {
         w
     }
 
-    /// Chat du direct (commandes masquées) : colonne à droite, les messages les plus récents en bas ; nom de
-    /// l'auteur en gris (doré pour un Super Chat, avec le montant), texte en blanc.
+    /// Bouton « Chat en direct » : affiche ou masque le chat (demandé au premier affichage).
+    pub(super) fn toggle_chat(&mut self) {
+        let Some(id) = self.playing_id.clone() else { return };
+        self.chat_show = !self.chat_show;
+        if self.chat_show && self.chat_for.as_deref() != Some(id.as_str()) {
+            self.chat.clear();
+            self.chat_for = Some(id.clone());
+            chat_start(&self.c, &id);
+        }
+        self.toast(if self.chat_show { "Chat en direct affiché" } else { "Chat en direct masqué" });
+    }
+
+    /// Chat du direct (commandes masquées), comme l'appli TV : à droite, une carte sombre par message (avatar rond,
+    /// nom, texte), les plus récents en bas ; Super Chat : en-tête de sa couleur (avatar, nom, montant) puis le
+    /// message en plus grand.
     pub(super) fn draw_chat(&self, gl: &mut Gl) {
-        if self.chat.is_empty() || self.chat_for != self.playing_id || self.pref("chat") == "0" {
+        if self.chat.is_empty() || self.chat_for != self.playing_id || !self.chat_show {
             return;
         }
         let (w, px) = match self.pref("chat_w") {
-            "s" => (420.0, 22u16),
-            "l" => (720.0, 28u16),
-            _ => (560.0, 25u16),
+            "s" => (300.0, 21u16),
+            "l" => (440.0, 27u16),
+            _ => (360.0, 24u16),
         };
         let bg = match self.pref("chat_bg") {
-            "dark" => 0.72,
+            "dark" => 0.86,
             "none" => 0.0,
-            _ => 0.42,
+            _ => 0.62,
         };
         // horloge permanente sur la vidéo : le chat commence sous elle
-        let top = if matches!(self.pref("clock"), "3" | "4") { 172.0 } else { 60.0 };
-        let (x, bot) = (1920.0 - w - 48.0, 1020.0);
-        if bg > 0.0 {
-            gl.rrect(x, top, w, bot - top, 24.0, [0.0, 0.0, 0.0, bg]);
-        }
+        let top = if matches!(self.pref("clock"), "3" | "4") { 172.0 } else { 24.0 };
+        let (x, bot) = (1920.0 - w - 150.0, 1040.0);
         let sh = bg < 0.3;
+        let s = px as f32 / 24.0;
+        let (av, pad) = (46.0 * s, 16.0 * s);
+        let (tx, tw) = (x + pad + av + 14.0 * s, w - pad * 2.0 - av - 14.0 * s);
         let lh = px as f32 * 1.3;
-        let (tx, tw) = (x + 22.0, w - 44.0);
-        let mut y = bot - 22.0;
-        const GOLD: Rgba = [1.0, 0.8, 0.2, 1.0];
-        for (a, t, paid) in self.chat.iter().rev() {
-            let lines = if t.is_empty() { vec![] } else { wrap(gl, t, px, 0, tw, 4) };
-            let h = lh * (1 + lines.len()) as f32 + 10.0;
-            if y - h < top + 16.0 {
-                break;
-            }
-            let mut ly = y - h + lh;
-            let head = if paid.is_empty() { a.clone() } else { format!("{a}  •  {paid}") };
-            let hc = if paid.is_empty() { [0.72, 0.72, 0.72, 1.0] } else { GOLD };
+        let txt = |gl: &mut Gl, t: &str, x: f32, y: f32, p: u16, wt: u8, c: Rgba, w: f32| {
             if sh {
-                Self::text_sh(gl, &head, tx, ly, px - 3, 1, hc, tw);
+                Self::text_sh(gl, t, x, y, p, wt, c, w);
             } else {
-                gl.text(&head, tx, ly, px - 3, 1, hc, tw);
+                gl.text(t, x, y, p, wt, c, w);
             }
-            for l in &lines {
-                ly += lh;
-                if sh {
-                    Self::text_sh(gl, l, tx, ly, px, 0, WHITE, tw);
-                } else {
-                    gl.text(l, tx, ly, px, 0, WHITE, tw);
+        };
+        let avatar = |gl: &mut Gl, m: &ChatMsg, cx: f32, cy: f32| match self.avatars.get(&m.photo) {
+            Some(&t) => gl.rimage(t, cx - av / 2.0, cy - av / 2.0, av, av, av / 2.0, 1.0),
+            None => {
+                gl.circle(cx, cy, av / 2.0, [0.35, 0.35, 0.35, 1.0]);
+                let l: String = m.a.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                let lw = gl.measure(&l, (av * 0.5) as u16, 1);
+                gl.text(&l, cx - lw / 2.0, cy + av * 0.18, (av * 0.5) as u16, 1, WHITE, av);
+            }
+        };
+        let mut y = bot;
+        for m in self.chat.iter().rev() {
+            if m.paid.is_empty() {
+                let lines = if m.t.is_empty() { vec![] } else { wrap(gl, &m.t, px, 0, tw, 5) };
+                let h = (pad + (px as f32 * 1.1) + lh * lines.len() as f32 + pad * 0.6).max(av + pad * 2.0);
+                if y - h < top {
+                    break;
                 }
+                y -= h;
+                if bg > 0.0 {
+                    gl.rrect(x, y, w, h, 12.0, [0.06, 0.06, 0.06, bg]);
+                }
+                avatar(gl, m, x + pad + av / 2.0, y + pad + av / 2.0);
+                let mut ly = y + pad + px as f32 * 0.85;
+                txt(gl, &m.a, tx, ly, px - 2, 1, [0.82, 0.82, 0.82, 1.0], tw);
+                for l in &lines {
+                    ly += lh;
+                    txt(gl, l, tx, ly, px, 0, WHITE, tw);
+                }
+                y -= 4.0;
+            } else {
+                // Super Chat : en-tête coloré (avatar, nom, montant), message en grand dessous
+                let big = (px as f32 * 1.25) as u16;
+                let lines = if m.t.is_empty() { vec![] } else { wrap(gl, &m.t, big, 0, w - pad * 2.0, 4) };
+                let hh = av + pad * 2.0;
+                let bh = if lines.is_empty() { 0.0 } else { pad * 1.4 + big as f32 * 1.25 * lines.len() as f32 };
+                if y - hh - bh < top {
+                    break;
+                }
+                y -= hh + bh;
+                let ink = |c: Rgba| if 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 0.6 { BLACK } else { WHITE };
+                gl.rrect(x, y, w, hh + bh, 12.0, [m.bc[0], m.bc[1], m.bc[2], 0.92]);
+                gl.rrect(x, y, w, hh, 12.0, m.hc);
+                if bh > 0.0 {
+                    gl.rect(x, y + hh - 12.0, w, 12.0, m.hc);
+                }
+                avatar(gl, m, x + pad + av / 2.0, y + hh / 2.0);
+                let hi = ink(m.hc);
+                gl.text(&m.a, tx, y + hh / 2.0 - 4.0, px - 2, 1, hi, tw);
+                gl.text(&m.paid, tx, y + hh / 2.0 + px as f32 * 1.05, (px as f32 * 1.2) as u16, 2, hi, tw);
+                let bi = ink(m.bc);
+                let mut ly = y + hh + pad * 0.7 + big as f32;
+                for l in &lines {
+                    gl.text(l, x + pad, ly, big, 0, bi, w - pad * 2.0);
+                    ly += big as f32 * 1.25;
+                }
+                y -= 4.0;
             }
-            y -= h;
         }
     }
 
@@ -5845,6 +6235,22 @@ impl St {
         let s = v.join("\n");
         let _ = std::fs::write(&f, &s);
         crate::jv::watch_next(&s);
+        self.launch_continue(&s);
+    }
+
+    /// Chaîne « Continuer à regarder » de l'écran d'accueil (lanceur) : les vidéos commencées sur cette TV.
+    pub(super) fn launch_continue(&self, wn: &str) {
+        if self.pref("launcher") == "0" {
+            return;
+        }
+        let mut o = "#continue\tContinuer à regarder\n".to_owned();
+        for l in wn.lines() {
+            let f: Vec<&str> = l.split('\t').collect();
+            if f.len() >= 4 {
+                o.push_str(&format!("{}\t{}\t{}\t{}\n", f[0], f[1], f[3], f[2]));
+            }
+        }
+        crate::jv::channels(&o);
     }
 
     /// Liste noire (réglage « f_block ») : (chaîne ?, nom ou mot-clé), dans l'ordre d'ajout.
@@ -6711,18 +7117,20 @@ impl St {
 
     /// Filtres de contenu (Paramètres → Filtres) : Shorts, vidéos déjà vues, directs, durée minimale.
     /// Les rangées vides après filtrage disparaissent.
-    pub(super) fn filt(&self, rows: Vec<Row>) -> Vec<Row> {
-        let (shorts, seen, live) = (self.pref("f_shorts") == "1", self.pref("f_seen") == "1", self.pref("f_live") == "1");
-        let min: u64 = self.pref("f_min").parse().unwrap_or(0);
+    /// `place` : rubrique (filtre « vidéo entière ») ; chaînes et suggestions : ce filtre seulement.
+    pub(super) fn filt(&self, rows: Vec<Row>, place: &str) -> Vec<Row> {
+        let only_sb = matches!(place, "chan" | "sugg");
+        let (shorts, seen, live) = (self.pref("f_shorts") == "1" && !only_sb, self.pref("f_seen") == "1" && !only_sb, self.pref("f_live") == "1" && !only_sb);
+        let min: u64 = if only_sb { 0 } else { self.pref("f_min").parse().unwrap_or(0) };
         // liste noire : chaînes (nom exact) et mots-clés (dans le titre), sans tenir compte des accents
-        let bl = self.blocks();
+        let bl = if only_sb { vec![] } else { self.blocks() };
         let bch: Vec<String> = bl.iter().filter(|b| b.0).map(|b| fold(&b.1)).collect();
         let bw: Vec<String> = bl.iter().filter(|b| !b.0).map(|b| fold(&b.1)).filter(|w| !w.is_empty()).collect();
-        let sbf = self.pref("sb_full").to_owned();
-        if !shorts && !seen && !live && min == 0 && bl.is_empty() && sbf != "hide" {
+        let sbh = SBV_CATS.iter().any(|c| !self.sbv(c.0).1.is_empty());
+        if (only_sb || (!shorts && !seen && !live && min == 0 && bl.is_empty())) && !sbh {
             return rows;
         }
-        let full = |x: &Item| self.sbf.get(&x.id).is_some_and(|c| c.is_some());
+        let full = |x: &Item| self.sb_hide(&x.id, place);
         let blocked = |x: &Item| {
             (!bch.is_empty() && !x.ch.is_empty() && bch.contains(&fold(&x.ch))) || (!bw.is_empty() && {
                 let t = fold(&x.title);
@@ -6737,10 +7145,13 @@ impl St {
                 r.items.retain(|x| {
                     // chaînes, playlists, tuiles de la Bibliothèque : jamais filtrées (sauf une chaîne bloquée)
                     if x.id.len() != 11 {
-                        return !(x.id.starts_with("UC") && !bch.is_empty() && bch.contains(&fold(&x.title)));
+                        return only_sb || !(x.id.starts_with("UC") && !bch.is_empty() && bch.contains(&fold(&x.title)));
+                    }
+                    if only_sb {
+                        return !full(x);
                     }
                     !blocked(x)
-                        && !(sbf == "hide" && full(x))
+                        && !full(x)
                         && !(shorts && x.short)
                         && !(seen && x.pct >= 90)
                         && !(live && x.live)
@@ -7053,7 +7464,7 @@ impl St {
     fn set_opts(&self) -> usize {
         match &SETTINGS[self.set_i] {
             SetE::Choice { opts, .. } => opts.len(),
-            SetE::Action { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block => 1,
+            SetE::Action { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull => 1,
             _ => 0,
         }
     }
@@ -7228,6 +7639,9 @@ impl St {
         }
         if self.set_in && matches!(SETTINGS[self.set_i], SetE::Block) {
             return self.key_block(k);
+        }
+        if self.set_in && matches!(SETTINGS[self.set_i], SetE::SbFull) {
+            return self.key_sbfull(k);
         }
         if self.set_in {
             let n = self.set_opts();
@@ -8248,6 +8662,14 @@ impl St {
             }
             SetE::Sections => "Ordre et sections affichées".into(),
             SetE::Sponsor => "Par catégorie".into(),
+            SetE::SbFull => {
+                let n = SBV_CATS.iter().filter(|c| !self.sbv(c.0).1.is_empty()).count();
+                match n {
+                    0 => "Étiquettes".into(),
+                    1 => "1 catégorie masquée".into(),
+                    n => format!("{n} catégories masquées"),
+                }
+            }
             SetE::Block => match self.blocks().len() {
                 0 => "Vide".into(),
                 1 => "1 élément".into(),
@@ -8322,6 +8744,7 @@ impl St {
                     SetE::Sections => ("Sections du menu", ic::VIEW_LIST),
                     SetE::Admin => ("Administration du serveur", ic::TUNE),
                     SetE::Block => ("Liste noire", ic::VISIBILITY_OFF),
+                    SetE::SbFull => ("Vidéo entière", ic::VISIBILITY),
                     SetE::Cat { .. } => continue,
                 };
                 let inside = self.set_in || self.sed.is_some();
@@ -8382,6 +8805,7 @@ impl St {
                     SetE::Sections => "Sections du menu",
                     SetE::Admin => "Administration du serveur",
                     SetE::Block => "Liste noire",
+                    SetE::SbFull => "Vidéo entière",
                     SetE::Cat { .. } => continue,
                 };
                 let y = 634.0 + 50.0 * j as f32;
@@ -8405,9 +8829,12 @@ impl St {
         if let SetE::Block = SETTINGS[self.set_i] {
             return self.draw_block(gl, cx);
         }
+        if let SetE::SbFull = SETTINGS[self.set_i] {
+            return self.draw_sbfull(gl, cx);
+        }
         let (title, desc, icon) = match &SETTINGS[self.set_i] {
             SetE::Choice { title, desc, icon, .. } | SetE::Info { title, desc, icon, .. } | SetE::Action { title, desc, icon, .. } => (*title, *desc, *icon),
-            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block => return,
+            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull => return,
         };
         gl.circle(cx, 290.0, 96.0, [0.16, 0.16, 0.16, 1.0]);
         gl.icon(icon, cx, 290.0, 110, true, FOC);
@@ -8504,7 +8931,7 @@ impl St {
                 gl.rrect(cx - PILL_W / 2.0, oy, PILL_W, 96.0, 48.0, OPT);
                 gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, PILL_W - 60.0);
             }
-            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block => {}
+            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull => {}
         }
         if self.set_confirm {
             let (q, b) = if matches!(SETTINGS[self.set_i], SetE::Action { id: 7, .. }) {
@@ -9411,12 +9838,15 @@ impl St {
         }
         if self.hdr || n == 0 {
             // en-tête (appli TV) : 0 Lire le mix, 1 Abonné, 2 description, 3 micro, 4 recherche
-            let first = if mix.is_some() { 0 } else { 1 };
+            // sa propre chaîne : pas de bouton S'abonner (description directement au-dessus des rangées)
+            let own = self.chan.as_ref().is_some_and(|c| c.own);
+            let first = if mix.is_some() { 0 } else if own { 2 } else { 1 };
             match (k, self.hb) {
                 (19, 0 | 1) => self.hb = 2,
                 (19, 2) => self.hb = 3,
                 (20, 3 | 4) => self.hb = 2,
-                (20, 2) => self.hb = first,
+                (20, 2) if first != 2 => self.hb = first,
+                (22, 0) if own => {}
                 (21, 4) => self.hb = 3,
                 (22, 3) => self.hb = 4,
                 (21, 1) if mix.is_some() => self.hb = 0,
@@ -9610,7 +10040,7 @@ impl St {
                         _ => ic::NOTIFICATIONS,
                     };
                     btn(gl, "Abonné", Some(bell), (hf && self.hb == 1) || self.rdrop.is_some());
-                } else {
+                } else if !k.own {
                     btn(gl, "S'abonner", None, hf && self.hb == 1);
                 }
             }

@@ -47,6 +47,10 @@ struct St {
     now: (String, f64, f64, i32, i64),
     list_id: String,
     remotes: Vec<String>,
+    /// volume de la TV (%), sous-titres affichés (langue, vide : aucun), vitesse de lecture
+    vol: u32,
+    cc: String,
+    speed: f64,
 }
 
 struct Screen {
@@ -95,7 +99,7 @@ fn screen(dev: &str) -> Result<Arc<Screen>, String> {
         let _ = std::fs::write(path(dev), format!("{sid}\n{uuid}\n"));
         println!("cast {dev} : nouvel écran {sid}");
     }
-    let s = Arc::new(Screen { st: Mutex::new(St { screen: sid, uuid, rid: 41000 + rnd() % 8000, aid: 3, ..Default::default() }), cv: Condvar::new() });
+    let s = Arc::new(Screen { st: Mutex::new(St { screen: sid, uuid, rid: 41000 + rnd() % 8000, aid: 3, vol: 50, speed: 1.0, ..Default::default() }), cv: Condvar::new() });
     SCREENS.lock().unwrap().get_or_insert_default().insert(dev.to_owned(), s.clone());
     Ok(s)
 }
@@ -131,7 +135,7 @@ const DEVINFO: &str = r#"{"brand":"Xiaomi","model":"Ultimate Smart Tube","year":
 /// Paramètres de bind : 0 ouverture de session, 1 envoi, 2 écoute.
 fn bind_url(g: &mut St, kind: u8) -> String {
     let mut u = format!(
-        "{BASE}/bc/bind?device=LOUNGE_SCREEN&id={}&obfuscatedGaiaId=&name={}&app={APP}&theme=cl&capabilities=dsp%2Cmic%2Cdpa%2Cntb&cst=m&mdxVersion=2&loungeIdToken={}&VER=8&v=2&zx={}&t=1",
+        "{BASE}/bc/bind?device=LOUNGE_SCREEN&id={}&obfuscatedGaiaId=&name={}&app={APP}&theme=cl&capabilities=dsp%2Cmic%2Cdpa%2Cntb%2Cvsp&cst=m&mdxVersion=2&loungeIdToken={}&VER=8&v=2&zx={}&t=1",
         enc(&g.uuid),
         enc(&g.name),
         enc(&g.token),
@@ -229,6 +233,35 @@ fn field(p: &Value, k: &str) -> String {
     }
 }
 
+fn vol_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
+    ("onVolumeChanged", vec![("volume", g.vol.to_string()), ("muted", "false".into())])
+}
+
+fn cc_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
+    ("onSubtitlesTrackChanged", vec![("videoId", g.now.0.clone()), ("languageCode", g.cc.clone())])
+}
+
+fn speed_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
+    let sp = if g.speed > 0.0 { g.speed } else { 1.0 };
+    ("onPlaybackSpeedChanged", vec![("playbackSpeed", format!("{sp}")), ("playbackSpeedInfo", format!("{{\"playbackSpeed\":{sp},\"isContentSupportVSP\":true}}"))])
+}
+
+/// Texte d'une recherche vocale du téléphone (champ texte le plus long des paramètres).
+fn voice_text(p: &Value) -> String {
+    let mut best = String::new();
+    if let Some(m) = p.as_object() {
+        for (k, v) in m {
+            let k = k.to_lowercase();
+            if let Some(s) = v.as_str().filter(|_| k.contains("query") || k.contains("transcript") || k.contains("text")) {
+                if s.len() > best.len() {
+                    best = s.to_owned();
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Message reçu d'un téléphone.
 fn handle(s: &Screen, name: &str, p: &Value) {
     match name {
@@ -238,15 +271,21 @@ fn handle(s: &Screen, name: &str, p: &Value) {
             let devs: Value = serde_json::from_str(p["devices"].as_str().unwrap_or("[]")).unwrap_or(Value::Null);
             let names: Vec<String> = devs.as_array().into_iter().flatten().filter(|d| d["type"] == "REMOTE_CONTROL").filter_map(|d| d["name"].as_str().map(str::to_owned)).collect();
             s.st.lock().unwrap().remotes = names;
-            let np = now_playing(&s.st.lock().unwrap());
-            send(s, &[("onHasPreviousNextChanged", vec![("hasPrevious", "true".into()), ("hasNext", "true".into())]), ("nowPlaying", np)]);
+            let (np, vm, sm) = {
+                let g = s.st.lock().unwrap();
+                (now_playing(&g), vol_msg(&g), speed_msg(&g))
+            };
+            send(s, &[("onHasPreviousNextChanged", vec![("hasPrevious", "true".into()), ("hasNext", "true".into())]), ("nowPlaying", np), vm, sm]);
         }
         "remoteConnected" => {
             let n = field(p, "name");
             println!("cast : {n} connecté");
             push(s, format!("conn\t{n}"));
-            let np = now_playing(&s.st.lock().unwrap());
-            send(s, &[("nowPlaying", np)]);
+            let (np, vm, cm, sm) = {
+                let g = s.st.lock().unwrap();
+                (now_playing(&g), vol_msg(&g), cc_msg(&g), speed_msg(&g))
+            };
+            send(s, &[("nowPlaying", np), vm, cm, sm]);
         }
         "remoteDisconnected" => push(s, format!("disc\t{}", field(p, "name"))),
         "getNowPlaying" => {
@@ -255,6 +294,12 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         }
         "setPlaylist" | "updatePlaylist" => {
             let (v, t, i, ids, list) = (field(p, "videoId"), field(p, "currentTime"), field(p, "currentIndex"), field(p, "videoIds"), field(p, "listId"));
+            // lecture en boucle (champ dont le nom contient « loop ») : transmise à la TV
+            if let Some((k, x)) = p.as_object().and_then(|m| m.iter().find(|(k, _)| k.to_lowercase().contains("loop"))) {
+                let on = matches!(x, Value::Bool(true)) || x.as_str().is_some_and(|s| !matches!(s, "" | "0" | "false" | "LOOP_MODE_OFF" | "OFF"));
+                println!("cast : {name} {k}={x}");
+                push(s, format!("loop\t{}", on as u8));
+            }
             s.st.lock().unwrap().list_id = list;
             if name == "setPlaylist" && v.len() == 11 {
                 push(s, format!("p\t{v}\t{}\t{}\t{ids}", t.parse::<f64>().unwrap_or(0.0), i.parse::<i64>().unwrap_or(0)));
@@ -271,18 +316,64 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         "setVolume" => {
             let v = field(p, "volume");
             push(s, format!("vol\t{v}"));
+            if let Ok(x) = v.parse::<f64>() {
+                s.st.lock().unwrap().vol = x.round().clamp(0.0, 100.0) as u32;
+            }
             send(s, &[("onVolumeChanged", vec![("volume", v), ("muted", "false".into())])]);
         }
         // sous-titres choisis sur le téléphone : langue transmise à la TV (vide = désactivés)
         "setSubtitlesTrack" => {
             let lang = field(p, "languageCode");
             push(s, format!("cc\t{lang}"));
+            s.st.lock().unwrap().cc = lang.clone();
             send(s, &[("onSubtitlesTrackChanged", vec![("videoId", field(p, "videoId")), ("languageCode", lang)])]);
         }
-        "getVolume" => send(s, &[("onVolumeChanged", vec![("volume", "100".into()), ("muted", "false".into())])]),
+        // le téléphone demande l'état : ce qui est vraiment affiché sur la TV (sans réponse, il les croit coupés)
+        "getSubtitlesTrack" => {
+            let m = cc_msg(&s.st.lock().unwrap());
+            send(s, &[m]);
+        }
+        "getVolume" => {
+            let m = vol_msg(&s.st.lock().unwrap());
+            send(s, &[m]);
+        }
+        "setPlaybackSpeed" => {
+            let sp = field(p, "playbackSpeed").parse::<f64>().unwrap_or(1.0).clamp(0.25, 4.0);
+            push(s, format!("speed\t{sp}"));
+            let m = {
+                let mut g = s.st.lock().unwrap();
+                g.speed = sp;
+                speed_msg(&g)
+            };
+            send(s, &[m]);
+        }
+        "getPlaybackSpeed" => {
+            let m = speed_msg(&s.st.lock().unwrap());
+            send(s, &[m]);
+        }
+        // télécommande du téléphone : flèches, OK, retour
+        "dpadCommand" => {
+            let k = field(p, "key");
+            if matches!(k.as_str(), "UP" | "DOWN" | "LEFT" | "RIGHT" | "ENTER" | "BACK") {
+                push(s, format!("key\t{k}"));
+            } else {
+                println!("cast : dpadCommand inconnu {p}");
+            }
+        }
+        // recherche vocale du téléphone : le texte reconnu lance la recherche sur la TV
+        "voiceCommand" => {
+            let t = voice_text(p);
+            println!("cast : voiceCommand {}", p.to_string().chars().take(300).collect::<String>());
+            if !t.trim().is_empty() {
+                push(s, format!("vq\t{}", t.replace(['\t', '\n'], " ")));
+            } else if p.to_string().to_lowercase().contains("start") {
+                push(s, "vlisten".into());
+            }
+        }
+        "onUserActivity" | "getDiscoveryDeviceId" | "getPartyGamesMode" | "getReceiverStatus" => {}
         "setAutoplayMode" => send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]),
         "noop" => {}
-        _ => println!("cast : message {name} ignoré"),
+        _ => println!("cast : message {name} ignoré ({})", p.to_string().chars().take(300).collect::<String>()),
     }
 }
 
@@ -460,24 +551,36 @@ pub fn poll(dev: &str, name: &str) -> Result<String, String> {
 }
 
 /// État de la lecture sur la TV, retransmis aux téléphones connectés.
-pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64) -> Result<String, String> {
+pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u32>, cc: Option<&str>) -> Result<String, String> {
     let s = screen(dev)?;
-    let (np, sc) = {
+    let (np, sc, extra) = {
         let mut g = s.st.lock().unwrap();
         let changed = g.now.0 != v;
         g.now = (v.to_owned(), t, d, st, i);
+        // volume et sous-titres de la TV : les téléphones suivent (changés sur la TV elle-même aussi)
+        let mut extra = Vec::new();
+        if let Some(x) = vol.filter(|x| *x != g.vol) {
+            g.vol = x;
+            extra.push(vol_msg(&g));
+        }
+        if let Some(c) = cc.filter(|c| *c != g.cc) {
+            g.cc = c.to_owned();
+            extra.push(cc_msg(&g));
+        }
         if g.sid.is_empty() {
             return Ok(String::new());
         }
-        (if changed { now_playing(&g) } else { vec![] }, state_change(&g))
+        (if changed { now_playing(&g) } else { vec![] }, state_change(&g), extra)
     };
     let s2 = s.clone();
     std::thread::spawn(move || {
-        if np.is_empty() {
-            send(&s2, &[("onStateChange", sc)]);
-        } else {
-            send(&s2, &[("nowPlaying", np), ("onStateChange", sc)]);
+        let mut m = Vec::new();
+        if !np.is_empty() {
+            m.push(("nowPlaying", np));
         }
+        m.push(("onStateChange", sc));
+        m.extend(extra);
+        send(&s2, &m);
     });
     Ok(String::new())
 }

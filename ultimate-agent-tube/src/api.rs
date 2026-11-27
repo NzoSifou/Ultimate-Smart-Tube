@@ -132,6 +132,11 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
         rating,
         ts(sn["publishedAt"].as_str().unwrap_or("")),
     );
+    // vidéo de sa propre chaîne : pas de bouton S'abonner
+    if a.id == ch {
+        o.push_str("O 1
+");
+    }
     // nombre de commentaires et @identifiant de la chaîne (fiche façon appli TV)
     o.push_str(&format!("m {}\nh {}\n", num(&st["commentCount"]), clean(c["snippet"]["customUrl"].as_str().unwrap_or(""))));
     for l in sn["localized"]["description"].as_str().or(sn["description"].as_str()).unwrap_or("").lines() {
@@ -143,7 +148,16 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
 }
 
 /// Commentaires (les plus pertinents d'abord) : « m TAB auteur TAB j'aime TAB date TAB réponses TAB texte », puis « n jeton ».
-pub fn comments(_a: &Acct, id: &str, page: &str) -> Result<String, String> {
+/// Commentaires publiés depuis la TV : (compte, vidéo) → (id, date, texte), affichés en tête (comme l'appli, où on
+/// voit le sien en premier).
+static MINE: Mutex<Option<HashMap<(String, String), Vec<(String, i64, String)>>>> = Mutex::new(None);
+
+pub fn my_comment(a: &Acct, v: &str, cid: &str, text: &str) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    MINE.lock().unwrap().get_or_insert_default().entry((a.id.clone(), v.to_owned())).or_default().insert(0, (cid.to_owned(), now, text.to_owned()));
+}
+
+pub fn comments(a: &Acct, id: &str, page: &str) -> Result<String, String> {
     // lecture des commentaires : l'autorisation OAuth « appareil » ne la permet pas (youtube.force-ssl refusé),
     // les commentaires étant publics, une clé d'API du projet suffit (secrets/api_key.txt)
     let key = std::fs::read_to_string("secrets/api_key.txt").map(|k| k.trim().to_owned()).unwrap_or_default();
@@ -162,7 +176,22 @@ pub fn comments(_a: &Acct, id: &str, page: &str) -> Result<String, String> {
         return Err(format!("commentaires : {}", v["error"]["message"].as_str().unwrap_or("erreur")));
     }
     let mut o = String::new();
-    for it in v["items"].as_array().into_iter().flatten() {
+    // première page : les commentaires du compte d'abord (publiés depuis la TV, puis ceux de la liste)
+    let items: Vec<&Value> = v["items"].as_array().map(|x| x.iter().collect()).unwrap_or_default();
+    let me = |it: &&Value| it["snippet"]["topLevelComment"]["snippet"]["authorChannelId"]["value"].as_str() == Some(a.id.as_str());
+    if page.is_empty() {
+        let mine = MINE.lock().unwrap().get_or_insert_default().get(&(a.id.clone(), id.to_owned())).cloned().unwrap_or_default();
+        let av = AVATARS.lock().unwrap().get_or_insert_default().get(&a.id).cloned().unwrap_or_default();
+        for (cid, t, text) in mine {
+            if items.iter().any(|it| it["id"].as_str() == Some(cid.as_str()) || (me(it) && it["snippet"]["topLevelComment"]["snippet"]["textOriginal"].as_str() == Some(text.as_str()))) {
+                continue;
+            }
+            o.push_str(&format!("m\t{}\t0\t{t}\t0\t{}\t{}\t{cid}\n", clean(&a.name).replace('\n', " "), clean(&text).replace('\n', " ⏎ "), clean(&av)));
+        }
+    }
+    let (mut first, rest): (Vec<&Value>, Vec<&Value>) = if page.is_empty() { items.into_iter().partition(|it| me(it)) } else { (vec![], items) };
+    first.extend(rest);
+    for it in first {
         let c = &it["snippet"]["topLevelComment"]["snippet"];
         o.push_str(&format!(
             "m\t{}\t{}\t{}\t{}\t{}\t{}\n",

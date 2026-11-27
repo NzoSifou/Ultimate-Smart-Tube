@@ -463,7 +463,9 @@ fn handle(mut s: TcpStream) {
         "/v1/cast/state" => dev(&q).and_then(|d| {
             let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             let v = q.get("v").copied().filter(|v| v.len() == 11).unwrap_or("");
-            cast::state(d, v, f("t"), f("d"), f("st") as i32, f("i") as i64)
+            let vol = q.get("vol").and_then(|x| x.parse::<u32>().ok()).map(|x| x.min(100));
+            let cc = q.get("cc").map(|c| if *c == "-" { "" } else { *c }).filter(|c| c.len() < 20 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+            cast::state(d, v, f("t"), f("d"), f("st") as i32, f("i") as i64, vol, cc)
         }),
         "/v1/cast/code" => dev(&q).and_then(|d| cast::code(d, &pct(q.get("name").copied().unwrap_or("")))),
         "/v1/cast/pair" => dev(&q).and_then(|d| cast::pair(d, q.get("code").copied().unwrap_or(""), &pct(q.get("name").copied().unwrap_or("")))),
@@ -600,7 +602,16 @@ fn handle(mut s: TcpStream) {
         "/v1/menu_undo" => acct_of(&q).and_then(|a| home::menu_undo(&a, vid(&q)?, q.get("i").and_then(|x| x.parse().ok()).unwrap_or(usize::MAX))),
         "/v1/comment_post" => dev(&q).and_then(|d| {
             let t = pct(q.get("t").copied().unwrap_or("")).replace(['\r'], "");
-            if t.trim().is_empty() || t.len() > 9000 { Err("texte vide".into()) } else { history::comment_post(d, &body_in, vid(&q)?, t.trim()) }
+            if t.trim().is_empty() || t.len() > 9000 {
+                Err("texte vide".into())
+            } else {
+                let r = history::comment_post(d, &body_in, vid(&q)?, t.trim());
+                if let (Ok(s), Ok(a)) = (&r, acct_of(&q)) {
+                    let cid = s.lines().find_map(|l| l.strip_prefix("i ")).unwrap_or("");
+                    api::my_comment(&a, vid(&q)?, cid, t.trim());
+                }
+                r
+            }
         }),
         // action sur un commentaire (J'aime, Je n'aime pas, réponse dictée), par la session web du compte
         "/v1/comment_act" => dev(&q).and_then(|d| {

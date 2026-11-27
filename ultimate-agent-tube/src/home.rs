@@ -292,7 +292,11 @@ pub fn menu(a: &Acct, id: &str) -> Result<String, String> {
             } else if let Some(x) = find(cmd, "browseEndpoint") {
                 json!({"browseEndpoint": x})
             } else if let Some(x) = find(cmd, "feedbackEndpoint") {
-                json!({"feedbackEndpoint": x})
+                // annulation (« Vidéo masquée · Annuler ») : jeton rangé avec l'encart de l'appli TV, s'il est là
+                match find(x, "token").and_then(|t| t.as_str()).and_then(|t| undo_near(&v, t)) {
+                    Some(u) => json!({"feedbackEndpoint": x, "undoToken": u}),
+                    None => json!({"feedbackEndpoint": x}),
+                }
             } else {
                 continue;
             };
@@ -333,6 +337,24 @@ pub fn menu(a: &Acct, id: &str) -> Result<String, String> {
     Ok(o)
 }
 
+/// Le plus petit objet qui contient la chaîne `tok` et un « undoToken » : ce jeton (encart d'annulation d'un avis).
+fn undo_near(v: &Value, tok: &str) -> Option<String> {
+    fn has(v: &Value, t: &str) -> bool {
+        match v {
+            Value::String(s) => s == t,
+            Value::Object(m) => m.values().any(|x| has(x, t)),
+            Value::Array(a) => a.iter().any(|x| has(x, t)),
+            _ => false,
+        }
+    }
+    let kids: Vec<&Value> = match v {
+        Value::Object(m) => m.values().collect(),
+        Value::Array(a) => a.iter().collect(),
+        _ => return None,
+    };
+    kids.into_iter().find_map(|x| undo_near(x, tok)).or_else(|| if has(v, tok) { find(v, "undoToken").and_then(|u| u.as_str()).map(str::to_owned) } else { None })
+}
+
 /// Annule un avis donné par l'entrée `i` (« Masquer », « Pas intéressé »…) : jeton « undo » de son action, comme le
 /// bouton « Annuler » de l'appli TV.
 pub fn menu_undo(a: &Acct, id: &str, i: usize) -> Result<String, String> {
@@ -341,7 +363,10 @@ pub fn menu_undo(a: &Acct, id: &str, i: usize) -> Result<String, String> {
         g.as_ref().and_then(|m| m.get(&a.id)).and_then(|m| m.get(id)).and_then(|v| v.get(i)).map(|x| x.1.clone()).ok_or("menu inconnu")?
     };
     let tok = acct::token(a)?;
-    let undo = find(&ep, "undoToken").and_then(|x| x.as_str()).ok_or_else(|| format!("pas de jeton d'annulation ({})", ep.to_string().chars().take(300).collect::<String>()))?;
+    let Some(undo) = find(&ep, "undoToken").and_then(|x| x.as_str()) else {
+        println!("menu {id} : pas de jeton d'annulation ({})", ep.to_string().chars().take(600).collect::<String>());
+        return Err("YouTube ne propose pas d'annuler cet avis".into());
+    };
     call("feedback", &tok, json!({"context": ctx(), "feedbackTokens": [undo], "isFeedbackTokenUnencrypted": false, "shouldMerge": false}))?;
     println!("menu {id} « {} » : avis {i} annulé", a.name);
     Ok("ok Annulé\n".into())
@@ -361,7 +386,19 @@ pub fn menu_do(a: &Acct, id: &str, i: usize) -> Result<String, String> {
     let tok = acct::token(a)?;
     let msg = if let Some(fb) = ep.get("feedbackEndpoint") {
         let t = fb["feedbackToken"].as_str().ok_or("avis sans jeton")?;
-        call("feedback", &tok, json!({"context": ctx(), "feedbackTokens": [t]}))?;
+        let r = call("feedback", &tok, json!({"context": ctx(), "feedbackTokens": [t]}))?;
+        // jeton d'annulation renvoyé avec la réponse : gardé pour le bouton « Annuler »
+        if find(&ep, "undoToken").is_none() {
+            match find(&r, "undoToken").and_then(|u| u.as_str()) {
+                Some(u) => {
+                    let mut g = MENUS.lock().unwrap();
+                    if let Some(x) = g.get_or_insert_default().get_mut(&a.id).and_then(|m| m.get_mut(id)).and_then(|v| v.get_mut(i)) {
+                        x.1["undoToken"] = json!(u);
+                    }
+                }
+                None => println!("menu {id} : avis sans jeton d'annulation (réponse {})", r.to_string().chars().take(400).collect::<String>()),
+            }
+        }
         find(&fb["actions"], "title").map(text).filter(|s| !s.is_empty()).unwrap_or_else(|| "Merci, c'est noté".into())
     } else if let Some(pe) = ep.get("playlistEditEndpoint") {
         call("browse/edit_playlist", &tok, json!({"context": ctx(), "playlistId": pe["playlistId"], "actions": pe["actions"]}))?;
@@ -770,6 +807,11 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
         if let Some(s) = b["subscribeButtonRenderer"]["subscribed"].as_bool() {
             o.push_str(&format!("S {}\n", s as u8));
         }
+    }
+    // sa propre chaîne : pas d'abonnement possible (pas de bouton)
+    if a.id == ch {
+        o.push_str("O 1
+");
     }
     if let Ok(c) = crate::api::channel_info(&tok, ch, "snippet,statistics") {
         let pubd = c["snippet"]["publishedAt"].as_str().unwrap_or("");

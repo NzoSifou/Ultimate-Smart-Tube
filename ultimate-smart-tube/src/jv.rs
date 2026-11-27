@@ -9,7 +9,7 @@ static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
 static M: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
 
-const SIG: [(&str, &str); 18] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V"), ("wn", "(Ljava/lang/String;)V"), ("notif", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")];
+const SIG: [(&str, &str); 20] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V"), ("wn", "(Ljava/lang/String;)V"), ("notif", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), ("ch", "(Ljava/lang/String;)V"), ("gv", "()I")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -192,6 +192,29 @@ pub fn watch_next(data: &str) {
         let js = ((**e).NewStringUTF.unwrap())(e, c.as_ptr());
         let a = [jvalue { l: js }];
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(16), a.as_ptr());
+        ((**e).DeleteLocalRef.unwrap())(e, js);
+        exc(e);
+    }
+}
+
+/// Volume multimédia de la TV en % (-1 : inconnu).
+pub fn volume_get() -> i32 {
+    unsafe {
+        let e = env();
+        let r = ((**e).CallStaticIntMethodA.unwrap())(e, CLS.load(Relaxed), mid(19), [].as_ptr());
+        if exc(e) { -1 } else { r }
+    }
+}
+
+/// Chaînes de l'écran d'accueil d'Android TV (lanceur) : blocs « #clé TAB nom » suivis des vidéos
+/// « id TAB titre TAB durée_ms TAB position_ms ». Fil de l'interface seulement.
+pub fn channels(data: &str) {
+    unsafe {
+        let e = env();
+        let c = CString::new(data.replace('\0', "")).unwrap();
+        let js = ((**e).NewStringUTF.unwrap())(e, c.as_ptr());
+        let a = [jvalue { l: js }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(18), a.as_ptr());
         ((**e).DeleteLocalRef.unwrap())(e, js);
         exc(e);
     }

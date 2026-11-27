@@ -400,7 +400,7 @@ pub unsafe extern "system" fn Java_u_t_A_kd(_env: *mut JNIEnv, _c: jclass, st: j
 /// Vidéo à ouvrir (rangée « Continuer à regarder » d'Android TV, notification d'une nouvelle vidéo).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_u_t_A_op(env: *mut JNIEnv, _c: jclass, id: jstring) {
-    if let Some(id) = unsafe { jstr(env, id) }.filter(|i| i.len() == 11) {
+    if let Some(id) = unsafe { jstr(env, id) }.filter(|i| i.len() == 11 || (i.starts_with("sec:") && i.len() < 20)) {
         l!("vidéo demandée par Android TV : {id}");
         ui::send(ui::Ev::Open(id));
     }

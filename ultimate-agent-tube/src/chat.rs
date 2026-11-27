@@ -2,8 +2,9 @@
 //!
 //! GET /v1/chat?id=<vidéo>            → premier jeton (« chat en direct », tous les messages)
 //! GET /v1/chat?id=<vidéo>&c=<jeton>  → nouveaux messages
-//! Réponse : « c jeton », « w attente_ms », puis « m auteur TAB message » (« $ auteur TAB montant TAB message »
-//! pour un Super Chat), dans l'ordre d'arrivée.
+//! Réponse : « c jeton », « w attente_ms », puis « m auteur TAB message TAB avatar » (« $ auteur TAB montant TAB
+//! message TAB avatar TAB couleur de l'en-tête TAB couleur du corps » pour un Super Chat, couleurs en ARGB
+//! hexadécimal), dans l'ordre d'arrivée.
 use crate::yt::agent;
 use serde_json::{Value, json};
 
@@ -52,6 +53,12 @@ fn runs(v: &Value) -> String {
         .collect()
 }
 
+/// Avatar de l'auteur (la plus petite image d'au moins 64 px).
+fn photo(m: &Value) -> String {
+    let t = m["authorPhoto"]["thumbnails"].as_array();
+    t.and_then(|a| a.iter().find(|i| i["width"].as_u64() >= Some(64)).or(a.last())).and_then(|i| i["url"].as_str()).unwrap_or("").to_owned()
+}
+
 fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ").trim().to_owned()
 }
@@ -80,10 +87,19 @@ pub fn get(id: &str, cont: &str) -> Result<String, String> {
         if let Some(m) = it.get("liveChatTextMessageRenderer") {
             let t = clean(&runs(&m["message"]));
             if !t.is_empty() {
-                o.push_str(&format!("m {}\t{t}\n", clean(&runs(&m["authorName"]))));
+                o.push_str(&format!("m {}\t{t}\t{}\n", clean(&runs(&m["authorName"])), photo(m)));
             }
         } else if let Some(m) = it.get("liveChatPaidMessageRenderer") {
-            o.push_str(&format!("$ {}\t{}\t{}\n", clean(&runs(&m["authorName"])), clean(&runs(&m["purchaseAmountText"])), clean(&runs(&m["message"]))));
+            let col = |k: &str| format!("{:08x}", m[k].as_u64().unwrap_or(0xff1e88e5));
+            o.push_str(&format!(
+                "$ {}\t{}\t{}\t{}\t{}\t{}\n",
+                clean(&runs(&m["authorName"])),
+                clean(&runs(&m["purchaseAmountText"])),
+                clean(&runs(&m["message"])),
+                photo(m),
+                col("headerBackgroundColor"),
+                col("bodyBackgroundColor")
+            ));
         }
     }
     Ok(o)
