@@ -552,7 +552,12 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
                     return;
                 }
                 if let Some(sh) = m.get("shelfRenderer") {
-                    let title = find(&sh["headerRenderer"], "title").map(text).unwrap_or_default();
+                    let mut title = find(&sh["headerRenderer"], "title").map(text).unwrap_or_default();
+                    // sous-titre de la rangée (« Vidéos ajoutées ») : après \u{2}, affiché en dessous par la TV
+                    let sub = find(&sh["headerRenderer"], "subtitle").map(text).unwrap_or_default();
+                    if !sub.is_empty() && !title.is_empty() {
+                        title = format!("{title}\u{2}{sub}");
+                    }
                     let mut items = Vec::new();
                     tiles(&sh["content"], &mut items);
                     let cont = find(&sh["content"], "horizontalListRenderer").and_then(next_cont).or_else(|| any_cont(&sh["content"]));
