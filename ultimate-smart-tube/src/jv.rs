@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
-static M: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
+static M: [AtomicUsize; SIG.len()] = [const { AtomicUsize::new(0) }; SIG.len()];
 
 const SIG: [(&str, &str); 20] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V"), ("wn", "(Ljava/lang/String;)V"), ("notif", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), ("ch", "(Ljava/lang/String;)V"), ("gv", "()I")];
 
