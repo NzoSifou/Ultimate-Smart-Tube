@@ -39,6 +39,10 @@ const HELP: &str = "# Droits d'administrateur du serveur Ultimate Agent Tube
 #   *               salon, chambre    n'importe quel compte sur ces deux TV
 #
 # Les lignes commençant par # sont ignorées.
+#
+# Sécurité : chaque TV reçoit du serveur une clé secrète à son premier contact (gardée dans l'appli) et doit la
+# présenter pour avoir ses droits. Appli effacée ou réinstallée sur une TV déjà connue : retirer la valeur
+# « key » de cette TV dans data/tvs.json, puis relancer l'appli (elle en reçoit une nouvelle).
 ";
 
 pub fn unix() -> u64 {
@@ -355,7 +359,12 @@ pub fn page(hdr: &str, dev: &str) -> Result<String, String> {
     let tv = &hdr_parts(hdr).0;
     let mut o = String::new();
     let me = code(tv);
-    let Some(rule) = rule_for(tv, dev).filter(|_| trusted(hdr)) else {
+    if rule_for(tv, dev).is_some() && !trusted(hdr) {
+        o.push_str(&format!("A 0\tCette TV ({me}) n'a pas présenté sa clé secrète : droits refusés. Si l'appli a été effacée, retirez sa clé (champ « key ») dans data/tvs.json sur le serveur, puis relancez l'appli\n"));
+        o.push_str(&format!("i\tNom de code de cette TV\t{me}\n"));
+        return Ok(o);
+    }
+    let Some(rule) = rule_for(tv, dev) else {
         o.push_str(&format!("A 0\tPas d'accès administrateur. Sur le serveur, ajoutez dans {RULES} une ligne avec l'e-mail du compte et le nom de code de cette TV : {me}\n"));
         o.push_str(&format!("i\tNom de code de cette TV\t{me}\n"));
         if let Some(m) = email_of(dev) {
