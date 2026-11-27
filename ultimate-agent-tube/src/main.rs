@@ -413,9 +413,11 @@ fn handle(mut s: TcpStream) {
         "/v1/prefs/put" => acct_of(&q).and_then(|a| prefs::put(&a.id, &body_in)),
         "/v1/prefs/backup" => acct_of(&q).and_then(|a| prefs::backup(&a.id, &body_in)),
         "/v1/prefs/restore" => acct_of(&q).and_then(|a| prefs::restore(&a.id)),
-        "/v1/admin" => dev(&q).and_then(|d| admin::page(&tv, d)),
-        "/v1/admin/set" => dev(&q).and_then(|d| admin::set_opt(&tv, d, q.get("k").copied().unwrap_or(""), &pct(q.get("v").copied().unwrap_or("")))),
-        "/v1/admin/do" => dev(&q).and_then(|d| admin::act(&tv, d, q.get("a").copied().unwrap_or(""))),
+        "/v1/admin" => dev(&q).and_then(|d| admin::page(&tvh, d)),
+        "/v1/admin/set" => dev(&q).and_then(|d| admin::set_opt(&tvh, d, q.get("k").copied().unwrap_or(""), &pct(q.get("v").copied().unwrap_or("")))),
+        "/v1/admin/do" => dev(&q).and_then(|d| admin::act(&tvh, d, q.get("a").copied().unwrap_or(""))),
+        // clé secrète de la TV, donnée une seule fois (premier contact)
+        "/v1/tvkey" => admin::tv_key(&tvh),
         "/v1/login/start" => dev(&q).and_then(acct::login_start).map(|(c, u, x)| format!("c {c}\nu {u}\nx {x}\n")),
         "/v1/login/status" => dev(&q).map(|d| format!("s {}\n", acct::login_status(d))),
         "/v1/logout" => dev(&q).map(|d| {
@@ -605,6 +607,14 @@ fn handle(mut s: TcpStream) {
             let c = q.get("c").copied().filter(|c| !c.is_empty() && c.len() < 80 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))).ok_or("commentaire manquant")?;
             let t = pct(q.get("t").copied().unwrap_or("")).replace('\r', "");
             history::comment_act(d, vid(&q)?, c, q.get("a").copied().unwrap_or(""), t.trim())
+        }),
+        // signaler un commentaire (session web) : motifs, puis envoi du motif choisi (confirmé sur la TV)
+        "/v1/comment_report" => dev(&q).and_then(|d| {
+            let c = q.get("c").copied().filter(|c| !c.is_empty() && c.len() < 80 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))).ok_or("commentaire manquant")?;
+            match q.get("r").copied().filter(|r| !r.is_empty() && r.len() < 40 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')) {
+                Some(r) => history::comment_report(d, vid(&q)?, c, r),
+                None => history::comment_report_reasons(d, vid(&q)?, c),
+            }
         }),
         "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
         "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),

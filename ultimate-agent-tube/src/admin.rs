@@ -67,6 +67,8 @@ struct Tv {
     ver: String,
     devs: Vec<String>,
     seen: u64,
+    /// empreinte (SHA-256) de la clé secrète donnée à la TV à son premier contact (vide : pas encore donnée)
+    key: String,
 }
 
 static TVS: Mutex<Option<HashMap<String, Tv>>> = Mutex::new(None);
@@ -85,6 +87,7 @@ fn with_tvs<R>(f: impl FnOnce(&mut HashMap<String, Tv>) -> R) -> R {
                         ver: t["ver"].as_str().unwrap_or("").into(),
                         devs: t["devs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(str::to_owned)).collect(),
                         seen: t["seen"].as_u64().unwrap_or(0),
+                        key: t["key"].as_str().unwrap_or("").into(),
                     },
                 );
             }
@@ -96,15 +99,65 @@ fn with_tvs<R>(f: impl FnOnce(&mut HashMap<String, Tv>) -> R) -> R {
 
 
 /// Requête d'une TV (en-tête X-UT-TV) pour un de ses profils : mémorisée (liste des TV, droits).
-pub fn seen(hdr: &str, dev: &str) {
-    let mut it = hdr.splitn(3, ' ');
+/// En-tête X-UT-TV : « identifiant version nom clé » (nom encodé, sans espace ; clé : vide avant le premier
+/// contact).
+fn hdr_parts(hdr: &str) -> (String, String, String, String) {
+    let mut it = hdr.split(' ');
     let tv: String = it.next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
+    let ver: String = it.next().unwrap_or("").chars().filter(|c| !c.is_control()).take(40).collect();
+    let name = it.next().filter(|n| *n != "-").unwrap_or("").to_owned();
+    let key: String = it.next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
+    (tv, ver, name, key)
+}
+
+fn sha(s: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, s.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// La TV de l'en-tête présente-t-elle bien sa clé ? (une TV qui n'en a pas encore reçu n'est pas reconnue)
+pub fn trusted(hdr: &str) -> bool {
+    let (tv, _, _, key) = hdr_parts(hdr);
+    !key.is_empty() && with_tvs(|m| m.get(&tv).is_some_and(|t| !t.key.is_empty() && t.key == sha(&key)))
+}
+
+/// Clé secrète d'une TV, donnée une seule fois (premier contact) : la TV la garde et la joint à ses requêtes ;
+/// ses droits d'administrateur en dépendent (un appareil qui imite son identifiant n'a pas la clé).
+pub fn tv_key(hdr: &str) -> Result<String, String> {
+    let (tv, ..) = hdr_parts(hdr);
+    if tv.len() < 6 {
+        return Err("TV inconnue".into());
+    }
+    let mut b = [0u8; 24];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| "aléa indisponible".to_owned())?;
+    let key: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let ok = with_tvs(|m| {
+        let t = m.entry(tv.clone()).or_default();
+        if t.key.is_empty() {
+            t.key = sha(&key);
+            true
+        } else {
+            false
+        }
+    });
+    if !ok {
+        return Err("clé déjà donnée à cette TV".into());
+    }
+    std::thread::spawn(save_tvs);
+    println!("TV {} : clé donnée (premier contact)", code(&tv));
+    Ok(format!("k {key}\n"))
+}
+
+pub fn seen(hdr: &str, dev: &str) {
+    let (tv, ver, name, _) = hdr_parts(hdr);
     if tv.len() < 6 {
         return;
     }
-    let ver: String = it.next().unwrap_or("").chars().filter(|c| !c.is_control()).take(40).collect();
+    // TV qui a déjà sa clé : une requête sans la bonne clé n'est pas prise en compte (identifiant imité)
+    if with_tvs(|m| m.get(&tv).is_some_and(|t| !t.key.is_empty())) && !trusted(hdr) {
+        return;
+    }
     // « nom donné à la TV|fabricant modèle » : « nom (modèle) »
-    let name = crate::pct(it.next().unwrap_or(""));
+    let name = crate::pct(&name);
     let name = match name.split_once('|') {
         Some((n, m)) if !n.trim().is_empty() => format!("{} ({})", n.trim(), m.trim()),
         Some((_, m)) => m.trim().to_owned(),
@@ -134,7 +187,7 @@ pub fn seen(hdr: &str, dev: &str) {
 
 fn save_tvs() {
     let snap = with_tvs(|m| m.clone());
-    let v: serde_json::Map<String, Value> = snap.iter().map(|(k, t)| (k.clone(), json!({"name": t.name, "ver": t.ver, "devs": t.devs, "seen": t.seen}))).collect();
+    let v: serde_json::Map<String, Value> = snap.iter().map(|(k, t)| (k.clone(), json!({"name": t.name, "ver": t.ver, "devs": t.devs, "seen": t.seen, "key": t.key}))).collect();
     if fs::write(format!("{TVS_DB}.tmp"), serde_json::to_string_pretty(&Value::Object(v)).unwrap_or_default()).is_ok() {
         let _ = fs::rename(format!("{TVS_DB}.tmp"), TVS_DB);
     }
@@ -298,10 +351,11 @@ pub const OPTS: &[Opt] = &[
 ///   i TAB titre TAB valeur   information
 ///   c TAB clé TAB titre TAB description TAB valeur TAB libellé=valeur|…
 ///   a TAB id TAB titre TAB description TAB bouton TAB question de confirmation
-pub fn page(tv: &str, dev: &str) -> Result<String, String> {
+pub fn page(hdr: &str, dev: &str) -> Result<String, String> {
+    let tv = &hdr_parts(hdr).0;
     let mut o = String::new();
     let me = code(tv);
-    let Some(rule) = rule_for(tv, dev) else {
+    let Some(rule) = rule_for(tv, dev).filter(|_| trusted(hdr)) else {
         o.push_str(&format!("A 0\tPas d'accès administrateur. Sur le serveur, ajoutez dans {RULES} une ligne avec l'e-mail du compte et le nom de code de cette TV : {me}\n"));
         o.push_str(&format!("i\tNom de code de cette TV\t{me}\n"));
         if let Some(m) = email_of(dev) {
@@ -338,13 +392,17 @@ pub fn page(tv: &str, dev: &str) -> Result<String, String> {
     Ok(o)
 }
 
-fn need(tv: &str, dev: &str) -> Result<String, String> {
-    rule_for(tv, dev).ok_or_else(|| "accès administrateur refusé".to_owned())
+fn need(hdr: &str, dev: &str) -> Result<String, String> {
+    if !trusted(hdr) {
+        return Err("TV non reconnue (clé absente ou fausse)".into());
+    }
+    rule_for(&hdr_parts(hdr).0, dev).ok_or_else(|| "accès administrateur refusé".to_owned())
 }
 
 /// Réglage modifié depuis la TV (administrateur seulement, valeur parmi les choix).
-pub fn set_opt(tv: &str, dev: &str, k: &str, v: &str) -> Result<String, String> {
-    let rule = need(tv, dev)?;
+pub fn set_opt(hdr: &str, dev: &str, k: &str, v: &str) -> Result<String, String> {
+    let rule = need(hdr, dev)?;
+    let tv = &hdr_parts(hdr).0;
     let o = OPTS.iter().find(|o| o.0 == k).ok_or("réglage inconnu")?;
     if !o.3.iter().any(|x| x.1 == v) {
         return Err("valeur invalide".into());
@@ -355,8 +413,9 @@ pub fn set_opt(tv: &str, dev: &str, k: &str, v: &str) -> Result<String, String> 
 }
 
 /// Action depuis la TV (administrateur seulement).
-pub fn act(tv: &str, dev: &str, a: &str) -> Result<String, String> {
-    let rule = need(tv, dev)?;
+pub fn act(hdr: &str, dev: &str, a: &str) -> Result<String, String> {
+    let rule = need(hdr, dev)?;
+    let tv = &hdr_parts(hdr).0;
     println!("administration : action {a} (TV {}, règle « {rule} »)", code(tv));
     match a {
         "home" => {

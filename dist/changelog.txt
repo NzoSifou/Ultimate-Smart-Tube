@@ -1,2 +1,3 @@
-- SponsorBlock : pastille colorée sur les miniatures des vidéos entièrement sponsorisées, d'autopromotion ou en accès exclusif, et à gauche du titre dans le lecteur
-- Pages de chaîne : couvertures des séries (Shows)
+- Signaler un commentaire (motifs de YouTube, confirmation avant l'envoi)
+- Lecture : après des refus répétés de YouTube (403), adresses neuves et reprise au même endroit
+- Administration du serveur : chaque TV reçoit une clé secrète du serveur

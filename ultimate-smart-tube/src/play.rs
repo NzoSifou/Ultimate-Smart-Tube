@@ -340,10 +340,13 @@ fn range(c: &mut Option<net::Conn>, host: &str, path: &str, b: &mut Blk, end: u6
 }
 
 fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, tag: String) {
-    let (host0, path0) = net::split(&url);
+    let mut cur = url.to_string();
+    let (mut host0, mut path0) = net::split(&cur);
     let mut c: Option<net::Conn> = None;
     let mut tmp = vec![0u8; 1 << 16];
     let mut fails = 0;
+    // refus 403 d'affilée au milieu du fichier, et adresses neuves déjà demandées
+    let (mut f403, mut renewed) = (0u32, 0u32);
     while !p.dead() && !sh.dead.load(Relaxed) {
         if !p.wait_room(max) {
             break;
@@ -387,6 +390,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                         l!("{tag} premiers octets {} ms", ms());
                     }
                     fails = 0;
+                    f403 = 0;
                 }
                 Ok(Some(loc)) => {
                     let (h, pp) = net::split(&loc);
@@ -417,6 +421,25 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                     c = None;
                     rc = None;
                     rd = None;
+                    // adresses refusées (expirées, ou retirées par YouTube) : deux 403 d'affilée → adresses neuves
+                    // demandées au serveur pour le même format, et reprise au même octet (2 fois au plus)
+                    if e.to_string() == "http 403" {
+                        f403 += 1;
+                        if f403 >= 2 && renewed < 2 {
+                            renewed += 1;
+                            f403 = 0;
+                            match net::refresh_url(&cur) {
+                                Some(nu) => {
+                                    l!("{tag} 403 à répétition à {} : adresses neuves, reprise au même endroit", b.got);
+                                    cur = nu;
+                                    (host0, path0) = net::split(&cur);
+                                    fails = 0;
+                                    continue;
+                                }
+                                None => l!("{tag} 403 : pas d'adresse neuve pour ce format"),
+                            }
+                        }
+                    }
                     fails += 1;
                     if fails > 6 {
                         sh.dead.store(true, Relaxed);

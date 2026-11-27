@@ -735,6 +735,8 @@ struct CmTok {
     dislike: String,
     undislike: String,
     reply: String,
+    /// paramètres du panneau « Signaler » (PAabuse_report) du commentaire
+    report: String,
 }
 
 /// Jetons des commentaires déjà vus : (compte TV, commentaire) → (instant, jetons). Valables 30 min.
@@ -775,7 +777,8 @@ fn cm_tokens(dev: &str, c: &str, v: &str, cid: &str) -> Result<CmTok, String> {
             if let Some(t) = m["payload"].get("engagementToolbarSurfaceEntityPayload") {
                 let key = m["entityKey"].as_str().or(t["key"].as_str()).unwrap_or("").to_owned();
                 let reply = find_key(&t["replyCommand"], "createReplyParams").and_then(|x| x.as_str()).unwrap_or("").to_owned();
-                bars.insert(key, CmTok { like: cmd(t, "likeCommand"), unlike: cmd(t, "unlikeCommand"), dislike: cmd(t, "dislikeCommand"), undislike: cmd(t, "undislikeCommand"), reply });
+                let report = find_key(&t["menuCommand"], "globalConfiguration").and_then(|g| g["params"].as_str()).unwrap_or("").to_owned();
+                bars.insert(key, CmTok { like: cmd(t, "likeCommand"), unlike: cmd(t, "unlikeCommand"), dislike: cmd(t, "dislikeCommand"), undislike: cmd(t, "undislikeCommand"), reply, report });
             }
         }
         // commentaires de la page : identifiant → barre
@@ -839,58 +842,6 @@ fn cm_tokens(dev: &str, c: &str, v: &str, cid: &str) -> Result<CmTok, String> {
 pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Result<String, String> {
     let c = session(dev, "")?;
     // DIAG temporaire (lecture seule) : où le site range le signalement d'un commentaire
-    if act == "probe" {
-        let r = innertube("next", &c, json!({"videoId": v}))?;
-        let mut tok = find_key(&r, "continuationCommand").and_then(|x| x["token"].as_str()).unwrap_or("").to_owned();
-        let mut ss = Vec::new();
-        fn sections<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
-            match v {
-                Value::Object(m) => {
-                    if let Some(s) = m.get("itemSectionRenderer") {
-                        out.push(s);
-                    }
-                    m.values().for_each(|x| sections(x, out));
-                }
-                Value::Array(a) => a.iter().for_each(|x| sections(x, out)),
-                _ => {}
-            }
-        }
-        sections(&r, &mut ss);
-        if let Some(sec) = ss.into_iter().find(|s| s["sectionIdentifier"].as_str() == Some("comment-item-section")) {
-            tok = find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).unwrap_or("").to_owned();
-        }
-        let r2 = innertube("next", &c, json!({"continuation": tok}))?;
-        let mut out: Vec<String> = Vec::new();
-        fn walk(v: &Value, path: String, out: &mut Vec<String>) {
-            match v {
-                Value::Object(m) => {
-                    for (k, x) in m {
-                        let lk = k.to_lowercase();
-                        if lk.contains("report") || lk.contains("flag") || lk.contains("abuse") {
-                            out.push(format!("{path}/{k} = {}", x.to_string().chars().take(700).collect::<String>()));
-                        }
-                        walk(x, format!("{path}/{k}"), out);
-                    }
-                }
-                Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, format!("{path}[{i}]"), out)),
-                Value::String(s) if s.to_lowercase().contains("signaler") || s.to_lowercase().contains("report") => out.push(format!("{path} = {}", s.chars().take(200).collect::<String>())),
-                _ => {}
-            }
-        }
-        let _ = walk;
-        let m = r2["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().and_then(|a| a.iter().find(|m| m["payload"].get("engagementToolbarSurfaceEntityPayload").is_some())).cloned().unwrap_or_default();
-        let params = find_key(&m["payload"]["engagementToolbarSurfaceEntityPayload"]["menuCommand"], "globalConfiguration").and_then(|g| g["params"].as_str()).unwrap_or("").to_owned();
-        let p = innertube("get_panel", &c, json!({"panelId": "PAabuse_report", "params": params}));
-        out.push(match p {
-            Ok(v) => format!("{}\n---\n{}", v["frameworkUpdates"], {
-                let mut keys: Vec<String> = v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-                keys.sort();
-                keys.join(",")
-            }),
-            Err(e) => format!("erreur get_panel : {e}"),
-        });
-        return Ok(out.join("\n") + "\n");
-    }
     let t = cm_tokens(dev, &c, v, cid)?;
     let action = match act {
         "like" => &t.like,
@@ -958,6 +909,121 @@ pub fn notifications(dev: &str) -> Result<Vec<(String, String)>, String> {
         })
         .take(20)
         .collect())
+}
+
+/// Formulaire « Signaler » d'un commentaire (comme le site : panneau PAabuse_report, puis le parcours
+/// « abuse_report_flow ») : clé de l'état du parcours, état, et pour chaque motif sa commande de navigation.
+#[derive(Clone)]
+struct ReportForm {
+    key: String,
+    state: Value,
+    reasons: Vec<(String, String, Value)>,
+}
+static REPORTS: Mutex<Option<HashMap<String, (std::time::Instant, ReportForm)>>> = Mutex::new(None);
+
+fn report_form(dev: &str, c: &str, v: &str, cid: &str) -> Result<ReportForm, String> {
+    let t = cm_tokens(dev, c, v, cid)?;
+    if t.report.is_empty() {
+        return Err("ce commentaire ne peut pas être signalé".into());
+    }
+    let p = innertube("get_panel", c, json!({"panelId": "PAabuse_report", "params": t.report}))?;
+    let mut reasons = Vec::new();
+    fn radios<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(r) = m.get("radioButtonItemViewModel") {
+                    out.push(r);
+                    return;
+                }
+                m.values().for_each(|x| radios(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| radios(x, out)),
+            _ => {}
+        }
+    }
+    let mut rs = Vec::new();
+    radios(&p, &mut rs);
+    for r in rs {
+        // motifs traités dans YouTube (pas ceux qui ouvrent une page d'aide, comme « Problème juridique »)
+        if r["command"]["innertubeCommand"]["getFlowCommand"].is_object() {
+            reasons.push((r["key"].as_str().unwrap_or("").to_owned(), r["text"].as_str().unwrap_or("").to_owned(), r["command"].clone()));
+        }
+    }
+    let m = p["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().and_then(|a| a.iter().find(|m| m["payload"]["flowStateEntity"].is_object())).ok_or("formulaire de signalement illisible")?;
+    if reasons.is_empty() {
+        return Err("aucun motif de signalement proposé".into());
+    }
+    Ok(ReportForm { key: m["entityKey"].as_str().unwrap_or("").to_owned(), state: m["payload"]["flowStateEntity"].clone(), reasons })
+}
+
+/// Motifs pour signaler un commentaire : « r CLÉ TAB libellé ».
+pub fn comment_report_reasons(dev: &str, v: &str, cid: &str) -> Result<String, String> {
+    let c = session(dev, "")?;
+    let f = report_form(dev, &c, v, cid)?;
+    let o = f.reasons.iter().map(|(k, t, _)| format!("r {k}\t{}\n", t.replace(['\t', '\n'], " "))).collect();
+    REPORTS.lock().unwrap().get_or_insert_default().insert(format!("{dev}/{cid}"), (std::time::Instant::now(), f));
+    Ok(o)
+}
+
+/// Signale un commentaire pour le motif `key` (choisi et confirmé sur la TV) : comme le site, l'état du parcours
+/// reçoit le motif et sa commande, puis il est envoyé à « flow » ; une page de détails éventuelle est passée
+/// (sans commentaire libre), jusqu'à la page de confirmation de YouTube.
+pub fn comment_report(dev: &str, v: &str, cid: &str, key: &str) -> Result<String, String> {
+    let c = session(dev, "")?;
+    let k = format!("{dev}/{cid}");
+    let cached = REPORTS.lock().unwrap().get_or_insert_default().get(&k).filter(|x| x.0.elapsed().as_secs() < 600).map(|x| x.1.clone());
+    let f = match cached {
+        Some(f) => f,
+        None => report_form(dev, &c, v, cid)?,
+    };
+    let (_, _, cmd) = f.reasons.iter().find(|r| r.0 == key).ok_or("motif inconnu")?.clone();
+    let mut state = f.state.clone();
+    let ar = &mut state["abuseReportFlowState"];
+    ar["reasonKey"] = json!(key);
+    ar["navigationEnabled"] = json!(true);
+    ar["isReportFormDirty"] = json!(true);
+    ar["navigationCommand"] = cmd.clone();
+    let mut gfc = cmd["innertubeCommand"]["getFlowCommand"].clone();
+    let mut ekey = gfc["flowStateEntityKey"].as_str().unwrap_or(&f.key).to_owned();
+    for step in 0..4 {
+        let body = json!({"flowId": gfc["flowId"], "targetId": gfc["targetId"], "flowState": state, "flowStateEntityKey": ekey});
+        let r = innertube("flow", &c, body)?;
+        let s = r.to_string();
+        let steps: Vec<String> = {
+            let mut v = Vec::new();
+            fn ids(x: &Value, out: &mut Vec<String>) {
+                match x {
+                    Value::Object(m) => {
+                        if let Some(s) = m.get("stepId").and_then(|s| s.as_str()) {
+                            out.push(s.to_owned());
+                        }
+                        m.values().for_each(|y| ids(y, out));
+                    }
+                    Value::Array(a) => a.iter().for_each(|y| ids(y, out)),
+                    _ => {}
+                }
+            }
+            ids(&r, &mut v);
+            v
+        };
+        println!("signalement de commentaire ({dev}) : étape {step}, réponse {:?}", steps);
+        if s.contains("reportFormConfirmationPageViewModel") {
+            REPORTS.lock().unwrap().get_or_insert_default().remove(&k);
+            return Ok("m Commentaire signalé à YouTube\n".into());
+        }
+        // étape suivante (page de détails) : nouvel état du parcours, et sa commande de navigation
+        let Some(m) = r["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().and_then(|a| a.iter().find(|m| m["payload"]["flowStateEntity"].is_object())) else { break };
+        state = m["payload"]["flowStateEntity"].clone();
+        ekey = m["entityKey"].as_str().unwrap_or(&ekey).to_owned();
+        let next = state["abuseReportFlowState"]["navigationCommand"]["innertubeCommand"]["getFlowCommand"].clone();
+        let next = if next.is_object() { next } else { find_key(&r["content"], "getFlowCommand").cloned().unwrap_or(Value::Null) };
+        if !next.is_object() {
+            break;
+        }
+        state["abuseReportFlowState"]["navigationEnabled"] = json!(true);
+        gfc = next;
+    }
+    Err("YouTube n'a pas confirmé le signalement".into())
 }
 
 /// Change les notifications d'une chaîne (jeton d'un choix donné par `notif_get`).

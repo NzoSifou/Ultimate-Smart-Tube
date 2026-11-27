@@ -24,13 +24,42 @@ pub fn tv_code() -> String {
     TVID.get().map(|t| t.chars().take(6).collect::<String>().to_ascii_lowercase()).unwrap_or_default()
 }
 
+/// Clé secrète de la TV, donnée par le serveur au premier contact (droits d'administrateur).
+static TVKEY: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Clé de la TV : lue dans ses fichiers, sinon demandée au serveur (une seule fois) et gardée.
+pub fn ensure_key(base: &str, srv: &str) {
+    if !TVKEY.lock().unwrap().is_empty() {
+        return;
+    }
+    let f = format!("{base}/tvkey.txt");
+    let k = std::fs::read_to_string(&f).ok().map(|s| s.trim().to_owned()).filter(|s| s.len() >= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let k = match k {
+        Some(k) => k,
+        None => match http(srv, "/v1/tvkey") {
+            Ok(b) => {
+                let Some(k) = String::from_utf8_lossy(&b).lines().find_map(|l| l.strip_prefix("k ")).map(|k| k.trim().to_owned()) else { return };
+                let _ = std::fs::write(&f, &k);
+                crate::l!("clé de la TV reçue du serveur");
+                k
+            }
+            Err(e) => {
+                crate::l!("clé de la TV : {e}");
+                return;
+            }
+        },
+    };
+    *TVKEY.lock().unwrap() = k;
+}
+
 fn tv_hdr() -> String {
     let Some(id) = TVID.get() else { return String::new() };
     let name: String = crate::tv_name()
         .bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect();
-    format!("X-UT-TV: {id} {} {name}\r\n", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION")))
+    let name = if name.is_empty() { "-".to_owned() } else { name };
+    format!("X-UT-TV: {id} {} {name} {}\r\n", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION")), TVKEY.lock().unwrap())
 }
 
 /// DeArrow demandé au serveur (1 titres, 2 miniatures), ajouté à chaque requête.
@@ -559,6 +588,27 @@ pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
     Ok(b[i + 4..].to_vec())
 }
 
+/// Origine de chaque adresse googlevideo (serveur, requête /v1/play) : après des refus 403 à répétition, le
+/// lecteur en redemande de neuves pour le même format et reprend au même octet.
+static ORIGIN: std::sync::Mutex<Option<std::collections::HashMap<String, (String, String)>>> = std::sync::Mutex::new(None);
+
+/// Adresse neuve pour le même format (même itag) que `old`, demandée au serveur sans son cache ; None si le
+/// serveur ne propose plus ce format (le flux ne peut alors pas reprendre au même octet).
+pub fn refresh_url(old: &str) -> Option<String> {
+    let (srv, path) = ORIGIN.lock().unwrap().as_ref()?.get(old).cloned()?;
+    let itag = param(old, "itag")?.to_owned();
+    let b = http(&srv, &format!("{path}&fresh=1")).ok()?;
+    let body = String::from_utf8_lossy(&b);
+    let nu = body
+        .lines()
+        .filter(|l| l.starts_with("v ") || l.starts_with("a "))
+        .filter_map(|l| l.rsplit(' ').next())
+        .find(|u| param(u, "itag") == Some(itag.as_str()))?
+        .to_owned();
+    ORIGIN.lock().unwrap().get_or_insert_default().insert(nu.clone(), (srv, path));
+    Some(nu)
+}
+
 /// Demande au serveur les URL de la vidéo. Renvoie (titre, url vidéo, url audio).
 pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String> {
     // capacités de cette TV (MT9632) : AV1, VP9 puis H.264 (vidéos fraîches) en matériel, 4K60, pas de HDR
@@ -609,6 +659,16 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
                 dvr = f.get(2).copied().filter(|m| *m > 0).unwrap_or(4 * 3600) * 1000;
             }
             _ => {}
+        }
+    }
+    {
+        let mut g = ORIGIN.lock().unwrap();
+        let m = g.get_or_insert_default();
+        if m.len() > 200 {
+            m.clear();
+        }
+        for u in [&v, &a].into_iter().flatten().filter(|u| !u.ends_with("#L")) {
+            m.insert(u.clone(), (srv.to_owned(), format!("/v1/play?id={id}&dev={dev}&{caps}")));
         }
     }
     Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen, quals, tracks, atrack, adub })

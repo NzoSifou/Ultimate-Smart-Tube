@@ -648,6 +648,18 @@ fn fetch_notif(c: &super::Cfg, id: &str, ck: Option<String>) {
 }
 
 /// Motifs de signalement (API YouTube), lus une fois.
+/// Motifs pour signaler un commentaire (ceux du site, par la session web du compte).
+fn fetch_creasons(c: &super::Cfg, vid: &str, cid: &str) {
+    let (c, vid, cid) = (c.clone(), vid.to_owned(), cid.to_owned());
+    thread::spawn(move || match q(&c, &format!("/v1/comment_report?id={vid}&c={}", enc(&cid))) {
+        Ok(s) => {
+            let v = s.lines().filter_map(|l| l.strip_prefix("r ")).filter_map(|l| l.split_once('\t')).map(|(k, t)| (k.to_owned(), t.to_owned(), vec![])).collect();
+            send(Ev::Reasons(v));
+        }
+        Err(e) => send(Ev::Msg(format!("Signaler : {e}"))),
+    });
+}
+
 fn fetch_reasons(c: &super::Cfg) {
     let c = c.clone();
     thread::spawn(move || match q(&c, "/v1/report/reasons?l=fr") {
@@ -1794,6 +1806,12 @@ impl St {
                 } else if let Some(vid) = ch.strip_prefix("comment:") {
                     let text = self.confirm_text.take().unwrap_or_default();
                     post_comment(&self.c, vid, &text, self.web_cookie.clone());
+                } else if let Some(r) = ch.strip_prefix("creport:") {
+                    let f: Vec<&str> = r.split(':').collect();
+                    if f.len() == 3 {
+                        menu_act(&self.c, format!("/v1/comment_report?id={}&c={}&r={}", f[0], enc(f[1]), f[2]), Some("Commentaire signalé à YouTube".into()));
+                    }
+                    self.creport = None;
                 } else if let Some(r) = ch.strip_prefix("report:") {
                     let f: Vec<&str> = r.split(':').collect();
                     if f.len() == 3 {
@@ -1816,6 +1834,8 @@ impl St {
             (format!("Publier cette réponse ? « {name} »"), "Répondre")
         } else if key.starts_with("fb:") {
             (format!("Envoyer cet avis sur l'appli ? « {name} »"), "Envoyer")
+        } else if key.starts_with("creport:") {
+            (format!("Signaler ce commentaire à YouTube pour « {name} » ?"), "Signaler")
         } else if report {
             (format!("Signaler cette vidéo à YouTube pour « {name} » ?"), "Signaler")
         } else {
@@ -2063,7 +2083,21 @@ impl St {
                         self.cm_vote.insert(c.id.clone(), new);
                         comment_act(&self.c, &vid, &c.id, act, "", None);
                     }
-                    _ if ok && self.pfocus == 3 => self.toast("Signaler un commentaire : pas encore disponible"),
+                    // Signaler : motifs du site (session web), puis confirmation avant l'envoi
+                    _ if ok && self.pfocus == 3 => {
+                        let Some(c) = self.comments.get(self.copen).cloned() else { return true };
+                        let vid = self.comments_for.clone().unwrap_or_default();
+                        if self.web_cookie.is_none() || c.id.is_empty() {
+                            self.toast("Liez la session web dans les Paramètres pour signaler un commentaire");
+                            return true;
+                        }
+                        self.reasons.clear();
+                        self.creport = Some((vid.clone(), c.id.clone()));
+                        fetch_creasons(&self.c, &vid, &c.id);
+                        self.sheet_back = None;
+                        self.sheet = 9;
+                        self.sheet_i = 0;
+                    }
                     // Répondre : dictée (comme « Commenter »), puis confirmation
                     _ if ok && self.pfocus == 4 => {
                         if self.web_cookie.is_none() {
@@ -3770,7 +3804,8 @@ impl St {
                         }
                         // Signaler la vidéo (motifs de l'API officielle) et avis sur l'appli, comme dans les Shorts
                         7 => {
-                            if self.reasons.is_empty() {
+                            if self.reasons.is_empty() || self.creport.take().is_some() {
+                                self.reasons.clear();
                                 fetch_reasons(&self.c);
                             }
                             self.sheet_back = Some(7);
@@ -8585,7 +8620,8 @@ impl St {
                             self.sheet_i = self.menu_tracks().iter().position(|x| x.0 == cur).unwrap_or(0);
                         }
                         3 => {
-                            if self.reasons.is_empty() {
+                            if self.reasons.is_empty() || self.creport.take().is_some() {
+                                self.reasons.clear();
                                 fetch_reasons(&self.c);
                             }
                             self.sheet_back = Some(3);
@@ -8619,6 +8655,12 @@ impl St {
                 if self.sheet == 9 || self.sheet == 10 {
                     // Signaler : motif (puis motif secondaire), confirmation avant l'envoi
                     let Some(r) = self.reasons.get(if self.sheet == 9 { self.sheet_i } else { self.reason_i }).cloned() else { return true };
+                    // commentaire : un seul niveau de motifs
+                    if let Some((vid, cid)) = self.creport.clone() {
+                        self.confirm = Some((format!("creport:{vid}:{cid}:{}", r.0), r.1.clone()));
+                        self.sheet = 0;
+                        return true;
+                    }
                     if self.sheet == 9 && !r.2.is_empty() {
                         self.reason_i = self.sheet_i;
                         self.sheet = 10;

@@ -439,7 +439,8 @@ fn subs_rows(v: &[Item]) -> Vec<Row> {
 
 /// Caches disque (affichage immédiat), connexion, puis rafraîchissements depuis le serveur.
 fn boot(c: Cfg, bg: u64) {
-    // réglages du compte synchronisés entre ses TV ; nouvelles vidéos annoncées
+    // clé secrète de la TV (droits d'administrateur), réglages du compte synchronisés, nouvelles vidéos
+    net::ensure_key(&c.base, &c.srv);
     yt::pull_prefs(&c, false);
     yt::new_vids_loop(&c, bg);
     let alive = || BOOT_GEN.load(Relaxed) == bg;
@@ -1012,6 +1013,8 @@ struct St {
     a_force: Option<(String, String)>,
     /// Signaler : motifs de YouTube, motif principal choisi
     reasons: Vec<(String, String, Vec<(String, String)>)>,
+    /// signalement d'un commentaire en cours (vidéo, commentaire) : les motifs affichés sont ceux du site
+    creport: Option<(String, String)>,
     reason_i: usize,
     tcol: HashMap<String, Rgba>,
     /// dernier arrêt de lecture (pas de décodeur préparé juste après : la mémoire 4K n'est pas encore libre)
@@ -2984,6 +2987,7 @@ fn new_st(c: Cfg) -> St {
         spls_th: vec![],
         a_force: None,
         reasons: vec![],
+        creport: None,
         reason_i: 0,
         tcol: HashMap::new(),
         stopped_at: Instant::now(),
