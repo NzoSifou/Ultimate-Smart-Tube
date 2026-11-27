@@ -882,7 +882,11 @@ pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Resu
         let params = find_key(&m["payload"]["engagementToolbarSurfaceEntityPayload"]["menuCommand"], "globalConfiguration").and_then(|g| g["params"].as_str()).unwrap_or("").to_owned();
         let p = innertube("get_panel", &c, json!({"panelId": "PAabuse_report", "params": params}));
         out.push(match p {
-            Ok(v) => v.to_string().chars().take(12000).collect(),
+            Ok(v) => format!("{}\n---\n{}", v["frameworkUpdates"], {
+                let mut keys: Vec<String> = v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                keys.sort();
+                keys.join(",")
+            }),
             Err(e) => format!("erreur get_panel : {e}"),
         });
         return Ok(out.join("\n") + "\n");
