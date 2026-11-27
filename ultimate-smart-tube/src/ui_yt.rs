@@ -296,6 +296,18 @@ pub struct LPage {
     pub chips: Vec<(String, String, bool)>,
 }
 
+/// Suite d'une rangée de l'accueil (défilement vers la droite, sans que ça se voie).
+pub fn fetch_row_more(c: &super::Cfg, title: &str, tok: &str) {
+    let (c, title, tok) = (c.clone(), title.to_owned(), tok.to_owned());
+    thread::spawn(move || {
+        let r = q(&c, &format!("/v1/rowmore?c={}", enc(&tok)));
+        let s = r.unwrap_or_default();
+        let items: Vec<Item> = super::parse_home(&format!("s\t{title}\n{s}")).into_iter().flat_map(|r| r.items).collect();
+        let next: Vec<(String, String)> = s.lines().filter_map(|l| l.strip_prefix("S\t")).map(|t| (title.clone(), t.to_owned())).collect();
+        send(Ev::HomeMore(next, Some((title, items))));
+    });
+}
+
 pub fn fetch_shorts(c: &super::Cfg, cont: Option<String>) {
     let c = c.clone();
     thread::spawn(move || {
@@ -3580,7 +3592,12 @@ impl St {
                 if self.playing.is_some() {
                     self.stop_playing();
                 }
-                self.open_search();
+                // recherche dictée (Assistant, téléphone) : le clavier TV ne s'ouvre pas
+                self.open_search_at(false);
+                if self.ime_open {
+                    self.ime_open = false;
+                    crate::jv::ime(false, "");
+                }
                 self.sq = t.clone();
                 self.run_search(t);
             }
@@ -5042,13 +5059,14 @@ impl St {
             // son doublé automatiquement par YouTube : étiquette au-dessus du titre (appli TV)
             let mut ey = ty - 26.0;
             if self.res.get(id).is_some_and(|r| r.0.adub) {
-                gl.icon(ic::LANGUAGE, 1292.0, ey, 28, false, TXT);
-                gl.text("Doublée automatiquement", 1316.0, ey + 9.0, 24, 1, TXT, 500.0);
+                gl.icon(ic::LANGUAGE, PX0 + 14.0, ey, 28, false, TXT);
+                gl.text("Doublée automatiquement", PX0 + 38.0, ey + 9.0, 24, 1, TXT, 500.0);
                 ey -= 46.0;
             }
             // étiquettes de la carte (« Nouveauté »…), comme sur les miniatures
             if let Some(b) = self.rbadges.get(id).filter(|_| self.pref("c_badge") != "0") {
-                let mut bx = 1278.0;
+                // alignées sur le bord gauche du bouton du titre
+                let mut bx = PX0;
                 for s in b.split(',').filter(|s| !s.is_empty()) {
                     let bw = gl.measure(s, 23, 1) + 16.0;
                     gl.rrect(bx, ey - 16.0, bw, 32.0, 6.0, [0.945, 0.945, 0.945, 1.0]);
@@ -5393,7 +5411,7 @@ impl St {
         let rows = page.rows;
         // historique : la rangée des vidéos d'un jour (sans titre) suit de près celle de ses Shorts
         let hist = page.b == "FEhistory";
-        let tight = |r: &Row| if hist && r.title.is_empty() { 44.0 } else { 0.0 };
+        let tight = |r: &Row| if hist && r.title.is_empty() { 110.0 } else { 0.0 };
         let pitch = |r: &Row| {
             if r.items.iter().all(|x| x.id.starts_with("FE")) {
                 270.0
@@ -5585,13 +5603,15 @@ impl St {
             // sous-titres choisis sur le téléphone : langue (vide = désactivés)
             "cc" => {
                 let lang = arg(1).trim().to_owned();
+                let asr = arg(2) == "1";
                 if lang.is_empty() {
                     self.cc_sel = None;
                     self.cues.clear();
                 } else if let Some((i, ..)) = self
                     .cc_tracks
                     .iter()
-                    .find(|t| t.1 == lang)
+                    .find(|t| t.1 == lang && t.3 == asr)
+                    .or_else(|| self.cc_tracks.iter().find(|t| t.1 == lang))
                     .or_else(|| self.cc_tracks.iter().find(|t| t.1.split('-').next() == lang.split('-').next()))
                     .cloned()
                 {
@@ -5661,6 +5681,18 @@ impl St {
                 }
             }
             "stop" if self.playing.is_some() => self.stop_playing(),
+            // qualité choisie sur le téléphone : relue à la même position avec la nouvelle limite
+            "qual" if self.playing.is_some() => {
+                let h: i32 = arg(1).parse().unwrap_or(0);
+                if let Some(id) = self.playing_id.clone() {
+                    self.q_force = (h > 0).then(|| (id.clone(), h));
+                    let pos = crate::play_pos_ms().unwrap_or(0);
+                    self.res.remove(&id);
+                    self.cast_at = Some((id.clone(), pos.max(1001)));
+                    let at = self.playing.as_ref().and_then(|p| p.at);
+                    self.play(id, at);
+                }
+            }
             // vitesse choisie sur le téléphone
             "speed" if self.playing.is_some() => {
                 if let Ok(sp) = arg(1).parse::<f32>() {
@@ -5780,8 +5812,12 @@ impl St {
         }
         let t = crate::play_pos_ms().unwrap_or(0) as f64 / 1000.0;
         let d = self.playing.as_ref().map_or(0, |p| p.dur) as f64 / 1000.0;
-        let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|x| x.0 == s)).map(|x| x.1.clone()).unwrap_or_default();
-        crate::cast::state(&id, t, d, st, self.qpos, &cc);
+        // sous-titres : langue (« |a » : automatiques) ; qualité forcée (0 : auto), qualités, boucle
+        let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|x| x.0 == s)).map(|x| format!("{}{}", x.1, if x.3 { "|a" } else { "" })).unwrap_or_default();
+        let q = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
+        let qs = self.qual_opts().iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",");
+        let lp = self.looping.is_some() && self.looping == self.playing_id;
+        crate::cast::state(&id, t, d, st, self.qpos, &cc, q, &qs, lp);
         self.cast_sig = (id, st);
         self.cast_sent = Instant::now();
     }
@@ -6236,6 +6272,22 @@ impl St {
         let _ = std::fs::write(&f, &s);
         crate::jv::watch_next(&s);
         self.launch_continue(&s);
+    }
+
+    /// Accueil : à 8 cartes du bout de la rangée regardée, sa suite est demandée (défilement sans fin).
+    pub(super) fn home_more_tick(&mut self) {
+        if self.tab != 0 || self.rail || self.playing.is_some() {
+            return;
+        }
+        let Some(row) = self.home.get(self.r) else { return };
+        let c = self.cols.get(self.r).copied().unwrap_or(0);
+        if c + 8 < row.items.len() || self.hmore_busy.contains(&row.title) {
+            return;
+        }
+        let Some(tok) = self.hmore.get(&row.title).cloned() else { return };
+        let t = row.title.clone();
+        self.hmore_busy.insert(t.clone());
+        fetch_row_more(&self.c, &t, &tok);
     }
 
     /// Chaîne « Continuer à regarder » de l'écran d'accueil (lanceur) : les vidéos commencées sur cette TV.
@@ -8782,6 +8834,13 @@ impl St {
             gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
         }
         gl.rect(lx + lw + 23.0, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
+        // colonne de droite : fondu et léger glissement à chaque réglage sélectionné
+        let t = (self.seti_at.elapsed().as_secs_f32() / 0.18).min(1.0);
+        if t < 1.0 {
+            let k = 1.0 - (1.0 - t).powi(3);
+            gl.alpha = gl.alpha.min(0.3 + 0.7 * k);
+            gl.ox += 24.0 * (1.0 - k);
+        }
         let cx = 1305.0 + sx * 0.5;
         if !self.set_lv {
             // aperçu de la catégorie : icône, nom, résumé, puis chaque entrée avec sa valeur actuelle

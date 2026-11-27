@@ -59,6 +59,8 @@ pub struct Tile {
 pub struct Shelf {
     pub title: String,
     pub items: Vec<Tile>,
+    /// jeton de la suite de la rangée (accueil : défilement sans fin vers la droite)
+    pub more: String,
 }
 
 static CACHE: Mutex<Option<HashMap<String, (Instant, Arc<Vec<Shelf>>)>>> = Mutex::new(None);
@@ -531,7 +533,7 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
                     let title = c["headerRenderer"]["buttonViewModel"]["title"].as_str().unwrap_or("").to_owned();
                     let mut items = Vec::new();
                     tiles(&c["items"], &mut items);
-                    out.push((Shelf { title, items }, None));
+                    out.push((Shelf { title, items, more: String::new() }, None));
                     return;
                 }
                 if let Some(sh) = m.get("shelfRenderer") {
@@ -539,7 +541,7 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
                     let mut items = Vec::new();
                     tiles(&sh["content"], &mut items);
                     let cont = find(&sh["content"], "horizontalListRenderer").and_then(next_cont);
-                    out.push((Shelf { title, items }, cont));
+                    out.push((Shelf { title, items, more: String::new() }, cont));
                     return;
                 }
                 for x in m.values() {
@@ -617,7 +619,7 @@ fn fetch_guest() -> Result<Vec<Shelf>, String> {
         let Ok(v) = acct::api_get(&format!("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&chart=mostPopular&regionCode=FR&hl=fr&maxResults=24{c}"), "") else { continue };
         let items: Vec<Tile> = v["items"].as_array().into_iter().flatten().filter_map(|it| crate::api::popular_tile(it)).collect();
         if !items.is_empty() {
-            rows.push(Shelf { title: title.into(), items });
+            rows.push(Shelf { title: title.into(), items, more: String::new() });
         }
     }
     if rows.is_empty() {
@@ -662,6 +664,7 @@ fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
                     tiles(&v["continuationContents"], &mut more);
                     let have: std::collections::HashSet<String> = sh.items.iter().map(|t| t.id.clone()).collect();
                     sh.items.extend(more.into_iter().filter(|t| !have.contains(&t.id)));
+                    sh.more = next_cont(find(&v["continuationContents"], "horizontalListContinuation").unwrap_or(&v["continuationContents"])).unwrap_or_default();
                 }
             });
         }
@@ -722,6 +725,26 @@ pub fn get(a: &Acct, fresh: bool) -> Result<Arc<Vec<Shelf>>, String> {
     Ok(v)
 }
 
+/// Suite d'une rangée de l'accueil (défilement vers la droite) : cartes « h » comme /v1/home, puis « S jeton ».
+pub fn row_more(a: &Acct, c: &str) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let v = browse(&tok, json!({"context": ctx(), "continuation": c}))?;
+    let mut items = Vec::new();
+    tiles(&v["continuationContents"], &mut items);
+    save_menus(a);
+    let mut o = String::new();
+    for x in &items {
+        o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
+    }
+    if let Some(n) = next_cont(find(&v["continuationContents"], "horizontalListContinuation").unwrap_or(&v["continuationContents"])) {
+        o.push_str(&format!("S\t{n}\n"));
+    }
+    println!("accueil « {} » : suite de rangée, {} vidéos", a.name, items.len());
+    let ids: Vec<String> = items.iter().filter(|t| !t.live).map(|t| t.id.clone()).take(6).collect();
+    std::thread::spawn(move || crate::yt::prefetch(ids));
+    Ok(o)
+}
+
 /// Suggestions sous le lecteur (InnerTube `next`, comme l'appli TV) : rangées de cartes + vidéo lue ensuite.
 pub fn next(a: &Acct, id: &str) -> Result<(Vec<Shelf>, Option<String>), String> {
     let t0 = Instant::now();
@@ -741,7 +764,7 @@ pub fn next(a: &Acct, id: &str) -> Result<(Vec<Shelf>, Option<String>), String> 
         tiles(&v, &mut items);
         items.retain(|t| t.id != id);
         if !items.is_empty() {
-            out.push(Shelf { title: String::new(), items });
+            out.push(Shelf { title: String::new(), items, more: String::new() });
         }
     }
     let auto = find(&v, "autoplayVideo")
@@ -948,7 +971,7 @@ pub fn web_history(v: &Value) -> (Vec<(String, Vec<Tile>)>, Option<String>) {
 
 /// Rangées au format texte (pour d'autres modules).
 pub fn rows_text(rows: Vec<(String, Vec<Tile>)>, o: &mut String) -> usize {
-    let rows: Vec<(Shelf, Option<String>)> = rows.into_iter().map(|(title, items)| (Shelf { title, items }, None)).collect();
+    let rows: Vec<(Shelf, Option<String>)> = rows.into_iter().map(|(title, items)| (Shelf { title, items, more: String::new() }, None)).collect();
     rows_txt(&rows, o)
 }
 
@@ -991,7 +1014,7 @@ pub fn page_more(a: &Acct, b: &str, c: &str) -> Result<String, String> {
     let mut items = Vec::new();
     let rest = list_more(&tok, Some(c.to_owned()), 20, &mut items);
     let per = if b.starts_with("VL") { 1 } else { 3 };
-    let rows: Vec<(Shelf, Option<String>)> = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec() }, None)).collect();
+    let rows: Vec<(Shelf, Option<String>)> = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
     let mut o = String::with_capacity(64 << 10);
     let n = rows_txt(&rows, &mut o);
     if let Some(t) = rest.filter(|t| t.len() < 4000 && !t.contains(['\n', '\r', '\t'])) {
@@ -1076,7 +1099,7 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         }
         // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; ailleurs, grille de 3
         let per = if b.starts_with("VL") { 1 } else { 3 };
-        rows = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec() }, None)).collect();
+        rows = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
     }
     let n = rows_txt(&rows, &mut o);
     if let Some(t) = rest.filter(|t| t.len() < 4000 && !t.contains(['\n', '\r', '\t'])) {

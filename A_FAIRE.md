@@ -680,43 +680,73 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Délai de l'aperçu vidéo (22 nov.) : Paramètres → « Délai de l'aperçu vidéo » : 1 s, 1,5 s (défaut), 3 s.
 - [ ] Économiseur d'écran : miniatures des abonnements qui défilent.
 
+## Plus tard (demandé par l'utilisateur le 27 nov., pas maintenant)
+
+- [ ] Sections cachées jusqu'ici (Bibliothèque surtout, mais aussi les autres rubriques) : nombreuses différences
+  avec l'appli YouTube officielle. Les comparer capture par capture (ref/youtube) et tout corriger. À faire plus
+  tard, quand l'utilisateur le dira.
+
 ## À faire valider par l'utilisateur (fait, pas encore vérifié par lui) — liste à jour du 24 nov.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 27 nov., fin de soirée (version 1.0.0.0-dev.1127.2043) :
+- [ ] Commentaires : les siens toujours en tête, pour toujours (data/mycomments.txt sur le serveur : compte, vidéo,
+  identifiant). Trouvés à la publication depuis la TV, sur la 1re page du site (session web : commentaires dont
+  l'auteur est le compte, ceux publiés depuis le site ou le téléphone) et dans les pages de l'API ; absents de la
+  page : redemandés par identifiant ; supprimés : oubliés. Jamais vérifié avec un commentaire publié ailleurs.
+- [ ] Historique : rangée des vidéos d'un jour rapprochée de ses Shorts (110 px au lieu de 44).
+- [ ] Lecteur de Shorts : étiquettes et « Doublée automatiquement » alignées sur le bord gauche du bouton du titre.
+- [ ] Cast, sous-titres : onSubtitlesTrackChanged au format de l'appli TV (vss_id « .fr » ou « a.fr », kind,
+  sourceLanguageCode, comme SmartTube) ; le téléphone recoupait faute de vss_id (vu au journal : « cc fr » puis
+  « cc » 0,6 s après). L'état de la TV ne contredit plus un choix du téléphone pendant 8 s.
+- [ ] Cast, recherche vocale : la recherche ne part qu'au statut COMPLETED (avant : une recherche par mot reconnu) ;
+  le clavier TV ne s'ouvre plus (aussi pour l'Assistant).
+- [ ] Cast, boucle : la TV annonce onPlaylistModeChanged (loopEnabled) ; tout message du téléphone avec
+  « loopEnabled » active ou coupe la boucle (nom du message inconnu : journalisé). « À suivre » ne s'affiche pas en
+  boucle (déjà le cas).
+- [ ] Cast, qualité : la TV annonce onVideoQualityChanged (qualité, qualités proposées « [0,2160,…] ») ; tout
+  message avec « qualityLevel » relit la vidéo à la même position avec cette limite (nom inconnu : journalisé).
+- [ ] Cast, « Volume stable » grisé : aucun message connu (ni Playlet, ni SmartTube, ni vibecast) ; rien fait.
+- [ ] Accueil : défilement sans fin vers la droite : le serveur garde le jeton de suite de chaque rangée (« S »),
+  la TV demande la suite (/v1/rowmore) à 8 cartes du bout, cartes ajoutées sans doublon et filtrées.
+- [ ] Animations : entrée d'une page (rubrique, page de la Bibliothèque, catégorie des Paramètres, chaîne) en
+  fondu + glissement de 40 px (260 ms), menu de gauche fixe ; colonne de droite des Paramètres en fondu +
+  glissement de 24 px (180 ms) à chaque réglage sélectionné.
+
 Retours du 27 nov. au soir (faits le 27 nov., version 1.0.0.0-dev.1127.1941) :
-- [ ] Recherche : depuis le menu, « Rechercher » n'ouvre plus le clavier TV (micro sélectionné ; droite → barre ;
+- [x] Validé le 27 nov. (soir) : Recherche : depuis le menu, « Rechercher » n'ouvre plus le clavier TV (micro sélectionné ; droite → barre ;
   OK → clavier). Clavier TV fermé par Retour, résultats affichés : Bas depuis la dernière ligne de la liste →
   résultats.
-- [ ] Sa propre chaîne : plus de bouton S'abonner (Haut / Bas passent par la description) ; ni sous ses propres
+- [x] Validé le 27 nov. (soir) : Sa propre chaîne : plus de bouton S'abonner (Haut / Bas passent par la description) ; ni sous ses propres
   vidéos (lecteur, Shorts). Le serveur ajoute « O 1 » quand la chaîne est celle du compte.
-- [ ] SponsorBlock › « Vidéo entière » (nouvelle page, remplace « Vidéos entièrement sponsorisées ») : grille,
+- [x] Validé le 27 nov. (soir) : SponsorBlock › « Vidéo entière » (nouvelle page, remplace « Vidéos entièrement sponsorisées ») : grille,
   une colonne par catégorie (Sponsor, Autopromo, Accès exclusif), lignes Étiquette / Masquées partout / Accueil,
   Abonnements, Chaînes, Recherche, Suggestions du lecteur, Jeux vidéo, Musique, En direct, Actualités, Sport,
   Podcasts, Bibliothèque et historique. Masquage corrigé dans les chaînes (elles n'étaient pas filtrées) et ajouté
   aux suggestions et rubriques. Réglages « sbv_<cat> » (ancien « sb_full » repris par défaut). Une vidéo démasquée
   ne revient qu'au rechargement de la liste.
-- [ ] Chat des directs comme l'appli TV (captures de l'utilisateur) : une carte sombre par message (avatar rond,
+- [x] Validé le 27 nov. (soir) : Chat des directs comme l'appli TV (captures de l'utilisateur) : une carte sombre par message (avatar rond,
   nom, texte), Super Chat avec en-tête de sa couleur (nom, montant) et message en grand ; tailles Petite / Moyenne
   / Grande, fond Sombre / Translucide / Transparent. Bouton « Chat en direct » (bulle vide / pleine) à la place de
   Commentaires pendant un direct. Avatars des auteurs libérés quand leurs messages sortent.
-- [ ] Écran d'accueil d'Android TV : vraies chaînes de l'appli (« Continuer à regarder », « Recommandations »,
+- [x] Validé le 27 nov. (soir) : Écran d'accueil d'Android TV : vraies chaînes de l'appli (« Continuer à regarder », « Recommandations »,
   « Abonnements », « Shorts », « En direct », « Jeux vidéo », « Musique », « Actualités », « Sport »,
   « Podcasts », « Bibliothèque », « Historique »), 15 vidéos chacune, logo de l'appli, mises à jour 5 min après le
   lancement puis toutes les 30 min (Continuer à regarder : à chaque vidéo quittée). OK sur le nom d'une chaîne :
   sa rubrique dans l'appli. Réglage Compte › « Chaînes de l'écran d'accueil ». La rangée « Ma sélection » est celle
   d'Android TV (Watch Next) : son nom ne dépend pas de l'appli. À ajouter depuis les réglages du lanceur
   (Projectivy) ; jamais vu sur la TV.
-- [ ] « Annuler » après « Pas intéressé » : le JSON affiché était l'erreur du serveur (pas de jeton d'annulation
+- [x] Validé le 27 nov. (soir) : « Annuler » après « Pas intéressé » : le JSON affiché était l'erreur du serveur (pas de jeton d'annulation
   dans le menu de l'appli TV). Le jeton est maintenant cherché dans le panneau du menu et dans la réponse de
   l'avis ; sinon message clair « YouTube ne propose pas d'annuler cet avis » (détail dans le journal du serveur).
   L'annulation elle-même n'a donc jamais marché jusqu'ici : à revérifier.
-- [ ] Commentaires : son commentaire publié depuis la TV en tête (gardé par le serveur jusqu'à son redémarrage),
+- [ ] Pouces pleins validés le 27 nov. (soir). Refusé : le sien doit rester en tête pour toujours (voir plus bas). Commentaires : son commentaire publié depuis la TV en tête (gardé par le serveur jusqu'à son redémarrage),
   et ses commentaires trouvés dans la 1re page aussi en tête. Pouce plein (J'aime / Je n'aime pas) dans la liste
   et les réponses ; avis gardés sur la TV (cmvote.txt). Seulement les avis donnés depuis cette TV.
-- [ ] Lecteur de Shorts : étiquettes de la carte (« Nouveauté »…) au-dessus du titre, au-dessus de « Doublée
+- [x] Validé le 27 nov. (soir), alignement à reprendre (voir plus bas) : Lecteur de Shorts : étiquettes de la carte (« Nouveauté »…) au-dessus du titre, au-dessus de « Doublée
   automatiquement » (Shorts ouverts depuis une rangée ; le fil Shorts n'en donne pas).
-- [ ] Cast : volume réel de la TV envoyé au téléphone (au lieu de 100 %) et suivi s'il change sur la TV ;
+- [ ] Validé le 27 nov. (soir) : volume, vitesse, télécommande, recherche vocale. Encore faux : sous-titres, boucle, qualité, « Volume stable » grisé (voir plus bas). Cast : volume réel de la TV envoyé au téléphone (au lieu de 100 %) et suivi s'il change sur la TV ;
   sous-titres : le téléphone demande l'état (« getSubtitlesTrack ») et n'avait pas de réponse, il les croyait
   coupés ; vitesse de lecture (capacité « vsp », comme Playlet) ; télécommande du téléphone (« dpadCommand » :
   flèches, OK, retour) ; recherche vocale (« voiceCommand » : texte reconnu → recherche ; format deviné, journalisé
@@ -733,7 +763,7 @@ Points 2, 4 à 8 (27 nov.) :
 - [ ] Administration toujours accessible après la mise à jour (clé de la TV).
 
 Retours du 27 nov. :
-- [ ] Pastille SponsorBlock colorée sur les cartes et dans le lecteur (GLITCH : autopromotion en jaune) ;
+- [x] Validé le 27 nov. (soir) : Pastille SponsorBlock colorée sur les cartes et dans le lecteur (GLITCH : autopromotion en jaune) ;
   couleur changée dans Paramètres › SponsorBlock → la pastille suit ; « Masquées » ne marchait pas dans les
   chaînes (refait, voir plus haut).
 - [x] Validé le 27 nov. : couvertures des Shows de la chaîne GLITCH.
@@ -741,14 +771,14 @@ Retours du 27 nov. :
 Grosses fonctionnalités (26 nov., soir) :
 - [ ] Administration du serveur (droits dans data/admins.txt : tes TV et comptes, toutes les TV, tous les comptes).
 - [ ] Préchargement « À regarder plus tard » : démarrage immédiat d'une vidéo de la playlist.
-- [ ] Chat des directs : refait (voir plus haut). [x] Validé le 27 nov. : paroles synchronisées d'un clip.
+- [x] Chat des directs : refait et validé le 27 nov. (soir). [x] Validé le 27 nov. : paroles synchronisées d'un clip.
 - [ ] SponsorBlock : chapitres de la communauté (pas trouvé de vidéo). [x] Validé le 27 nov. : remplissage.
 - [ ] Synchronisation des réglages entre deux TV (une seule TV sous la main). [x] Validé le 27 nov. : liste noire,
   sauvegarde / restauration.
   (Reprise d'une version plus récente du serveur vérifiée le 27 nov. : la TV l'applique au démarrage.)
 - [x] Validé le 27 nov. : notifications des nouvelles vidéos, « Continuer à regarder » (Projectivy : rangée
   « Ma sélection » ; chaînes nommées ajoutées, voir plus haut).
-- [ ] Home Assistant : webhook (lumières) et commandes (sonnette → pause).
+- [ ] Home Assistant : webhook (lumières) et commandes (sonnette → pause). Reporté par l'utilisateur le 27 nov. : il n'est pas sûr que ce soit ce qu'il veut ; à revoir avec lui.
 
 Petits restes (26 nov.) :
 - [x] Validé le 27 nov. : mode invité, puis retour au compte.
@@ -756,7 +786,7 @@ Petits restes (26 nov.) :
 - [x] Validé le 27 nov. : commentaires J'aime / Je n'aime pas, Répondre (suite : voir plus haut).
 - [x] Validé le 27 nov. : avis sur l'appli « Dicter un message ».
 - [x] Validé le 27 nov. : Shorts « Nouveauté », « Doublée automatiquement », fond plus varié.
-- [ ] Directs : miniatures de l'avance rapide, vitesse quand on est en retard.
+- [x] Validé le 27 nov. (soir) : Directs : miniatures de l'avance rapide, vitesse quand on est en retard.
 - [ ] Cast : volume du téléphone, sous-titres du téléphone, vidéo envoyée appli fermée / en arrière-plan.
 - [x] Validé le 27 nov. : chaîne ouverte depuis une chaîne → Retour ; page « Vidéos » ; barre de recherche des
   rubriques.

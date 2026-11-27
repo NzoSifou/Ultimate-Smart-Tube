@@ -50,7 +50,15 @@ struct St {
     /// volume de la TV (%), sous-titres affichés (langue, vide : aucun), vitesse de lecture
     vol: u32,
     cc: String,
+    /// sous-titres générés automatiquement (vss_id « a.fr » au lieu de « .fr »)
+    cc_asr: bool,
+    /// choix du téléphone récent : l'état de la TV ne le contredit pas tout de suite (piste pas encore chargée)
+    cc_at: Option<Instant>,
     speed: f64,
+    /// lecture en boucle ; qualité (hauteur, 0 auto) et qualités proposées
+    looping: bool,
+    qual: u32,
+    quals: String,
 }
 
 struct Screen {
@@ -237,8 +245,36 @@ fn vol_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
     ("onVolumeChanged", vec![("volume", g.vol.to_string()), ("muted", "false".into())])
 }
 
+/// Sous-titres affichés, au format de l'appli TV (comme SmartTube : vss_id et langue obligatoires, sinon le
+/// téléphone croit l'essai raté et les recoupe).
 fn cc_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
-    ("onSubtitlesTrackChanged", vec![("videoId", g.now.0.clone()), ("languageCode", g.cc.clone())])
+    if g.cc.is_empty() {
+        return ("onSubtitlesTrackChanged", vec![("videoId", g.now.0.clone())]);
+    }
+    let vss = format!("{}.{}", if g.cc_asr { "a" } else { "" }, g.cc);
+    (
+        "onSubtitlesTrackChanged",
+        vec![
+            ("videoId", g.now.0.clone()),
+            ("trackName", String::new()),
+            ("languageCode", g.cc.clone()),
+            ("sourceLanguageCode", g.cc.clone()),
+            ("languageName", g.cc.clone()),
+            ("kind", if g.cc_asr { "asr".into() } else { String::new() }),
+            ("vss_id", vss),
+        ],
+    )
+}
+
+/// Mode de la liste : lecture en boucle (le téléphone affiche l'état et peut le changer).
+fn mode_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
+    ("onPlaylistModeChanged", vec![("shuffleEnabled", "false".into()), ("loopEnabled", g.looping.to_string())])
+}
+
+/// Qualité de la vidéo et qualités proposées (« [0,2160,1080,…] », 0 : automatique).
+fn qual_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
+    let qs = if g.quals.is_empty() { "0,2160,1440,1080,720,480,360".to_owned() } else { g.quals.clone() };
+    ("onVideoQualityChanged", vec![("videoId", g.now.0.clone()), ("qualityLevel", g.qual.to_string()), ("availableQualityLevels", format!("[{qs}]"))])
 }
 
 fn speed_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
@@ -275,7 +311,11 @@ fn handle(s: &Screen, name: &str, p: &Value) {
                 let g = s.st.lock().unwrap();
                 (now_playing(&g), vol_msg(&g), speed_msg(&g))
             };
-            send(s, &[("onHasPreviousNextChanged", vec![("hasPrevious", "true".into()), ("hasNext", "true".into())]), ("nowPlaying", np), vm, sm]);
+            let (mm, qm) = {
+                let g = s.st.lock().unwrap();
+                (mode_msg(&g), qual_msg(&g))
+            };
+            send(s, &[("onHasPreviousNextChanged", vec![("hasPrevious", "true".into()), ("hasNext", "true".into())]), ("nowPlaying", np), vm, sm, mm, qm]);
         }
         "remoteConnected" => {
             let n = field(p, "name");
@@ -285,7 +325,11 @@ fn handle(s: &Screen, name: &str, p: &Value) {
                 let g = s.st.lock().unwrap();
                 (now_playing(&g), vol_msg(&g), cc_msg(&g), speed_msg(&g))
             };
-            send(s, &[("nowPlaying", np), vm, cm, sm]);
+            let (mm, qm) = {
+                let g = s.st.lock().unwrap();
+                (mode_msg(&g), qual_msg(&g))
+            };
+            send(s, &[("nowPlaying", np), vm, cm, sm, mm, qm]);
         }
         "remoteDisconnected" => push(s, format!("disc\t{}", field(p, "name"))),
         "getNowPlaying" => {
@@ -299,6 +343,7 @@ fn handle(s: &Screen, name: &str, p: &Value) {
                 let on = matches!(x, Value::Bool(true)) || x.as_str().is_some_and(|s| !matches!(s, "" | "0" | "false" | "LOOP_MODE_OFF" | "OFF"));
                 println!("cast : {name} {k}={x}");
                 push(s, format!("loop\t{}", on as u8));
+                s.st.lock().unwrap().looping = on;
             }
             s.st.lock().unwrap().list_id = list;
             if name == "setPlaylist" && v.len() == 11 {
@@ -323,10 +368,19 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         }
         // sous-titres choisis sur le téléphone : langue transmise à la TV (vide = désactivés)
         "setSubtitlesTrack" => {
+            println!("cast : setSubtitlesTrack {}", p.to_string().chars().take(300).collect::<String>());
             let lang = field(p, "languageCode");
-            push(s, format!("cc\t{lang}"));
-            s.st.lock().unwrap().cc = lang.clone();
-            send(s, &[("onSubtitlesTrackChanged", vec![("videoId", field(p, "videoId")), ("languageCode", lang)])]);
+            let vss = field(p, "vssId") + &field(p, "vss_id");
+            let asr = vss.starts_with("a.") || field(p, "kind") == "asr";
+            push(s, format!("cc\t{lang}\t{}", asr as u8));
+            let m = {
+                let mut g = s.st.lock().unwrap();
+                g.cc = lang;
+                g.cc_asr = asr;
+                g.cc_at = Some(Instant::now());
+                cc_msg(&g)
+            };
+            send(s, &[m]);
         }
         // le téléphone demande l'état : ce qui est vraiment affiché sur la TV (sans réponse, il les croit coupés)
         "getSubtitlesTrack" => {
@@ -360,19 +414,42 @@ fn handle(s: &Screen, name: &str, p: &Value) {
                 println!("cast : dpadCommand inconnu {p}");
             }
         }
-        // recherche vocale du téléphone : le texte reconnu lance la recherche sur la TV
+        // recherche vocale du téléphone : INITIATED, UPDATED (texte partiel), COMPLETED (texte final → recherche)
         "voiceCommand" => {
             let t = voice_text(p);
-            println!("cast : voiceCommand {}", p.to_string().chars().take(300).collect::<String>());
-            if !t.trim().is_empty() {
-                push(s, format!("vq\t{}", t.replace(['\t', '\n'], " ")));
-            } else if p.to_string().to_lowercase().contains("start") {
-                push(s, "vlisten".into());
+            match field(p, "status").as_str() {
+                "INITIATED" => push(s, "vlisten".into()),
+                "COMPLETED" if !t.trim().is_empty() => push(s, format!("vq\t{}", t.replace(['\t', '\n'], " "))),
+                "UPDATED" => {}
+                _ => println!("cast : voiceCommand {}", p.to_string().chars().take(300).collect::<String>()),
             }
         }
         "onUserActivity" | "getDiscoveryDeviceId" | "getPartyGamesMode" | "getReceiverStatus" => {}
         "setAutoplayMode" => send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]),
         "noop" => {}
+        // boucle (« loopEnabled ») ou qualité (« qualityLevel ») demandées par le téléphone, quel que soit le nom
+        _ if p.get("loopEnabled").is_some() => {
+            let on = field(p, "loopEnabled") == "true";
+            println!("cast : {name} boucle {on}");
+            push(s, format!("loop\t{}", on as u8));
+            let m = {
+                let mut g = s.st.lock().unwrap();
+                g.looping = on;
+                mode_msg(&g)
+            };
+            send(s, &[m]);
+        }
+        _ if p.get("qualityLevel").is_some() => {
+            let q = field(p, "qualityLevel").trim_end_matches('p').parse::<u32>().unwrap_or(0);
+            println!("cast : {name} qualité {q}");
+            push(s, format!("qual\t{q}"));
+            let m = {
+                let mut g = s.st.lock().unwrap();
+                g.qual = q;
+                qual_msg(&g)
+            };
+            send(s, &[m]);
+        }
         _ => println!("cast : message {name} ignoré ({})", p.to_string().chars().take(300).collect::<String>()),
     }
 }
@@ -551,7 +628,7 @@ pub fn poll(dev: &str, name: &str) -> Result<String, String> {
 }
 
 /// État de la lecture sur la TV, retransmis aux téléphones connectés.
-pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u32>, cc: Option<&str>) -> Result<String, String> {
+pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u32>, cc: Option<&str>, q: Option<(u32, String, bool)>) -> Result<String, String> {
     let s = screen(dev)?;
     let (np, sc, extra) = {
         let mut g = s.st.lock().unwrap();
@@ -563,9 +640,23 @@ pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u3
             g.vol = x;
             extra.push(vol_msg(&g));
         }
-        if let Some(c) = cc.filter(|c| *c != g.cc) {
+        // sous-titres : « fr » ou « fr|a » (automatiques) ; pas tout de suite après un choix du téléphone
+        let fresh = g.cc_at.is_some_and(|t| t.elapsed() < Duration::from_secs(8));
+        if let Some((c, asr)) = cc.map(|c| c.split_once('|').map_or((c, false), |(l, k)| (l, k == "a"))).filter(|x| (x.0 != g.cc || x.1 != g.cc_asr) && !fresh) {
             g.cc = c.to_owned();
+            g.cc_asr = asr;
             extra.push(cc_msg(&g));
+        }
+        if let Some((qual, quals, lp)) = q {
+            if qual != g.qual || quals != g.quals || changed {
+                g.qual = qual;
+                g.quals = quals;
+                extra.push(qual_msg(&g));
+            }
+            if lp != g.looping {
+                g.looping = lp;
+                extra.push(mode_msg(&g));
+            }
         }
         if g.sid.is_empty() {
             return Ok(String::new());

@@ -246,6 +246,9 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
             // à la fin : Short vertical (rangée « Shorts ») et couverture d'une playlist (anciennes TV : ignorés)
             o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
         }
+        if !sh.more.is_empty() {
+            o.push_str(&format!("S\t{}\n", sh.more));
+        }
     }
     println!("home dev={d} « {} » : {} rangées ({} ms)", a.name, v.len(), t.elapsed().as_millis());
     Ok(o)
@@ -439,6 +442,8 @@ fn handle(mut s: TcpStream) {
         }),
         "/v1/subs" => subs(&q),
         "/v1/home" => home(&q),
+        // suite d'une rangée de l'accueil (défilement vers la droite)
+        "/v1/rowmore" => acct_of(&q).and_then(|a| home::row_more(&a, q.get("c").copied().filter(|c| !c.is_empty() && c.len() < 2000).ok_or("jeton manquant")?)),
         "/v1/next" => next(&q),
         "/v1/cc" => vid(&q).and_then(|id| {
             // paroles synchronisées (LRCLIB) : piste de plus pour les clips musicaux
@@ -464,8 +469,10 @@ fn handle(mut s: TcpStream) {
             let f = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             let v = q.get("v").copied().filter(|v| v.len() == 11).unwrap_or("");
             let vol = q.get("vol").and_then(|x| x.parse::<u32>().ok()).map(|x| x.min(100));
-            let cc = q.get("cc").map(|c| if *c == "-" { "" } else { *c }).filter(|c| c.len() < 20 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
-            cast::state(d, v, f("t"), f("d"), f("st") as i32, f("i") as i64, vol, cc)
+            let cc = q.get("cc").map(|c| if *c == "-" { "" } else { *c }).filter(|c| c.len() < 20 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'|'));
+            let qs: String = q.get("qs").copied().unwrap_or("").chars().filter(|c| c.is_ascii_digit() || *c == ',').take(60).collect();
+            let ql = q.get("q").and_then(|x| x.parse::<u32>().ok()).map(|x| (x, qs, q.get("lp") == Some(&"1")));
+            cast::state(d, v, f("t"), f("d"), f("st") as i32, f("i") as i64, vol, cc, ql)
         }),
         "/v1/cast/code" => dev(&q).and_then(|d| cast::code(d, &pct(q.get("name").copied().unwrap_or("")))),
         "/v1/cast/pair" => dev(&q).and_then(|d| cast::pair(d, q.get("code").copied().unwrap_or(""), &pct(q.get("name").copied().unwrap_or("")))),
@@ -627,7 +634,7 @@ fn handle(mut s: TcpStream) {
                 None => history::comment_report_reasons(d, vid(&q)?, c),
             }
         }),
-        "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, vid(&q)?, q.get("page").copied().unwrap_or(""))),
+        "/v1/comments" => acct_of(&q).and_then(|a| api::comments(&a, q.get("dev").copied().unwrap_or(""), vid(&q)?, q.get("page").copied().unwrap_or(""))),
         "/v1/rate" => acct_of(&q).and_then(|a| api::rate(&a, vid(&q)?, q.get("r").copied().unwrap_or(""))),
         "/v1/sub" => acct_of(&q).and_then(|a| api::subscribe(&a, chan(&q)?, q.get("on") == Some(&"1"))),
         // page de chaîne de l'appli TV (InnerTube), sinon l'API officielle

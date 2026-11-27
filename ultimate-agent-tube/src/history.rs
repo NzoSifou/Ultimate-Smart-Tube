@@ -728,6 +728,51 @@ pub fn comment_post(dev: &str, c: &str, v: &str, text: &str) -> Result<String, S
     Ok(format!("i {id}\nok Commentaire publié\n"))
 }
 
+/// Identifiants des commentaires du compte `me` sur la première page des commentaires du site (session web) :
+/// ceux publiés depuis le site ou le téléphone, que la liste de l'API ne met pas en tête.
+pub fn own_web_comments(dev: &str, v: &str, me: &str) -> Vec<String> {
+    let run = || -> Result<Vec<String>, String> {
+        let c = session(dev, "")?;
+        let r = innertube("next", &c, json!({"videoId": v}))?;
+        fn sections<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(s) = m.get("itemSectionRenderer") {
+                        out.push(s);
+                    }
+                    m.values().for_each(|x| sections(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| sections(x, out)),
+                _ => {}
+            }
+        }
+        let mut ss = Vec::new();
+        sections(&r, &mut ss);
+        let sec = ss.into_iter().find(|s| s["sectionIdentifier"].as_str() == Some("comment-item-section")).ok_or("commentaires introuvables")?;
+        let tok = find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).ok_or("commentaires fermés")?;
+        let r2 = innertube("next", &c, json!({"continuation": tok}))?;
+        let mut out = Vec::new();
+        for m in r2["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().into_iter().flatten() {
+            let p = &m["payload"]["commentEntityPayload"];
+            if p["author"]["channelId"].as_str() == Some(me) {
+                if let Some(id) = p["properties"]["commentId"].as_str().filter(|id| !id.contains('.')) {
+                    out.push(id.to_owned());
+                }
+            }
+        }
+        Ok(out)
+    };
+    match run() {
+        Ok(v) => v,
+        Err(e) => {
+            if !e.contains("session") {
+                println!("commentaires du compte ({dev}) : {e}");
+            }
+            vec![]
+        }
+    }
+}
+
 /// Jetons d'action d'un commentaire du site (« engagementToolbarSurfaceEntityPayload ») : J'aime, ne plus aimer,
 /// Je n'aime pas, ne plus ne pas aimer (performCommentActionEndpoint), réponse (createReplyParams).
 #[derive(Clone, Default)]

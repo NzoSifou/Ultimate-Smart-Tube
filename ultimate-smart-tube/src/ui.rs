@@ -94,6 +94,8 @@ pub enum Ev {
     SbFull(Vec<(String, Option<String>)>),
     /// chat d'un direct : vidéo, nouveaux messages (auteur, texte, montant d'un Super Chat)
     Chat(String, Vec<yt::ChatMsg>),
+    /// accueil : jetons de suite des rangées (titre, jeton) ; ou suite reçue (titre, cartes, jeton suivant)
+    HomeMore(Vec<(String, String)>, Option<(String, Vec<Item>)>),
     /// chaînes de l'écran d'accueil d'Android TV à mettre à jour (voir jv::channels)
     Launcher(String),
     /// vidéo demandée par Android TV (« Continuer à regarder », notification)
@@ -408,6 +410,20 @@ fn parse_subs(s: &str) -> Vec<Item> {
         .collect()
 }
 
+/// Jetons de suite des rangées de l'accueil (« S » après les cartes d'une rangée), par titre de rangée.
+fn parse_home_more(s: &str) -> Vec<(String, String)> {
+    let mut title = String::new();
+    let mut v = Vec::new();
+    for l in s.lines() {
+        if let Some(t) = l.strip_prefix("s\t") {
+            title = t.to_owned();
+        } else if let Some(c) = l.strip_prefix("S\t") {
+            v.push((title.clone(), c.to_owned()));
+        }
+    }
+    v
+}
+
 fn parse_home(s: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     for l in s.lines() {
@@ -519,6 +535,7 @@ fn boot(c: Cfg, bg: u64) {
             Ok(b) => {
                 let s = String::from_utf8_lossy(&b);
                 let _ = std::fs::write(&fh, s.as_bytes());
+                send(Ev::HomeMore(parse_home_more(&s), None));
                 send(Ev::Home(parse_home(&s), true));
             }
             Err(e) => send(Ev::HomeErr(e)),
@@ -1014,6 +1031,15 @@ struct St {
     /// 4 S'abonner, 5 chaîne, 6 titre), couleur dominante de chaque Short (tirée de sa miniature)
     reel: bool,
     rlist: Vec<String>,
+    /// animations des menus : page affichée (rubrique, page de la Bibliothèque, catégorie des réglages) et
+    /// réglage sélectionné, avec l'heure de leur dernier changement (fondu et léger glissement)
+    page_seen: String,
+    page_at: Instant,
+    seti_seen: usize,
+    seti_at: Instant,
+    /// accueil : jeton de suite de chaque rangée (titre → jeton), demandes en cours
+    hmore: HashMap<String, String>,
+    hmore_busy: HashSet<String>,
     /// étiquettes des Shorts venus d'une rangée (« Nouveauté »…), affichées au-dessus du titre dans le lecteur
     rbadges: HashMap<String, String>,
     ridx: usize,
@@ -1291,7 +1317,21 @@ impl St {
         }
     }
     fn step(&mut self, dt: f32) -> bool {
-        let mut any = (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
+        // changement de page ou de réglage : animation d'entrée (260 ms)
+        let page = format!("{}/{}/{}/{}/{}", self.tab, self.lstack.last().map_or("", |p| p.b.as_str()), self.set_lv, self.set_c, self.chan.as_ref().map_or("", |c| c.id.as_str()));
+        if page != self.page_seen {
+            // première image (démarrage) : pas d'animation
+            if !self.page_seen.is_empty() {
+                self.page_at = Instant::now();
+            }
+            self.page_seen = page;
+        }
+        if self.set_i != self.seti_seen {
+            self.seti_seen = self.set_i;
+            self.seti_at = Instant::now();
+        }
+        let mut any = self.page_at.elapsed() < Duration::from_millis(280) || self.seti_at.elapsed() < Duration::from_millis(200);
+        any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
             | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
@@ -2445,6 +2485,16 @@ impl St {
 
     /// Menu de gauche (replié : icônes ; déplié : libellés), commun à toutes les pages.
     pub(super) fn draw_rail(&mut self, gl: &mut Gl) {
+        // le menu ne suit pas l'animation d'entrée de la page
+        let (ga, gx) = (gl.alpha, gl.ox);
+        gl.alpha = 1.0;
+        gl.ox = 0.0;
+        self.draw_rail_in(gl);
+        gl.alpha = ga;
+        gl.ox = gx;
+    }
+
+    fn draw_rail_in(&mut self, gl: &mut Gl) {
         if matches!(self.pref("clock"), "1" | "2" | "3") {
             self.draw_clock(gl, 1860.0, 118.0, false);
         }
@@ -2804,6 +2854,14 @@ impl St {
 
     fn draw(&mut self, gl: &mut Gl) {
         gl.ox = 0.0;
+        gl.alpha = 1.0;
+        // entrée d'une page : fondu et glissement depuis la droite (le menu de gauche reste fixe)
+        let t = (self.page_at.elapsed().as_secs_f32() / 0.26).min(1.0);
+        if t < 1.0 && self.playing.is_none() {
+            let k = 1.0 - (1.0 - t).powi(3);
+            gl.alpha = 0.15 + 0.85 * k;
+            gl.ox = 40.0 * (1.0 - k);
+        }
         *self.foc_card.borrow_mut() = None;
         if self.sed.as_ref().is_some_and(|e| e.onb) {
             return self.draw_onb(gl);
@@ -3019,6 +3077,12 @@ fn new_st(c: Cfg) -> St {
         reel: false,
         rlist: vec![],
         rbadges: HashMap::new(),
+        hmore: HashMap::new(),
+        page_seen: String::new(),
+        page_at: Instant::now(),
+        seti_seen: 0,
+        seti_at: Instant::now(),
+        hmore_busy: HashSet::new(),
         ridx: 0,
         rcont: None,
         rfoc: 0,
@@ -3308,6 +3372,32 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         }
                     }
                     dirty = true;
+                }
+                Ev::HomeMore(toks, got) => {
+                    match got {
+                        None => {
+                            st.hmore = toks.into_iter().collect();
+                            st.hmore_busy.clear();
+                        }
+                        Some((title, items)) => {
+                            st.hmore_busy.remove(&title);
+                            match toks.into_iter().next() {
+                                Some((_, c)) => {
+                                    st.hmore.insert(title.clone(), c);
+                                }
+                                None => {
+                                    st.hmore.remove(&title);
+                                }
+                            }
+                            // cartes ajoutées au bout de la rangée (filtres de contenu appliqués, sans doublon)
+                            let add = st.filt(vec![Row { title: title.clone(), items }], "home");
+                            if let Some(r) = st.home.iter_mut().find(|r| r.title == title) {
+                                let have: HashSet<String> = r.items.iter().map(|x| x.id.clone()).collect();
+                                r.items.extend(add.into_iter().flat_map(|r| r.items).filter(|x| !have.contains(&x.id)));
+                            }
+                            dirty = true;
+                        }
+                    }
                 }
                 Ev::Launcher(s) => {
                     if st.pref("launcher") != "0" {
@@ -4141,6 +4231,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             }
             dirty = true;
         }
+        st.home_more_tick();
         dirty |= st.tick_preview(animating);
         dirty |= st.tick_live_speed();
         if st.cast_wait.is_some() && gl.is_some() && crate::vwin_ready() {

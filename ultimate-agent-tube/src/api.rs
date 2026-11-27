@@ -148,16 +148,67 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
 }
 
 /// Commentaires (les plus pertinents d'abord) : « m TAB auteur TAB j'aime TAB date TAB réponses TAB texte », puis « n jeton ».
-/// Commentaires publiés depuis la TV : (compte, vidéo) → (id, date, texte), affichés en tête (comme l'appli, où on
-/// voit le sien en premier).
-static MINE: Mutex<Option<HashMap<(String, String), Vec<(String, i64, String)>>>> = Mutex::new(None);
+/// Commentaires du compte sur chaque vidéo (compte, vidéo → identifiants), gardés pour toujours
+/// (data/mycomments.txt) : comme sur YouTube, on voit toujours les siens en tête, même des années après.
+static MINE: Mutex<Option<HashMap<(String, String), Vec<String>>>> = Mutex::new(None);
+const MINE_F: &str = "data/mycomments.txt";
 
-pub fn my_comment(a: &Acct, v: &str, cid: &str, text: &str) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    MINE.lock().unwrap().get_or_insert_default().entry((a.id.clone(), v.to_owned())).or_default().insert(0, (cid.to_owned(), now, text.to_owned()));
+fn mine_load() {
+    let mut g = MINE.lock().unwrap();
+    if g.is_none() {
+        let mut m: HashMap<(String, String), Vec<String>> = HashMap::new();
+        for l in std::fs::read_to_string(MINE_F).unwrap_or_default().lines() {
+            let f: Vec<&str> = l.split('\t').collect();
+            if f.len() == 3 {
+                m.entry((f[0].to_owned(), f[1].to_owned())).or_default().push(f[2].to_owned());
+            }
+        }
+        *g = Some(m);
+    }
 }
 
-pub fn comments(a: &Acct, id: &str, page: &str) -> Result<String, String> {
+/// Ajoute (ou retire) des commentaires du compte ; le fichier est réécrit si la liste change.
+fn mine_update(acct: &str, v: &str, add: &[String], del: &[String]) -> Vec<String> {
+    mine_load();
+    let mut g = MINE.lock().unwrap();
+    let m = g.as_mut().unwrap();
+    let e = m.entry((acct.to_owned(), v.to_owned())).or_default();
+    let before = e.clone();
+    for c in add.iter().rev() {
+        if !c.is_empty() && !e.contains(c) {
+            e.insert(0, c.clone());
+        }
+    }
+    e.retain(|c| !del.contains(c));
+    let out = e.clone();
+    if out != before {
+        let s: String = m.iter().flat_map(|((a, v), ids)| ids.iter().map(move |c| format!("{a}\t{v}\t{c}\n"))).collect();
+        let _ = std::fs::write(MINE_F, s);
+    }
+    out
+}
+
+/// Commentaire publié depuis la TV : gardé tout de suite (identifiant donné par YouTube).
+pub fn my_comment(a: &Acct, v: &str, cid: &str, _text: &str) {
+    mine_update(&a.id, v, &[cid.to_owned()], &[]);
+}
+
+/// Ligne « m » d'un fil de commentaires de l'API.
+fn thread_line(it: &Value) -> String {
+    let c = &it["snippet"]["topLevelComment"]["snippet"];
+    format!(
+        "m\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+        clean(c["authorDisplayName"].as_str().unwrap_or("")).replace('\n', " "),
+        num(&c["likeCount"]),
+        ts(c["publishedAt"].as_str().unwrap_or("")),
+        num(&it["snippet"]["totalReplyCount"]),
+        clean(c["textDisplay"].as_str().unwrap_or("")).replace('\n', " ⏎ "),
+        clean(c["authorProfileImageUrl"].as_str().unwrap_or("")),
+        it["id"].as_str().unwrap_or("")
+    )
+}
+
+pub fn comments(a: &Acct, dev: &str, id: &str, page: &str) -> Result<String, String> {
     // lecture des commentaires : l'autorisation OAuth « appareil » ne la permet pas (youtube.force-ssl refusé),
     // les commentaires étant publics, une clé d'API du projet suffit (secrets/api_key.txt)
     let key = std::fs::read_to_string("secrets/api_key.txt").map(|k| k.trim().to_owned()).unwrap_or_default();
@@ -165,48 +216,69 @@ pub fn comments(a: &Acct, id: &str, page: &str) -> Result<String, String> {
         return Err("commentaires : clé d'API absente (secrets/api_key.txt)".into());
     }
     let pt = if page.is_empty() { String::new() } else { format!("&pageToken={page}") };
-    let mut r = agent()
-        .get(&format!("{API}/commentThreads?part=snippet&videoId={id}&maxResults=25&order=relevance&textFormat=plainText&key={key}{pt}"))
-        .call()
-        .map_err(|e| e.to_string())?;
-    let st = r.status().as_u16();
-    let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    if st >= 400 {
-        return Err(format!("commentaires : {}", v["error"]["message"].as_str().unwrap_or("erreur")));
-    }
+    let get = |q: &str| -> Result<Value, String> {
+        let mut r = agent().get(&format!("{API}/commentThreads?part=snippet&textFormat=plainText&key={key}&{q}")).call().map_err(|e| e.to_string())?;
+        let st = r.status().as_u16();
+        let body = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        if st >= 400 {
+            return Err(format!("commentaires : {}", v["error"]["message"].as_str().unwrap_or("erreur")));
+        }
+        Ok(v)
+    };
+    // première page : les commentaires du compte vus sur le site (session web, en parallèle)
+    let web = if page.is_empty() {
+        let (dev, id, me) = (dev.to_owned(), id.to_owned(), a.id.clone());
+        Some(std::thread::spawn(move || crate::history::own_web_comments(&dev, &id, &me)))
+    } else {
+        None
+    };
+    let v = get(&format!("videoId={id}&maxResults=25&order=relevance{pt}"))?;
     let mut o = String::new();
-    // première page : les commentaires du compte d'abord (publiés depuis la TV, puis ceux de la liste)
     let items: Vec<&Value> = v["items"].as_array().map(|x| x.iter().collect()).unwrap_or_default();
     let me = |it: &&Value| it["snippet"]["topLevelComment"]["snippet"]["authorChannelId"]["value"].as_str() == Some(a.id.as_str());
-    if page.is_empty() {
-        let mine = MINE.lock().unwrap().get_or_insert_default().get(&(a.id.clone(), id.to_owned())).cloned().unwrap_or_default();
-        let av = AVATARS.lock().unwrap().get_or_insert_default().get(&a.id).cloned().unwrap_or_default();
-        for (cid, t, text) in mine {
-            if items.iter().any(|it| it["id"].as_str() == Some(cid.as_str()) || (me(it) && it["snippet"]["topLevelComment"]["snippet"]["textOriginal"].as_str() == Some(text.as_str()))) {
-                continue;
+    let seen: Vec<String> = items.iter().filter(|it| me(it)).filter_map(|it| it["id"].as_str().map(str::to_owned)).collect();
+    let web: Vec<String> = web.and_then(|h| h.join().ok()).unwrap_or_default();
+    let mine = mine_update(&a.id, id, &[web, seen].concat(), &[]);
+    let mut first: Vec<&Value> = Vec::new();
+    let mut rest: Vec<&Value> = Vec::new();
+    for it in items {
+        let tid = it["id"].as_str().unwrap_or("");
+        if mine.iter().any(|m| m == tid) {
+            // les siens : en tête sur la première page, plus ensuite
+            if page.is_empty() {
+                first.push(it);
             }
-            o.push_str(&format!("m\t{}\t0\t{t}\t0\t{}\t{}\t{cid}\n", clean(&a.name).replace('\n', " "), clean(&text).replace('\n', " ⏎ "), clean(&av)));
+        } else {
+            rest.push(it);
         }
     }
-    let (mut first, rest): (Vec<&Value>, Vec<&Value>) = if page.is_empty() { items.into_iter().partition(|it| me(it)) } else { (vec![], items) };
-    first.extend(rest);
-    for it in first {
-        let c = &it["snippet"]["topLevelComment"]["snippet"];
-        o.push_str(&format!(
-            "m\t{}\t{}\t{}\t{}\t{}\t{}\n",
-            clean(c["authorDisplayName"].as_str().unwrap_or("")).replace('\n', " "),
-            num(&c["likeCount"]),
-            ts(c["publishedAt"].as_str().unwrap_or("")),
-            num(&it["snippet"]["totalReplyCount"]),
-            clean(c["textDisplay"].as_str().unwrap_or("")).replace('\n', " ⏎ "),
-            // avatar de l'auteur (servi par /v1/img)
-            clean(c["authorProfileImageUrl"].as_str().unwrap_or("")),
-        ));
-        // identifiant du fil (pour ses réponses)
-        o.pop();
-        o.push_str(&format!("\t{}\n", it["id"].as_str().unwrap_or("")));
+    if page.is_empty() {
+        // les siens absents de cette page : demandés par identifiant (supprimés : oubliés)
+        let missing: Vec<&String> = mine.iter().filter(|m| !first.iter().any(|it| it["id"].as_str() == Some(m.as_str()))).take(20).collect();
+        if !missing.is_empty() {
+            let ids: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
+            if let Ok(x) = get(&format!("id={}", ids.join(","))) {
+                let got: Vec<Value> = x["items"].as_array().cloned().unwrap_or_default();
+                let gone: Vec<String> = missing.iter().filter(|m| !got.iter().any(|g| g["id"].as_str() == Some(m.as_str()))).map(|m| (*m).clone()).collect();
+                if !gone.is_empty() {
+                    mine_update(&a.id, id, &[], &gone);
+                }
+                for g in &got {
+                    o.push_str(&thread_line(g));
+                }
+            }
+        }
     }
+    let mut out = String::new();
+    for it in first {
+        out.push_str(&thread_line(it));
+    }
+    out.push_str(&o);
+    for it in rest {
+        out.push_str(&thread_line(it));
+    }
+    let mut o = out;
     if let Some(n) = v["nextPageToken"].as_str() {
         o.push_str(&format!("n {n}\n"));
     }
