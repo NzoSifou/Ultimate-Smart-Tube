@@ -838,6 +838,48 @@ fn cm_tokens(dev: &str, c: &str, v: &str, cid: &str) -> Result<CmTok, String> {
 /// check (jetons trouvés, rien n'est envoyé).
 pub fn comment_act(dev: &str, v: &str, cid: &str, act: &str, text: &str) -> Result<String, String> {
     let c = session(dev, "")?;
+    // DIAG temporaire (lecture seule) : où le site range le signalement d'un commentaire
+    if act == "probe" {
+        let r = innertube("next", &c, json!({"videoId": v}))?;
+        let mut tok = find_key(&r, "continuationCommand").and_then(|x| x["token"].as_str()).unwrap_or("").to_owned();
+        let mut ss = Vec::new();
+        fn sections<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(s) = m.get("itemSectionRenderer") {
+                        out.push(s);
+                    }
+                    m.values().for_each(|x| sections(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| sections(x, out)),
+                _ => {}
+            }
+        }
+        sections(&r, &mut ss);
+        if let Some(sec) = ss.into_iter().find(|s| s["sectionIdentifier"].as_str() == Some("comment-item-section")) {
+            tok = find_key(sec, "continuationCommand").and_then(|x| x["token"].as_str()).unwrap_or("").to_owned();
+        }
+        let r2 = innertube("next", &c, json!({"continuation": tok}))?;
+        let mut out = Vec::new();
+        fn walk(v: &Value, path: String, out: &mut Vec<String>) {
+            match v {
+                Value::Object(m) => {
+                    for (k, x) in m {
+                        let lk = k.to_lowercase();
+                        if lk.contains("report") || lk.contains("flag") || lk.contains("abuse") {
+                            out.push(format!("{path}/{k} = {}", x.to_string().chars().take(700).collect::<String>()));
+                        }
+                        walk(x, format!("{path}/{k}"), out);
+                    }
+                }
+                Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, format!("{path}[{i}]"), out)),
+                Value::String(s) if s.to_lowercase().contains("signaler") || s.to_lowercase().contains("report") => out.push(format!("{path} = {}", s.chars().take(200).collect::<String>())),
+                _ => {}
+            }
+        }
+        walk(&r2, String::new(), &mut out);
+        return Ok(out.into_iter().take(40).collect::<Vec<_>>().join("\n") + "\n");
+    }
     let t = cm_tokens(dev, &c, v, cid)?;
     let action = match act {
         "like" => &t.like,

@@ -204,6 +204,13 @@ fn parse(v: &Value) -> Result<Player, String> {
     })
 }
 
+/// Adresses en cache d'une vidéo oubliées (la TV en redemande de neuves après des refus 403).
+pub fn forget(id: &str) {
+    if let Some(c) = CACHE.get() {
+        c.lock().unwrap().remove(id);
+    }
+}
+
 /// Formats d'une vidéo, avec cache jusqu'à 10 min avant expiration des URL.
 pub fn player(id: &str) -> Result<(Player, bool), String> {
     let c = CACHE.get_or_init(Default::default);

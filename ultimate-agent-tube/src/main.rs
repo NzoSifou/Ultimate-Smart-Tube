@@ -143,6 +143,11 @@ fn play(q: &HashMap<&str, &str>, host: &str) -> Result<String, String> {
         atrack: q.get("at").map(|s| pct(s)).filter(|s| s.len() < 40).unwrap_or_default(),
     };
     let t = Instant::now();
+    // adresses refusées par googlevideo (403 à répétition) : la TV en redemande de neuves, sans le cache
+    if q.get("fresh") == Some(&"1") {
+        println!("play {id} : adresses neuves demandées par la TV");
+        yt::forget(id);
+    }
     let (p, cached) = yt::player(id)?;
     let (v, a) = yt::pick(&p, &caps);
     let (v, a) = (v.ok_or("aucune vidéo compatible")?, a.ok_or("aucune audio")?);
