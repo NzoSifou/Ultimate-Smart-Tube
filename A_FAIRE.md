@@ -63,8 +63,10 @@ sections.
 - [x] En attendant (TV) : quand le dernier bloc d'un fichier est refusé, la TV redemande des plages plus courtes et
   arrête proprement le flux à la limite (avant : Short sans le son, 403 en boucle). Un Short de plus d'une minute
   se termine donc à ~1 min.
-- [ ] Robustesse : après plusieurs 403 d'affilée sur un flux, redemander des adresses neuves au serveur (sans
-  cache) et reprendre à la même position, au lieu de s'arrêter. À faire si l'utilisateur le veut.
+- [x] Robustesse (27 nov.) : après deux 403 d'affilée au milieu d'un flux, la TV redemande des adresses neuves au
+  serveur (« fresh=1 » : cache du serveur ignoré) pour le même format et reprend au même octet (2 fois au plus par
+  flux) ; si le format n'est plus proposé, comportement d'avant. Pas vu en vrai (pas de 403 pendant les essais) ;
+  ne règle pas la limite d'une minute sans jeton PO (les adresses neuves ont la même limite).
 
 ### Comptes comme l'appli TV (24 nov. au soir, 7 captures de l'utilisateur)
 
@@ -86,7 +88,7 @@ sections.
   démarrage, « Besoin d'aide ? » → panneau → « Se connecter » = reconnexion par google.com/device (code retiré).
   Retrait du verrou : code demandé. Empreinte du code seulement (lock.txt du profil). Vérifié sur la TV (créé,
   cadenas, déverrouillé au démarrage, panneau d'aide, retiré) ; « Se connecter » non essayé.
-- [ ] « Besoin d'aide ? » (24 nov., retour de l'utilisateur) : la reconnexion se fait sur un nouveau profil ;
+- [ ] « Besoin d'aide ? » (24 nov., retour de l'utilisateur ; 27 nov. : déjà développé, reste la validation) : la reconnexion se fait sur un nouveau profil ;
   même compte → verrou retiré, profil temporaire supprimé, retour au panneau de ses paramètres (« Désactivé »)
   là où on était (« Qui regarde ? » du démarrage ou du menu) ; autre compte → ajouté à la TV (avant : il remplaçait
   le compte verrouillé). Écran de connexion : « Déverrouiller votre compte ». À valider (vraie connexion).
@@ -209,8 +211,12 @@ sections.
   (réponse publique). Certains commentaires n'acceptent pas de réponse : message.
 - [x] J'aime / Je n'aime pas sur un commentaire (26 nov.) : session web (performCommentActionEndpoint), icône
   pleine une fois appliqué, nouvel appui = retrait. Jamais appuyé pendant les tests (écrirait sur le compte).
-- [ ] Signaler un commentaire : parcours en plusieurs étapes de YouTube (abuse_report_flow), pas fait ; le bouton
-  affiche « pas encore disponible ».
+- [x] Signaler un commentaire (27 nov.) : comme le site (lu dans son code) : panneau PAabuse_report (get_panel) →
+  motifs (Spam, Harcèlement…, sauf « Problème juridique » qui ouvre une page d'aide) → motif choisi sur la TV,
+  confirmation, puis état du parcours (reasonKey + commande) envoyé à « flow », page de détails éventuelle passée,
+  jusqu'à la confirmation de YouTube. Motifs vérifiés (lecture seule). **Envoi jamais essayé** (ce serait un vrai
+  signalement) : à essayer par l'utilisateur sur un commentaire vraiment indésirable ; le journal du serveur
+  affiche les étapes (« signalement de commentaire »).
 - [x] Commentaire ouvert (24 nov., captures ref/youtube/08c à 08g) : panneau « Réponses » : auteur, texte entier en
   12 lignes avec barre de défilement (Bas : 4 lignes de plus), boutons ronds J'aime / Je n'aime pas / Signaler,
   « Répondre en tant que … », puis les réponses (API officielle, comments?parentId). Vérifié sur la TV.
@@ -395,7 +401,7 @@ sections.
 - [x] Historique : reprise en cours de vidéo (arrêt au milieu → le téléphone montrait ~1/4). Envois corrigés le
   22 nov. : cadence de l'appli web (10, 20, 30 s puis toutes les 40 s au lieu de 60 s), envoi juste avant chaque
   saut et nouveau morceau à la position choisie (avant, un saut comptait comme regardé), dernier envoi en pause.
-- [ ] Historique : toujours faux après ce correctif (22 nov. au soir : Short de 2:26 regardé jusqu'à 1:28, YouTube
+- [ ] Historique (27 nov. : correctif déjà déployé le 22 nov., reste la validation) : toujours faux après ce correctif (22 nov. au soir : Short de 2:26 regardé jusqu'à 1:28, YouTube
   n'a retenu que 10 %). Les envois arrivaient bien (journal : 0 → 88 s), mais YouTube les ignorait : il manquait les
   paramètres du lecteur web, surtout « rt » (temps réel écoulé depuis le début de la lecture), que YouTube compare au
   temps déclaré. Comparé à un vrai envoi du lecteur web (navigateur, sans compte) : ajout de rt, lact, rti, rtn,
@@ -411,7 +417,10 @@ sections.
   blanche) vers ultimate-smart-tube.local/link?code=ABC123 ; à l'écran seulement « ultimate-smart-tube.local ».
   Page : / et /link identiques ; avec ?code= les 6 cases sont remplies et la TV reconnue, il reste « Continuer ».
   Données du QR vérifiées (décodées) ; scan au téléphone à faire par l'utilisateur.
-- [ ] Ultimate Firefox Tube : deux liaisons en même temps (deux codes, deux onglets) à vérifier.
+- [x] Ultimate Firefox Tube : deux liaisons en même temps (27 nov.) : déjà développé (un Firefox et un écran par
+  connexion, 6 au plus). Vérifié avec deux codes (profils de test) : deux Firefox (écrans :10 et :11), deux vues
+  actives en même temps sur la page de Google, chacune fermée proprement à la fermeture de son onglet. Reste à
+  essayer avec deux vraies connexions Google.
 - [x] Ultimate Firefox Tube : fermeture manuelle de l'onglet détectée (22 nov.) par le journal de connexions de
   TigerVNC (plus aucune vue connectée depuis 6 s avant l'envoi de la session → annulée, Firefox fermé, la page
   affiche « non aboutie »). Testé en simulant la vue ; à confirmer avec un vrai onglet.
@@ -448,8 +457,12 @@ sections.
   (vider l'accueil, effacer le préchargement). Réglages gardés dans data/server.txt. Vérifié sur la TV (sans
   droits, puis avec ; préchargement changé depuis la TV). Règle ajoutée pour le test : « nzosifou@gmail.com salon »
   (salon = 45e3cc), à garder ou modifier.
-- [ ] Administration : les TV s'identifient par un en-tête (X-UT-TV) que n'importe quel appareil du réseau local
-  pourrait imiter (même confiance que le reste du serveur) ; à durcir si le serveur sort du réseau local.
+- [x] Administration : identité des TV renforcée (27 nov.) : au premier contact, le serveur donne à chaque TV une
+  clé secrète (/v1/tvkey, une seule fois ; le serveur n'en garde que l'empreinte SHA-256 dans data/tvs.json) ; la
+  TV la joint à son en-tête X-UT-TV ; droits refusés et requêtes ignorées sans la bonne clé. Appli effacée : retirer
+  « key » de la TV dans data/tvs.json (expliqué dans admins.txt et sur la page). Vérifié : clé reçue par la TV du
+  salon, page d'administration toujours accessible ; imitation sans clé ou avec une fausse clé refusée ; clé non
+  redemandable.
 
 ## Interface
 
@@ -670,6 +683,14 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 ## À faire valider par l'utilisateur (fait, pas encore vérifié par lui) — liste à jour du 24 nov.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
+
+Points 2, 4 à 8 (27 nov.) :
+- [ ] Signaler un commentaire (panneau d'un commentaire → Signaler → motif → confirmation) : sur un commentaire
+  vraiment indésirable.
+- [ ] « Besoin d'aide ? » sur un compte verrouillé (vraie reconnexion), et la position de l'historique (Short ou
+  vidéo arrêtés au milieu → même endroit sur le téléphone).
+- [ ] Deux liaisons de session web en même temps avec deux vraies connexions Google.
+- [ ] Administration toujours accessible après la mise à jour (clé de la TV).
 
 Retours du 27 nov. :
 - [ ] Pastille SponsorBlock colorée sur les cartes et dans le lecteur (GLITCH : autopromotion en jaune) ;
