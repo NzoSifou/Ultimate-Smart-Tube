@@ -804,6 +804,8 @@ struct St {
     ay: Anim,
     ax: Vec<Anim>,
     arail: Anim,
+    /// menu de gauche : position (y) du fond de l'entrée sélectionnée, qui glisse d'une entrée à l'autre
+    arsel: Anim,
     aov: Anim,
     tex: HashMap<String, u32>,
     want: HashSet<String>,
@@ -1318,7 +1320,7 @@ impl St {
     }
     fn step(&mut self, dt: f32) -> bool {
         // changement de page ou de réglage : animation d'entrée (260 ms)
-        let page = format!("{}/{}/{}/{}/{}", self.tab, self.lstack.last().map_or("", |p| p.b.as_str()), self.set_lv, self.set_c, self.chan.as_ref().map_or("", |c| c.id.as_str()));
+        let page = format!("{}/{}/{}/{}", self.tab, self.lstack.last().map_or("", |p| p.b.as_str()), self.set_lv, self.chan.as_ref().map_or("", |c| c.id.as_str()));
         if page != self.page_seen {
             // première image (démarrage) : pas d'animation
             if !self.page_seen.is_empty() {
@@ -1326,14 +1328,16 @@ impl St {
             }
             self.page_seen = page;
         }
-        if self.set_i != self.seti_seen {
-            self.seti_seen = self.set_i;
+        // réglage sélectionné, ou catégorie survolée (liste des catégories) : la colonne de droite change
+        let si = if self.set_lv { self.set_i } else { 10_000 + self.set_c };
+        if si != self.seti_seen {
+            self.seti_seen = si;
             self.seti_at = Instant::now();
         }
         let mut any = self.page_at.elapsed() < Duration::from_millis(280) || self.seti_at.elapsed() < Duration::from_millis(200);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
-            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.arsel.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -2256,7 +2260,7 @@ impl St {
     fn draw_login(&self, gl: &mut Gl) {
         let (code, url) = self.login.clone().unwrap_or_default();
         let host = url.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_owned();
-        let foot = if profiles(&self.c).len() > 1 { "Ajout d'un compte  •  Retour : annuler" } else { "" };
+        let foot = if profiles(&self.c).len() > 1 { "Ajout d'un compte" } else { "" };
         // reconnexion pour déverrouiller un compte (« Besoin d'aide ? »)
         let unlock = read_unlock(&self.c).map(|u| u.2);
         let desc = match &unlock {
@@ -2533,6 +2537,19 @@ impl St {
         let (n, sep) = (order.len(), rail_sep(&order));
         let rp = order.iter().position(|x| *x == self.ri).unwrap_or(0);
         let scroll = (rail_y(rp, n, sep, 1.0) - 1010.0).max(0.0) * t;
+        // fond de la sélection : glisse vers l'entrée choisie (posé directement à l'ouverture du menu)
+        let ty = rail_y(rp, n, sep, t) - scroll;
+        if t < 0.3 || self.arsel.v == 0.0 {
+            self.arsel.snap(ty);
+        } else {
+            self.arsel.set(ty);
+        }
+        let sy = self.arsel.v;
+        if t > 0.01 && !self.rail_acct {
+            gl.alpha = t;
+            gl.rrect(33.0, sy - 38.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
+            gl.alpha = 1.0;
+        }
         for (i, &id) in order.iter().enumerate() {
             let (label, icon) = RAIL[id];
             let y = rail_y(i, n, sep, t) - scroll;
@@ -2544,13 +2561,9 @@ impl St {
             gl.alpha = a;
             let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5) || (id == R_UPD && self.tab == 6)
                 || (self.tab == 4 && self.lstack.first().is_some_and(|p| sec_browse(id) == Some(p.b.as_str())));
-            let sel = id == self.ri && t > 0.01 && !self.rail_acct;
-            if sel {
-                gl.alpha = t * a;
-                gl.rrect(33.0, y - 38.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
-                gl.alpha = a;
-            }
-            let c = if sel { mix(FOC, BLACK, t) } else { FOC };
+            // texte noir sur le fond blanc, à mesure qu'il passe dessous
+            let over = if t > 0.01 && !self.rail_acct { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) } else { 0.0 };
+            let c = mix(FOC, BLACK, t * over);
             gl.icon(icon, 78.0, y, 42, active, c);
             // mise à jour disponible : pastille rouge en haut à droite de l'icône
             if (id == R_UPD && self.update.is_some()) || (id == R_SET && self.web_alert()) {
@@ -2929,6 +2942,7 @@ fn new_st(c: Cfg) -> St {
         ay: Anim::default(),
         ax: vec![],
         arail: Anim::default(),
+        arsel: Anim::default(),
         aov: Anim::default(),
         tex: HashMap::new(),
         want: HashSet::new(),

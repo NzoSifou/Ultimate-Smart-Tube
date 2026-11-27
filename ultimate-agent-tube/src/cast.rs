@@ -57,6 +57,8 @@ struct St {
     speed: f64,
     /// lecture en boucle ; qualité (hauteur, 0 auto) et qualités proposées
     looping: bool,
+    /// mode de boucle tel que le téléphone l'a nommé (« LOOP_MODE_SINGLE »…), renvoyé tel quel
+    loop_mode: String,
     qual: u32,
     quals: String,
 }
@@ -143,7 +145,7 @@ const DEVINFO: &str = r#"{"brand":"Xiaomi","model":"Ultimate Smart Tube","year":
 /// Paramètres de bind : 0 ouverture de session, 1 envoi, 2 écoute.
 fn bind_url(g: &mut St, kind: u8) -> String {
     let mut u = format!(
-        "{BASE}/bc/bind?device=LOUNGE_SCREEN&id={}&obfuscatedGaiaId=&name={}&app={APP}&theme=cl&capabilities=dsp%2Cmic%2Cdpa%2Cntb%2Cvsp&cst=m&mdxVersion=2&loungeIdToken={}&VER=8&v=2&zx={}&t=1",
+        "{BASE}/bc/bind?device=LOUNGE_SCREEN&id={}&obfuscatedGaiaId=&name={}&app={APP}&theme=cl&capabilities=dsp%2Cmic%2Cdpa%2Cntb%2Cvsp%2Cmlm&cst=m&mdxVersion=2&loungeIdToken={}&VER=8&v=2&zx={}&t=1",
         enc(&g.uuid),
         enc(&g.name),
         enc(&g.token),
@@ -266,9 +268,33 @@ fn cc_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
     )
 }
 
-/// Mode de la liste : lecture en boucle (le téléphone affiche l'état et peut le changer).
+/// Lecture en boucle (capacité « mlm » de l'écran : le téléphone envoie « loopMode » avec la liste et attend
+/// « onLoopModeChanged », comme dans la télécommande web de YouTube).
 fn mode_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
-    ("onPlaylistModeChanged", vec![("shuffleEnabled", "false".into()), ("loopEnabled", g.looping.to_string())])
+    let m = if !g.looping {
+        "LOOP_MODE_OFF".to_owned()
+    } else if g.loop_mode.is_empty() || g.loop_mode == "LOOP_MODE_OFF" {
+        "LOOP_MODE_SINGLE".to_owned()
+    } else {
+        g.loop_mode.clone()
+    };
+    ("onLoopModeChanged", vec![("loopMode", m)])
+}
+
+/// « loopMode » reçu (n'importe quel message) : boucle de la vidéo ou non.
+fn loop_in(s: &Screen, name: &str, p: &Value) -> bool {
+    let Some(m) = p.get("loopMode").and_then(|x| x.as_str()) else { return false };
+    let on = m != "LOOP_MODE_OFF" && !m.is_empty();
+    println!("cast : {name} loopMode={m}");
+    push(s, format!("loop\t{}", on as u8));
+    let msg = {
+        let mut g = s.st.lock().unwrap();
+        g.looping = on;
+        g.loop_mode = m.to_owned();
+        mode_msg(&g)
+    };
+    send(s, &[msg]);
+    true
 }
 
 /// Qualité de la vidéo et qualités proposées (« [0,2160,1080,…] », 0 : automatique).
@@ -306,6 +332,9 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         "loungeStatus" => {
             let devs: Value = serde_json::from_str(p["devices"].as_str().unwrap_or("[]")).unwrap_or(Value::Null);
             let names: Vec<String> = devs.as_array().into_iter().flatten().filter(|d| d["type"] == "REMOTE_CONTROL").filter_map(|d| d["name"].as_str().map(str::to_owned)).collect();
+            for d in devs.as_array().into_iter().flatten().filter(|d| d["type"] == "REMOTE_CONTROL") {
+                println!("cast : téléphone « {} » app {} capacités {}", d["name"].as_str().unwrap_or(""), d["app"], d["capabilities"]);
+            }
             s.st.lock().unwrap().remotes = names;
             let (np, vm, sm) = {
                 let g = s.st.lock().unwrap();
@@ -338,13 +367,8 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         }
         "setPlaylist" | "updatePlaylist" => {
             let (v, t, i, ids, list) = (field(p, "videoId"), field(p, "currentTime"), field(p, "currentIndex"), field(p, "videoIds"), field(p, "listId"));
-            // lecture en boucle (champ dont le nom contient « loop ») : transmise à la TV
-            if let Some((k, x)) = p.as_object().and_then(|m| m.iter().find(|(k, _)| k.to_lowercase().contains("loop"))) {
-                let on = matches!(x, Value::Bool(true)) || x.as_str().is_some_and(|s| !matches!(s, "" | "0" | "false" | "LOOP_MODE_OFF" | "OFF"));
-                println!("cast : {name} {k}={x}");
-                push(s, format!("loop\t{}", on as u8));
-                s.st.lock().unwrap().looping = on;
-            }
+            // lecture en boucle choisie sur le téléphone (« loopMode » avec la liste)
+            loop_in(s, name, p);
             s.st.lock().unwrap().list_id = list;
             if name == "setPlaylist" && v.len() == 11 {
                 push(s, format!("p\t{v}\t{}\t{}\t{ids}", t.parse::<f64>().unwrap_or(0.0), i.parse::<i64>().unwrap_or(0)));
@@ -427,7 +451,10 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         "onUserActivity" | "getDiscoveryDeviceId" | "getPartyGamesMode" | "getReceiverStatus" => {}
         "setAutoplayMode" => send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]),
         "noop" => {}
-        // boucle (« loopEnabled ») ou qualité (« qualityLevel ») demandées par le téléphone, quel que soit le nom
+        // boucle (« loopMode », « loopEnabled ») ou qualité (« qualityLevel »), quel que soit le nom du message
+        _ if p.get("loopMode").is_some() => {
+            loop_in(s, name, p);
+        }
         _ if p.get("loopEnabled").is_some() => {
             let on = field(p, "loopEnabled") == "true";
             println!("cast : {name} boucle {on}");

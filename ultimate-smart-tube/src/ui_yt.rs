@@ -1923,7 +1923,6 @@ impl St {
         let bw = gl.measure(btn, 26, 1) + 56.0;
         gl.rrect(x + w - bw - 48.0, y + h - 104.0, bw, 60.0, 30.0, WHITE);
         gl.text(btn, x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
-        gl.text("OK : confirmer  •  Retour : annuler", x + 48.0, y + h - 64.0, 22, 0, [0.7, 0.7, 0.7, 1.0], w - bw - 120.0);
     }
 
     fn do_toggle_sub(&mut self, ch: &str) {
@@ -2368,7 +2367,7 @@ impl St {
             19 if self.ov_focus == 0 && self.sb_cfg("poi_highlight").0 => {
                 if let Some(h) = self.skips.iter().find(|g| g.2 == "poi_highlight").map(|g| g.0) {
                     self.seek = Some((h, Instant::now()));
-                    self.toast("Moment fort");
+                    
                 }
             }
             19 => self.ov_focus = 0,
@@ -3441,11 +3440,7 @@ impl St {
         let t = "Vidéo entière";
         let tw = gl.measure(t, 40, 2);
         gl.text(t, cx - tw / 2.0, 236.0, 40, 2, FOC, 1200.0);
-        let h = if self.set_in {
-            "Flèches : choisir  •  OK : cocher ou décocher"
-        } else {
-            "Vidéos signalées à SponsorBlock comme entièrement sponsorisées, de l'autopromotion ou en accès exclusif"
-        };
+        let h = "Vidéos signalées à SponsorBlock comme entièrement sponsorisées, de l'autopromotion ou en accès exclusif";
         let hw = gl.measure(h, 22, 0).min(1150.0);
         gl.text(h, cx - hw / 2.0, 274.0, 22, 0, TXT, 1150.0);
         let (r, c) = self.sbvp;
@@ -3802,7 +3797,7 @@ impl St {
             self.sres.clear();
             match self.web_cookie.clone() {
                 Some(ck) => {
-                    self.toast("Recherche dans l'historique…");
+                    
                     fetch_hsearch(&self.c, ck, &q);
                 }
                 None => self.toast("Session web non reliée (Paramètres > Historique YouTube)"),
@@ -3810,7 +3805,7 @@ impl St {
             return;
         }
         self.sres.clear();
-        self.toast("Recherche…");
+        
         fetch_search(&self.c, &q);
     }
 
@@ -4391,7 +4386,7 @@ impl St {
         self.rlist.clear();
         self.ridx = 0;
         self.rfoc = 0;
-        self.toast("Shorts…");
+        
         fetch_shorts(&self.c, None);
     }
 
@@ -5698,7 +5693,7 @@ impl St {
                 if let Ok(sp) = arg(1).parse::<f32>() {
                     self.speed = sp.clamp(0.25, 4.0);
                     crate::set_speed(self.speed);
-                    self.toast(format!("Vitesse : {}", format!("{}", self.speed).replace('.', ",")));
+
                 }
             }
             // lecture en boucle choisie sur le téléphone
@@ -5723,7 +5718,7 @@ impl St {
                 let t = arg(1).trim().to_owned();
                 self.on_voice(10, t, 0.0);
             }
-            "vlisten" => self.toast("Recherche vocale depuis le téléphone…"),
+            "vlisten" => {}
             "conn" => {
                 self.cast_active = true;
                 self.toast(format!("{} est connecté à la TV", if arg(1).is_empty() { "Un appareil" } else { arg(1) }));
@@ -5936,11 +5931,7 @@ impl St {
         let t = "Sections du menu";
         let tw = gl.measure(t, 40, 2);
         gl.text(t, cx - tw / 2.0, 252.0, 40, 2, FOC, 1200.0);
-        let h = match (self.set_in, self.sec.2) {
-            (false, _) => "Ordre du menu, sections affichées et section ouverte au démarrage",
-            (true, false) => "OK : déplacer  •  → : afficher ou masquer, section au démarrage",
-            (true, true) => "Haut / bas : déplacer  •  OK : poser",
-        };
+        let h = "Ordre du menu, sections affichées et section ouverte au démarrage";
         let hw = gl.measure(h, 22, 0);
         gl.text(h, cx - hw / 2.0, 292.0, 22, 0, TXT, 1200.0);
         let start = self.start_sec();
@@ -6039,12 +6030,8 @@ impl St {
         let tw = gl.measure(t, 40, 2);
         gl.text(t, cx - tw / 2.0, 252.0, 40, 2, FOC, 1200.0);
         let (r, c, pop, ps) = self.sbp;
-        let h = match (self.set_in, pop) {
-            (false, _) => "Passages signalés par la communauté : affichage sur la barre et action pour chaque catégorie",
-            (true, 0) => "OK sur la pastille : couleur  •  sur l'œil : affiché sur la barre  •  sur l'action : la choisir",
-            (true, 1) => "Haut / bas : action  •  OK : choisir",
-            _ => "Flèches : couleur  •  OK : choisir",
-        };
+        let _ = pop;
+        let h = "Passages signalés par la communauté : affichage sur la barre et action pour chaque catégorie";
         let hw = gl.measure(h, 22, 0);
         gl.text(h, cx - hw / 2.0, 292.0, 22, 0, TXT, 1200.0);
         let (rx, rw) = (cx - 560.0, 560.0);
@@ -6160,7 +6147,7 @@ impl St {
             self.chat_for = Some(id.clone());
             chat_start(&self.c, &id);
         }
-        self.toast(if self.chat_show { "Chat en direct affiché" } else { "Chat en direct masqué" });
+
     }
 
     /// Chat du direct (commandes masquées), comme l'appli TV : à droite, une carte sombre par message (avatar rond,
@@ -6369,10 +6356,9 @@ impl St {
         let t = "Liste noire";
         let tw = gl.measure(t, 40, 2);
         gl.text(t, cx - tw / 2.0, 252.0, 40, 2, FOC, 1200.0);
-        let h = if self.blk.1.is_some() {
-            "Saisissez le mot-clé au clavier, puis OK"
-        } else if self.set_in {
-            "OK sur un élément : le retirer  •  Bloquer une chaîne : appui long sur OK sur une de ses vidéos"
+        // seule aide gardée : l'appui long, qu'on ne peut pas deviner
+        let h = if self.set_in && self.blk.1.is_none() {
+            "Bloquer une chaîne : appui long sur OK sur une de ses vidéos"
         } else {
             "Chaînes et mots-clés masqués partout (accueil, abonnements, recherche, suggestions)"
         };
@@ -6578,7 +6564,6 @@ impl St {
                 let bw = gl.measure(button, 26, 1) + 56.0;
                 gl.rrect(x + w - bw - 48.0, y + h - 104.0, bw, 60.0, 30.0, WHITE);
                 gl.text(button, x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
-                gl.text("OK : confirmer  •  Retour : annuler", x + 48.0, y + h - 64.0, 22, 0, [0.7, 0.7, 0.7, 1.0], w - bw - 120.0);
             }
         }
     }
@@ -7540,7 +7525,7 @@ impl St {
                 title: "Lier votre compte YouTube",
                 desc: "Les vidéos regardées sur cette TV iront dans l'historique de votre compte YouTube, et reprendront au même endroit sur vos autres appareils.",
                 status: &st,
-                foot: if self.link_step { "Retour : plus tard (Paramètres → Lier la session web)" } else { "Retour : fermer" },
+                foot: if self.link_step { "Plus tard : Paramètres → Lier la session web" } else { "" },
                 qr: self.web_qr.as_ref(),
                 host: &host,
                 code: &cd,
@@ -8689,8 +8674,6 @@ impl St {
         center(gl, "Choisissez le serveur Ultimate Agent Tube de votre réseau. L'adresse proposée convient à la plupart", 492.0, 26, 0, TXT);
         center(gl, "des installations : testez-la, puis continuez.", 530.0, 26, 0, TXT);
         self.draw_sed(gl, &e, cx, 590.0);
-        let h = "OK sur le champ : modifier l'adresse  •  Retour : quitter";
-        center(gl, h, 1010.0, 22, 0, [0.55, 0.55, 0.55, 1.0]);
         self.sed = Some(e);
         gl.present(BGC0);
     }
@@ -9006,7 +8989,6 @@ impl St {
             let bw = gl.measure(b, 26, 1) + 56.0;
             gl.rrect(x + w - bw - 48.0, y + h - 104.0, bw, 60.0, 30.0, WHITE);
             gl.text(b, x + w - bw - 20.0, y + h - 64.0, 26, 1, BLACK, bw);
-            gl.text("OK : confirmer  •  Retour : annuler", x + 48.0, y + h - 64.0, 22, 0, [0.7, 0.7, 0.7, 1.0], w - bw - 120.0);
         }
     }
 

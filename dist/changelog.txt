@@ -1,6 +1,4 @@
-- Commentaires : les siens restent toujours en tête (aussi ceux publiés depuis le site ou le téléphone).
-- Historique : les vidéos d'un jour suivent de plus près ses Shorts.
-- Shorts : étiquettes alignées sur le bouton du titre.
-- Cast : sous-titres au format de l'appli YouTube, qualité, lecture en boucle ; recherche vocale sans clavier TV.
-- Accueil : les rangées continuent vers la droite (vidéos ajoutées au fur et à mesure).
-- Animations légères entre les pages et dans les Paramètres.
+- Cast : lecture en boucle depuis le téléphone.
+- Accueil : les rangées continuent vraiment vers la droite.
+- Menu de gauche : la sélection glisse d'une entrée à l'autre ; Paramètres : passer d'une catégorie à l'autre ne rejoue plus l'animation d'entrée.
+- Moins de bulles et plus d'aides évidentes (« OK : confirmer… »).
