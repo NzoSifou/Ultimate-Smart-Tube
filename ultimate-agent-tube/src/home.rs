@@ -80,6 +80,11 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
+/// Encodage pour l'adresse (paramètres d'onglet passés dans l'identifiant d'une page).
+fn pct_enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 fn tile(t: &Value) -> Option<Tile> {
     let oc = &t["onSelectCommand"];
     let hd = &t["header"]["tileHeaderRenderer"];
@@ -89,7 +94,12 @@ fn tile(t: &Value) -> Option<Tile> {
         let g = hd["backgroundGradient"].as_str().unwrap_or("");
         let cols: Vec<&str> = g.split('#').skip(1).filter_map(|c| c.get(..6)).collect();
         let title = find(&hd["thumbnailOverlays"], "title").map(text).unwrap_or_default();
-        return Some(Tile { id: b.to_owned(), title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" "), start: 0, badges: String::new() });
+        // onglet précisé par « params » (FEmy_youtube : À regarder plus tard, Vos vidéos…) : « id~params~titre »
+        let id = match oc["browseEndpoint"]["params"].as_str().filter(|p| !p.is_empty()) {
+            Some(p) => format!("{b}~{}~{}", pct_enc(p), pct_enc(&title)),
+            None => b.to_owned(),
+        };
+        return Some(Tile { id, title, ch: String::new(), meta: String::new(), dur: String::new(), live: false, short: false, pct: 0, th: cols.join(" "), start: 0, badges: String::new() });
     }
     if let Some(b) = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("VL")) {
         // playlist : couverture = première vidéo, badge « 1 288 vidéos »
