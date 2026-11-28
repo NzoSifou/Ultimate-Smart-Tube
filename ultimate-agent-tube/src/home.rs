@@ -1200,7 +1200,7 @@ fn mark_reels(rows: &mut [(Shelf, Option<String>)]) {
     let mut todo: Vec<&mut Tile> = rows
         .iter_mut()
         .flat_map(|r| r.0.items.iter_mut())
-        .filter(|t| t.id.len() == 11 && !t.short && !t.live && !t.badges.contains("REEL") && secs(&t.dur).is_some_and(|s| s > 0 && s <= 180))
+        .filter(|t| t.id.len() == 11 && !t.short && !t.live && !t.badges.contains("REEL") && (t.dur.is_empty() || secs(&t.dur).is_some_and(|s| s > 0 && s <= 180)))
         .collect();
     let found: Vec<bool> = std::thread::scope(|sc| {
         let hs: Vec<_> = todo
@@ -1417,7 +1417,9 @@ pub fn search(a: &Acct, q: &str) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
     let v = call("search", &tok, json!({"context": ctx(), "query": q}))?;
-    let (rows, _) = shelves(&v);
+    let (mut rows, _) = shelves(&v);
+    // Shorts donnés comme des vidéos (sans durée ou courts, miniature verticale) : REEL, séparés ensuite par la TV
+    mark_reels(&mut rows);
     save_menus(a);
     let mut o = String::with_capacity(64 << 10);
     let n = rows_txt(&rows, &mut o);
