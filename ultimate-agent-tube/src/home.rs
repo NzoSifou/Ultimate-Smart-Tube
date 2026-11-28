@@ -1192,13 +1192,44 @@ fn list_more(tok: &str, mut c: Option<String>, pages: usize, items: &mut Vec<Til
 }
 
 /// Suite d'une page longue (jeton « C » de `page`) : rangées suivantes, et « C » s'il en reste.
+/// À regarder plus tard : YouTube y donne les Shorts comme des vidéos (miniature 16:9, lecture normale). Ceux de
+/// 3 min au plus qui ont une miniature verticale sont marqués REEL (carte 16:9 avec l'image verticale et le logo
+/// Shorts, ouverts dans le lecteur de Shorts). Vérifiés en parallèle.
+fn mark_reels(rows: &mut [(Shelf, Option<String>)]) {
+    let secs = |d: &str| d.split(':').try_fold(0u32, |a, x| x.trim().parse::<u32>().ok().map(|v| a * 60 + v));
+    let mut todo: Vec<&mut Tile> = rows
+        .iter_mut()
+        .flat_map(|r| r.0.items.iter_mut())
+        .filter(|t| t.id.len() == 11 && !t.short && !t.live && !t.badges.contains("REEL") && secs(&t.dur).is_some_and(|s| s > 0 && s <= 180))
+        .collect();
+    let found: Vec<bool> = std::thread::scope(|sc| {
+        let hs: Vec<_> = todo
+            .iter()
+            .map(|t| {
+                let id = t.id.clone();
+                sc.spawn(move || crate::yt::is_short(&id))
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+    });
+    for (t, f) in todo.iter_mut().zip(found) {
+        if f {
+            t.badges = if t.badges.is_empty() { "REEL".into() } else { format!("REEL,{}", t.badges) };
+            t.dur.clear();
+        }
+    }
+}
+
 pub fn page_more(a: &Acct, b: &str, c: &str) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
     let mut items = Vec::new();
     let rest = list_more(&tok, Some(c.to_owned()), 20, &mut items);
     let per = if b.starts_with("VL") { 1 } else { 3 };
-    let rows: Vec<(Shelf, Option<String>)> = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
+    let mut rows: Vec<(Shelf, Option<String>)> = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
+    if b.starts_with("FEmy_youtube~cAc") {
+        mark_reels(&mut rows);
+    }
     let mut o = String::with_capacity(64 << 10);
     let n = rows_txt(&rows, &mut o);
     if let Some(t) = rest.filter(|t| t.len() < 4000 && !t.contains(['\n', '\r', '\t'])) {
@@ -1305,6 +1336,10 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; ailleurs, grille de 3
         let per = if b.starts_with("VL") { 1 } else { 3 };
         rows = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
+    }
+    // À regarder plus tard (FEmy_youtube, params « cAc= ») : Shorts reconnus
+    if params.as_deref() == Some("cAc=") {
+        mark_reels(&mut rows);
     }
     let n = rows_txt(&rows, &mut o);
     if let Some(t) = rest.filter(|t| t.len() < 4000 && !t.contains(['\n', '\r', '\t'])) {

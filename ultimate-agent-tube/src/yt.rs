@@ -364,6 +364,19 @@ pub fn pick<'a>(p: &'a Player, c: &Caps) -> (Option<&'a Fmt>, Option<&'a Fmt>) {
 
 static THUMBS: OnceLock<Mutex<HashMap<String, std::sync::Arc<Vec<u8>>>>> = OnceLock::new();
 
+/// Short ? Vidéo verticale : YouTube crée alors une miniature verticale (« oar2 » / « oardefault ») ; réponse gardée.
+pub fn is_short(id: &str) -> bool {
+    static C: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> = std::sync::LazyLock::new(Default::default);
+    if let Some(&b) = C.lock().unwrap().get(id) {
+        return b;
+    }
+    // vidéo verticale (miniature « oar2 » ou « oardefault ») de 3 min au plus : un Short pour YouTube
+    let ok = |n: &str| agent().head(&format!("https://i.ytimg.com/vi/{id}/{n}")).call().is_ok_and(|r| r.status().as_u16() == 200);
+    let b = ok("oar2.jpg") || ok("oardefault.jpg");
+    C.lock().unwrap().insert(id.to_owned(), b);
+    b
+}
+
 fn ytimg(id: &str, name: &str) -> Option<Vec<u8>> {
     let mut r = agent().get(&format!("https://i.ytimg.com/vi/{id}/{name}")).call().ok()?;
     if r.status().as_u16() != 200 {
