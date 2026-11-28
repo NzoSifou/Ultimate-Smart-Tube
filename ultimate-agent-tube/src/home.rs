@@ -1095,7 +1095,7 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     };
     let v = browse(&tok, body)?;
     if b == "FEhistory" {
-        crate::history::dbg_hist(&v, "TV");
+        let _ = std::fs::write("data/dbg_fehistory.json", v["contents"]["tvBrowseRenderer"]["content"]["tvSurfaceContentRenderer"]["header"].to_string());
     }
     let mut rest = None;
     let mut o = String::with_capacity(64 << 10);
