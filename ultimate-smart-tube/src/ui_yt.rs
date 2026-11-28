@@ -4716,7 +4716,8 @@ impl St {
         let Some(row) = self.rows().get(self.r).cloned() else { return };
         let c = self.cols.get(self.r).copied().unwrap_or(0);
         let cur = row.items.get(c).map(|x| x.id.clone()).unwrap_or_default();
-        self.rlist = row.items.iter().filter(|x| x.short).map(|x| x.id.clone()).collect();
+        // Shorts verticaux, et Shorts présentés en 16:9 (REEL : À regarder plus tard, rubriques)
+        self.rlist = row.items.iter().filter(|x| x.short || x.badges.starts_with("REEL")).map(|x| x.id.clone()).collect();
         if self.rbadges.len() > 500 {
             self.rbadges.clear();
         }
@@ -5774,7 +5775,7 @@ impl St {
                         self.push_page(&id);
                     } else if id.len() == 24 && id.starts_with("UC") {
                         self.open_channel(&id);
-                    } else if self.cur().is_some_and(|x| x.short) {
+                    } else if self.cur().is_some_and(|x| x.short || x.badges.starts_with("REEL")) {
                         self.open_reel_from_row();
                     } else if self.lstack.last().is_some_and(|p| p.b.starts_with("VL")) {
                         let ids: Vec<String> = self.rows().iter().flat_map(|r| r.items.iter()).map(|x| x.id.clone()).collect();

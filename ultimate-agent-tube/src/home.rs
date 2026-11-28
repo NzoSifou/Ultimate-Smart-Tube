@@ -199,7 +199,12 @@ fn tile(t: &Value) -> Option<Tile> {
         }
     }
     // Short présenté en 16:9 (Actualités, Sport…) : image verticale sur fond uni et logo Shorts (appli TV)
-    if !short && oc["reelWatchEndpoint"]["videoId"].is_string() {
+    // (À regarder plus tard : le Short arrive comme une vidéo ; sa miniature est verticale, « oar… », ou plus haute
+    // que large)
+    let vert = hd["thumbnail"]["thumbnails"].as_array().into_iter().flatten().any(|x| {
+        x["url"].as_str().is_some_and(|u| u.contains("/oar")) || x["height"].as_u64().unwrap_or(0) > x["width"].as_u64().unwrap_or(u64::MAX)
+    });
+    if !short && (oc["reelWatchEndpoint"]["videoId"].is_string() || vert) {
         badges = if badges.is_empty() { "REEL".into() } else { format!("REEL,{badges}") };
     }
     if chan.is_some() && t["style"].as_str() == Some("TILE_STYLE_YTLR_GAME") {

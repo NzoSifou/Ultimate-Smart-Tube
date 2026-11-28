@@ -156,6 +156,18 @@ fn split_page(b: &str, i: Option<usize>) -> bool {
     i == Some(0) && b.starts_with("FE") && b != "FEhistory" && !b.contains('~')
 }
 
+/// À regarder plus tard : l'ordre d'ajout est gardé, les Shorts restent parmi les vidéos en cartes 16:9 (image
+/// verticale au centre, logo Shorts : REEL) au lieu de cartes verticales qui casseraient la grille.
+fn wl_reels(b: &str, rows: &mut [Row]) {
+    if !b.starts_with("FEmy_youtube~cAc") {
+        return;
+    }
+    for x in rows.iter_mut().flat_map(|r| r.items.iter_mut()).filter(|x| x.short) {
+        x.short = false;
+        x.badges = if x.badges.is_empty() { "REEL".into() } else { format!("REEL,{}", x.badges) };
+    }
+}
+
 /// Dernière rangée d'une rubrique : la tuile « Actualiser » (recharge la page).
 fn refresh_row() -> Row {
     Row { title: String::new(), items: vec![Item { id: "FErefresh".into(), ..Default::default() }] }
@@ -4104,7 +4116,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         dirty = true;
                     }
                 }
-                Ev::PageMore(b, rows, more) => {
+                Ev::PageMore(b, mut rows, more) => {
+                    wl_reels(&b, &mut rows);
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.busy = false;
                         p.more = more;
@@ -4138,6 +4151,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Page(b, title, rows, more) => {
                     // playlists : la liste telle quelle ; ailleurs, filtres de contenu
                     let mut rows = if b.starts_with("VL") { rows } else { st.filt(rows, yt::sbv_place(&b)) };
+                    wl_reels(&b, &mut rows);
                     if b == "FEhistory" {
                         let mut h = Vec::with_capacity(rows.len() * 2);
                         for r in rows {
