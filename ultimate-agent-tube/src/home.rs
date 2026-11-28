@@ -167,7 +167,20 @@ fn tile(t: &Value) -> Option<Tile> {
         badges
     };
     note_menu(&id, t);
-    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th: String::new(), start, badges })
+    // jeu (« Top des jeux en direct ») : jaquette verticale ; th = son adresse, badge « GAME »
+    let mut th = String::new();
+    let mut badges = badges;
+    if chan.is_some() {
+        if let Some(x) = hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()) {
+            let (w, h) = (x["width"].as_u64().unwrap_or(0), x["height"].as_u64().unwrap_or(0));
+            if w > 0 && h > w {
+                let u = x["url"].as_str().unwrap_or("");
+                th = if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() };
+                badges = "GAME".into();
+            }
+        }
+    }
+    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th, start, badges })
 }
 
 /// Carte au nouveau format (`lockupViewModel`, résultats de recherche) : vidéo, Short ou chaîne.
