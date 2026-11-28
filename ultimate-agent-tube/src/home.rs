@@ -935,8 +935,30 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
     let v = browse(&tok, json!({"context": ctx(), "browseId": ch}))?;
+    // page d'un jeu (« Top des jeux en direct ») : en-tête tvSurfaceHeaderRenderer (bannière, avatar, nom,
+    // S'abonner), puis ses rangées (Direct, Recommandations…) : affichée comme une chaîne
     if find(&v, "channelHeaderRenderer").is_none() {
-        let _ = std::fs::write("data/dbg_chan.json", v.to_string());
+        let h = find(&v, "tvSurfaceHeaderRenderer").ok_or("en-tête de chaîne absent")?;
+        let mut o = String::with_capacity(32 << 10);
+        let av = &h["avatar"]["avatarLockupRenderer"];
+        o.push_str(&format!("n {}\n", clean(&text(&av["title"]))));
+        o.push_str("d \n");
+        if let Some(u) = av["thumbnail"]["thumbnails"].as_array().and_then(|t| t.last()).and_then(|x| x["url"].as_str()) {
+            o.push_str(&format!("A {}\n", u.replace("=s72-", "=s176-")));
+        }
+        if let Some(u) = h["banner"]["thumbnails"].as_array().and_then(|t| t.iter().find(|i| i["width"].as_u64() >= Some(1280)).or(t.last())).and_then(|i| i["url"].as_str()) {
+            o.push_str(&format!("B {u}\n"));
+        }
+        for b in h["buttons"].as_array().into_iter().flatten() {
+            if let Some(sb) = b["subscribeButtonRenderer"]["subscribed"].as_bool() {
+                o.push_str(&format!("S {}\n", sb as u8));
+            }
+        }
+        let (rows, _) = shelves(&v);
+        let n = rows_txt(&rows, &mut o);
+        save_menus(a);
+        println!("jeu {ch} « {} » : {} rangées, {n} vidéos en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
+        return Ok(o);
     }
     let h = find(&v, "channelHeaderRenderer").ok_or("en-tête de chaîne absent")?;
     let mut o = String::with_capacity(32 << 10);
