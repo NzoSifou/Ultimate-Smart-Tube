@@ -1249,12 +1249,26 @@ pub fn page(dev: &str, c: &str, q: &str, cont: &str, f: usize) -> Result<String,
         return Err("session web non connectée (cookies expirés)".into());
     }
     let (mut days, mut next) = crate::home::web_history(&v);
+    // filtres : « Shorts » → tous en Shorts (ceux de plus d'une minute arrivent comme des vidéos) ;
+    // « Vidéos » → sans les Shorts (YouTube les y laisse)
+    let fix = |days: &mut Vec<(String, Vec<crate::home::Tile>)>| {
+        for d in days.iter_mut() {
+            match f {
+                2 => d.1.iter_mut().for_each(|t| t.short = true),
+                4 => d.1.retain(|t| !t.short),
+                _ => {}
+            }
+        }
+        days.retain(|d| !d.1.is_empty());
+    };
+    fix(&mut days);
     // au premier affichage, assez de jours pour remplir l'écran et anticiper le défilement
     let mut pages = 1;
     while cont.is_empty() && pages < 3 && days.len() < 8 {
         let Some(t) = next.take() else { break };
         let Ok(v2) = innertube("browse", &c, json!({"continuation": t})) else { break };
-        let (d2, n2) = crate::home::web_history(&v2);
+        let (mut d2, n2) = crate::home::web_history(&v2);
+        fix(&mut d2);
         for (h, tl) in d2 {
             match days.last_mut() {
                 Some(d) if d.0 == h => d.1.extend(tl),

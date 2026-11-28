@@ -341,6 +341,10 @@ fn voice_text(p: &Value) -> String {
 
 /// Message reçu d'un téléphone.
 fn handle(s: &Screen, name: &str, p: &Value) {
+    // journal complet de ce qu'envoie le téléphone (recherche des messages de boucle / volume stable / qualité)
+    if !matches!(name, "noop" | "dpadCommand" | "voiceCommand" | "c" | "S") {
+        println!("cast ← {name} {}", p.to_string().chars().take(500).collect::<String>());
+    }
     match name {
         "c" => s.st.lock().unwrap().sid = p.as_array().and_then(|a| a.first()).and_then(|x| x.as_str()).unwrap_or("").to_owned(),
         "S" => s.st.lock().unwrap().gsid = p.as_str().or_else(|| p.as_array().and_then(|a| a.first()).and_then(|x| x.as_str())).unwrap_or("").to_owned(),

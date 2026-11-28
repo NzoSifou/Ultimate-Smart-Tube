@@ -922,7 +922,11 @@ fn web_tiles(v: &Value, out: &mut Vec<Tile>) {
                         meta: [text(&r["viewCountText"]), text(&r["publishedTimeText"])].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • "),
                         dur: text(&r["lengthText"]),
                         live,
-                        short: !r["navigationEndpoint"]["reelWatchEndpoint"].is_null(),
+                        // Short de plus d'une minute : le site le donne comme une vidéo, mais avec une miniature
+                        // verticale (« oar… ») ou une adresse /shorts/
+                        short: !r["navigationEndpoint"]["reelWatchEndpoint"].is_null()
+                            || r["thumbnail"].to_string().contains("/oar")
+                            || r["navigationEndpoint"]["commandMetadata"]["webCommandMetadata"]["url"].as_str().is_some_and(|u| u.starts_with("/shorts/")),
                         pct: find(&Value::Array(ov), "percentDurationWatched").and_then(|p| p.as_u64()).unwrap_or(0).min(100) as u8,
                         th: String::new(),
                         start: r["navigationEndpoint"]["watchEndpoint"]["startTimeSeconds"].as_u64().unwrap_or(0) as u32,
