@@ -380,11 +380,46 @@ pub fn fetch_shorts(c: &super::Cfg, cont: Option<String>) {
 }
 
 /// Page de l'appli TV ; l'historique vient du site web quand la session web est reliée (`ck`) : une rangée par jour.
+/// Filtre de l'historique choisi (bouton « Tout » : 0 Tout, 1 Musique, 2 Shorts, 3 Podcasts, 4 Vidéos).
+pub static HIST_F: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub const HIST_FNAMES: [&str; 5] = ["Tout", "Musique", "Shorts", "Podcasts", "Vidéos"];
+
+/// Bouton de l'historique (« pause », « resume », « clear ») puis état à jour et historique rechargé.
+pub fn hist_ctl(c: &super::Cfg, ck: String, a: &'static str) {
+    let c = c.clone();
+    thread::spawn(move || {
+        let r = net::http_post(&c.srv, &format!("/v1/history/ctl?dev={}&a={a}", c.dev), &ck);
+        match r {
+            Ok(_) => send(Ev::Msg(
+                match a {
+                    "pause" => "L'historique des vidéos regardées a été désactivé sur tous les appareils",
+                    "resume" => "L'historique des vidéos regardées a été activé",
+                    _ => "L'historique des vidéos regardées a été supprimé dans son intégralité",
+                }
+                .into(),
+            )),
+            Err(e) => send(Ev::Err(format!("Historique : {e}"))),
+        }
+        if let Ok(s) = net::http_post(&c.srv, &format!("/v1/history/ctl?dev={}&a=state", c.dev), &ck) {
+            send(Ev::HistState(s.trim() == "p 1"));
+        }
+        fetch_page(&c, "FEhistory", Some(ck));
+    });
+}
+
 pub fn fetch_page(c: &super::Cfg, b: &str, ck: Option<String>) {
     let (c, b) = (c.clone(), b.to_owned());
     thread::spawn(move || {
         if let Some(ck) = ck.filter(|_| b == "FEhistory") {
-            match net::http_post(&c.srv, &format!("/v1/history/page?dev={}", c.dev), &ck) {
+            // état « suspendu » du bouton, en parallèle
+            let (c2, ck2) = (c.clone(), ck.clone());
+            thread::spawn(move || {
+                if let Ok(s) = net::http_post(&c2.srv, &format!("/v1/history/ctl?dev={}&a=state", c2.dev), &ck2) {
+                    send(Ev::HistState(s.trim() == "p 1"));
+                }
+            });
+            let f = HIST_F.load(std::sync::atomic::Ordering::Relaxed);
+            match net::http_post(&c.srv, &format!("/v1/history/page?dev={}&f={f}", c.dev), &ck) {
                 Ok(s) => {
                     let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
                     send(Ev::Page(b, "Historique".into(), parse_rows(&s), more));
@@ -1941,7 +1976,16 @@ impl St {
         if let Some((ch, name)) = self.confirm.take() {
             self.confirm_text = Some(name);
             if matches!(k, 23 | 66 | 96) {
-                if let Some(id) = ch.strip_prefix("fb:") {
+                if let Some(a) = ch.strip_prefix("hist:") {
+                    self.confirm_text = None;
+                    if let Some(ck) = self.web_cookie.clone() {
+                        hist_ctl(&self.c, ck, match a {
+                            "pause" => "pause",
+                            "resume" => "resume",
+                            _ => "clear",
+                        });
+                    }
+                } else if let Some(id) = ch.strip_prefix("fb:") {
                     let text = self.confirm_text.take().unwrap_or_default();
                     menu_act(&self.c, format!("/v1/feedback?id={id}&v={}&k={}&t={}", enc(option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))), enc("Message dicté"), enc(&text)), Some("Merci ! Avis envoyé".into()));
                 } else if let Some((vid, cid)) = ch.strip_prefix("reply:").and_then(|r| r.split_once(':')) {
@@ -1972,7 +2016,13 @@ impl St {
     pub(super) fn draw_confirm(&self, gl: &mut Gl) {
         let Some((key, name)) = &self.confirm else { return };
         let report = key.starts_with("report:");
-        let (q, btn) = if key.starts_with("comment:") {
+        let (q, btn) = if key == "hist:clear" {
+            ("Effacer tout l'historique des vidéos regardées ? Cette action est irréversible.".to_owned(), "Tout effacer")
+        } else if key == "hist:pause" {
+            ("Suspendre l'historique des vidéos regardées sur tous les appareils ?".to_owned(), "Suspendre")
+        } else if key == "hist:resume" {
+            ("Activer l'historique des vidéos regardées ?".to_owned(), "Activer")
+        } else if key.starts_with("comment:") {
             (format!("Publier ce commentaire ? « {name} »"), "Publier")
         } else if key.starts_with("reply:") {
             (format!("Publier cette réponse ? « {name} »"), "Répondre")
@@ -5285,7 +5335,7 @@ impl St {
         self.tab == 4
             && self.lstack.len() == 1
             && self.chan_tab_ret.is_none()
-            && self.lstack.first().is_some_and(|p| !matches!(p.b.as_str(), "FElibrary" | "FEhistory") && !p.b.starts_with("VL") && !p.b.contains('~'))
+            && self.lstack.first().is_some_and(|p| !matches!(p.b.as_str(), "FElibrary" | "FEhistory" | "FEplaylist_aggregation") && !p.b.starts_with("VL") && !p.b.contains('~'))
     }
 
     /// Jours suivants de l'historique quand on approche du bas.
@@ -5372,17 +5422,50 @@ impl St {
         }
         let hist = self.on_history();
         let topic = self.on_topic();
-        // haut de l'historique (« Rechercher dans l'historique ») et des rubriques (« Rechercher ») : micro et barre
+        // menu du filtre de l'historique ouvert : haut / bas, OK choisit (historique rechargé), Retour ferme
+        if let Some(i) = self.hfdrop {
+            match k {
+                19 => self.hfdrop = Some(i.saturating_sub(1)),
+                20 => self.hfdrop = Some((i + 1).min(HIST_FNAMES.len() - 1)),
+                23 | 66 | 96 => {
+                    self.hfdrop = None;
+                    if HIST_F.swap(i, std::sync::atomic::Ordering::Relaxed) != i {
+                        self.pcache.remove("FEhistory");
+                        if let Some(p) = self.lstack.last_mut().filter(|p| p.b == "FEhistory") {
+                            *p = LPage { b: "FEhistory".into(), loading: true, ..Default::default() };
+                        }
+                        fetch_page(&self.c, "FEhistory", self.web_cookie.clone());
+                        self.reset_focus();
+                        self.hbar = 3;
+                    }
+                }
+                4 | 111 | 21 | 22 => self.hfdrop = None,
+                _ => {}
+            }
+            return true;
+        }
+        // haut de l'historique (« Rechercher dans l'historique ») et des rubriques (« Rechercher ») : micro et barre ;
+        // historique : puis les boutons à droite (3 filtre, 4 suspendre / activer, 5 tout effacer)
         if (hist || topic) && self.hbar > 0 {
+            let last = if hist && self.web_cookie.is_some() && self.lstack.len() == 1 { 5 } else { 2 };
             match k {
                 20 | 4 | 111 => self.hbar = 0,
-                21 if self.hbar == 2 => self.hbar = 1,
+                21 if self.hbar >= 2 => self.hbar -= 1,
+                22 if self.hbar < last => self.hbar += 1,
+                22 => {}
+                _ if ok && self.hbar == 3 => self.hfdrop = Some(HIST_F.load(std::sync::atomic::Ordering::Relaxed)),
+                _ if ok && self.hbar == 4 => {
+                    // confirmation avant de suspendre / réactiver (comme le site)
+                    self.confirm = Some((if self.hpaused { "hist:resume" } else { "hist:pause" }.into(), String::new()));
+                }
+                _ if ok && self.hbar == 5 => {
+                    self.confirm = Some(("hist:clear".into(), String::new()));
+                }
                 21 => {
                     self.hbar = 0;
                     self.rail = true;
                     self.ri = self.rail_here();
                 }
-                22 => self.hbar = 2,
                 _ if ok => {
                     let mic = self.hbar == 1;
                     self.hbar = 0;
@@ -5462,6 +5545,10 @@ impl St {
         if n == 0 {
             if (hist || topic) && k == 19 {
                 self.hbar = 1;
+            }
+            // sous-page vide (Podcasts sans podcast enregistré…) : la flèche retour reste accessible
+            if k == 21 && self.lib_sub() {
+                self.lback = true;
             }
             if k == 19 && !chips.is_empty() {
                 self.lchip = Some(chips.iter().position(|c| c.2).unwrap_or(0));
@@ -5571,7 +5658,7 @@ impl St {
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let topic = self.on_topic();
         // sous-page en grille : 1re rangée de cartes en haut (y 186), 534 px par rangée (appli TV, mesuré)
-        let head = if sub { 34.0 } else if self.lstack.len() > 1 || page.b == "FEhistory" || page.b.contains('~') || topic { 100.0 } else { 0.0 };
+        let head = if sub { 34.0 } else if self.lstack.len() > 1 || page.b == "FEhistory" || page.b == "FEplaylist_aggregation" || page.b.contains('~') || topic { 100.0 } else { 0.0 };
         let rows = page.rows;
         // historique : la rangée des vidéos d'un jour (sans titre) suit de près celle de ses Shorts
         let hist = page.b == "FEhistory";
@@ -5620,7 +5707,12 @@ impl St {
                     self.want_img_sized(&u, 88, 88);
                     self.avatar(gl, &u, t, x0, ty - 38.0, 54.0);
                 }
-                Self::row_title(gl, row, x0, ty, foc_row);
+                if hist {
+                    // historique : le jour seul, sans logo Shorts devant les rangées de Shorts
+                    gl.text(&row.title, x0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1500.0);
+                } else {
+                    Self::row_title(gl, row, x0, ty, foc_row);
+                }
             }
             // rangée avec sous-titre : cartes 21 px plus bas
             let ty = ty + sub_dy(row);
@@ -5656,12 +5748,18 @@ impl St {
             let hb = if self.rail { 0 } else { self.hbar };
             gl.circle(192.0 + sx, 102.0, 36.0, if hb == 1 { FOC } else { SB });
             gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
-            gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, if hb == 2 { FOC } else { SB });
+            // historique : boutons à droite (masqués quand le menu de gauche est ouvert) ; la barre s'arrête avant
+            let btns = !topic && self.web_cookie.is_some() && self.lstack.len() == 1 && sx < 1.0;
+            let bw = if btns { (self.hist_btn_x(gl) - 24.0 - 246.0).min(630.0) } else { 630.0 };
+            gl.rrect(246.0 + sx, 66.0, bw, 72.0, 36.0, if hb == 2 { FOC } else { SB });
             gl.text(if topic { "Rechercher" } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, match hb {
                 2 => BLACK,
                 1 => FOC,
                 _ => TXT,
-            }, 580.0);
+            }, bw - 50.0);
+            if btns {
+                self.draw_hist_buttons(gl, sx, hb);
+            }
         } else if head > 0.0 {
             gl.rect(0.0, 0.0, gl.w, if sub { 150.0 } else { 166.0 }, BGC);
             let t = if page.title.is_empty() && page.b == "FEhistory" { "Historique".to_owned() } else if page.title.is_empty() { self.lstack.iter().rev().nth(1).and_then(|p| p.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == page.b).map(|i| i.title.clone())).unwrap_or_default() } else { page.title.clone() };
@@ -5677,6 +5775,79 @@ impl St {
                 }
             } else {
                 gl.text(&t, x0 + 18.0, 119.0, 45, 2, FOC, 1400.0);
+            }
+        }
+    }
+
+    /// Boutons de l'historique (appli TV, mesuré : 72 px de haut, 24 px d'écart, icône puis texte) : filtre,
+    /// « Suspendre l'historique » / « Activer l'historique », « Tout effacer ». Collés à droite, le dernier aligné
+    /// sur le bord droit des cartes (1812), ou à gauche de l'horloge si elle est affichée.
+    /// Boutons de l'historique : libellés et largeurs, bord gauche du premier.
+    fn hist_btn_layout(&self, gl: &mut Gl) -> ([&'static str; 3], [f32; 3], f32) {
+        let f = HIST_F.load(std::sync::atomic::Ordering::Relaxed);
+        let labels = [HIST_FNAMES[f.min(4)], if self.hpaused { "Activer l'historique" } else { "Suspendre l'historique" }, "Tout effacer"];
+        let ws = labels.map(|l| 73.0 + gl.measure(l, 28, 1) + 36.0);
+        let mut right: f32 = 1812.0;
+        if matches!(self.pref("clock"), "1" | "2" | "3") {
+            let (h, m) = local_hm();
+            let cw = gl.measure(&format!("{h:02}:{m:02}"), 44, 1);
+            right = right.min(1860.0 - cw - 32.0);
+        }
+        (labels, ws, right - ws.iter().sum::<f32>() - 24.0 * 2.0)
+    }
+
+    fn hist_btn_x(&self, gl: &mut Gl) -> f32 {
+        self.hist_btn_layout(gl).2
+    }
+
+    fn draw_hist_buttons(&mut self, gl: &mut Gl, _sx: f32, hb: u8) {
+        const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
+        let f = HIST_F.load(std::sync::atomic::Ordering::Relaxed);
+        let (labels, ws, x0) = self.hist_btn_layout(gl);
+        let mut x = x0;
+        let mut fx = x;
+        for (i, l) in labels.iter().enumerate() {
+            let foc = hb as usize == i + 3;
+            let (bg, c) = if foc { (FOC, BLACK) } else { (SB, FOC) };
+            gl.rrect(x, 66.0, ws[i], 72.0, 36.0, bg);
+            let (ix, iy) = (x + 42.0, 102.0);
+            match i {
+                0 => {
+                    // filtre : trois traits de plus en plus courts
+                    fx = x;
+                    for (k, w) in [26.0, 18.0, 10.0].iter().enumerate() {
+                        gl.rrect(ix - 13.0, iy - 10.0 + 9.0 * k as f32, *w, 3.0, 1.5, c);
+                    }
+                }
+                1 => gl.icon(if self.hpaused { ic::PLAY_ARROW } else { ic::HISTORY }, ix, iy, 34, false, c),
+                _ => {
+                    // corbeille
+                    gl.rrect(ix - 12.0, iy - 11.0, 24.0, 3.0, 1.5, c);
+                    gl.rrect(ix - 4.0, iy - 15.0, 8.0, 4.0, 1.5, c);
+                    gl.ring(ix - 9.0, iy - 7.0, 18.0, 21.0, 3.0, 2.5, c);
+                    gl.rect(ix - 3.5, iy - 3.0, 2.0, 12.0, c);
+                    gl.rect(ix + 1.5, iy - 3.0, 2.0, 12.0, c);
+                }
+            }
+            gl.text(l, x + 73.0, 112.0, 28, 1, c, ws[i]);
+            x += ws[i] + 24.0;
+        }
+        // menu du filtre : sous le bouton, coche sur le filtre actuel
+        if let Some(sel) = self.hfdrop {
+            let (w, ih) = (360.0, 72.0);
+            let y = 154.0;
+            gl.rrect(fx, y, w, ih * HIST_FNAMES.len() as f32 + 16.0, 18.0, [0.13, 0.13, 0.13, 0.98]);
+            for (k, name) in HIST_FNAMES.iter().enumerate() {
+                let iy = y + 8.0 + ih * k as f32;
+                let foc = k == sel;
+                if foc {
+                    gl.rrect(fx + 8.0, iy, w - 16.0, ih, 12.0, FOC);
+                }
+                let c = if foc { BLACK } else { FOC };
+                gl.text(name, fx + 32.0, iy + ih / 2.0 + 10.0, 28, 1, c, w - 100.0);
+                if k == f {
+                    gl.icon(ic::CHECK, fx + w - 44.0, iy + ih / 2.0, 34, false, c);
+                }
             }
         }
     }
@@ -6050,7 +6221,7 @@ impl St {
     pub(super) fn rail_order(&self) -> Vec<usize> {
         // invité : pas d'Abonnements, de Bibliothèque ni d'Historique (il faut un compte)
         let guest = self.guest();
-        let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1 && !(guest && matches!(x.0, super::R_SUBS | super::R_LIB | super::R_HIST))).map(|x| x.0).collect();
+        let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1 && !(guest && matches!(x.0, super::R_SUBS | super::R_LIB | super::R_HIST | super::R_WL | super::R_PL))).map(|x| x.0).collect();
         o.push(super::R_UPD);
         o.push(super::R_SET);
         o

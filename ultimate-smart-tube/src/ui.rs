@@ -98,6 +98,8 @@ pub enum Ev {
     HomeMore(Vec<(String, String)>, Option<(String, Vec<Item>)>),
     /// rubrique : jetons de suite des rangées (page, titre → jeton) ; suite reçue (page, titre, cartes, jeton suivant)
     PageToks(String, HashMap<String, String>),
+    /// historique suspendu (bouton « Suspendre l'historique »)
+    HistState(bool),
     PageRowMore(String, String, Vec<Item>, String),
     /// chaînes de l'écran d'accueil d'Android TV à mettre à jour (voir jv::channels)
     Launcher(String),
@@ -613,6 +615,7 @@ fn launcher(c: &Cfg, fh: &str) {
         ("podcasts", "Podcasts", "FEtopics_podcasts"),
         ("lib", "Bibliothèque", "FElibrary"),
         ("hist", "Historique", "FEhistory"),
+        ("wl", "À regarder plus tard", WL_PAGE),
     ] {
         if let Ok(x) = net::http(&c.srv, &format!("/v1/browse?b={b}&dev={}", c.dev)) {
             add(key, name, &mut rows(&yt::parse_rows(&String::from_utf8_lossy(&x))).into_iter());
@@ -694,7 +697,7 @@ const RED: Rgba = [0.8, 0.0, 0.0, 1.0];
 
 /// Menu de gauche (appli TV) : replié, icônes à y = 232 + 78·i (Paramètres en bas, à 984) ;
 /// déplié, les entrées remontent (194 + 78·i) avec un séparateur de 38 px après Bibliothèque.
-const RAIL: [(&str, u32); 14] = [
+const RAIL: [(&str, u32); 16] = [
     ("Rechercher", ic::SEARCH),
     ("Accueil", ic::HOME),
     ("Shorts", ic::SHORTS),
@@ -707,6 +710,8 @@ const RAIL: [(&str, u32); 14] = [
     ("Actualités", ic::NEWSPAPER),
     ("Sport", ic::TROPHY),
     ("Historique", ic::HISTORY),
+    ("À regarder plus tard", ic::WATCH_LATER),
+    ("Playlists", ic::PLAYLIST_PLAY),
     ("Paramètres", ic::SETTINGS),
     ("Mise à jour", ic::SYSTEM_UPDATE),
 ];
@@ -715,15 +720,22 @@ const R_SUBS: usize = 3;
 const R_LIB: usize = 4;
 /// Historique (page FEhistory) et Paramètres (toujours en dernier)
 const R_HIST: usize = 11;
-const R_SET: usize = 12;
+/// À regarder plus tard et Playlists : comme dans la Bibliothèque, mais en rubriques à part (un clic de moins)
+const R_WL: usize = 12;
+const R_PL: usize = 13;
+/// page « À regarder plus tard » (case de la Bibliothèque : FEmy_youtube et ses paramètres)
+const WL_PAGE: &str = "FEmy_youtube~cAc%3D~%C3%80%20regarder%20plus%20tard";
+const R_SET: usize = 14;
 /// Mise à jour : toujours affichée, juste au-dessus de Paramètres (en bas)
-const R_UPD: usize = 13;
+const R_UPD: usize = 15;
 
 /// Page InnerTube d'une section du menu (Bibliothèque, Historique, rubriques).
 fn sec_browse(id: usize) -> Option<&'static str> {
     match id {
         R_LIB => Some("FElibrary"),
         R_HIST => Some("FEhistory"),
+        R_WL => Some(WL_PAGE),
+        R_PL => Some("FEplaylist_aggregation"),
         5..=10 => Some(["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][id - 5]),
         _ => None,
     }
@@ -731,7 +743,13 @@ fn sec_browse(id: usize) -> Option<&'static str> {
 
 /// Sections « principales » (au-dessus du séparateur) : Rechercher, Accueil, Shorts, Abonnements, Bibliothèque, Historique.
 fn sec_main(id: usize) -> bool {
-    id <= R_LIB || id == R_HIST
+    id <= R_LIB || sec_own(id)
+}
+
+/// Rubriques propres à cette appli (Historique, À regarder plus tard, Playlists) : peuvent suivre les rubriques
+/// de YouTube sans retirer le séparateur.
+fn sec_own(id: usize) -> bool {
+    matches!(id, R_HIST | R_WL | R_PL)
 }
 /// Entrée `i` sur `n` affichées (la dernière, Paramètres, en bas quand le menu est replié), séparateur après `sep`.
 /// Replié, la liste montre 8 entrées à partir de `w0` (elle défile pour garder la rubrique ouverte visible).
@@ -747,11 +765,11 @@ fn rail_sep(o: &[usize]) -> Option<usize> {
     let body = &o[..o.len().saturating_sub(2)];
     let s = body.iter().position(|x| !sec_main(*x))?;
     // Historique (propre à cette appli) peut suivre les rubriques sans retirer le séparateur
-    (s > 0 && body[s..].iter().all(|x| !sec_main(*x) || *x == R_HIST)).then(|| s - 1)
+    (s > 0 && body[s..].iter().all(|x| !sec_main(*x) || sec_own(*x))).then(|| s - 1)
 }
 
 /// Clés des sections du menu (indices de RAIL ; Paramètres reste toujours en bas).
-const SEC_KEYS: [&str; 12] = ["search", "home", "shorts", "subs", "lib", "gaming", "podcasts", "live", "music", "news", "sports", "history"];
+const SEC_KEYS: [&str; 14] = ["search", "home", "shorts", "subs", "lib", "gaming", "podcasts", "live", "music", "news", "sports", "history", "wl", "playlists"];
 
 /// Valeur animée : rattrape sa cible de façon amortie (sortie douce, comme l'appli TV).
 #[derive(Clone, Copy, Default)]
@@ -1045,6 +1063,9 @@ struct St {
     seti_seen: usize,
     /// sous-page de la Bibliothèque : flèche retour à gauche sélectionnée
     lback: bool,
+    /// historique : filtre (0 Tout, 1 Musique, 2 Shorts, 3 Podcasts, 4 Vidéos), suspendu, menu du filtre ouvert
+    hpaused: bool,
+    hfdrop: Option<usize>,
     /// page de playlist : bouton sélectionné à gauche (0 : la liste a la main, 1 : boucle, 2 : description)
     plbtn: u8,
     /// lecture en boucle de la playlist (bouton de sa page) : après la dernière vidéo, la première
@@ -1865,7 +1886,7 @@ impl St {
             R_LIB => self.open_library(),
             R_SET => self.open_settings(),
             R_UPD => self.open_update(),
-            5..=10 | R_HIST => {
+            5..=10 | R_HIST | R_WL | R_PL => {
                 if let Some(b) = sec_browse(id) {
                     self.open_topic(b);
                 }
@@ -3137,6 +3158,8 @@ fn new_st(c: Cfg) -> St {
         page_at: Instant::now(),
         seti_seen: 0,
         lback: false,
+        hpaused: false,
+        hfdrop: None,
         plbtn: 0,
         pl_loop: false,
         seti_prev: None,
@@ -3872,6 +3895,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         dirty = true;
                     }
                 }
+                Ev::HistState(p) => {
+                    st.hpaused = p;
+                    dirty = true;
+                }
                 Ev::PageToks(b, t) => {
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.rmore = t;
@@ -4302,6 +4329,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     "shorts" => Some(2),
                     "lib" | "continue" => Some(R_LIB),
                     "hist" => Some(R_HIST),
+                    "wl" => Some(R_WL),
                     "gaming" => Some(5),
                     "podcasts" => Some(6),
                     "live" => Some(7),
