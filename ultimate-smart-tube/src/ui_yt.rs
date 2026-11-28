@@ -5813,22 +5813,33 @@ impl St {
             let ty = ty + sub_dy(row);
             let cf = self.ax.get(r).map_or(0.0, |x| x.v);
             let c = self.cols.get(r).copied().unwrap_or(0);
-            for (j, it) in row.items.iter().enumerate() {
-                let sq = it.badges.split(',').any(|b| b == "SQUARE");
-                // carrés (297 px) et artistes ronds : 333 px d'une carte à l'autre (appli TV)
-                let step = if it.id.starts_with("FE") {
+            // carrés (297 px) et artistes ronds : 333 px d'une carte à l'autre (appli TV) ; positions cumulées (une
+            // rangée peut mêler carrés et cartes 16:9 : « Écoutes récentes »)
+            let step_of = |it: &Item| {
+                if it.id.starts_with("FE") {
                     336.0
                 } else if it.badges == "GAME" {
                     249.0
-                } else if sq || (it.id.len() == 24 && it.id.starts_with("UC")) {
+                } else if it.badges.split(',').any(|b| b == "SQUARE") || (it.id.len() == 24 && it.id.starts_with("UC")) {
                     333.0
                 } else if it.short {
                     342.0
                 } else {
                     564.0
-                };
-                // grille d'une sous-page : les cartes restent en place, la sélection se déplace
-                let x = x0 + (j as f32 - if sub { 0.0 } else { cf }) * step;
+                }
+            };
+            // grille d'une sous-page : les cartes restent en place, la sélection se déplace
+            let off = if sub {
+                0.0
+            } else {
+                let k = (cf.max(0.0).floor() as usize).min(row.items.len().saturating_sub(1));
+                row.items[..k].iter().map(step_of).sum::<f32>() + (cf - k as f32) * row.items.get(k).map_or(0.0, step_of)
+            };
+            let mut px = x0 - off;
+            for (j, it) in row.items.iter().enumerate() {
+                let sq = it.badges.split(',').any(|b| b == "SQUARE");
+                let x = px;
+                px += step_of(it);
                 if x < -700.0 {
                     continue;
                 }
@@ -5838,15 +5849,15 @@ impl St {
                 let foc = foc_row && j == c;
                 if it.id == "FErefresh" {
                     // « Actualiser » (appli TV, mesuré) : 504×450 à la place du titre de rangée, flèche circulaire
-                    let (y, w, h) = (ty - 8.0, 504.0, 450.0);
+                    let (y, w, h) = (ty - 28.0, 504.0, 450.0);
                     gl.rrect(x, y, w, h, 24.0, [0.133, 0.133, 0.133, 1.0]);
                     if foc {
                         gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, 32.5, 9.0, FOC);
                     }
                     let l = "Actualiser";
                     let lw = gl.measure(l, 44, 0);
-                    gl.text(l, x + (w - lw) / 2.0, y + 88.0, 44, 0, FOC, w);
-                    gl.icon(ic::REFRESH, x + w / 2.0, y + 236.0, 260, false, FOC);
+                    gl.text(l, x + (w - lw) / 2.0, y + 86.0, 44, 0, FOC, w);
+                    gl.icon(ic::REPLAY, x + w / 2.0, y + 236.0, 310, false, FOC);
                 } else if it.id.starts_with("FE") {
                     self.draw_worm(gl, it, x, ty - 24.0, foc);
                 } else if it.badges == "GAME" {
@@ -7292,7 +7303,7 @@ impl St {
         }
     }
 
-    /// Logo « Music » de YouTube Music (assets/ytmusic.png, 168×64, relevé sur l'appli TV), chargé une fois.
+    /// Logo « Music » de YouTube Music (assets/ytmusic.png, 168×64, relevé sur l'appli TV, opaque sur le fond de page), chargé une fois.
     pub(super) fn music_logo(&mut self, gl: &mut Gl) -> u32 {
         if let Some(t) = self.mlogo {
             return t;

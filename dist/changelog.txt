@@ -8,3 +8,4 @@ Comparaison avec l'appli YouTube officielle (Actualités, Sport, En direct, Abon
 - « Recherche vocale » dans la barre quand le micro est sélectionné.
 - Musique : logo « Music » en haut à droite ; cartes carrées des titres : la musique se lance après le délai
   d'aperçu, avec 3 barres animées en bas de la pochette.
+- Rangée qui mêle cartes carrées et 16:9 (« Écoutes récentes ») : cartes qui ne se chevauchent plus.

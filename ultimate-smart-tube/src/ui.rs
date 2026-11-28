@@ -2411,15 +2411,17 @@ impl St {
                     // l'image étiré), logo Shorts en bas à droite
                     match self.tex.get(&format!("s/{}", it.id)) {
                         Some(&t) => {
-                            gl.rimage_uv(t, x, y, w, h, RAD, [0.0, 0.35, 0.03, 0.65]);
+                            // fond uni : un tout petit coin du bord gauche étiré (couleur du décor de l'image)
+                            gl.rimage_uv(t, x, y, w, h, RAD, [0.01, 0.49, 0.015, 0.51]);
                             let vw = h * 9.0 / 16.0;
                             gl.image(t, x + (w - vw) / 2.0, y, vw, h, 1.0);
                         }
                         None => gl.rrect(x, y, w, h, RAD, CARD),
                     }
-                    let (bx, by) = (x + w - 48.0 * sc, y + h - 45.0 * sc);
-                    gl.rrect(bx, by, 36.0 * sc, 33.0 * sc, 6.0, [0.06, 0.08, 0.15, 0.85]);
-                    gl.icon(ic::SHORTS, bx + 18.0 * sc, by + 16.5 * sc, (24.0 * sc) as u16, false, FOC);
+                    // logo : case sombre 36×33 à 12 px des bords (mesuré, même taille sur toutes les cartes)
+                    let (bx, by) = (x + w - 48.0, y + h - 45.0);
+                    gl.rrect(bx, by, 36.0, 33.0, 6.0, [0.06, 0.08, 0.15, 0.85]);
+                    gl.icon(ic::SHORTS, bx + 18.0, by + 16.5, 28, true, FOC);
                 } else {
                 match self.tex.get(if pl || (mix && it.th.starts_with("http")) { &it.th } else { &it.id }) {
                     Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),

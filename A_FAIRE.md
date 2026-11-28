@@ -694,7 +694,8 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
-Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1508) :
+Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1515) :
+- [ ] Rangée mêlant carrés et cartes 16:9 (« Écoutes récentes ») : positions cumulées, plus de chevauchement.
 - [ ] Titres des cartes coupés au dernier mot entier, sans « … » (relevé sur Accueil, Actualités, Sport).
 - [ ] Shorts dans une rangée 16:9 (Actualités, Sport « De ces athlètes ») : image verticale au centre, fond de la
   couleur de son bord, logo Shorts en bas à droite (badge REEL du serveur).
