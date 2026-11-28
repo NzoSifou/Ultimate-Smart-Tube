@@ -1,2 +1,4 @@
-- Cast : la fin de la vidéo est annoncée au téléphone, qui a 3 s pour la relancer (lecture en boucle) avant « À suivre ».
-- Menu de gauche : les Shorts encore en chargement ne s'affichent plus par-dessus une autre rubrique.
+- Bibliothèque : Historique en sous-page (flèche retour, filtres, Suspendre, Tout effacer) ; grilles où la sélection se déplace et où droite passe à la ligne suivante.
+- Jeux vidéo : toutes les jaquettes s'affichent ; un jeu ouvre sa page comme sur YouTube.
+- Musique et Podcasts : cartes carrées (classements, playlists, titres), mix avec leur image et « Mix », ♪ devant la durée des titres, artistes plus rapprochés.
+- Cast : retour à la version qui se connectait.

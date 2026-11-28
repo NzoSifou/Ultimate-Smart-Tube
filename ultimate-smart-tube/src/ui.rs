@@ -1072,10 +1072,6 @@ struct St {
     /// historique : filtre (0 Tout, 1 Musique, 2 Shorts, 3 Podcasts, 4 Vidéos), suspendu, menu du filtre ouvert
     hpaused: bool,
     hist_act: Option<Instant>,
-    /// cast : fin de vidéo annoncée au téléphone (état « terminée »), qui a 3 s pour la relancer (sa lecture en
-    /// boucle) avant l'enchaînement ; puis enchaînement autorisé
-    cast_end: Option<Instant>,
-    cast_end_go: bool,
     subs_none: bool,
     hfdrop: Option<usize>,
     /// page de playlist : bouton sélectionné à gauche (0 : la liste a la main, 1 : boucle, 2 : description)
@@ -1686,6 +1682,10 @@ impl St {
     }
 
     fn resolve(&mut self, id: String, go: bool) {
+        // seules les vidéos se lisent (pas une chaîne, un jeu ou une playlist sous la sélection)
+        if id.len() != 11 {
+            return;
+        }
         if !go && !self.asked.insert(id.clone()) {
             return;
         }
@@ -2253,7 +2253,7 @@ impl St {
             let it = &rows[k].items;
             for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
                 let vertical = self.tab != 1 || self.spage.is_some();
-                let key = if it[j].id.starts_with("VL") {
+                let key = if it[j].id.starts_with("VL") || (it[j].th.starts_with("http") && it[j].badges.contains("MIX")) {
                     it[j].th.clone()
                 } else if vertical && it[j].short {
                     format!("s/{}", it[j].id)
@@ -2359,7 +2359,9 @@ impl St {
     fn draw_card(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool, sc: f32) {
         let (w, h) = (CW * sc, CH * sc);
         let pl = it.id.starts_with("VL");
-        if pl {
+        let mix = it.badges.split(',').any(|b| b == "MIX");
+        let audio = it.badges.split(',').any(|b| b == "AUDIO");
+        if pl || mix {
             // playlist : deux feuillets empilés au-dessus de la couverture
             gl.rrect(x + 24.0, y - 14.0, w - 48.0, 20.0, 8.0, [0.42, 0.42, 0.42, 1.0]);
             gl.rrect(x + 12.0, y - 7.0, w - 24.0, 20.0, 8.0, [0.6, 0.6, 0.6, 1.0]);
@@ -2397,7 +2399,7 @@ impl St {
                 gl.rrect(x, y, w, h, RAD, [0.16, 0.16, 0.16, 1.0]);
                 gl.icon(ic::PLAYLIST_PLAY, x + w / 2.0, y + h / 2.0, (72.0 * sc) as u16, false, TXT);
             } else {
-                match self.tex.get(if pl { &it.th } else { &it.id }) {
+                match self.tex.get(if pl || (mix && it.th.starts_with("http")) { &it.th } else { &it.id }) {
                     Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
                     None => gl.rrect(x, y, w, h, RAD, CARD),
                 }
@@ -2429,15 +2431,26 @@ impl St {
         if foc && !pv {
             gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
         }
-        let (label, bg) = if it.live { ("EN DIRECT", RED) } else if self.pref("c_dur") == "0" { ("", [0.0; 4]) } else { (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65]) };
+        let (label, bg) = if it.live {
+            ("EN DIRECT", RED)
+        } else if mix {
+            ("Mix", [0.0, 0.0, 0.0, 0.65])
+        } else if self.pref("c_dur") == "0" {
+            ("", [0.0; 4])
+        } else {
+            (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65])
+        };
+        let radio = mix || (pl && it.dur == "Mix");
         if !label.is_empty() && !pv {
-            // direct : icône « ((•)) » devant « EN DIRECT », comme l'appli TV
-            let iw = if pl || it.live { 30.0 } else { 0.0 };
+            // direct : icône « ((•)) » devant « EN DIRECT » ; mix : « ((•)) Mix » ; titre musical : ♪ (appli TV)
+            let iw = if pl || it.live || mix || audio { 30.0 } else { 0.0 };
             let bw = gl.measure(label, 23, 2) + 14.0 + iw;
             let (bx, by) = (x + w - 12.0 - bw, y + h - 44.0);
             gl.rrect(bx, by, bw, 32.0, 6.0, bg);
-            if it.live {
+            if it.live || radio {
                 gl.icon(ic::SENSORS, bx + 20.0, by + 16.0, 26, false, FOC);
+            } else if audio {
+                gl.icon(ic::MUSIC_NOTE, bx + 20.0, by + 16.0, 24, false, FOC);
             } else if pl {
                 gl.icon(ic::PLAYLIST_PLAY, bx + 20.0, by + 16.0, 26, false, FOC);
             }
@@ -2449,7 +2462,7 @@ impl St {
         gl.text(&it.ch, x, b, 24, 0, DIM, w);
         let mut mx = x;
         let nb = if self.pref("c_badge") == "0" { 0 } else { 2 };
-        for bd in it.badges.split(',').filter(|s| !s.is_empty()).take(nb) {
+        for bd in it.badges.split(',').filter(|s| !s.is_empty() && !matches!(*s, "SQUARE" | "MIX" | "AUDIO" | "GAME")).take(nb) {
             let bw = gl.measure(bd, 20, 2) + 16.0;
             gl.rrect(mx, b + 39.0 - 23.0, bw, 30.0, 4.0, [1.0, 1.0, 1.0, 0.12]);
             gl.text(bd, mx + 8.0, b + 39.0, 20, 2, DIM, bw);
@@ -3200,8 +3213,6 @@ fn new_st(c: Cfg) -> St {
         lback: false,
         hpaused: false,
         hist_act: None,
-        cast_end: None,
-        cast_end_go: false,
         subs_none: false,
         hfdrop: None,
         plbtn: 0,
@@ -3836,17 +3847,6 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.es_foc = if st.es.is_empty() { yt::ES_CARD } else { 0 };
                     }
                     dirty = true;
-                    // cast : comme l'appli officielle, la fin est d'abord annoncée au téléphone (sa lecture en boucle
-                    // ne passe par aucun message : c'est lui qui relance la vidéo)
-                    if st.cast_active && crate::cast::enabled() && !st.cast_end_go && st.looping.is_none() {
-                        if st.cast_end.is_none() {
-                            st.cast_end = Some(Instant::now());
-                            st.cast_tick();
-                        }
-                        continue;
-                    }
-                    st.cast_end = None;
-                    st.cast_end_go = false;
                     // lecture en boucle : la même vidéo depuis le début
                     if st.looping.is_some() && st.looping == st.playing_id {
                         if let Some(id) = st.playing_id.clone() {
@@ -4142,8 +4142,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.want_banner(&b);
                         st.hb = if k.mix.is_some() { 0 } else if k.own { 2 } else { 1 };
                         st.chan_rows = st.filt(yt::chan_rows(&k), "chan");
+                        // page d'un jeu : la sélection commence sur la première vidéo (appli TV)
+                        let game = k.game && !st.chan_rows.is_empty();
                         st.chan = Some(k);
                         st.reset_focus();
+                        if game {
+                            st.hdr = false;
+                        }
                         dirty = true;
                     }
                 }
@@ -4410,14 +4415,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         st.home_more_tick();
-        // cast : le téléphone n'a pas relancé la vidéo dans les 3 s : enchaînement normal
-        if st.cast_end.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
-            st.cast_end = None;
-            if st.ended {
-                st.cast_end_go = true;
-                send(Ev::Ended);
-            }
-        }
+
         st.page_row_more_tick();
         dirty |= st.tick_preview(animating);
         dirty |= st.tick_live_speed();

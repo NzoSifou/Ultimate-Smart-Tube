@@ -81,6 +81,8 @@ pub struct Chan {
     pub rows: Vec<Row>,
     /// « À propos » : date d'inscription (« 30 sept. 2017 »), nombre de vidéos, de vues
     pub joined: String,
+    /// page d'un jeu (« Top des jeux en direct »)
+    pub game: bool,
     pub videos: u64,
     pub views: u64,
 }
@@ -1801,6 +1803,7 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
                     "h" | "H" => k.handle = x.into(),
                     "d" => k.desc = x.into(),
                     "B" => k.banner = x.into(),
+                    "G" => k.game = x == "1",
                     "m" => k.mix = Some(x.into()),
                     "J" => k.joined = x.into(),
                     "V" => k.videos = x.trim().parse().unwrap_or(0),
@@ -4219,6 +4222,31 @@ impl St {
         }
     }
 
+    /// Carte carrée de YouTube Music (appli TV, mesuré) : pochette 297×297 arrondie, titre 36 px sur 2 lignes,
+    /// puis artiste et « Titre • vues » / « Playlist • titres » en 24 px.
+    fn draw_square_tile(&mut self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
+        let d = 297.0;
+        if it.th.starts_with("http") {
+            self.want_img_sized(&it.th, 594, 594);
+        }
+        match self.avatars.get(&it.th).or_else(|| self.tex.get(&it.th)) {
+            Some(&t) => gl.rimage(t, x, y, d, d, 16.0, 1.0),
+            None => gl.rrect(x, y, d, d, 16.0, [0.15, 0.15, 0.15, 1.0]),
+        }
+        if foc {
+            gl.ring(x - 8.5, y - 8.5, d + 17.0, d + 17.0, 24.5, 9.0, FOC);
+        }
+        let tl = wrap(gl, &it.title, 36, 2, d, 2);
+        for (k, l) in tl.iter().enumerate() {
+            gl.text(l, x, y + 358.0 + 48.0 * k as f32, 36, 2, if foc { FOC } else { TXT }, d + 4.0);
+        }
+        let my = y + 358.0 + 48.0 * (tl.len().max(1) - 1) as f32 + 46.0;
+        gl.text(&it.ch, x, my, 24, 0, TXT, d);
+        if !it.meta.is_empty() {
+            gl.text(&it.meta, x, my + 38.0, 24, 0, TXT, d);
+        }
+    }
+
     fn draw_chan_tile(&mut self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
         let d = 296.0;
         self.want_avatar(&it.id);
@@ -5378,7 +5406,12 @@ impl St {
     /// Sous-page de la Bibliothèque en grille (À regarder plus tard, Playlists, Vos vidéos…) : comme l'appli TV,
     /// sans menu de gauche, titre en haut, flèche retour à gauche.
     pub(super) fn lib_sub(&self) -> bool {
-        self.tab == 4 && self.chan_tab_ret.is_none() && self.lstack.len() > 1 && self.lstack.last().is_some_and(|p| !p.b.starts_with("VL") && p.b != "FEhistory")
+        self.tab == 4 && self.chan_tab_ret.is_none() && self.lstack.len() > 1 && self.lstack.last().is_some_and(|p| !p.b.starts_with("VL"))
+    }
+
+    /// Sous-page en grille (pas l'Historique, qui garde son écran par jour avec ses boutons).
+    pub(super) fn lib_grid(&self) -> bool {
+        self.lib_sub() && self.lstack.last().is_some_and(|p| p.b != "FEhistory")
     }
 
     pub(super) fn key_lib(&mut self, k: i32) -> bool {
@@ -5456,10 +5489,15 @@ impl St {
         // haut de l'historique (« Rechercher dans l'historique ») et des rubriques (« Rechercher ») : micro et barre ;
         // historique : puis les boutons à droite (3 filtre, 4 suspendre / activer, 5 tout effacer)
         if (hist || topic) && self.hbar > 0 {
-            let last = if hist && self.web_cookie.is_some() && self.lstack.len() == 1 { 5 } else { 2 };
+            let last = if hist && self.web_cookie.is_some() { 5 } else { 2 };
             match k {
                 20 | 4 | 111 => self.hbar = 0,
                 21 if self.hbar >= 2 => self.hbar -= 1,
+                // Historique ouvert depuis la Bibliothèque : à gauche du micro, la flèche retour
+                21 if self.lib_sub() => {
+                    self.hbar = 0;
+                    self.lback = true;
+                }
                 22 if self.hbar < last => self.hbar += 1,
                 22 => {}
                 _ if ok && self.hbar == 3 => self.hfdrop = Some(HIST_F.load(std::sync::atomic::Ordering::Relaxed)),
@@ -5567,9 +5605,19 @@ impl St {
         let c = self.cols.get(self.r).copied().unwrap_or(0);
         let len = self.rows().get(self.r).map_or(0, |r| r.items.len());
         match k {
+            19 if self.r > 0 && self.lib_grid() => {
+                self.r -= 1;
+                let l = self.rows().get(self.r).map_or(1, |r| r.items.len());
+                self.cols[self.r] = c.min(l.saturating_sub(1));
+            }
             19 if self.r > 0 => self.r -= 1,
             19 if hist || topic => self.hbar = 1,
             19 if !chips.is_empty() => self.lchip = Some(chips.iter().position(|c| c.2).unwrap_or(0)),
+            20 if self.r + 1 < n && self.lib_grid() => {
+                self.r += 1;
+                let l = self.rows().get(self.r).map_or(1, |r| r.items.len());
+                self.cols[self.r] = c.min(l.saturating_sub(1));
+            }
             20 if self.r + 1 < n => {
                 self.r += 1;
                 self.hist_more();
@@ -5583,6 +5631,10 @@ impl St {
                 self.ri = self.rail_here();
             }
             22 if c + 1 < len => self.cols[self.r] = c + 1,
+            22 if self.lib_grid() && self.r + 1 < n => {
+                self.r += 1;
+                self.cols[self.r] = 0;
+            }
             _ if ok => {
                 if let Some(id) = self.cur().map(|x| x.id.clone()) {
                     if id.starts_with("FE") || id.starts_with("VL") {
@@ -5662,7 +5714,7 @@ impl St {
             return self.draw_playlist(gl, sx, &page);
         }
         // page d'une chaîne (Vidéos, Playlists) : sans menu de gauche, le contenu commence plus à gauche
-        let sub = self.lib_sub();
+        let sub = self.lib_grid();
         let x0 = if self.chan_tab_ret.is_some() && self.tab == 4 { 96.0 } else if sub { 156.0 } else { 156.0 + sx };
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let topic = self.on_topic();
@@ -5728,8 +5780,21 @@ impl St {
             let cf = self.ax.get(r).map_or(0.0, |x| x.v);
             let c = self.cols.get(r).copied().unwrap_or(0);
             for (j, it) in row.items.iter().enumerate() {
-                let step = if it.id.starts_with("FE") { 336.0 } else if it.badges == "GAME" { 249.0 } else if it.short { 342.0 } else { 564.0 };
-                let x = x0 + (j as f32 - cf) * step;
+                let sq = it.badges.split(',').any(|b| b == "SQUARE");
+                // carrés (297 px) et artistes ronds : 333 px d'une carte à l'autre (appli TV)
+                let step = if it.id.starts_with("FE") {
+                    336.0
+                } else if it.badges == "GAME" {
+                    249.0
+                } else if sq || (it.id.len() == 24 && it.id.starts_with("UC")) {
+                    333.0
+                } else if it.short {
+                    342.0
+                } else {
+                    564.0
+                };
+                // grille d'une sous-page : les cartes restent en place, la sélection se déplace
+                let x = x0 + (j as f32 - if sub { 0.0 } else { cf }) * step;
                 if x < -700.0 {
                     continue;
                 }
@@ -5741,6 +5806,8 @@ impl St {
                     self.draw_worm(gl, it, x, ty - 24.0, foc);
                 } else if it.badges == "GAME" {
                     self.draw_game_tile(gl, it, x, ty + 38.0, foc);
+                } else if sq {
+                    self.draw_square_tile(gl, it, x, ty + 38.0, foc);
                 } else if it.id.len() == 24 && it.id.starts_with("UC") {
                     self.draw_chan_tile(gl, it, x, ty + 38.0, foc);
                 } else if it.short {
@@ -5759,7 +5826,7 @@ impl St {
             gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
             // historique : boutons à droite, placés pour le menu replié (menu ouvert : tout glisse, ils sont coupés
             // au bord de l'écran) ; la barre s'arrête avant
-            let btns = !topic && self.web_cookie.is_some() && self.lstack.len() == 1;
+            let btns = !topic && self.web_cookie.is_some();
             let bw = if btns { (self.hist_btn_x(gl) - 24.0 - 246.0).min(630.0) } else { 630.0 };
             gl.rrect(246.0 + sx, 66.0, bw, 72.0, 36.0, if hb == 2 { FOC } else { SB });
             gl.text(if topic { "Rechercher" } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, match hb {
@@ -5769,6 +5836,16 @@ impl St {
             }, bw - 50.0);
             if btns {
                 self.draw_hist_buttons(gl, sx, hb);
+            }
+            // Historique ouvert depuis la Bibliothèque : sous-page, flèche retour à gauche (pas de menu)
+            if self.lib_sub() {
+                if self.lback {
+                    gl.circle(78.0, 540.0, 36.0, FOC);
+                    gl.icon(ic::ARROW_BACK, 78.0, 540.0, 36, false, BLACK);
+                } else {
+                    gl.circle(78.0, 540.0, 36.0, [0.153, 0.153, 0.153, 1.0]);
+                    gl.icon(ic::ARROW_BACK, 78.0, 540.0, 36, false, FOC);
+                }
             }
         } else if head > 0.0 {
             gl.rect(0.0, 0.0, gl.w, if sub { 150.0 } else { 166.0 }, BGC);
@@ -5960,10 +6037,7 @@ impl St {
     /// Commande reçue d'un téléphone (cast).
     pub(super) fn on_cast(&mut self, l: &str) {
         let f: Vec<&str> = l.split('\t').collect();
-        if !matches!(f.first().copied(), Some("conn" | "disc" | "vlisten")) {
-            self.cast_end = None;
-            self.cast_end_go = false;
-        }
+
         let arg = |i: usize| f.get(i).copied().unwrap_or("");
         match arg(0) {
             // volume réglé sur le téléphone : volume de la TV
@@ -6190,7 +6264,7 @@ impl St {
         }
         let (id, st) = match (&self.playing_id, &self.playing) {
             // 0 : terminée (le téléphone peut la relancer : sa lecture en boucle)
-            (Some(id), Some(_)) => (id.clone(), if self.ended { 0 } else if self.paused { 2 } else if crate::video_ready() { 1 } else { 3 }),
+            (Some(id), Some(_)) => (id.clone(), if self.paused { 2 } else if crate::video_ready() { 1 } else { 3 }),
             _ => (String::new(), -1),
         };
         let same = self.cast_sig == (id.clone(), st);
@@ -10402,6 +10476,18 @@ impl St {
             self.key_drop(k);
             return true;
         }
+        let game = self.chan.as_ref().is_some_and(|c| c.game);
+        // page d'un jeu : en-tête réduit au bouton S'abonner ; gauche depuis la première carte : retour
+        if game && (self.hdr || n == 0) {
+            self.hb = 1;
+            if matches!(k, 19 | 21 | 22) {
+                return true;
+            }
+        }
+        if game && !self.hdr && k == 21 && self.cols.get(self.r).copied().unwrap_or(0) == 0 {
+            self.close_channel();
+            return true;
+        }
         if self.hdr || n == 0 {
             // en-tête (appli TV) : 0 Lire le mix, 1 Abonné, 2 description, 3 micro, 4 recherche
             // sa propre chaîne : pas de bouton S'abonner (description directement au-dessus des rangées)
@@ -10502,10 +10588,69 @@ impl St {
     /// Page de chaîne de l'appli TV : bannière plein écran (fondue à gauche et en bas), avatar 72, nom gras 36,
     /// « @identifiant • abonnés », description sur 3 lignes, boutons Lire le mix / Abonné, puis les rangées
     /// (cartes 528 px, Shorts verticaux). En descendant, l'en-tête remonte et laisse la place aux rangées.
+    /// Page d'un jeu (appli TV, mesuré) : bannière fine en haut (x 156, 168 px de haut), avatar 72, nom et
+    /// « S'abonner » sur une ligne (y 192), rangées en dessous (« Direct », « Recommandations »…), flèche retour à
+    /// gauche, pas de menu ni de barre de recherche. Tout défile avec les rangées.
+    fn draw_game_page(&mut self, gl: &mut Gl, k: &Chan) {
+        let rows = self.chan_rows.clone();
+        let pitch = |i: usize| {
+            let it = &rows[i].items;
+            (if it.iter().all(|x| x.short) { 740.0 } else { 618.0 }) + sub_dy(&rows[i])
+        };
+        let ry = self.ay.v.max(0.0);
+        let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
+        let cum = |i: usize| (0..i).map(|j| pitch(j)).sum::<f32>();
+        let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(base) };
+        for (r, row) in rows.iter().enumerate() {
+            let ty = 388.0 + cum(r) - scroll;
+            if ty > 1100.0 {
+                break;
+            }
+            if ty < -800.0 {
+                continue;
+            }
+            let foc_row = !self.hdr && r == self.r;
+            Self::row_title(gl, row, 156.0, ty, foc_row);
+            self.draw_row_items(gl, r, 156.0, ty + sub_dy(row), foc_row);
+        }
+        // en-tête (défile avec la page)
+        let oy = -scroll;
+        self.want_banner(&k.banner);
+        if let Some(&t) = self.avatars.get(&k.banner) {
+            // bande centrale de la bannière 16:9 au format 1764×168
+            let h = (1764.0 / 168.0f32).recip() * 16.0 / 9.0;
+            gl.rimage_uv(t, 156.0, oy, 1764.0, 168.0, 0.0, [0.0, 0.5 - h / 2.0, 1.0, 0.5 + h / 2.0]);
+        }
+        match self.avatars.get(&k.id) {
+            Some(&t) => gl.rimage(t, 156.0, 192.0 + oy, 72.0, 72.0, 36.0, 1.0),
+            None => gl.circle(192.0, 228.0 + oy, 36.0, [0.2, 0.2, 0.2, 1.0]),
+        }
+        gl.text(&k.name, 252.0, 239.0 + oy, 32, 1, FOC, 1200.0);
+        if !k.own {
+            let foc = self.hdr;
+            let l = if k.subbed { "Abonné" } else { "S\u{2019}abonner" };
+            let w = gl.measure(l, 28, 1) + 72.0;
+            let x = 1812.0 - w;
+            gl.rrect(x, 192.0 + oy, w, 72.0, 36.0, if foc { FOC } else { [0.153, 0.153, 0.153, 1.0] });
+            gl.text(l, x + 36.0, 238.0 + oy, 28, 1, if foc { BLACK } else { FOC }, w);
+        }
+        gl.circle(78.0, 540.0, 36.0, [0.153, 0.153, 0.153, 1.0]);
+        gl.icon(ic::ARROW_BACK, 78.0, 540.0, 36, false, FOC);
+        if self.rdrop.is_some() {
+            self.draw_notif_panel(gl);
+        }
+        self.draw_toast(gl, 980.0);
+        self.draw_confirm(gl);
+        gl.present([0.059, 0.059, 0.059, 1.0]);
+    }
+
     pub(super) fn draw_channel(&mut self, gl: &mut Gl) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         const CLEAR: Rgba = [0.059, 0.059, 0.059, 0.0];
         let Some(k) = self.chan.clone() else { return };
+        if k.game {
+            return self.draw_game_page(gl, &k);
+        }
         let a = self.ahdr.v;
         let dyh = -690.0 * (1.0 - a);
         // bannière
