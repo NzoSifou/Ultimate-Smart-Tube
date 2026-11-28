@@ -1,4 +1,10 @@
-- Bibliothèque : Historique en sous-page (flèche retour, filtres, Suspendre, Tout effacer) ; grilles où la sélection se déplace et où droite passe à la ligne suivante.
-- Jeux vidéo : toutes les jaquettes s'affichent ; un jeu ouvre sa page comme sur YouTube.
-- Musique et Podcasts : cartes carrées (classements, playlists, titres), mix avec leur image et « Mix », ♪ devant la durée des titres, artistes plus rapprochés.
-- Cast : retour à la version qui se connectait.
+Comparaison avec l'appli YouTube officielle (Actualités, Sport, En direct, Abonnements, Rechercher, Musique) :
+- Titres des cartes coupés au dernier mot entier, sans « … », comme l'appli officielle.
+- Shorts dans les rangées 16:9 (Actualités, Sport…) : image verticale sur fond uni et logo Shorts.
+- Tuile « Actualiser » en fin de rubrique (Actualités, Sport, En direct…) : recharge la page.
+- Horaires « Planifié pour le … » à l'heure de Paris (ils étaient décalés de 9 h).
+- Abonnements : logo Shorts devant la rangée Shorts d'une chaîne, badge 4K sur la ligne des vues, cartes
+  remontées, entrée choisie surlignée aussi avec le menu ouvert.
+- « Recherche vocale » dans la barre quand le micro est sélectionné.
+- Musique : logo « Music » en haut à droite ; cartes carrées des titres : la musique se lance après le délai
+  d'aperçu, avec 3 barres animées en bas de la pochette.

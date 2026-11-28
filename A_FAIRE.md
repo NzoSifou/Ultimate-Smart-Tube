@@ -694,6 +694,24 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1508) :
+- [ ] Titres des cartes coupés au dernier mot entier, sans « … » (relevé sur Accueil, Actualités, Sport).
+- [ ] Shorts dans une rangée 16:9 (Actualités, Sport « De ces athlètes ») : image verticale au centre, fond de la
+  couleur de son bord, logo Shorts en bas à droite (badge REEL du serveur).
+- [ ] Tuile « Actualiser » (504×450, flèche circulaire) en dernière rangée des rubriques sans suite (Actualités,
+  Sport, En direct…) : OK recharge la rubrique.
+- [ ] « Planifié pour le … » à l'heure de Paris (contexte TV : timeZone Europe/Paris ; c'était l'heure du Pacifique).
+- [ ] Abonnements : logo Shorts devant « Shorts » (chaîne choisie), « 4K » sur la ligne des vues quand la chaîne
+  n'est pas écrite, 1re rangée sans titre remontée de 32 px, entrée choisie en gris aussi menu ouvert.
+- [ ] « Recherche vocale » dans la barre quand le micro est sélectionné (accueil, rubriques, recherche).
+- [ ] Musique : logo « Music » en haut à droite (à la place de l'horloge) ; carte carrée d'un titre : après le délai
+  d'aperçu, la musique se lance (toujours avec le son), pochette gardée, 3 barres animées en bas au centre.
+- [ ] Pas fait : cartes carrées sur l'accueil ; aperçu vidéo dans les carrés de playlists (« Meilleurs
+  classements », l'appli officielle y lit une vidéo) ; bouton « ⓘ À propos de ces résultats » de la recherche ;
+  titre « Depuis les recherches recommandées » de la recherche ; clavier TV : l'officiel l'affiche toujours (chez
+  nous masqué par le réglage « clavier TV uniquement »).
+- Paramètres : pas comparés (les nôtres sont propres à l'appli).
+
 Retours du 28 nov., fin d'après-midi (version 1.0.0.0-dev.1128.1439) :
 - [ ] Cast : annonce de fin de vidéo retirée (retour à la version qui se connectait).
 - [ ] Historique ouvert depuis la Bibliothèque : sous-page (pas de menu, flèche retour à gauche, gauche depuis le
@@ -708,7 +726,7 @@ Retours du 28 nov., fin d'après-midi (version 1.0.0.0-dev.1128.1439) :
   classements, Playlists recommandées, Mix de titres, Entendus dans des Shorts, Podcasts populaires) ; mix avec
   leur image (« Mix Récent », « Mix archives ») et « ((•)) Mix » avec feuillets ; ♪ devant la durée des titres
   musicaux ; artistes ronds à 333 px d'écart (au lieu de 564).
-- [ ] Pas encore fait : aperçu sonore des cartes carrées (musique qui se lance avec les 3 barres animées) ; cartes
+- [ ] Fait en 1.0.0.0-dev.1128.1508 (à valider) sauf cartes carrées de l'accueil : aperçu sonore des cartes carrées (musique qui se lance avec les 3 barres animées) ; cartes
   carrées dans l'accueil ; logo « Music » en haut à droite de la rubrique Musique (l'horloge est affichée).
 
 Retours du 28 nov., début d'après-midi (version 1.0.0.0-dev.1128.1318) :

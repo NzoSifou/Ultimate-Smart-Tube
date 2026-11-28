@@ -218,8 +218,11 @@ fn wrap(gl: &mut Gl, s: &str, px: u16, f: u8, w: f32, max: usize) -> Vec<String>
                 lw = ww;
                 continue;
             }
-            line.push(' ');
-            line.push_str(word);
+            // titres (gras) : coupés au dernier mot entier, sans « … » (appli TV)
+            if f != 2 {
+                line.push(' ');
+                line.push_str(word);
+            }
             break;
         }
         if !line.is_empty() {
@@ -3284,9 +3287,16 @@ impl St {
                 continue;
             }
             let foc_row = !self.sin && r == self.r;
-            if !row.title.is_empty() {
-                gl.text(&row.title, x0, ty, 30, 1, if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] }, 1200.0);
+            let tc = if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] };
+            if row.title == "Shorts" {
+                // rangée de Shorts d'une chaîne : logo Shorts devant le titre (appli TV)
+                gl.icon(ic::SHORTS, x0 + 27.0, ty - 10.0, 30, false, tc);
+                gl.text(&row.title, x0 + 56.0, ty, 30, 1, tc, 1200.0);
+            } else if !row.title.is_empty() {
+                gl.text(&row.title, x0, ty, 30, 1, tc, 1200.0);
             }
+            // première rangée sans titre (chaîne choisie) : cartes remontées de 32 px (appli TV, mesuré)
+            let ty = if r == 0 && row.title.is_empty() { ty - 32.0 } else { ty };
             let cf = self.ax.get(r).map_or(0.0, |x| x.v);
             let c = self.cols.get(r).copied().unwrap_or(0);
             for (j, it) in row.items.iter().enumerate() {
@@ -3324,7 +3334,8 @@ impl St {
                 continue;
             }
             let foc = self.sin && !self.rail && i == self.sli;
-            let shown = !self.sin && i == self.ssel;
+            // entrée affichée : fond gris aussi quand le menu de gauche est ouvert
+            let shown = (!self.sin || self.rail) && i == self.ssel;
             if foc {
                 gl.rrect(147.0 + sx, y - 39.0, 420.0, 78.0, 20.0, FOC);
             } else if shown {
@@ -4235,6 +4246,22 @@ impl St {
         }
         if foc {
             gl.ring(x - 8.5, y - 8.5, d + 17.0, d + 17.0, 24.5, 9.0, FOC);
+            // titre : aperçu sonore (la pochette reste, la vidéo n'est pas montrée)
+            if it.id.len() == 11 {
+                *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, d, d));
+            }
+        }
+        // aperçu sonore en cours : 3 barres qui dansent en bas au centre (appli TV, mesuré : 3 px, 6 px d'écart,
+        // 17 px au plus, 19 px au-dessus du bas)
+        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
+            let t = self.pv.as_ref().and_then(|p| p.shown_at).map_or(0.0, |s| s.elapsed().as_secs_f32());
+            let cx = x + d / 2.0;
+            for k in 0..3 {
+                let ph = [0.0f32, 1.7, 3.1][k];
+                let f = 0.5 + 0.5 * (t * [7.3f32, 9.1, 6.2][k] + ph).sin();
+                let h = 5.0 + 12.0 * f;
+                gl.rect(cx - 10.5 + 9.0 * k as f32, y + d - 19.0 - h, 3.0, h, FOC);
+            }
         }
         let tl = wrap(gl, &it.title, 36, 2, d, 2);
         for (k, l) in tl.iter().enumerate() {
@@ -4567,7 +4594,8 @@ impl St {
             let t = if self.vtext.is_empty() { "Parlez maintenant" } else { self.vtext.as_str() };
             gl.text(t, 278.0, 114.0, 36, 2, FOC, 900.0);
         } else if self.sq.is_empty() {
-            let ph = if self.hsearch { "Rechercher dans l'historique" } else { "Rechercher" };
+            // micro sélectionné : « Recherche vocale » (appli TV)
+            let ph = if self.sfoc == 3 && !self.rail { "Recherche vocale" } else if self.hsearch { "Rechercher dans l'historique" } else { "Rechercher" };
             gl.text(ph, 278.0, 114.0, 36, 2, if bar_f { [0.4, 0.4, 0.4, 1.0] } else { [0.35, 0.35, 0.35, 1.0] }, 900.0);
             if bar_f && self.ime_open {
                 gl.rect(280.0, 82.0, 3.0, 42.0, BLACK);
@@ -5637,7 +5665,13 @@ impl St {
             }
             _ if ok => {
                 if let Some(id) = self.cur().map(|x| x.id.clone()) {
-                    if id.starts_with("FE") || id.starts_with("VL") {
+                    if id == "FErefresh" {
+                        // rubrique rechargée (nouvelles vidéos), sélection en haut
+                        if let Some(b) = self.lstack.first().map(|p| p.b.clone()) {
+                            self.pcache.remove(&b);
+                            self.open_topic(&b);
+                        }
+                    } else if id.starts_with("FE") || id.starts_with("VL") {
                         self.push_page(&id);
                     } else if id.len() == 24 && id.starts_with("UC") {
                         self.open_channel(&id);
@@ -5802,7 +5836,18 @@ impl St {
                     break;
                 }
                 let foc = foc_row && j == c;
-                if it.id.starts_with("FE") {
+                if it.id == "FErefresh" {
+                    // « Actualiser » (appli TV, mesuré) : 504×450 à la place du titre de rangée, flèche circulaire
+                    let (y, w, h) = (ty - 8.0, 504.0, 450.0);
+                    gl.rrect(x, y, w, h, 24.0, [0.133, 0.133, 0.133, 1.0]);
+                    if foc {
+                        gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, 32.5, 9.0, FOC);
+                    }
+                    let l = "Actualiser";
+                    let lw = gl.measure(l, 44, 0);
+                    gl.text(l, x + (w - lw) / 2.0, y + 88.0, 44, 0, FOC, w);
+                    gl.icon(ic::REFRESH, x + w / 2.0, y + 236.0, 260, false, FOC);
+                } else if it.id.starts_with("FE") {
                     self.draw_worm(gl, it, x, ty - 24.0, foc);
                 } else if it.badges == "GAME" {
                     self.draw_game_tile(gl, it, x, ty + 38.0, foc);
@@ -5829,7 +5874,7 @@ impl St {
             let btns = !topic && self.web_cookie.is_some();
             let bw = if btns { (self.hist_btn_x(gl) - 24.0 - 246.0).min(630.0) } else { 630.0 };
             gl.rrect(246.0 + sx, 66.0, bw, 72.0, 36.0, if hb == 2 { FOC } else { SB });
-            gl.text(if topic { "Rechercher" } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, match hb {
+            gl.text(if hb == 1 { "Recherche vocale" } else if topic { "Rechercher" } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, match hb {
                 2 => BLACK,
                 1 => FOC,
                 _ => TXT,
@@ -5997,8 +6042,9 @@ impl St {
                 p.shown_at = Some(Instant::now());
                 return true;
             }
-            // barre de progression de l'aperçu : redessin deux fois par seconde
-            if p.shown && p.drawn.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+            // barre de progression de l'aperçu : redessin deux fois par seconde (barres d'un carré : en continu)
+            let sq = self.cur().is_some_and(|c| c.badges.split(',').any(|b| b == "SQUARE"));
+            if p.shown && p.drawn.is_none_or(|t| t.elapsed() >= Duration::from_millis(if sq { 33 } else { 500 })) {
                 self.pv.as_mut().unwrap().drawn = Some(Instant::now());
                 return true;
             }
@@ -6008,7 +6054,9 @@ impl St {
                     crate::l!("aperçu {} ({}x{})", p.id, r.w, r.h);
                     crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
                     // son de l'aperçu (réglage) : volume normalisé comme une lecture normale
-                    let a = (self.pref("pv_sound") != "0").then(|| r.a.clone());
+                    // carte carrée (titre musical) : l'aperçu est sonore, toujours
+                    let sq = self.cur().is_some_and(|c| c.badges.split(',').any(|b| b == "SQUARE"));
+                    let a = (sq || self.pref("pv_sound") != "0").then(|| r.a.clone());
                     if a.is_some() {
                         crate::set_mute(false);
                         crate::set_gain(10f32.powf((-r.loud).min(0.0) / 20.0));
@@ -7244,12 +7292,31 @@ impl St {
         }
     }
 
+    /// Logo « Music » de YouTube Music (assets/ytmusic.png, 168×64, relevé sur l'appli TV), chargé une fois.
+    pub(super) fn music_logo(&mut self, gl: &mut Gl) -> u32 {
+        if let Some(t) = self.mlogo {
+            return t;
+        }
+        let t = png_tex(gl, include_bytes!("../assets/ytmusic.png"));
+        self.mlogo = Some(t);
+        t
+    }
+
     /// Icône « croix directionnelle » (assets/dpad.png, dessinée d'après l'appli YouTube), chargée une fois.
     fn dpad_tex(&mut self, gl: &mut Gl) -> u32 {
         if let Some(t) = self.dpad {
             return t;
         }
-        let mut dec = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../assets/dpad.png")[..]));
+        let t = png_tex(gl, include_bytes!("../assets/dpad.png"));
+        self.dpad = Some(t);
+        t
+    }
+}
+
+/// Texture d'une image PNG incluse (alpha prémultiplié pour le mélange de l'interface) ; 0 si illisible.
+fn png_tex(gl: &mut Gl, bytes: &[u8]) -> u32 {
+    {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND);
         let t = match dec.read_info() {
             Ok(mut rd) => {
@@ -7270,9 +7337,11 @@ impl St {
             }
             Err(_) => 0,
         };
-        self.dpad = Some(t);
         t
     }
+}
+
+impl St {
 
     /// Carte « À suivre » : apparaît quand il reste autant de secondes que le réglage (lecture automatique,
     /// hors direct, boucle et minuteur « fin de la vidéo ») ; à l'échéance, la vidéo suivante démarre tout de suite.

@@ -633,7 +633,17 @@ impl Gl {
         let (mut i, mut ln) = (0, 0);
         while i < words.len() && ln < lines {
             if ln == lines - 1 {
-                self.text(&words[i..].join(" "), x, by + lh * ln as f32, px, f, c, max_w);
+                // dernière ligne (appli TV) : coupée au dernier mot entier, sans « … » ; un seul mot trop
+                // long garde les points de suspension
+                let mut line = String::from(words[i]);
+                for w in &words[i + 1..] {
+                    let t = format!("{line} {w}");
+                    if self.measure(&t, px, f) > max_w {
+                        break;
+                    }
+                    line = t;
+                }
+                self.text(&line, x, by + lh * ln as f32, px, f, c, max_w);
                 return ln + 1;
             }
             let mut line = String::from(words[i]);

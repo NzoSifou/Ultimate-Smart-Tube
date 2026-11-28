@@ -1147,7 +1147,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// Décalage de l'heure de Paris (s) : heure d'été du dernier dimanche de mars au dernier dimanche d'octobre (1 h UTC).
-fn paris_offset(t: i64) -> i64 {
+pub fn paris_offset(t: i64) -> i64 {
     let (y, _, _) = civil_from_days(t.div_euclid(86400));
     let last_sun = |m: i64| {
         let d = days_from_civil(y, m, 31);

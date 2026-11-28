@@ -198,6 +198,10 @@ fn tile(t: &Value) -> Option<Tile> {
             th = big();
         }
     }
+    // Short présenté en 16:9 (Actualités, Sport…) : image verticale sur fond uni et logo Shorts (appli TV)
+    if !short && oc["reelWatchEndpoint"]["videoId"].is_string() {
+        badges = if badges.is_empty() { "REEL".into() } else { format!("REEL,{badges}") };
+    }
     if chan.is_some() && t["style"].as_str() == Some("TILE_STYLE_YTLR_GAME") {
         if let Some(u) = hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()) {
             let u = if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() };
@@ -735,7 +739,9 @@ pub fn history_tv(a: &Acct, dev: &str, v: &str, t: f64, d: f64, seg: Option<f64>
 }
 
 fn ctx() -> Value {
-    json!({"client": {"clientName": "TVHTML5", "clientVersion": tv_ver(), "userAgent": TV_UA, "hl": "fr", "gl": "FR"}})
+    // heure de Paris : « Planifié pour le 28/11/2026 16:30 » à l'heure locale (sinon heure du Pacifique)
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    json!({"client": {"clientName": "TVHTML5", "clientVersion": tv_ver(), "userAgent": TV_UA, "hl": "fr", "gl": "FR", "timeZone": "Europe/Paris", "utcOffsetMinutes": crate::history::paris_offset(now) / 60}})
 }
 
 const MAX_PAGES: usize = 4;

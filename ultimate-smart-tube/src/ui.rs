@@ -150,6 +150,11 @@ pub struct Item {
     pub badges: String,
 }
 
+/// Dernière rangée d'une rubrique : la tuile « Actualiser » (recharge la page).
+fn refresh_row() -> Row {
+    Row { title: String::new(), items: vec![Item { id: "FErefresh".into(), ..Default::default() }] }
+}
+
 #[derive(Clone)]
 pub struct Row {
     pub title: String,
@@ -945,6 +950,7 @@ struct St {
     up_skip: Option<String>,
     /// icône « croix directionnelle » de « Liens dans la vidéo »
     dpad: Option<u32>,
+    mlogo: Option<u32>,
     /// écran de fin : éléments du créateur, élément sélectionné (ou carte « À suivre » / ✕), vidéo terminée
     es: Vec<yt::Es>,
     es_foc: usize,
@@ -2255,7 +2261,7 @@ impl St {
                 let vertical = self.tab != 1 || self.spage.is_some();
                 let key = if it[j].id.starts_with("VL") || (it[j].th.starts_with("http") && it[j].badges.contains("MIX")) {
                     it[j].th.clone()
-                } else if vertical && it[j].short {
+                } else if (vertical && it[j].short) || it[j].badges.starts_with("REEL") {
                     format!("s/{}", it[j].id)
                 } else {
                     it[j].id.clone()
@@ -2361,6 +2367,7 @@ impl St {
         let pl = it.id.starts_with("VL");
         let mix = it.badges.split(',').any(|b| b == "MIX");
         let audio = it.badges.split(',').any(|b| b == "AUDIO");
+        let reel = it.badges.starts_with("REEL");
         if pl || mix {
             // playlist : deux feuillets empilés au-dessus de la couverture
             gl.rrect(x + 24.0, y - 14.0, w - 48.0, 20.0, 8.0, [0.42, 0.42, 0.42, 1.0]);
@@ -2399,9 +2406,25 @@ impl St {
                 gl.rrect(x, y, w, h, RAD, [0.16, 0.16, 0.16, 1.0]);
                 gl.icon(ic::PLAYLIST_PLAY, x + w / 2.0, y + h / 2.0, (72.0 * sc) as u16, false, TXT);
             } else {
+                if reel {
+                    // Short en 16:9 (appli TV) : image verticale centrée sur un fond de sa couleur (bord de
+                    // l'image étiré), logo Shorts en bas à droite
+                    match self.tex.get(&format!("s/{}", it.id)) {
+                        Some(&t) => {
+                            gl.rimage_uv(t, x, y, w, h, RAD, [0.0, 0.35, 0.03, 0.65]);
+                            let vw = h * 9.0 / 16.0;
+                            gl.image(t, x + (w - vw) / 2.0, y, vw, h, 1.0);
+                        }
+                        None => gl.rrect(x, y, w, h, RAD, CARD),
+                    }
+                    let (bx, by) = (x + w - 48.0 * sc, y + h - 45.0 * sc);
+                    gl.rrect(bx, by, 36.0 * sc, 33.0 * sc, 6.0, [0.06, 0.08, 0.15, 0.85]);
+                    gl.icon(ic::SHORTS, bx + 18.0 * sc, by + 16.5 * sc, (24.0 * sc) as u16, false, FOC);
+                } else {
                 match self.tex.get(if pl || (mix && it.th.starts_with("http")) { &it.th } else { &it.id }) {
                     Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
                     None => gl.rrect(x, y, w, h, RAD, CARD),
+                }
                 }
             }
         }
@@ -2459,10 +2482,13 @@ impl St {
         let col = if foc { FOC } else { TXT };
         let n = gl.text_wrap(&it.title, x, y + h + 61.0, 46.0, 36, 2, col, w, 2).max(1);
         let b = y + h + 61.0 + 46.0 * (n - 1) as f32 + 40.0;
-        gl.text(&it.ch, x, b, 24, 0, DIM, w);
+        // pas de chaîne (onglet d'une chaîne) : la 1re ligne est la méta, badges (« 4K ») devant elle (appli TV)
+        let bare = it.meta.is_empty() && !it.ch.is_empty() && (it.ch.contains("vues") || it.ch.contains("il y a"));
+        let (b, chl) = if bare { (b - 39.0, String::new()) } else { (b, it.ch.clone()) };
+        gl.text(&chl, x, b, 24, 0, DIM, w);
         let mut mx = x;
         let nb = if self.pref("c_badge") == "0" { 0 } else { 2 };
-        for bd in it.badges.split(',').filter(|s| !s.is_empty() && !matches!(*s, "SQUARE" | "MIX" | "AUDIO" | "GAME")).take(nb) {
+        for bd in it.badges.split(',').filter(|s| !s.is_empty() && !matches!(*s, "SQUARE" | "MIX" | "AUDIO" | "GAME" | "REEL")).take(nb) {
             let bw = gl.measure(bd, 20, 2) + 16.0;
             gl.rrect(mx, b + 39.0 - 23.0, bw, 30.0, 4.0, [1.0, 1.0, 1.0, 0.12]);
             gl.text(bd, mx + 8.0, b + 39.0, 20, 2, DIM, bw);
@@ -2476,7 +2502,7 @@ impl St {
                 let is_date = |s: &str| s.starts_with("il y a") || s.contains("Diffusé") || s.contains("Premi");
                 parts.into_iter().filter(|s| if m == "date" { is_date(s) } else { !is_date(s) }).collect::<Vec<_>>().join(" • ")
             }
-            _ => it.meta.clone(),
+            _ => if bare { it.ch.clone() } else { it.meta.clone() },
         };
         gl.text(&meta, mx, b + 39.0, 24, 0, DIM, w - (mx - x));
     }
@@ -2576,7 +2602,7 @@ impl St {
         gl.circle(192.0 + sx, 102.0, 36.0, if hb == 1 { FOC } else { SB });
         gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
         gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, if hb == 2 { FOC } else { SB });
-        gl.text("Rechercher", 278.0 + sx, 114.0, 36, 2, match hb {
+        gl.text(if hb == 1 { "Recherche vocale" } else { "Rechercher" }, 278.0 + sx, 114.0, 36, 2, match hb {
             2 => BLACK,
             1 => FOC,
             _ => TXT,
@@ -2612,7 +2638,12 @@ impl St {
     fn draw_rail_in(&mut self, gl: &mut Gl) {
         // Bibliothèque : ses cases occupent le haut de l'écran, pas d'horloge par-dessus
         let lib = self.tab == 4 && self.lstack.last().is_some_and(|p| p.b == "FElibrary");
-        if matches!(self.pref("clock"), "1" | "2" | "3") && !lib {
+        // rubrique Musique : logo « Music » en haut à droite (appli TV), à la place de l'horloge
+        let music = self.tab == 4 && self.lstack.len() == 1 && self.lstack[0].b == "FEtopics_music";
+        if music {
+            let t = self.music_logo(gl);
+            gl.image(t, 1648.0, 70.0, 168.0, 64.0, 1.0);
+        } else if matches!(self.pref("clock"), "1" | "2" | "3") && !lib {
             self.draw_clock(gl, 1860.0, 118.0, false);
         }
         let t = self.arail.v;
@@ -3134,6 +3165,7 @@ fn new_st(c: Cfg) -> St {
         upnext: None,
         up_skip: None,
         dpad: None,
+        mlogo: None,
         es: vec![],
         es_foc: yt::ES_CARD,
         ended: false,
@@ -3422,6 +3454,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // les textures meurent avec le contexte : avatars et bannières seront redemandés
                     st.avatars.clear();
                     st.dpad = None;
+                    st.mlogo = None;
                     st.avatar_asked.clear();
                     let _ = ack.send(());
                 }
@@ -4002,6 +4035,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                                 _ => p.rows.push(r),
                             }
                         }
+                        if b.starts_with("FEtopics_") && p.more.is_empty() && p.rows.last().is_none_or(|r| r.items.first().is_none_or(|x| x.id != "FErefresh")) {
+                            p.rows.push(refresh_row());
+                        }
                         let pc = p.clone();
                         // rangée de Shorts insérée au-dessus de la rangée regardée : le curseur la suit
                         if shift.is_some_and(|i| st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) && st.r >= i) {
@@ -4024,6 +4060,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             hist_push(&mut h, r);
                         }
                         rows = h;
+                    }
+                    // rubrique entière (pas de suite) : tuile « Actualiser » en dernière rangée (appli TV)
+                    if b.starts_with("FEtopics_") && more.is_empty() && !rows.is_empty() {
+                        rows.push(refresh_row());
                     }
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         p.rows = rows;
