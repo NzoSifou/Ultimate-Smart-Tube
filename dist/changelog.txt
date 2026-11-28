@@ -1,8 +1,5 @@
-- Image par image en pause : chaque appui va exactement à l'image voisine (recherche précise) et la vidéo ne
-  repart plus toute seule.
-- Mode audio seul automatique : 3 choix (toutes les musiques, tous les podcasts, les deux).
-- 4 cartes par rangée : la 4e carte reste affichée en avançant vers la droite.
-- Paramètres → Sections du menu : la liste défile (elle dépassait de l'écran).
-- Qualité des miniatures : nouveau choix « Auto » (par défaut), selon le débit de la connexion.
-- Paramètres : la valeur par défaut est cochée pour les réglages jamais touchés.
-- Économiseur d'écran : images nettes (elles étaient réduites par le serveur).
+- Onglets d'une chaîne (Vidéos, Shorts, Playlists…) : mise en page de l'appli TV (titre, cartes), boutons de tri
+  alignés sur la dernière carte et centrés sur le titre, tri choisi en gris clair, appliqué dès qu'on passe dessus ;
+  les cartes restent en place et la sélection se déplace ; Shorts par 5.
+- Image par image désactivée pour l'instant (à reprendre plus tard).
+- Adresse du serveur : le curseur suit les flèches du clavier Android.

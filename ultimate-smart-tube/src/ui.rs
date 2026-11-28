@@ -85,6 +85,8 @@ pub enum Ev {
     Voice(i32, String, f32),
     /// clavier TV : texte saisi ; fermé (true : Rechercher)
     ImeText(String),
+    /// position du curseur dans la saisie au clavier de la TV
+    ImeSel(usize),
     ImeDone(bool),
     /// test d'une adresse de serveur : (adresse testée, version du serveur ou raison de l'échec)
     SrvTest(String, Result<String, String>),
@@ -1338,6 +1340,8 @@ struct St {
     pk_row: u8,
     /// clavier TV (clavier du système) ouvert
     ime_open: bool,
+    /// position du curseur (unités UTF-16) dans la saisie en cours ; None : en fin de texte
+    ime_sel: Option<usize>,
     /// @identifiant, e-mail et verrou de chaque profil (lus dans leurs fichiers)
     pinfo: HashMap<String, (String, String, bool)>,
     /// paramètres d'un compte (roue) : profil, entrée sélectionnée, suppression armée
@@ -3576,6 +3580,7 @@ fn new_st(c: Cfg) -> St {
         upd_busy: false,
         picker: None,
         pk_row: 0,
+        ime_sel: None,
         ime_open: false,
         pinfo: HashMap::new(),
         acct_panel: None,
@@ -3858,6 +3863,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if ok {
                         st.block_add(false, &t);
                     }
+                    dirty = true;
+                }
+                Ev::ImeSel(p) => {
+                    st.ime_sel = Some(p);
                     dirty = true;
                 }
                 Ev::ImeText(t) if st.sed.is_some() => {

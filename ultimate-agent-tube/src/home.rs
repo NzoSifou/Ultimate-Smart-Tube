@@ -1225,7 +1225,7 @@ pub fn page_more(a: &Acct, b: &str, c: &str) -> Result<String, String> {
     let tok = acct::token(a)?;
     let mut items = Vec::new();
     let rest = list_more(&tok, Some(c.to_owned()), 20, &mut items);
-    let per = if b.starts_with("VL") { 1 } else { 3 };
+    let per = if b.starts_with("VL") { 1 } else if !items.is_empty() && items.iter().all(|t| t.short) { 5 } else { 3 };
     let mut rows: Vec<(Shelf, Option<String>)> = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
     if b.starts_with("FEmy_youtube~cAc") {
         mark_reels(&mut rows);
@@ -1395,8 +1395,8 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         if items.is_empty() && params.as_deref().is_some_and(|p| p.starts_with("c:")) {
             tiles(&v, &mut items);
         }
-        // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; ailleurs, grille de 3
-        let per = if b.starts_with("VL") { 1 } else { 3 };
+        // playlist : une vidéo par rangée (liste verticale de l'appli TV) ; grille de Shorts : 5 ; ailleurs, 3
+        let per = if b.starts_with("VL") { 1 } else if !items.is_empty() && items.iter().all(|t| t.short) { 5 } else { 3 };
         rows = items.chunks(per).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
     }
     // À regarder plus tard (FEmy_youtube, params « cAc= ») : Shorts reconnus

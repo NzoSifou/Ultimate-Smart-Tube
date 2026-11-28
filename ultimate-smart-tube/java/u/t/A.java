@@ -40,6 +40,7 @@ public final class A extends Activity {
     static native void vq(String q);
     /** Clavier TV (clavier du système) : texte saisi, puis 1 = Rechercher, 0 = clavier fermé. */
     static native void kt(String t);
+    static native void ks(int pos);
     static native void kd(int st);
 
     /** Champ invisible qui reçoit le clavier du système (« clavier TV »), texte renvoyé à chaque frappe. */
@@ -71,6 +72,11 @@ public final class A extends Activity {
         f.addView(vid);
         f.addView(ui);
         et = new android.widget.EditText(this) {
+            // curseur déplacé (flèches du clavier) : sa position, pour le dessiner au bon endroit
+            @Override protected void onSelectionChanged(int a, int b) {
+                super.onSelectionChanged(a, b);
+                if (!etQuiet) ks(b);
+            }
             @Override public boolean onKeyPreIme(int code, KeyEvent e) {
                 // Retour : le clavier se ferme, la saisie continue dans l'appli
                 if (code == KeyEvent.KEYCODE_BACK && e.getAction() == KeyEvent.ACTION_UP) imeClosed(0);

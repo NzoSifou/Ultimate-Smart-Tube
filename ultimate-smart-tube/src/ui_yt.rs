@@ -2472,6 +2472,7 @@ impl St {
     /// Image par image, en pause (CH+ / Page+ : suivante, CH- / Page- : précédente). Le décodeur est en mode
     /// tunnel (image calée sur l'horloge du son) : on relance la lecture son coupé le temps d'une image, puis pause
     /// (en arrière : saut d'une image avant, même principe).
+    #[allow(dead_code)]
     fn frame_step(&mut self, fwd: bool) {
         if self.fstep.is_some() || self.playing.as_ref().is_some_and(|p| p.live) {
             return;
@@ -2640,16 +2641,17 @@ impl St {
     }
 
     pub(super) fn key_play(&mut self, k: i32) -> bool {
-        if !matches!(k, 166 | 167 | 92 | 93) && !self.paused {
-            self.fstep_at = None;
-        }
-        // image par image (en pause seulement) : CH+ / Page+ suivante, CH- / Page- précédente
-        if matches!(k, 166 | 167 | 92 | 93) {
-            if self.paused && !self.ended {
-                self.frame_step(matches!(k, 166 | 92));
-            }
-            return true;
-        }
+        // IMAGE PAR IMAGE DÉSACTIVÉE (28 nov., trop instable ; à reprendre dans une prochaine version) :
+        // if !matches!(k, 166 | 167 | 92 | 93) && !self.paused {
+        //     self.fstep_at = None;
+        // }
+        // // image par image (en pause seulement) : CH+ / Page+ suivante, CH- / Page- précédente
+        // if matches!(k, 166 | 167 | 92 | 93) {
+        //     if self.paused && !self.ended {
+        //         self.frame_step(matches!(k, 166 | 92));
+        //     }
+        //     return true;
+        // }
         // écran de fin : navigation (Haut sur « Liens dans la vidéo », ou vidéo terminée), carte « À suivre », ✕
         if self.es_nav || self.upnext.is_some() {
             if let Some(r) = self.key_end(k) {
@@ -4157,6 +4159,7 @@ impl St {
     pub(super) fn open_ime(&mut self) {
         self.sfoc = 5;
         self.ime_open = true;
+        self.ime_sel = None;
         crate::jv::ime(true, &self.sq);
     }
 
@@ -5826,6 +5829,7 @@ impl St {
     /// rubriques du menu À regarder plus tard et Playlists (mêmes pages, avec le menu de gauche).
     pub(super) fn grid_nav(&self) -> bool {
         self.lib_grid()
+            || (self.tab == 4 && self.chan_tab_ret.is_some())
             || (self.tab == 4
                 && self.chan_tab_ret.is_none()
                 && self.lstack.len() == 1
@@ -5982,12 +5986,22 @@ impl St {
         }
         // onglet de chaîne : boutons de tri en haut à droite (Les plus récentes / Populaires / Les plus anciennes)
         let chips = self.lstack.last().map(|p| p.chips.clone()).unwrap_or_default();
-        if let Some(i) = self.lchip {
+        if let Some(i0) = self.lchip {
+            // gauche / droite : le tri survolé est appliqué tout de suite (appli TV)
+            let i = match k {
+                21 => i0.saturating_sub(1),
+                22 => (i0 + 1).min(chips.len().saturating_sub(1)),
+                _ => i0,
+            };
+            if matches!(k, 21 | 22) {
+                self.lchip = Some(i);
+                if i == i0 || chips.get(i).is_some_and(|c| c.2) {
+                    return true;
+                }
+            }
             match k {
-                21 => self.lchip = Some(i.saturating_sub(1)),
-                22 => self.lchip = Some((i + 1).min(chips.len().saturating_sub(1))),
                 20 | 4 | 111 => self.lchip = None,
-                23 | 66 | 96 => {
+                21 | 22 | 23 | 66 | 96 => {
                     // page rechargée avec ce tri (même onglet, même libellé)
                     if let (Some(c), Some(p)) = (chips.get(i), self.lstack.last()) {
                         let mut f = p.b.splitn(3, '~');
@@ -6004,7 +6018,8 @@ impl St {
                         fetch_page(&self.c, &b, self.web_cookie.clone());
                         self.reset_focus();
                     }
-                    self.lchip = None;
+                    // survol : on reste sur les boutons ; OK : on descend dans la grille
+                    self.lchip = if matches!(k, 21 | 22) { Some(i) } else { None };
                 }
                 _ => {}
             }
@@ -6122,16 +6137,22 @@ impl St {
             return;
         }
         let chips = page.chips.clone();
-        // horloge affichée en haut à droite (réglage) : les boutons s'arrêtent avant elle
-        let mut x = if matches!(self.pref("clock"), "1" | "2" | "3") { 1700.0 } else { 1772.0 };
+        // bord droit des boutons = bord droit de la dernière carte de la rangée (appli TV, mesuré) : 3 vidéos
+        // (117 + 2 × 564 + 528 = 1773) ou 5 Shorts (117 + 4 × 351 + 306 = 1827) ; 72 px de haut centrés sur le
+        // titre (y 84 à 156), 23 px d'écart. Tri choisi : gris clair ; bouton sélectionné : blanc avec halo.
+        let shorts = page.rows.iter().flat_map(|r| r.items.iter()).next().is_some_and(|x| x.short);
+        let mut x = if shorts { 1827.0 } else { 1773.0 };
         let ws: Vec<f32> = chips.iter().map(|c| gl.measure(&c.0, 26, 0) + 72.0).collect();
         for (i, c) in chips.iter().enumerate().rev() {
             x -= ws[i];
             let foc = self.lchip == Some(i) && !self.rail;
-            let bg = if foc { FOC } else if c.2 { [0.34, 0.34, 0.34, 1.0] } else { [0.15, 0.15, 0.15, 1.0] };
+            if foc {
+                gl.halo(x, 84.0, ws[i], 72.0, 16.0);
+            }
+            let bg = if foc { FOC } else if c.2 { [0.34, 0.34, 0.34, 1.0] } else { [0.153, 0.153, 0.153, 1.0] };
             gl.rrect(x, 84.0, ws[i], 72.0, 16.0, bg);
             gl.text(&c.0, x + 36.0, 129.0, 26, 0, if foc { INK } else { FOC }, ws[i]);
-            x -= 24.0;
+            x -= 23.0;
         }
     }
 
@@ -6144,11 +6165,13 @@ impl St {
         // page d'une chaîne (Vidéos, Playlists) : sans menu de gauche, le contenu commence plus à gauche
         let sub = self.lib_grid();
         let grid = self.grid_nav();
-        let x0 = if self.chan_tab_ret.is_some() && self.tab == 4 { 96.0 } else if sub { 156.0 } else { 156.0 + sx };
+        // onglet d'une chaîne (Vidéos, Shorts, Playlists…) : cartes à x 117, 1re rangée à y 192, titre 44 px
+        let ctab = self.chan_tab_ret.is_some() && self.tab == 4;
+        let x0 = if ctab { 117.0 } else if sub { 156.0 } else { 156.0 + sx };
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let topic = self.on_topic();
         // sous-page en grille : 1re rangée de cartes en haut (y 186), 534 px par rangée (appli TV, mesuré)
-        let head = if sub { 34.0 } else if self.lstack.len() > 1 || page.b == "FEhistory" || page.b == "FEplaylist_aggregation" || page.b.contains('~') || topic { 100.0 } else { 0.0 };
+        let head = if ctab { 40.0 } else if sub { 34.0 } else if self.lstack.len() > 1 || page.b == "FEhistory" || page.b == "FEplaylist_aggregation" || page.b.contains('~') || topic { 100.0 } else { 0.0 };
         let rows = page.rows;
         // historique : la rangée des vidéos d'un jour (sans titre) suit de près celle de ses Shorts
         let hist = page.b == "FEhistory";
@@ -6157,6 +6180,11 @@ impl St {
         let pitch = |r: &Row| {
             if r.items.iter().all(|x| x.id.starts_with("FE")) {
                 270.0
+            } else if ctab && r.items.iter().all(|x| x.short) {
+                // onglet Shorts : 5 par rangée, 645 px d'une rangée à l'autre
+                645.0
+            } else if ctab {
+                534.0
             } else if r.items.iter().all(|x| x.short) {
                 740.0 - tight(r) + sub_dy(r)
             } else if sub {
@@ -6219,6 +6247,9 @@ impl St {
                     249.0
                 } else if it.badges.split(',').any(|b| b == "SQUARE") || (it.id.len() == 24 && it.id.starts_with("UC")) {
                     333.0
+                } else if it.short && ctab {
+                    // onglet Shorts d'une chaîne : 351 px (5 par rangée)
+                    351.0
                 } else if it.short {
                     342.0
                 } else {
@@ -6330,7 +6361,11 @@ impl St {
                     gl.icon(ic::ARROW_BACK, 78.0, 540.0, 36, false, FOC);
                 }
             } else {
-                gl.text(&t, x0 + 18.0, 119.0, 45, 2, FOC, 1400.0);
+                if ctab {
+                    gl.text(&t, 117.0, 136.0, 44, 2, FOC, 900.0);
+                } else {
+                    gl.text(&t, x0 + 18.0, 119.0, 45, 2, FOC, 1400.0);
+                }
             }
         }
     }
@@ -7368,6 +7403,7 @@ impl St {
             23 | 66 | 96 if r == 0 => {
                 self.blk.1 = Some(String::new());
                 self.ime_open = true;
+                self.ime_sel = None;
                 crate::jv::ime_mode(3, "");
             }
             23 | 66 | 96 => {
@@ -9608,6 +9644,7 @@ impl St {
             _ if ok && e.foc == 0 => {
                 let t = e.text.clone();
                 self.ime_open = true;
+                self.ime_sel = None;
                 crate::jv::ime_mode(2, &t);
             }
             _ if ok && e.foc == 1 => {
@@ -9662,9 +9699,13 @@ impl St {
             let lw = gl.measure(l, 26, 1);
             gl.text(l, gl.w / 2.0 - lw / 2.0, y - 30.0, 26, 1, TXT, fw);
             gl.rrect(fx, y, fw, 96.0, 20.0, FOC);
-            let tw = gl.measure(&e.text, 32, 1).min(fw - 80.0);
             gl.text(&e.text, fx + 36.0, y + 60.0, 32, 1, BLACK, fw - 80.0);
-            // curseur
+            // curseur : à la position donnée par le clavier (flèches), sinon en fin de texte
+            let pre = match self.ime_sel {
+                Some(p) => String::from_utf16_lossy(&e.text.encode_utf16().take(p).collect::<Vec<u16>>()),
+                None => e.text.clone(),
+            };
+            let tw = gl.measure(&pre, 32, 1).min(fw - 80.0);
             gl.rect(fx + 38.0 + tw, y + 26.0, 3.0, 44.0, BLACK);
             return;
         }

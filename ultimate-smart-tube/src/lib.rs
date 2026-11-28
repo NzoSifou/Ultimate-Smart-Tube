@@ -377,12 +377,18 @@ pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: 
         return 0;
     }
     // chiffres (rangée et pavé numérique) et Suppr : code de verrouillage d'un compte
-    // (CH+ / CH- 166 / 167, Page+ / Page- 92 / 93 : image par image en pause)
-    let ours = matches!(code, 19..=23 | 66 | 96 | 84 | 231 | 85 | 87 | 88 | 89 | 90 | 126 | 127 | 7..=16 | 144..=153 | 67 | 92 | 93 | 166 | 167) || (matches!(code, 4 | 111) && !ui::BACK_EXITS.load(Relaxed));
+    // (image par image désactivée : CH+ / CH- 166 / 167, Page+ / Page- 92 / 93 à rajouter ici quand elle reviendra)
+    let ours = matches!(code, 19..=23 | 66 | 96 | 84 | 231 | 85 | 87 | 88 | 89 | 90 | 126 | 127 | 7..=16 | 144..=153 | 67) || (matches!(code, 4 | 111) && !ui::BACK_EXITS.load(Relaxed));
     if ours {
         ui::send(ui::Ev::Key(code));
     }
     ours as jboolean
+}
+
+/// Clavier TV : position du curseur (en caractères UTF-16), à chaque déplacement.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_u_t_A_ks(_env: *mut JNIEnv, _c: jclass, pos: jint) {
+    ui::send(ui::Ev::ImeSel(pos.max(0) as usize));
 }
 
 /// Clavier TV : texte saisi (à chaque frappe).
