@@ -680,6 +680,17 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Logos (dernière étape avant la v1, 29 nov., version publiée ci-dessous) :
+- [ ] Logo combiné (assets/logo_full.png, détouré du fond sombre, 195×64) en haut à droite de l'accueil, des
+  Abonnements et des rubriques (bord droit 1816, comme le logo YouTube de l'appli TV ; horloge affichée : à sa
+  gauche ; Musique garde son logo Music ; pas sur la Bibliothèque, l'Historique ni les onglets de chaîne, où
+  d'autres boutons occupent le haut), sur « Qui regarde ? », le code de verrouillage et les écrans d'appairage.
+- [ ] Logo simple (assets/logo.png) au centre des QR codes (zone déjà libre ; QR en correction « High ») et au
+  premier lancement.
+- [ ] Icône (res/mipmap-xxxhdpi/ic.png) et bannière Android TV (res/drawable-xhdpi/banner.png, 320×180).
+  Le lanceur Projectivy garde l'ancienne bannière en cache : à rafraîchir dans ses réglages.
+- Vérifié sur la TV : « Qui regarde ? », accueil avec horloge, écran « Lier votre compte » (QR).
+
 Optimisation (avant-dernière étape de la v1, 29 nov., version 1.0.0.0-dev.1129.0021) :
 - [ ] Bug : la vidéo mettait très longtemps à repartir après une avance rapide (il fallait pause puis lecture).
   Cause : l'avance rapide met la vidéo en pause ; le fil du son restait bloqué à écrire dans la sortie en pause

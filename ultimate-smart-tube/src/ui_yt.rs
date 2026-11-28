@@ -5816,7 +5816,7 @@ impl St {
     }
 
     /// Rubrique du menu (Jeux vidéo, Podcasts, En direct…) : micro et barre « Rechercher » en haut, comme l'accueil.
-    fn on_topic(&self) -> bool {
+    pub(super) fn on_topic(&self) -> bool {
         self.tab == 4
             && self.lstack.len() == 1
             && self.chan_tab_ret.is_none()
@@ -7991,6 +7991,16 @@ impl St {
         t
     }
 
+    /// Logo d'Ultimate Smart Tube : simple (assets/logo.png, 192×192) ou combiné avec le nom
+    /// (assets/logo_full.png, 195×64, fond transparent), chargé une fois.
+    pub(super) fn logo(&self, gl: &mut Gl, full: bool) -> u32 {
+        let c = if full { &self.logo_f } else { &self.logo_s };
+        if c.get() == 0 {
+            c.set(png_tex(gl, if full { include_bytes!("../assets/logo_full.png") } else { include_bytes!("../assets/logo.png") }));
+        }
+        c.get()
+    }
+
     /// Icône « croix directionnelle » (assets/dpad.png, dessinée d'après l'appli YouTube), chargée une fois.
     pub(super) fn dpad_tex(&mut self, gl: &mut Gl) -> u32 {
         if let Some(t) = self.dpad {
@@ -8788,7 +8798,8 @@ impl St {
             None => gl.hgrad(0.0, 0.0, gl.w, gl.h, [0.063, 0.063, 0.063, 1.0], [0.17, 0.02, 0.2, 1.0]),
         }
         const SOFT: Rgba = [1.0, 0.9, 0.86, 1.0];
-        gl.text("Ultimate Smart Tube", 144.0, 150.0, 40, 1, WHITE, 800.0);
+        let lt = self.logo(gl, true);
+        gl.image_rgba(lt, 144.0, 100.0, 195.0, 64.0, 1.0);
         if !p.step.is_empty() {
             gl.text(p.step, 144.0, 206.0, 26, 1, [0.8, 0.8, 0.8, 1.0], 700.0);
         }
@@ -8827,6 +8838,10 @@ impl St {
                     gl.circle(ox + (x as f32 + 0.5) * ms, oy + (y as f32 + 0.5) * ms, ms * 0.44, K);
                 }
             }
+            // logo d'Ultimate Smart Tube dans le centre laissé libre (marge d'un demi-module)
+            let lt = self.logo(gl, false);
+            let (lx, lw) = (c0 as f32 * ms + 0.5 * ms, (c as f32 - 1.0) * ms);
+            gl.image_rgba(lt, ox + lx, oy + lx, lw, lw, 1.0);
             // repères : anneau arrondi épais et carré arrondi au centre
             for (fx, fy) in [(0, 0), (n - 7, 0), (0, n - 7)] {
                 let (x, y) = (ox + fx as f32 * ms, oy + fy as f32 * ms);
@@ -9377,9 +9392,8 @@ impl St {
             Some(&t) => gl.rimage(t, 0.0, 0.0, gl.w, gl.h, 0.0, 1.0),
             None => gl.grad(0.0, 0.0, gl.w, gl.h, [0.07, 0.06, 0.07, 1.0], [0.16, 0.06, 0.12, 1.0]),
         }
-        let t = "Ultimate Smart Tube";
-        let tw = gl.measure(t, 44, 2);
-        gl.text(t, 960.0 - tw / 2.0, 184.0, 44, 2, FOC, 1200.0);
+        let lt = self.logo(gl, true);
+        gl.image_rgba(lt, 960.0 - 97.5, 132.0, 195.0, 64.0, 1.0);
         let n = acc.len() + 1;
         let step = 351.0;
         let first = 250.0 - step * sel.saturating_sub(4) as f32;
@@ -9547,7 +9561,8 @@ impl St {
         let x = 96.0;
         let lines = wrap(gl, title, 72, 2, 980.0, 2);
         let ty = if lines.len() > 1 { 420.0 } else { 438.0 };
-        gl.text("Ultimate Smart Tube", x, ty - 160.0 - if lines.len() > 1 { 0.0 } else { 0.0 }, 44, 2, FOC, 800.0);
+        let lt = self.logo(gl, true);
+        gl.image_rgba(lt, x, ty - 212.0, 195.0, 64.0, 1.0);
         for (i, l) in lines.iter().enumerate() {
             gl.text(l, x, ty + 108.0 * i as f32, 72, 2, FOC, 1000.0);
         }
@@ -9908,8 +9923,8 @@ impl St {
         let Some(e) = self.sed.take() else { return };
         gl.grad(0.0, 0.0, gl.w, gl.h, [0.06, 0.06, 0.07, 1.0], [0.2, 0.03, 0.05, 1.0]);
         let cx = gl.w / 2.0;
-        gl.circle(cx, 250.0, 90.0, [1.0, 0.0, 0.2, 1.0]);
-        gl.icon(ic::SMART_DISPLAY, cx, 250.0, 100, true, WHITE);
+        let lt = self.logo(gl, false);
+        gl.image_rgba(lt, cx - 96.0, 154.0, 192.0, 192.0, 1.0);
         let center = |gl: &mut Gl, t: &str, y: f32, px: u16, f: u8, c: Rgba| {
             let w = gl.measure(t, px, f).min(1600.0);
             gl.text(t, cx - w / 2.0, y, px, f, c, 1600.0);

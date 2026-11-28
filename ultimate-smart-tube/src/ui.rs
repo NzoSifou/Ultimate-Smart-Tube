@@ -1106,6 +1106,9 @@ struct St {
     /// icône « croix directionnelle » de « Liens dans la vidéo »
     dpad: Option<u32>,
     mlogo: Option<u32>,
+    /// logos d'Ultimate Smart Tube (simple, combiné) : textures chargées une fois (0 : pas encore)
+    logo_s: std::cell::Cell<u32>,
+    logo_f: std::cell::Cell<u32>,
     /// écran de fin : éléments du créateur, élément sélectionné (ou carte « À suivre » / ✕), vidéo terminée
     es: Vec<yt::Es>,
     es_foc: usize,
@@ -2863,11 +2866,25 @@ impl St {
         let lib = self.tab == 4 && self.lstack.last().is_some_and(|p| p.b == "FElibrary");
         // rubrique Musique : logo « Music » en haut à droite (appli TV), à la place de l'horloge
         let music = self.tab == 4 && self.lstack.len() == 1 && self.lstack[0].b == "FEtopics_music";
+        let clock = matches!(self.pref("clock"), "1" | "2" | "3") && !lib && !music;
         if music {
             let t = self.music_logo(gl);
             gl.image(t, 1648.0, 70.0, 168.0, 64.0, 1.0);
-        } else if matches!(self.pref("clock"), "1" | "2" | "3") && !lib {
+        } else if clock {
             self.draw_clock(gl, 1860.0, 118.0, false);
+        }
+        // logo d'Ultimate Smart Tube en haut à droite (place du logo YouTube de l'appli TV : bord droit 1816,
+        // centré sur la barre de recherche) ; horloge affichée : juste à sa gauche
+        let logo_here = !self.reel && !music && (self.tab == 0 || (self.tab == 1 && self.spage.is_none()) || self.on_topic());
+        if logo_here {
+            let right = if clock {
+                let (h, m) = yt::local_hm();
+                1860.0 - gl.measure(&format!("{h:02}:{m:02}"), 44, 1) - 40.0
+            } else {
+                1816.0
+            };
+            let t = self.logo(gl, true);
+            gl.image_rgba(t, right - 195.0, 70.0, 195.0, 64.0, 1.0);
         }
         let t = self.arail.v;
         let sx = t * RAIL_SHIFT;
@@ -3462,6 +3479,8 @@ fn new_st(c: Cfg) -> St {
         up_skip: None,
         dpad: None,
         mlogo: None,
+        logo_s: std::cell::Cell::new(0),
+        logo_f: std::cell::Cell::new(0),
         es: vec![],
         es_foc: yt::ES_CARD,
         ended: false,
@@ -3761,6 +3780,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.avatars.clear();
                     st.dpad = None;
                     st.mlogo = None;
+                    st.logo_s.set(0);
+                    st.logo_f.set(0);
                     st.avatar_asked.clear();
                     let _ = ack.send(());
                 }
