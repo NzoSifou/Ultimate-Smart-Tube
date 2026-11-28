@@ -694,6 +694,23 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., nuit (version 1.0.0.0-dev.1128.1725) :
+- [x] Validé le 28 nov. : écrans vides illustrés ; halo blanc sur les boutons.
+- [ ] Mix ouvert (« Mix Récent »…) : la musique de l'image en tête. La page d'un mix donne une rangée par vidéo :
+  la vidéo de l'image passe en tête de la première (vérifié : graine décodée = 1re vidéo affichée).
+- [ ] Shorts séparés des vidéos (split_push) : rangée de Shorts (verticaux, logo devant le titre) puis rangée de
+  vidéos rapprochée (titre « \u{6}… » non affiché), sur les pages du menu sauf Historique (par jour) et À regarder
+  plus tard : Bibliothèque (Historique, À regarder plus tard, Playlists, J'aime), Actualités, Sport, Jeux vidéo,
+  Podcasts (1 Short vu), En direct (aucun Short vu : prévu quand même). Suite d'une rangée (défilement sans fin)
+  répartie aussi. Pas fait : pages de chaîne, résultats de recherche.
+- [ ] À réfléchir (À regarder plus tard) : proposition faite à l'utilisateur, en attente de son choix.
+- [ ] Aperçu : la miniature reste 120 ms après la 1re image puis s'efface en fondu (280 ms) ; plus d'écran noir.
+  Non vérifiable en capture (le plan vidéo n'y apparaît pas) : à valider à l'œil.
+- [ ] Icônes : pack de YouTube (fonts.gstatic.com/s/i/youtube_{outline,fill}_experimental/<nom>/vN/24px.svg),
+  80 icônes remplacées dans icons-o/f.ttf (tools/yt_icons.py, mêmes codes ic::). Restent Material (pas d'équivalent
+  trouvé) : déconnexion, connexion, avance/recul 10 s, espace, réglages (tune), serveur, liste, sortie, format,
+  voix, ajout de commentaire, bouton radio, signalement (feedback).
+
 Retours du 28 nov., fin de soirée (version 1.0.0.0-dev.1128.1657) :
 - [ ] Mix de YouTube Music (« Mix Récent »…) : la vidéo de leur image (lue dans l'adresse mixart, champ 3 du
   paramètre r) lance l'aperçu et passe en tête de la playlist ouverte (YouTube la donnait parfois en 2e).
