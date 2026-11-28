@@ -1280,6 +1280,17 @@ pub fn mix_page(a: &Acct, b: &str, seed: &str) -> Result<String, String> {
         let ch = [&p["shortBylineText"], &p["longBylineText"]].iter().map(|x| text(x)).find(|s| !s.is_empty()).unwrap_or_default();
         items.push(Tile { id: id.to_owned(), title: text(&p["title"]), ch, meta: String::new(), dur: text(&p["lengthText"]), live: false, short: false, pct: 0, th: String::new(), start: 0, badges: String::new() });
     }
+    if items.is_empty() {
+        // client TV : le mix est une rangée de cartes (tileRenderer) ; celle qui commence par la vidéo de l'image
+        let (rows, _) = shelves(&v);
+        for r in &rows {
+            println!("mix {b} : rangée « {} » : {}", r.0.title, r.0.items.iter().take(3).map(|t| t.id.as_str()).collect::<Vec<_>>().join(","));
+        }
+        if let Some(r) = rows.iter().find(|r| r.0.items.iter().any(|t| t.id == seed)) {
+            let i = r.0.items.iter().position(|t| t.id == seed).unwrap_or(0);
+            items = r.0.items[i..].to_vec();
+        }
+    }
     if items.first().is_none_or(|t| t.id != seed) {
         println!("mix {b} depuis {seed} : {} vidéos, sans la vidéo de l'image en tête : page normale", items.len());
         return Ok(base);
