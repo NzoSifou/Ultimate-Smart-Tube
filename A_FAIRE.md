@@ -690,13 +690,30 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 28 nov., après-midi (version 1.0.0.0-dev.1128.1233) :
+- [ ] Historique : boutons affichés dès l'arrivée (ils attendaient la fin de l'animation du menu, jamais tout à
+  fait finie) ; menu ouvert : ils glissent avec la page et sont coupés au bord de l'écran.
+- [ ] Suspendre / Activer : le bouton change tout de suite (l'état lu sur le site, en retard, est ignoré 20 s).
+  Testé sur le 2e compte : suspendre puis activer, état confirmé par le site.
+- [ ] Filtres : ce sont ceux de YouTube (paramètres de l'appli TV). « Shorts » : tous en Shorts (ceux de plus d'une
+  minute arrivaient comme des vidéos) ; « Vidéos » : sans les Shorts ; Shorts de plus d'une minute reconnus aussi
+  dans « Tout » (miniature verticale / adresse /shorts/). « Podcasts » : choix de YouTube (tests Dolby Vision).
+- [ ] 2e compte (Nzo Serveur) : rien n'arrive dans l'historique car YouTube refuse toute lecture à sa session web
+  (« La page doit être actualisée », clients site, mobile, TV) ; déjà le cas avant Suspendre / Activer. À essayer :
+  relier de nouveau la session web de ce compte. Point de diagnostic serveur : /v1/history/dbgplayer.
+- [ ] Abonnements sans abonnement : message « Aucun abonnement » au lieu du squelette sans fin ; gauche / Retour
+  ouvrent le menu sur une page vide.
+- [ ] Playlists vides : couverture unie avec icône (au lieu de l'image grise floue) ; « Retour » (OK) fonctionne.
+- [ ] Cast : journal complet de tout ce qu'envoie le téléphone (« cast ← … ») pour trouver boucle, volume stable
+  (plus grisé mais ne s'active pas) et qualité (toujours grisée). À retester puis lire le journal.
+
 Retours du 28 nov., midi (version 1.0.0.0-dev.1128.1148) :
 - [ ] Bibliothèque → Podcasts vide : normal (aucun podcast enregistré, la page de YouTube est vide aussi) ; la
   flèche retour est maintenant accessible (gauche) même sur une page vide.
 - [ ] Bibliothèque : case « Films et séries TV » retirée (contenus payants).
-- [ ] Nouvelles rubriques « À regarder plus tard » et « Playlists » (Paramètres → Sections du menu) ; depuis la
+- [x] Validé le 28 nov. : Nouvelles rubriques « À regarder plus tard » et « Playlists » (Paramètres → Sections du menu) ; depuis la
   Bibliothèque, ces pages restent des sous-pages avec la flèche retour.
-- [ ] Historique (rubrique) : trois boutons à droite de la barre de recherche, comme l'appli TV : filtre (Tout,
+- [ ] Refusé en partie le 28 nov. (refait plus haut) : Historique (rubrique) : trois boutons à droite de la barre de recherche, comme l'appli TV : filtre (Tout,
   Musique, Shorts, Podcasts, Vidéos ; paramètres de l'appli TV appliqués à l'historique par jour du site),
   « Suspendre l'historique » / « Activer l'historique » et « Tout effacer » (boutons du site, avec confirmation).
   Le dernier bouton s'aligne sur le bord droit des cartes, à gauche de l'horloge si elle est affichée.
