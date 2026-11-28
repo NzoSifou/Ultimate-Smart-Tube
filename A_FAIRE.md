@@ -690,12 +690,33 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
+- [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
+- [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
+
+Retours du 28 nov., fin d'après-midi (version 1.0.0.0-dev.1128.1439) :
+- [ ] Cast : annonce de fin de vidéo retirée (retour à la version qui se connectait).
+- [ ] Historique ouvert depuis la Bibliothèque : sous-page (pas de menu, flèche retour à gauche, gauche depuis le
+  micro ou la 1re carte), avec les 3 boutons ; même écran que la rubrique Historique.
+- [ ] Sous-pages en grille (À regarder plus tard, Playlists, Musique, Podcasts, Vos vidéos) : les cartes restent en
+  place, la sélection se déplace ; droite sur la dernière carte d'une ligne → première de la suivante ; haut / bas
+  gardent la colonne.
+- [ ] Jeux vidéo : jaquettes grises = images PNG non décodées par le serveur (PNG ajouté) ; un jeu ouvre sa page
+  comme l'appli TV (bannière fine, avatar, nom, S'abonner, rangées Direct / Recommandations…, flèche retour),
+  sélection sur la première vidéo.
+- [ ] Musique / Podcasts (styles de l'appli TV) : cartes carrées 297 px (TILE_STYLE_YTLR_SQUARE : Meilleurs
+  classements, Playlists recommandées, Mix de titres, Entendus dans des Shorts, Podcasts populaires) ; mix avec
+  leur image (« Mix Récent », « Mix archives ») et « ((•)) Mix » avec feuillets ; ♪ devant la durée des titres
+  musicaux ; artistes ronds à 333 px d'écart (au lieu de 564).
+- [ ] Pas encore fait : aperçu sonore des cartes carrées (musique qui se lance avec les 3 barres animées) ; cartes
+  carrées dans l'accueil ; logo « Music » en haut à droite de la rubrique Musique (l'horloge est affichée).
+
 Retours du 28 nov., début d'après-midi (version 1.0.0.0-dev.1128.1318) :
-- [ ] Cast, boucle : le journal complet montre que le téléphone n'envoie AUCUN message pour la boucle (ni à
+- [ ] Abandonné le 28 nov. (connexion impossible ; retiré, cast mis de côté) : Cast, boucle : le journal complet montre que le téléphone n'envoie AUCUN message pour la boucle (ni à
   l'activation, ni à la fin). Essai : la TV annonce la fin (état 0, comme l'appli officielle) et attend 3 s que le
   téléphone relance la vidéo (play, seekTo, setPlaylist) avant d'enchaîner. Volume stable de nouveau grisé ;
   qualité toujours grisée.
-- [ ] Menu de gauche : Shorts encore en chargement oubliés dès qu'on passe sur une autre rubrique (ils s'affichaient
+- [x] Validé le 28 nov. : Menu de gauche : Shorts encore en chargement oubliés dès qu'on passe sur une autre rubrique (ils s'affichaient
   à leur arrivée par-dessus Historique…).
 - [ ] 2e compte (Nzo Serveur), historique : bloqué côté YouTube. Toute lecture est refusée à ce compte, par la
   session web (« La page doit être actualisée ») comme par le compte TV (« L'application YouTube doit
