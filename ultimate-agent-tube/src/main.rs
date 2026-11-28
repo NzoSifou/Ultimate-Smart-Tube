@@ -504,6 +504,8 @@ fn handle(mut s: TcpStream) {
             let c = pct(q.get("c").copied().unwrap_or(""));
             if s.len() > 200 || c.len() > 4000 || c.contains(['\n', '\r', '\t']) { Err("paramètre invalide".into()) } else { history::page(d, &body_in, &s, &c, q.get("f").and_then(|f| f.parse().ok()).unwrap_or(0)) }
         }),
+        // boutons de l'historique : état, suspendre, réactiver, tout effacer
+        "/v1/history/ctl" => dev(&q).and_then(|d| history::ctl(d, &body_in, q.get("a").copied().unwrap_or(""))),
         // QR code d'une adresse (écran d'ajout de compte : google.com/device avec le code)
         "/v1/qr" => {
             let t = pct(q.get("t").copied().unwrap_or(""));

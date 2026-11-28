@@ -1253,6 +1253,46 @@ pub fn page(dev: &str, c: &str, q: &str, cont: &str, f: usize) -> Result<String,
     Ok(o)
 }
 
+/// Boutons de l'historique du site (« Suspendre l'historique » / « Activer », « Tout effacer ») : icône et
+/// jeton de leur confirmation.
+fn hist_buttons(v: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let acts = &v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]["browseFeedActionsRenderer"]["contents"];
+    for b in acts.as_array().into_iter().flatten() {
+        let r = &b["buttonRenderer"];
+        let Some(icon) = r["icon"]["iconType"].as_str() else { continue };
+        let ce = &r["navigationEndpoint"]["confirmDialogEndpoint"]["content"]["confirmDialogRenderer"]["confirmButton"]["buttonRenderer"]["serviceEndpoint"];
+        let tok = ce["feedbackEndpoint"]["feedbackToken"].as_str().unwrap_or("");
+        out.push((icon.to_owned(), tok.to_owned()));
+    }
+    out
+}
+
+/// Historique : « state » (« p 1 » si suspendu), « pause », « resume », « clear » (boutons du site, confirmés).
+pub fn ctl(dev: &str, c: &str, a: &str) -> Result<String, String> {
+    let c = session(dev, c)?;
+    let v = innertube("browse", &c, json!({"browseId": "FEhistory"}))?;
+    if logged_out(&v) {
+        return Err("session web non connectée (cookies expirés)".into());
+    }
+    let bs = hist_buttons(&v);
+    // suspendu : le bouton de pause a disparu (remplacé par « Activer »)
+    let paused = !bs.iter().any(|b| b.0.starts_with("PAUSE"));
+    let tok = match a {
+        "state" => return Ok(format!("p {}\n", paused as u8)),
+        "pause" => bs.iter().find(|b| b.0.starts_with("PAUSE")),
+        "resume" => bs.iter().find(|b| !b.0.starts_with("PAUSE") && b.0 != "DELETE" && b.0 != "SETTINGS" && !b.1.is_empty()),
+        "clear" => bs.iter().find(|b| b.0 == "DELETE"),
+        _ => return Err("action inconnue".into()),
+    }
+    .map(|b| b.1.clone())
+    .filter(|t| !t.is_empty())
+    .ok_or("bouton introuvable sur la page de l'historique")?;
+    innertube("feedback", &c, json!({"feedbackTokens": [tok], "isFeedbackTokenUnencrypted": false, "shouldMerge": false}))?;
+    println!("historique {dev} : {a} (bouton du site)");
+    Ok("ok\n".into())
+}
+
 fn logged_out(v: &Value) -> bool {
     v["responseContext"]["mainAppWebResponseContext"]["loggedOut"].as_bool() == Some(true)
 }
