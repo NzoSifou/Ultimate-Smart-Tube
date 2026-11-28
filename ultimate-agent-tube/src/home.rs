@@ -1094,6 +1094,9 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         None => json!({"context": ctx(), "browseId": b}),
     };
     let v = browse(&tok, body)?;
+    if b == "FEhistory" {
+        crate::history::dbg_hist(&v, "TV");
+    }
     let mut rest = None;
     let mut o = String::with_capacity(64 << 10);
     // onglet de chaîne : boutons de tri (« Les plus récentes », « Populaires »…) : « K titre TAB params TAB choisi »

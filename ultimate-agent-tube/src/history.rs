@@ -1396,7 +1396,7 @@ mod tests {
 }
 
 /// TEMPORAIRE : structure des filtres et boutons de la page d'historique du site.
-fn dbg_hist(v: &Value, path: &str) {
+pub fn dbg_hist(v: &Value, path: &str) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
