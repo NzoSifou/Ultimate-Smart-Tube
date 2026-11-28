@@ -1,2 +1,0 @@
-- Logo d'Ultimate Smart Tube : en haut à droite (à gauche de l'horloge), au centre des QR codes, sur « Qui regarde ? », le code de verrouillage et le premier lancement
-- Nouvelle icône et nouvelle bannière Android TV

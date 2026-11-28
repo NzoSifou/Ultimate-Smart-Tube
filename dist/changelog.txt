@@ -1,5 +1,2 @@
-- Lecteur : la vidéo repart tout de suite après une avance rapide (plus besoin de pause puis lecture)
-- Avance rapide aux flèches calée sur l'image clé la plus proche (2,5 s au plus) : reprise en ~0,2 s
-- Plus d'images figées ni sautées juste après un saut dans la vidéo
-- Interface plus fluide (textes et miniatures), rubriques du menu affichées aussitôt depuis le cache
-- Shorts : le suivant est préchargé pendant qu'on regarde le courant
+- Logo d'Ultimate Smart Tube : en haut à droite (à gauche de l'horloge), au centre des QR codes, sur « Qui regarde ? », le code de verrouillage et le premier lancement
+- Nouvelle icône et nouvelle bannière Android TV
