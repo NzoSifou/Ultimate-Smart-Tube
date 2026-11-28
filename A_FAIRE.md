@@ -694,6 +694,21 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., soir tard (version 1.0.0.0-dev.1128.1811) :
+- [ ] Aperçu : fondu de la miniature seulement quand la lecture a avancé de 250 ms depuis la 1re image (images
+  vraiment affichées ; 1,5 s au plus), fondu enchaîné de 300 ms, sans passage par le noir. À valider à l'œil.
+- [ ] Mix (« Supermix »…) ouvert : la musique de l'image absente de la page renvoyée → le serveur demande `next`
+  (vidéo de l'image + playlist), rangée de cartes du client TV à partir d'elle (vérifié par curl : 1re = image).
+  Appli : « &s=<vidéo> » envoyé à l'ouverture (MIX_SEED). Non revu sur la TV (rangée « Mixés pour vous » absente).
+- [ ] Vidéo deux fois à l'écran : l'aperçu ne découpe que la carte à sa place (rect), l'autre garde sa miniature.
+- [ ] Menu de gauche : le fond blanc glisse jusqu'au compte ; la liste défile en glissant (animation arscr).
+- [ ] Shorts ouverts : icône Shorts pleine, plus celle de la rubrique d'avant.
+- [ ] Bibliothèque : « Plus » en fin de rangée (disque 297 px, trois points, « Plus ») ; vérifié sur la TV.
+- [ ] Logo Shorts devant un titre : seulement la rangée nommée « Shorts ».
+- [ ] Shorts séparés aussi sur les pages de chaîne (et page de jeu) et dans les résultats de recherche (rangée sans
+  titre : Shorts puis vidéos). Non revus sur la TV.
+- [ ] Vu en passant : une carte « Chris has passed away » (Historique) reste noire dans la Bibliothèque : à revoir.
+
 Retours du 28 nov., nuit (version 1.0.0.0-dev.1128.1725) :
 - [x] Validé le 28 nov. : écrans vides illustrés ; halo blanc sur les boutons.
 - [ ] Mix ouvert (« Mix Récent »…) : la musique de l'image en tête. La page d'un mix donne une rangée par vidéo :

@@ -1,2 +1,10 @@
-- À regarder plus tard : l'ordre d'ajout est gardé ; les Shorts y sont des cartes 16:9 (image verticale au centre,
-  logo Shorts) et s'ouvrent dans le lecteur de Shorts.
+- Aperçu : la miniature reste pleine jusqu'à ce que la vidéo avance vraiment, puis fondu enchaîné direct (plus de
+  passage par le noir).
+- Mix ouvert depuis sa carte (Supermix…) : la musique de l'image est toujours la première (le mix est demandé à
+  YouTube à partir d'elle).
+- Vidéo affichée deux fois à l'écran : l'aperçu ne noircit plus l'autre carte.
+- Menu de gauche : le fond blanc glisse aussi jusqu'au compte, et la liste défile en glissant (Sport → Paramètres).
+- Shorts ouverts : leur icône est pleine dans le menu (et plus celle de la rubrique d'avant).
+- Bibliothèque : « Plus » (rond avec trois points) au bout des rangées Historique, À regarder plus tard…
+- Logo Shorts devant le titre seulement pour une rangée nommée « Shorts ».
+- Shorts séparés des vidéos aussi sur les pages de chaîne et dans les résultats de recherche.

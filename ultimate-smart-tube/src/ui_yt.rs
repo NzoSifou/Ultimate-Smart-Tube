@@ -109,6 +109,13 @@ pub fn views(n: u64) -> String {
 /// Vidéo de départ d'un mix de YouTube Music : son image (« Mix Récent »…) est
 /// « music.youtube.com/image/mixart?r=<protobuf en base64> », où le champ 3 (0x1a, 11 octets) est l'identifiant de la
 /// vidéo montrée. L'appli TV commence le mix par elle (la page de la playlist la donne parfois en 2e).
+/// Mix ouvert depuis sa carte : (page, vidéo de son image), envoyée au serveur qui commence le mix par elle.
+pub static MIX_SEED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+fn note_mix_seed(b: &str, pre: &Option<Item>) {
+    *MIX_SEED.lock().unwrap() = pre.as_ref().and_then(|x| mix_seed(&x.th)).map(|s| (b.to_owned(), s));
+}
+
 pub fn mix_seed(th: &str) -> Option<String> {
     let r = th.split_once("mixart?r=")?.1.split('&').next()?;
     let mut bits = 0u32;
@@ -491,7 +498,8 @@ pub fn fetch_page(c: &super::Cfg, b: &str, ck: Option<String>) {
                 Err(e) => crate::l!("historique par jour : {e}"),
             }
         }
-        match q(&c, &format!("/v1/browse?b={b}")) {
+        let seed = MIX_SEED.lock().unwrap().clone().filter(|x| x.0 == b).map_or(String::new(), |x| format!("&s={}", x.1));
+        match q(&c, &format!("/v1/browse?b={b}{seed}")) {
             Ok(s) => {
                 let title = s.lines().find_map(|l| l.strip_prefix("T ")).unwrap_or("").to_owned();
                 let by = s.lines().find_map(|l| l.strip_prefix("B ")).unwrap_or("").to_owned();
@@ -1252,6 +1260,9 @@ pub struct Prev {
     /// instant de la première image (barre de progression de l'aperçu), dernier redessin de la barre
     pub shown_at: Option<Instant>,
     pub drawn: Option<Instant>,
+    /// position de lecture à la première image ; début du fondu de la miniature (la vidéo avance vraiment à l'écran)
+    pub pos0: Option<i64>,
+    pub fade_at: Option<Instant>,
 }
 
 /// État de la session web du compte (gardée et renouvelée par le serveur) : nom, aucune, ou expirée.
@@ -4294,7 +4305,7 @@ impl St {
         if it.th.starts_with("http") {
             self.want_img_sized(&it.th, 594, 594);
         }
-        let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id);
+        let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id && (p.rect.0 - x).abs() < 2.0 && (p.rect.1 - y).abs() < 2.0);
         if pv {
             // aperçu : le centre de la vidéo dans le carré (plan vidéo placé par tick_preview), pochette fondue
             gl.punch(x, y, d, d, 16.0);
@@ -4482,6 +4493,7 @@ impl St {
         self.plbtn = 0;
         self.pl_loop = false;
         self.tab = 4;
+        note_mix_seed(&b, &pre);
         self.lstack = vec![LPage { b: b.clone(), loading: true, pre, ..Default::default() }];
         fetch_page(&self.c, &b, self.web_cookie.clone());
         self.reset_focus();
@@ -4499,7 +4511,8 @@ impl St {
             let r2 = Row { title: t.to_owned(), items: vec![] };
             return Self::row_title(gl, &r2, x + 72.0, ty, foc);
         }
-        if !row.items.is_empty() && row.items.iter().all(|x| x.short) {
+        // logo devant le titre : seulement la rangée qui s'appelle « Shorts » (pas les Shorts séparés d'une rangée)
+        if !row.items.is_empty() && row.items.iter().all(|x| x.short) && row.title.split('\u{2}').next() == Some("Shorts") {
             // rangée de Shorts : logo devant le titre (sous-titre éventuel dessous, comme les autres rangées)
             match row.title.split_once('\u{2}') {
                 Some((t, sub)) => {
@@ -4572,11 +4585,16 @@ impl St {
         if results {
             // rangées de résultats : la rangée sélectionnée en haut (titre à 242, cartes à 278)
             let rows = self.rows().to_vec();
-            let pitch = |r: &Row| if r.items.iter().all(|x| x.short) { 740.0 } else if r.items.iter().any(|x| x.id.starts_with("UC") && x.id.len() == 24) { 656.0 } else { 592.0 };
+            // rangée de Shorts suivie de ses vidéos (split_push) : vidéos rapprochées de 110 px, comme l'Historique
+            let pitch = |i: usize| {
+                let r = &rows[i];
+                let near = if rows.get(i + 1).is_some_and(|n| n.title.starts_with('\u{6}')) { 110.0 } else { 0.0 };
+                (if r.items.iter().all(|x| x.short) { 740.0 } else if r.items.iter().any(|x| x.id.starts_with("UC") && x.id.len() == 24) { 656.0 } else { 592.0 }) - near
+            };
             let ry = self.ay.v.max(0.0);
             let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
-            let cum = |i: usize| rows[..i].iter().map(pitch).sum::<f32>();
-            let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
+            let cum = |i: usize| (0..i).map(pitch).sum::<f32>();
+            let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(base) };
             for r in 0..rows.len() {
                 let ty = 242.0 + cum(r) - scroll;
                 if ty > 1100.0 {
@@ -5465,6 +5483,7 @@ impl St {
         let pre = self.cur().filter(|x| x.id == b).cloned();
         self.plbtn = 0;
         self.pl_loop = false;
+        note_mix_seed(b, &pre);
         self.lstack.push(LPage { b: b.into(), loading: true, pre, ..Default::default() });
         fetch_page(&self.c, b, self.web_cookie.clone());
         self.reset_focus();
@@ -5960,6 +5979,21 @@ impl St {
                     let lw = gl.measure(l, 44, 0);
                     gl.text(l, x + (w - lw) / 2.0, y + 86.0, 44, 0, FOC, w);
                     gl.icon(ic::REPLAY, x + w / 2.0, y + 236.0, 310, false, FOC);
+                } else if it.id.starts_with("FE") && it.title.is_empty() && !row.title.is_empty() {
+                    // fin d'une rangée de la Bibliothèque (Historique, À regarder plus tard…) : « Plus » (appli TV,
+                    // mesuré) : disque gris de la hauteur des miniatures, trois points, « Plus » dessous
+                    let (cy, r) = (ty + 38.0 + 148.5, 148.5);
+                    let cx = x + r;
+                    gl.circle(cx, cy, r, [0.13, 0.13, 0.13, 1.0]);
+                    if foc {
+                        gl.ring(cx - r - 8.5, cy - r - 8.5, 2.0 * r + 17.0, 2.0 * r + 17.0, r + 8.5, 9.0, FOC);
+                    }
+                    for k in 0..3 {
+                        gl.circle(cx + 30.0 * (k as f32 - 1.0), cy, 10.0, FOC);
+                    }
+                    let l = "Plus";
+                    let lw = gl.measure(l, 34, 2);
+                    gl.text(l, cx - lw / 2.0, cy + r + 62.0, 34, 2, FOC, 300.0);
                 } else if it.id.starts_with("FE") {
                     self.draw_worm(gl, it, x, ty - 24.0, foc);
                 } else if it.badges == "GAME" {
@@ -6147,8 +6181,13 @@ impl St {
     /// Opacité de la miniature au-dessus de l'aperçu : 1 jusqu'à ce que la première image soit sûrement affichée
     /// (120 ms après « prête »), puis fondu de 280 ms vers la vidéo (comme l'appli TV : pas d'écran noir).
     pub(super) fn pv_fade(&self) -> f32 {
-        let ms = self.pv.as_ref().and_then(|p| p.shown_at).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
-        1.0 - ((ms - 120.0) / 280.0).clamp(0.0, 1.0)
+        // la miniature reste entière tant que la vidéo n'avance pas à l'écran (première image décodée ≠ affichée :
+        // sinon on voyait du noir), puis fondu enchaîné de 300 ms vers la vidéo
+        let ms = self.pv.as_ref().and_then(|p| p.fade_at).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+        if self.pv.as_ref().is_some_and(|p| p.fade_at.is_none()) {
+            return 1.0;
+        }
+        1.0 - (ms / 300.0).clamp(0.0, 1.0)
     }
 
     pub(super) fn tick_preview(&mut self, animating: bool) -> bool {
@@ -6175,11 +6214,25 @@ impl St {
                 let p = self.pv.as_mut().unwrap();
                 p.shown = true;
                 p.shown_at = Some(Instant::now());
+                p.pos0 = crate::play_pos_ms();
+                return true;
+            }
+            // fondu quand la lecture a avancé de 250 ms depuis la première image (images vraiment affichées), ou
+            // au plus tard 1,5 s après
+            if p.shown && p.fade_at.is_none() {
+                let adv = match (p.pos0, crate::play_pos_ms()) {
+                    (Some(a), Some(b)) => b - a >= 250,
+                    (None, Some(b)) => b >= 250,
+                    _ => false,
+                };
+                if adv || p.shown_at.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
+                    self.pv.as_mut().unwrap().fade_at = Some(Instant::now());
+                }
                 return true;
             }
             // barre de progression de l'aperçu : redessin deux fois par seconde (barres d'un carré : en continu)
             let sq = self.cur().is_some_and(|c| c.badges.split(',').any(|b| b == "SQUARE"));
-            let fading = p.shown_at.is_some_and(|t| t.elapsed() < Duration::from_millis(450));
+            let fading = p.fade_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
             if p.shown && p.drawn.is_none_or(|t| t.elapsed() >= Duration::from_millis(if fading { 16 } else if sq { 33 } else { 500 })) {
                 self.pv.as_mut().unwrap().drawn = Some(Instant::now());
                 return true;
@@ -6213,7 +6266,7 @@ impl St {
         if animating || self.focus_at.elapsed() < Duration::from_millis(delay) {
             return false;
         }
-        self.pv = Some(Prev { id: id.clone(), rect: (x, y, w, h), res: None, started: false, shown: false, shown_at: None, drawn: None });
+        self.pv = Some(Prev { id: id.clone(), rect: (x, y, w, h), res: None, started: false, shown: false, shown_at: None, drawn: None, pos0: None, fade_at: None });
         let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.preview_caps());
         // playlist / mix : sa première vidéo (couverture = première vidéo, sinon la page de la playlist)
         let th = self.cur().map(|c| c.th.clone()).unwrap_or_default();
@@ -10787,7 +10840,7 @@ impl St {
         if foc && it.id.len() == 11 {
             *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, w, h));
         }
-        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
+        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id && (p.rect.0 - x).abs() < 2.0 && (p.rect.1 - y).abs() < 2.0) {
             // aperçu du Short dans sa carte, miniature fondue
             gl.punch(x, y, w, h, 13.0);
             let a = self.pv_fade();
@@ -10824,7 +10877,8 @@ impl St {
         let rows = self.chan_rows.clone();
         let pitch = |i: usize| {
             let it = &rows[i].items;
-            (if it.iter().all(|x| x.short) { 740.0 } else { 618.0 }) + sub_dy(&rows[i])
+            let near = if rows.get(i + 1).is_some_and(|n| n.title.starts_with('\u{6}')) { 110.0 } else { 0.0 };
+            (if it.iter().all(|x| x.short) { 740.0 } else { 618.0 }) + sub_dy(&rows[i]) - near
         };
         let ry = self.ay.v.max(0.0);
         let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
@@ -10896,7 +10950,9 @@ impl St {
         let rows = self.chan_rows.clone();
         let pitch = |i: usize| {
             let it = &rows[i].items;
-            if it.iter().all(|x| x.short) {
+            // Shorts séparés de leurs vidéos (split_push) : vidéos rapprochées de 110 px
+            let near = if rows.get(i + 1).is_some_and(|n| n.title.starts_with('\u{6}')) { 110.0 } else { 0.0 };
+            (if it.iter().all(|x| x.short) {
                 740.0
             } else if it.iter().all(|x| x.id.starts_with("UC") && !x.th.is_empty()) {
                 300.0
@@ -10904,7 +10960,7 @@ impl St {
                 656.0
             } else {
                 618.0
-            }
+            }) - near
         };
         let ry = self.ay.v.max(0.0);
         let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));

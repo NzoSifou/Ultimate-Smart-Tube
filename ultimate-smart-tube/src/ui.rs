@@ -150,6 +150,33 @@ pub struct Item {
     pub badges: String,
 }
 
+/// Toutes les rangées passées par split_push (recherche, chaînes).
+pub fn split_rows(rows: Vec<Row>) -> Vec<Row> {
+    let mut h = Vec::with_capacity(rows.len() * 2);
+    for r in rows {
+        // rangée sans titre (résultats de recherche) qui mêle Shorts et vidéos : Shorts (sans titre) puis vidéos
+        if r.title.is_empty() {
+            let (mut s, v): (Vec<Item>, Vec<Item>) = r.items.into_iter().partition(|x| x.short || x.badges.starts_with("REEL"));
+            if s.is_empty() || v.is_empty() {
+                s.extend(v);
+                h.push(Row { title: String::new(), items: s });
+            } else {
+                for x in &mut s {
+                    x.short = true;
+                    if let Some(rest) = x.badges.strip_prefix("REEL") {
+                        x.badges = rest.trim_start_matches(',').to_owned();
+                    }
+                }
+                h.push(Row { title: String::new(), items: s });
+                h.push(Row { title: "\u{6}".into(), items: v });
+            }
+        } else {
+            split_push(&mut h, r);
+        }
+    }
+    h
+}
+
 /// Page dont les rangées séparent Shorts et vidéos : page du menu (pas une sous-page en grille, `i` = sa place dans
 /// la pile), sauf l'Historique (rangées par jour), À regarder plus tard et les onglets « id~params ».
 fn split_page(b: &str, i: Option<usize>) -> bool {
@@ -909,6 +936,8 @@ struct St {
     arail: Anim,
     /// menu de gauche : position (y) du fond de l'entrée sélectionnée, qui glisse d'une entrée à l'autre
     arsel: Anim,
+    /// défilement du menu déplié (glisse au lieu de sauter quand la liste défile : Sport → Paramètres)
+    arscr: Anim,
     aov: Anim,
     tex: HashMap<String, u32>,
     want: HashSet<String>,
@@ -1462,7 +1491,7 @@ impl St {
         let mut any = self.page_at.elapsed() < Duration::from_millis(280) || self.seti_at.elapsed() < Duration::from_millis(300);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
-            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.arsel.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.arsel.step(dt, 0.3) | self.arscr.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -2465,7 +2494,7 @@ impl St {
             *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, w, h));
         }
         // aperçu en cours sur cette carte : la vidéo remplace la miniature
-        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
+        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id && (p.rect.0 - x).abs() < 2.0 && (p.rect.1 - y).abs() < 2.0) {
             if reel {
                 // Short en 16:9 : fond de sa couleur, la vidéo verticale au centre
                 if let Some(&t) = self.tex.get(&format!("s/{}", it.id)) {
@@ -2522,7 +2551,7 @@ impl St {
                 }
             }
         }
-        let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id);
+        let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id && (p.rect.0 - x).abs() < 2.0 && (p.rect.1 - y).abs() < 2.0);
         if pv {
             // aperçu : fine barre de progression, comme l'appli YouTube
             if let Some(p) = self.pv.as_ref() {
@@ -2749,9 +2778,33 @@ impl St {
         }
         let me = self.me.as_ref();
         let acct_sel = self.rail && self.rail_acct;
-        if acct_sel && t > 0.01 {
+        // fond de la sélection (calculé plus bas, il glisse aussi jusqu'au compte)
+        let order = self.rail_order();
+        let (n, sep) = (order.len(), rail_sep(&order));
+        let rp = order.iter().position(|x| *x == self.ri).unwrap_or(0);
+        // replié : fenêtre de 8 entrées autour de la rubrique ouverte (comme l'appli TV, Sport reste visible)
+        let here = self.rail_here();
+        let act = order.iter().position(|x| *x == here).unwrap_or(0);
+        let nb = n.saturating_sub(2);
+        let w0 = if act < nb { act.saturating_sub(7).min(nb.saturating_sub(8)) } else { 0 };
+        // déplié : la liste défile (en glissant) pour garder l'entrée sélectionnée à l'écran (Paramètres)
+        let scr_to = if acct_sel { 0.0 } else { (rail_y(rp, n, sep, 1.0, w0) - 1010.0).max(0.0) };
+        if t < 0.3 {
+            self.arscr.snap(scr_to);
+        } else {
+            self.arscr.set(scr_to);
+        }
+        let scroll = self.arscr.v * t;
+        let ty = if acct_sel { 102.0 } else { rail_y(rp, n, sep, t, w0) - scr_to * t };
+        if t < 0.3 || self.arsel.v == 0.0 {
+            self.arsel.snap(ty);
+        } else {
+            self.arsel.set(ty);
+        }
+        let sy = self.arsel.v;
+        if t > 0.01 {
             gl.alpha = t;
-            gl.rrect(33.0, 64.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
+            gl.rrect(33.0, sy - 38.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
             gl.alpha = 1.0;
         }
         match me.and_then(|m| self.avatars.get(&m.0)) {
@@ -2765,30 +2818,8 @@ impl St {
         }
         if t > 0.01 {
             gl.alpha = t;
-            gl.text(me.map_or("", |m| m.1.as_str()), 122.0, 112.0, 30, 1, if acct_sel { BLACK } else { FOC }, 330.0);
-            gl.alpha = 1.0;
-        }
-        // déplié : on fait défiler la liste pour garder l'entrée sélectionnée à l'écran (Paramètres)
-        let order = self.rail_order();
-        let (n, sep) = (order.len(), rail_sep(&order));
-        let rp = order.iter().position(|x| *x == self.ri).unwrap_or(0);
-        // replié : fenêtre de 8 entrées autour de la rubrique ouverte (comme l'appli TV, Sport reste visible)
-        let here = self.rail_here();
-        let act = order.iter().position(|x| *x == here).unwrap_or(0);
-        let nb = n.saturating_sub(2);
-        let w0 = if act < nb { act.saturating_sub(7).min(nb.saturating_sub(8)) } else { 0 };
-        let scroll = (rail_y(rp, n, sep, 1.0, w0) - 1010.0).max(0.0) * t;
-        // fond de la sélection : glisse vers l'entrée choisie (posé directement à l'ouverture du menu)
-        let ty = rail_y(rp, n, sep, t, w0) - scroll;
-        if t < 0.3 || self.arsel.v == 0.0 {
-            self.arsel.snap(ty);
-        } else {
-            self.arsel.set(ty);
-        }
-        let sy = self.arsel.v;
-        if t > 0.01 && !self.rail_acct {
-            gl.alpha = t;
-            gl.rrect(33.0, sy - 38.0, 108.0 + 336.0 * t, 76.0, 16.0, FOC);
+            let over = (1.0 - (102.0 - sy).abs() / 60.0).clamp(0.0, 1.0);
+            gl.text(me.map_or("", |m| m.1.as_str()), 122.0, 112.0, 30, 1, mix(FOC, BLACK, over), 330.0);
             gl.alpha = 1.0;
         }
         for (i, &id) in order.iter().enumerate() {
@@ -2800,10 +2831,11 @@ impl St {
                 continue;
             }
             gl.alpha = a;
-            let active = (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5) || (id == R_UPD && self.tab == 6)
-                || (self.tab == 4 && self.lstack.first().is_some_and(|p| sec_browse(id) == Some(p.b.as_str())));
+            // Shorts ouverts : seule leur icône est pleine (l'onglet d'avant reste dessous)
+            let active = if self.reel { id == 2 } else { (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5) || (id == R_UPD && self.tab == 6)
+                || (self.tab == 4 && self.lstack.first().is_some_and(|p| sec_browse(id) == Some(p.b.as_str()))) };
             // texte noir sur le fond blanc, à mesure qu'il passe dessous
-            let over = if t > 0.01 && !self.rail_acct { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) } else { 0.0 };
+            let over = if t > 0.01 { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) } else { 0.0 };
             let c = mix(FOC, BLACK, t * over);
             gl.icon(icon, 78.0, y, 42, active, c);
             // mise à jour disponible : pastille rouge en haut à droite de l'icône
@@ -3181,6 +3213,7 @@ fn new_st(c: Cfg) -> St {
         ax: vec![],
         arail: Anim::default(),
         arsel: Anim::default(),
+        arscr: Anim::default(),
         aov: Anim::default(),
         tex: HashMap::new(),
         want: HashSet::new(),
@@ -4062,7 +4095,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         // la sélection reste sur le clavier
                         let quiet = st.squiet == q;
                         st.squiet.clear();
-                        st.sres = st.filt(rows, "search");
+                        st.sres = split_rows(st.filt(rows, "search"));
                         if !quiet {
                             st.sfoc = if st.sres.is_empty() { 1 } else { 2 };
                         }
@@ -4300,7 +4333,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         let b = k.banner.clone();
                         st.want_banner(&b);
                         st.hb = if k.mix.is_some() { 0 } else if k.own { 2 } else { 1 };
-                        st.chan_rows = st.filt(yt::chan_rows(&k), "chan");
+                        st.chan_rows = split_rows(st.filt(yt::chan_rows(&k), "chan"));
                         // page d'un jeu : la sélection commence sur la première vidéo (appli TV)
                         let game = k.game && !st.chan_rows.is_empty();
                         st.chan = Some(k);
