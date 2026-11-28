@@ -495,10 +495,12 @@ pub fn dbg_player(dev: &str, c: &str, v: &str) -> Result<String, String> {
     let b = innertube("browse", &c, json!({"browseId": "FEhistory"}))?;
     let vd = b["responseContext"]["visitorData"].as_str().unwrap_or("").to_owned();
     let mut o = format!("visitorData {}\n", vd.len());
-    for (k, cl) in [("WEB", ""), ("MWEB", "MWEB|2.20261120.01.00"), ("EMBED", "WEB_EMBEDDED_PLAYER|1.20261120.01.00"), ("TV", "TVHTML5|7.20261123.19.00")] {
+    for (k, cl) in [("WEB", ""), ("MWEB", "MWEB|2.20261120.01.00"), ("EMBED", "WEB_EMBEDDED_PLAYER|1.20261120.01.00"), ("TV", "TVHTML5|7.20261123.19.00"), ("AU1", "@1"), ("AU2", "@2")] {
         let mut body = json!({"videoId": v, "racyCheckOk": true, "contentCheckOk": true, "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}}});
         body["__vd"] = json!(vd);
-        if !cl.is_empty() {
+        if let Some(au) = cl.strip_prefix('@') {
+            body["__au"] = json!(au);
+        } else if !cl.is_empty() {
             body["__cl"] = json!(cl);
         }
         let p = innertube("player", &c, body)?;
@@ -512,6 +514,10 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
     let ver = web_ver();
     let mut body = body;
     let vd = body.get("__vd").and_then(|x| x.as_str()).map(str::to_owned);
+    let au = body.get("__au").and_then(|x| x.as_str()).unwrap_or("0").to_owned();
+    if let Some(m) = body.as_object_mut() {
+        m.remove("__au");
+    }
     if let Some(m) = body.as_object_mut() {
         m.remove("__vd");
     }
@@ -534,7 +540,7 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
         .header("Content-Type", "application/json")
         .header("Origin", "https://www.youtube.com")
         .header("X-Origin", "https://www.youtube.com")
-        .header("X-Goog-AuthUser", "0")
+        .header("X-Goog-AuthUser", &au)
         .header("X-Youtube-Client-Name", "1")
         .header("X-Youtube-Client-Version", &ver)
         .send(body.to_string())
