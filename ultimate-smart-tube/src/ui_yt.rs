@@ -5960,6 +5960,10 @@ impl St {
     /// Commande reçue d'un téléphone (cast).
     pub(super) fn on_cast(&mut self, l: &str) {
         let f: Vec<&str> = l.split('\t').collect();
+        if !matches!(f.first().copied(), Some("conn" | "disc" | "vlisten")) {
+            self.cast_end = None;
+            self.cast_end_go = false;
+        }
         let arg = |i: usize| f.get(i).copied().unwrap_or("");
         match arg(0) {
             // volume réglé sur le téléphone : volume de la TV
@@ -6008,6 +6012,8 @@ impl St {
                 self.menu = None;
                 self.pv = None;
                 if self.playing.is_some() && self.playing_id.as_deref() == Some(id.as_str()) {
+                    self.ended = false;
+                    self.upnext = None;
                     crate::play_seek(t);
                     self.show_ov();
                     return;
@@ -6027,6 +6033,15 @@ impl St {
                     self.queue = ids;
                 }
             }
+            // vidéo terminée relancée par le téléphone (sa lecture en boucle) : depuis le début
+            "play" if self.playing.is_some() && self.ended => {
+                self.ended = false;
+                self.upnext = None;
+                crate::play_seek(0);
+                if self.paused {
+                    self.paused = crate::play_pause();
+                }
+            }
             "play" if self.playing.is_some() && self.paused => self.paused = crate::play_pause(),
             "pause" if self.playing.is_some() && !self.paused => {
                 self.paused = crate::play_pause();
@@ -6034,6 +6049,10 @@ impl St {
             }
             "seek" if self.playing.is_some() => {
                 let t = (arg(1).parse::<f64>().unwrap_or(0.0) * 1000.0) as i64;
+                if self.ended {
+                    self.ended = false;
+                    self.upnext = None;
+                }
                 if self.playing.as_ref().is_some_and(|p| p.live) {
                     crate::play_live_seek(Some(t), self.playing.as_ref().map_or(5000, |p| p.seg));
                 } else {
@@ -6170,7 +6189,8 @@ impl St {
             return;
         }
         let (id, st) = match (&self.playing_id, &self.playing) {
-            (Some(id), Some(_)) => (id.clone(), if self.paused { 2 } else if crate::video_ready() { 1 } else { 3 }),
+            // 0 : terminée (le téléphone peut la relancer : sa lecture en boucle)
+            (Some(id), Some(_)) => (id.clone(), if self.ended { 0 } else if self.paused { 2 } else if crate::video_ready() { 1 } else { 3 }),
             _ => (String::new(), -1),
         };
         let same = self.cast_sig == (id.clone(), st);

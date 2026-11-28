@@ -1072,6 +1072,10 @@ struct St {
     /// historique : filtre (0 Tout, 1 Musique, 2 Shorts, 3 Podcasts, 4 Vidéos), suspendu, menu du filtre ouvert
     hpaused: bool,
     hist_act: Option<Instant>,
+    /// cast : fin de vidéo annoncée au téléphone (état « terminée »), qui a 3 s pour la relancer (sa lecture en
+    /// boucle) avant l'enchaînement ; puis enchaînement autorisé
+    cast_end: Option<Instant>,
+    cast_end_go: bool,
     subs_none: bool,
     hfdrop: Option<usize>,
     /// page de playlist : bouton sélectionné à gauche (0 : la liste a la main, 1 : boucle, 2 : description)
@@ -1885,6 +1889,12 @@ impl St {
 
     /// Ouvre une section du menu (indice de RAIL).
     fn open_section(&mut self, id: usize) {
+        // Shorts encore en chargement (menu passé dessus) : on les oublie, sinon ils s'affichent à leur arrivée
+        // par-dessus la rubrique choisie
+        if id != 2 && self.reel && self.playing.is_none() {
+            self.reel = false;
+            self.rlist.clear();
+        }
         self.search_back = None;
         self.hbar = 0;
         self.rail_acct = false;
@@ -1921,6 +1931,11 @@ impl St {
             }
             self.rail = true;
             return;
+        }
+        // menu reparti des Shorts encore en chargement (retour sur la rubrique déjà affichée compris)
+        if self.reel && self.playing.is_none() {
+            self.reel = false;
+            self.rlist.clear();
         }
         if self.rail_here() == id && self.tab != 3 || (id == 0 && self.tab == 3) {
             return;
@@ -3185,6 +3200,8 @@ fn new_st(c: Cfg) -> St {
         lback: false,
         hpaused: false,
         hist_act: None,
+        cast_end: None,
+        cast_end_go: false,
         subs_none: false,
         hfdrop: None,
         plbtn: 0,
@@ -3819,6 +3836,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.es_foc = if st.es.is_empty() { yt::ES_CARD } else { 0 };
                     }
                     dirty = true;
+                    // cast : comme l'appli officielle, la fin est d'abord annoncée au téléphone (sa lecture en boucle
+                    // ne passe par aucun message : c'est lui qui relance la vidéo)
+                    if st.cast_active && crate::cast::enabled() && !st.cast_end_go && st.looping.is_none() {
+                        if st.cast_end.is_none() {
+                            st.cast_end = Some(Instant::now());
+                            st.cast_tick();
+                        }
+                        continue;
+                    }
+                    st.cast_end = None;
+                    st.cast_end_go = false;
                     // lecture en boucle : la même vidéo depuis le début
                     if st.looping.is_some() && st.looping == st.playing_id {
                         if let Some(id) = st.playing_id.clone() {
@@ -4382,6 +4410,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             dirty = true;
         }
         st.home_more_tick();
+        // cast : le téléphone n'a pas relancé la vidéo dans les 3 s : enchaînement normal
+        if st.cast_end.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
+            st.cast_end = None;
+            if st.ended {
+                st.cast_end_go = true;
+                send(Ev::Ended);
+            }
+        }
         st.page_row_more_tick();
         dirty |= st.tick_preview(animating);
         dirty |= st.tick_live_speed();

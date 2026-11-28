@@ -1,3 +1,2 @@
-- Historique : boutons affichés dès l'arrivée ; Suspendre / Activer change tout de suite ; filtres Shorts et Vidéos corrigés (Shorts de plus d'une minute).
-- Abonnements : message « Aucun abonnement » au lieu du chargement sans fin.
-- Playlists vides : couverture propre ; « Retour » fonctionne.
+- Cast : la fin de la vidéo est annoncée au téléphone, qui a 3 s pour la relancer (lecture en boucle) avant « À suivre ».
+- Menu de gauche : les Shorts encore en chargement ne s'affichent plus par-dessus une autre rubrique.
