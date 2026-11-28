@@ -567,9 +567,14 @@ fn handle(mut s: TcpStream) {
                         || ((b.starts_with("UC") || b.starts_with("FE")) && b.contains('~') && b.len() < 300 && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-~%.".contains(&c)))
                 })
                 .ok_or("page inconnue")?;
+            // mix ouvert depuis sa carte : « s » = vidéo de son image, mise en tête
+            let seed = q.get("s").copied().filter(|s| s.len() == 11 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'));
             match q.get("c").map(|c| pct(c)).filter(|c| !c.is_empty() && c.len() < 4000 && !c.contains(['\n', '\r', '\t'])) {
                 Some(c) => home::page_more(&a, b, &c),
-                None => home::page(&a, b),
+                None => match seed {
+                    Some(s) if b.starts_with("VLRD") => home::mix_page(&a, b, s),
+                    _ => home::page(&a, b),
+                },
             }
         }),
         "/v1/search" => acct_of(&q).and_then(|a| {

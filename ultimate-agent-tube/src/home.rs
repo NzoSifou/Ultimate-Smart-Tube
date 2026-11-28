@@ -1240,6 +1240,57 @@ pub fn page_more(a: &Acct, b: &str, c: &str) -> Result<String, String> {
     Ok(o)
 }
 
+/// Mix de YouTube Music ouvert depuis sa carte (« Mix Récent », « Supermix »…) : la playlist est régénérée à chaque
+/// appel et ne contient pas toujours la musique de l'image. Comme l'appli TV (lecture du mix depuis cette musique),
+/// `next` avec la vidéo de l'image et la playlist donne le mix qui commence par elle. En-tête (titre…) de la page
+/// normale, puis une vidéo par rangée ; repli sur la page normale si la réponse est vide.
+pub fn mix_page(a: &Acct, b: &str, seed: &str) -> Result<String, String> {
+    let t0 = Instant::now();
+    let base = page(a, b)?;
+    let tok = acct::token(a)?;
+    let list = b.trim_start_matches("VL");
+    let v = match call("next", &tok, json!({"context": ctx(), "videoId": seed, "playlistId": list})) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("mix {b} depuis {seed} : {e}");
+            return Ok(base);
+        }
+    };
+    fn panel<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(p) = m.get("playlistPanelVideoRenderer") {
+                    out.push(p);
+                    return;
+                }
+                m.values().for_each(|x| panel(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| panel(x, out)),
+            _ => {}
+        }
+    }
+    let mut ps = Vec::new();
+    panel(&v, &mut ps);
+    let mut items: Vec<Tile> = Vec::new();
+    for p in ps {
+        let Some(id) = p["videoId"].as_str().filter(|i| i.len() == 11) else { continue };
+        if items.iter().any(|t| t.id == id) {
+            continue;
+        }
+        let ch = [&p["shortBylineText"], &p["longBylineText"]].iter().map(|x| text(x)).find(|s| !s.is_empty()).unwrap_or_default();
+        items.push(Tile { id: id.to_owned(), title: text(&p["title"]), ch, meta: String::new(), dur: text(&p["lengthText"]), live: false, short: false, pct: 0, th: String::new(), start: 0, badges: String::new() });
+    }
+    if items.first().is_none_or(|t| t.id != seed) {
+        println!("mix {b} depuis {seed} : {} vidéos, sans la vidéo de l'image en tête : page normale", items.len());
+        return Ok(base);
+    }
+    let mut o: String = base.lines().filter(|l| !l.starts_with("r\t") && !l.starts_with("h\t") && !l.starts_with("C ")).map(|l| format!("{l}\n")).collect();
+    let rows: Vec<(Shelf, Option<String>)> = items.chunks(1).map(|c| (Shelf { title: String::new(), items: c.to_vec(), more: String::new() }, None)).collect();
+    let n = rows_txt(&rows, &mut o);
+    println!("mix {b} depuis {seed} « {} » : {n} vidéos en {} ms", a.name, t0.elapsed().as_millis());
+    Ok(o)
+}
+
 pub fn page(a: &Acct, b: &str) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
