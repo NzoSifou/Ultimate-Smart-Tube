@@ -694,7 +694,7 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
-Retours du 28 nov., fin de soirée (version 1.0.0.0-dev.1128.1658) :
+Retours du 28 nov., fin de soirée (version 1.0.0.0-dev.1128.1657) :
 - [ ] Mix de YouTube Music (« Mix Récent »…) : la vidéo de leur image (lue dans l'adresse mixart, champ 3 du
   paramètre r) lance l'aperçu et passe en tête de la playlist ouverte (YouTube la donnait parfois en 2e).
 - [ ] Écrans vides : disque avec icône, titre et phrase centrés (Historique, filtre de l'historique, À regarder plus
