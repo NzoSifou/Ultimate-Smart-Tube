@@ -558,6 +558,13 @@ fn shelves(v: &Value) -> (Vec<(Shelf, Option<String>)>, Option<String>) {
                     if !sub.is_empty() && !title.is_empty() {
                         title = format!("{title}\u{2}{sub}");
                     }
+                    // icône de la rangée (chaîne, jeu : « Minecraft », « Super Mario Maker 2 ») : \u{5}adresse\u{5} devant
+                    if let Some(u) = find(&sh["headerRenderer"], "thumbnails").and_then(|t| t.as_array()).and_then(|a| a.last()).and_then(|x| x["url"].as_str()) {
+                        if !title.is_empty() {
+                            let u = if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() };
+                            title = format!("\u{5}{u}\u{5}{title}");
+                        }
+                    }
                     let mut items = Vec::new();
                     tiles(&sh["content"], &mut items);
                     let cont = find(&sh["content"], "horizontalListRenderer").and_then(next_cont).or_else(|| any_cont(&sh["content"]));
@@ -1117,7 +1124,27 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
             o.push_str(&format!("D {}\n", clean(&d)));
         }
     }
-    let (mut rows, _) = shelves(&v);
+    let (mut rows, mut sec) = shelves(&v);
+    // rubriques (Jeux vidéo, Musique…) : rangées suivantes, comme en descendant dans l'appli TV
+    if !rows.is_empty() && params.is_none() {
+        for _ in 0..4 {
+            let Some(c) = sec.take() else { break };
+            match browse(&tok, json!({"context": ctx(), "continuation": c})) {
+                Ok(v2) => {
+                    let (r, s2) = shelves(&v2);
+                    if r.is_empty() {
+                        break;
+                    }
+                    rows.extend(r);
+                    sec = s2;
+                }
+                Err(e) => {
+                    println!("page {b} : rangées suivantes : {e}");
+                    break;
+                }
+            }
+        }
+    }
     if rows.iter().all(|r| r.0.items.is_empty()) {
         let mut items = Vec::new();
         if let Some(g) = find(&v, "gridRenderer").or_else(|| find(&v, "playlistVideoListRenderer")).or_else(|| find(&v, "gridContinuation")) {
