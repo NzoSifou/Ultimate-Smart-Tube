@@ -680,7 +680,7 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
-Retours du 28 nov., 20 h 30 (version 1.0.0.0-dev.1128.2027) :
+Retours du 28 nov., 20 h 30 (version 1.0.0.0-dev.1128.2030) :
 - [x] Validé le 28 nov. : toute la liste « à tester » du 28 nov. (Shorts arrondis + roue, menu, squelettes,
   Passages, « Uniquement sur YouTube Music », aperçus partout, logo Music, Shorts séparés (sauf recherche), À
   regarder plus tard, icônes, comparaisons, Abonnements, Recherche vocale), carrés de l'accueil, titre de la
