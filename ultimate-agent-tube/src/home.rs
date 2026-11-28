@@ -170,17 +170,12 @@ fn tile(t: &Value) -> Option<Tile> {
     // jeu (« Top des jeux en direct ») : jaquette verticale ; th = son adresse, badge « GAME »
     let mut th = String::new();
     let mut badges = badges;
-    if chan.is_some() && std::env::var("UT_DBG").is_ok() || chan.is_some() && text(&md["title"]).starts_with("Grand Theft") {
-        println!("DBG tuile chaîne style={} hd={}", t["style"], hd.to_string().chars().take(900).collect::<String>());
-    }
-    if chan.is_some() {
-        if let Some(x) = hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()) {
-            let (w, h) = (x["width"].as_u64().unwrap_or(0), x["height"].as_u64().unwrap_or(0));
-            if w > 0 && h > w {
-                let u = x["url"].as_str().unwrap_or("");
-                th = if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() };
-                badges = "GAME".into();
-            }
+    if chan.is_some() && t["style"].as_str() == Some("TILE_STYLE_YTLR_GAME") {
+        if let Some(u) = hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()) {
+            let u = if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() };
+            // jaquette verticale à la taille de la carte (213×297, en double pour l'écran 4K)
+            th = if u.contains('=') { u } else { format!("{u}=w426-h594-c") };
+            badges = "GAME".into();
         }
     }
     Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th, start, badges })
