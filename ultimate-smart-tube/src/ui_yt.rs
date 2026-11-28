@@ -1117,8 +1117,9 @@ pub const SB_CATS: [(&str, &str, Rgba); 9] = [
     ("poi_highlight", "Moment fort", [1.0, 0.85, 0.2, 1.0]),
 ];
 const SB_ACTS: [&str; 4] = ["Ne rien faire", "Couper le son", "Confirmer avec OK", "Passer automatiquement"];
-/// Couleurs proposées (pastille de la catégorie).
-const SB_PALETTE: [Rgba; 12] = [
+/// Couleurs proposées (pastille de la catégorie) : d'abord celles de SponsorBlock par défaut (toutes, pour pouvoir
+/// revenir à la couleur d'origine), puis quelques autres ; 7 × 2.
+const SB_PALETTE: [Rgba; 14] = [
     [0.0, 0.83, 0.0, 1.0],
     [1.0, 1.0, 0.0, 1.0],
     [0.8, 0.0, 1.0, 1.0],
@@ -1126,11 +1127,13 @@ const SB_PALETTE: [Rgba; 12] = [
     [0.01, 0.05, 0.93, 1.0],
     [0.0, 0.56, 0.84, 1.0],
     [1.0, 0.6, 0.0, 1.0],
+    [0.45, 0.0, 1.0, 1.0],
     [1.0, 0.85, 0.2, 1.0],
     [1.0, 0.0, 0.2, 1.0],
     [1.0, 0.4, 0.7, 1.0],
     [0.55, 0.35, 0.2, 1.0],
     [1.0, 1.0, 1.0, 1.0],
+    [0.6, 0.6, 0.6, 1.0],
 ];
 
 fn sb_label(cat: &str) -> &'static str {
@@ -4574,7 +4577,9 @@ impl St {
         let cf = self.ax.get(r).map_or(0.0, |x| x.v);
         let c = self.cols.get(r).copied().unwrap_or(0);
         // positions cumulées : la largeur dépend du type de carte
-        let wof = |it: &Item| if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() { 336.0 } else if it.id.len() == 24 && it.id.starts_with("UC") { 332.0 } else if it.short { 342.0 } else { 564.0 };
+        let sq = |it: &Item| it.badges.split(',').any(|b| b == "SQUARE");
+        // carrés (297 px) : 333 d'une carte à l'autre ; jaquettes de jeux : 249 (appli TV)
+        let wof = |it: &Item| if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() { 336.0 } else if it.id.len() == 24 && it.id.starts_with("UC") { 332.0 } else if it.badges == "GAME" { 249.0 } else if sq(it) { 333.0 } else if it.short { 342.0 } else { 564.0 };
         let mut xs = Vec::with_capacity(row.items.len());
         let mut acc = 0.0;
         for it in &row.items {
@@ -4599,6 +4604,10 @@ impl St {
                 Self::draw_tab_tile(gl, it, x, ty + 36.0, foc);
             } else if it.id.len() == 24 && it.id.starts_with("UC") {
                 self.draw_chan_tile(gl, it, x, ty + 36.0, foc);
+            } else if it.badges == "GAME" {
+                self.draw_game_tile(gl, it, x, ty + 38.0, foc);
+            } else if sq(it) {
+                self.draw_square_tile(gl, it, x, ty + 38.0, foc);
             } else if it.short {
                 self.draw_short(gl, it, x, ty + 36.0, foc);
             } else {
@@ -4689,7 +4698,7 @@ impl St {
             }
             // rangée du dessous : recommandations, ou résultats si on en a
             if !self.rows().is_empty() {
-                let title = if self.sres.is_empty() { "Recommandations".to_string() } else { self.sres[0].title.clone() };
+                let title = if self.sres.is_empty() { "Depuis les recherches recommandées".to_string() } else { self.sres[0].title.clone() };
                 gl.text(&title, 156.0, 576.0, 30, 1, [0.87, 0.87, 0.87, 1.0], 1600.0);
                 self.draw_row_items(gl, 0, 156.0, 580.0, self.sfoc == 2);
             }
@@ -5593,6 +5602,16 @@ impl St {
     }
 
     /// Sous-page en grille (pas l'Historique, qui garde son écran par jour avec ses boutons).
+    /// Grille où la sélection se déplace et les cartes restent en place : sous-pages de la Bibliothèque, et les
+    /// rubriques du menu À regarder plus tard et Playlists (mêmes pages, avec le menu de gauche).
+    pub(super) fn grid_nav(&self) -> bool {
+        self.lib_grid()
+            || (self.tab == 4
+                && self.chan_tab_ret.is_none()
+                && self.lstack.len() == 1
+                && self.lstack[0].b.starts_with("FEmy_youtube~cAc") | (self.lstack[0].b == "FEplaylist_aggregation"))
+    }
+
     pub(super) fn lib_grid(&self) -> bool {
         self.lib_sub() && self.lstack.last().is_some_and(|p| p.b != "FEhistory")
     }
@@ -5788,7 +5807,7 @@ impl St {
         let c = self.cols.get(self.r).copied().unwrap_or(0);
         let len = self.rows().get(self.r).map_or(0, |r| r.items.len());
         match k {
-            19 if self.r > 0 && self.lib_grid() => {
+            19 if self.r > 0 && self.grid_nav() => {
                 self.r -= 1;
                 let l = self.rows().get(self.r).map_or(1, |r| r.items.len());
                 self.cols[self.r] = c.min(l.saturating_sub(1));
@@ -5796,7 +5815,7 @@ impl St {
             19 if self.r > 0 => self.r -= 1,
             19 if hist || topic => self.hbar = 1,
             19 if !chips.is_empty() => self.lchip = Some(chips.iter().position(|c| c.2).unwrap_or(0)),
-            20 if self.r + 1 < n && self.lib_grid() => {
+            20 if self.r + 1 < n && self.grid_nav() => {
                 self.r += 1;
                 let l = self.rows().get(self.r).map_or(1, |r| r.items.len());
                 self.cols[self.r] = c.min(l.saturating_sub(1));
@@ -5814,7 +5833,7 @@ impl St {
                 self.ri = self.rail_here();
             }
             22 if c + 1 < len => self.cols[self.r] = c + 1,
-            22 if self.lib_grid() && self.r + 1 < n => {
+            22 if self.grid_nav() && self.r + 1 < n => {
                 self.r += 1;
                 self.cols[self.r] = 0;
             }
@@ -5904,6 +5923,7 @@ impl St {
         }
         // page d'une chaîne (Vidéos, Playlists) : sans menu de gauche, le contenu commence plus à gauche
         let sub = self.lib_grid();
+        let grid = self.grid_nav();
         let x0 = if self.chan_tab_ret.is_some() && self.tab == 4 { 96.0 } else if sub { 156.0 } else { 156.0 + sx };
         // titre en haut : pages ouvertes depuis la Bibliothèque, et la section Historique
         let topic = self.on_topic();
@@ -5985,8 +6005,9 @@ impl St {
                     564.0
                 }
             };
-            // grille d'une sous-page : les cartes restent en place, la sélection se déplace
-            let off = if sub {
+            // grille d'une sous-page (et À regarder plus tard / Playlists) : les cartes restent en place, la
+            // sélection se déplace
+            let off = if grid {
                 0.0
             } else {
                 let k = (cf.max(0.0).floor() as usize).min(row.items.len().saturating_sub(1));
@@ -6238,8 +6259,8 @@ impl St {
             && self.pending_play.is_none()
             && matches!(self.tab, 0 | 1 | 2 | 3 | 4);
         let fc = self.foc_card.borrow().clone();
-        // toute carte de vidéo : 16:9, carrée, Short, playlist et mix (leur première vidéo) ; pas les directs
-        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && (c.id.len() == 11 || c.id.starts_with("VL")) && !c.live) && !self.hidden.contains_key(&f.0));
+        // toute carte de vidéo : 16:9, carrée, Short, playlist et mix (leur première vidéo), directs compris
+        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && (c.id.len() == 11 || c.id.starts_with("VL"))) && !self.hidden.contains_key(&f.0));
         if let Some(p) = &self.pv {
             let same = target.as_ref().is_some_and(|t| t.0 == p.id && (t.1 - p.rect.0).abs() < 2.0 && (t.2 - p.rect.1).abs() < 2.0 && (t.3 - p.rect.2).abs() < 2.0);
             if !same {
@@ -6741,10 +6762,10 @@ impl St {
             },
             // couleurs (6 × 2)
             2 => match k {
-                21 if ps % 6 > 0 => ps -= 1,
-                22 if ps % 6 < 5 => ps += 1,
-                19 if ps >= 6 => ps -= 6,
-                20 if ps < 6 => ps += 6,
+                21 if ps % 7 > 0 => ps -= 1,
+                22 if ps % 7 < 6 => ps += 1,
+                19 if ps >= 7 => ps -= 7,
+                20 if ps < 7 => ps += 7,
                 4 | 111 => pop = 0,
                 23 | 66 | 96 => {
                     self.sb_set(cat, vis, act, SB_PALETTE[ps]);
@@ -6813,7 +6834,16 @@ impl St {
             // action
             let f2 = here && c == 2 && pop == 0;
             if *cat == "poi_highlight" {
-                gl.text("Repère sur la barre (▲ : y aller)", px + 26.0, y + 37.0, 22, 0, OFF, pw);
+                // croix directionnelle (haut en blanc), comme « Liens dans la vidéo » en fin de vidéo
+                match self.dpad {
+                    Some(t) if t != 0 => {
+                        gl.image_rgba(t, px + 10.0, y + 8.0, 40.0, 40.0, 1.0);
+                        gl.text("pour y accéder", px + 60.0, y + 37.0, 24, 1, FOC, pw - 60.0);
+                    }
+                    _ => {
+                        gl.text("Haut pour y accéder", px + 26.0, y + 37.0, 24, 1, FOC, pw);
+                    }
+                }
                 continue;
             }
             gl.rrect(px, y, pw, 56.0, 28.0, if f2 || (here && pop == 1) { FOC } else { OPT });
@@ -6845,11 +6875,11 @@ impl St {
             }
         } else {
             // couleurs sous la pastille
-            let (bw, bh) = (6.0 * 64.0 + 24.0, 2.0 * 64.0 + 24.0);
+            let (bw, bh) = (7.0 * 64.0 + 24.0, 2.0 * 64.0 + 24.0);
             let by = if y + 62.0 + bh > 1060.0 { y - 6.0 - bh } else { y + 62.0 };
             gl.rrect(rx, by, bw, bh, 24.0, POP);
             for (k, col) in SB_PALETTE.iter().enumerate() {
-                let (sx, sy) = (rx + 12.0 + 32.0 + 64.0 * (k % 6) as f32, by + 12.0 + 32.0 + 64.0 * (k / 6) as f32);
+                let (sx, sy) = (rx + 12.0 + 32.0 + 64.0 * (k % 7) as f32, by + 12.0 + 32.0 + 64.0 * (k / 7) as f32);
                 if k == ps {
                     gl.circle(sx, sy, 29.0, FOC);
                     gl.circle(sx, sy, 25.0, POP);
@@ -7549,7 +7579,7 @@ impl St {
     }
 
     /// Icône « croix directionnelle » (assets/dpad.png, dessinée d'après l'appli YouTube), chargée une fois.
-    fn dpad_tex(&mut self, gl: &mut Gl) -> u32 {
+    pub(super) fn dpad_tex(&mut self, gl: &mut Gl) -> u32 {
         if let Some(t) = self.dpad {
             return t;
         }
@@ -9528,6 +9558,8 @@ impl St {
     /// à droite leur résumé et toutes leurs valeurs actuelles), puis les entrées d'une catégorie (nom et valeur
     /// actuelle) avec, à droite, le choix comme avant (grande icône, description, pilules).
     pub(super) fn draw_settings(&mut self, gl: &mut Gl, sx: f32) {
+        // icône du moment fort (SponsorBlock → Passages) chargée d'avance
+        let _ = self.dpad_tex(gl);
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         const DIM: Rgba = [0.67, 0.67, 0.67, 1.0];
         let (lx, lw) = (146.0 + sx, 520.0);

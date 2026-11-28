@@ -1,3 +1,7 @@
-- Shorts en chargement : cadre aux coins arrondis et roue de chargement de YouTube (arc blanc qui tourne).
-- Menu de gauche déplié : Mise à jour et Paramètres un peu à l'écart de la dernière rubrique, comme l'appli TV.
-- Squelettes de chargement : la pulsation douce du gris fonctionne de nouveau.
+- Accueil : cartes carrées (YouTube Music) et jaquettes de jeux à leur vraie forme.
+- Recherche : la rangée du dessous s'appelle « Depuis les recherches recommandées », comme l'appli officielle.
+- Aperçu vidéo aussi sur les cartes de directs.
+- SponsorBlock, moment fort : icône de la flèche du haut + « pour y accéder » dans les réglages, et « Moment fort »
+  avec cette icône sur la barre de lecture ; la couleur choisie est enfin appliquée.
+- SponsorBlock : la palette contient toutes les couleurs d'origine (violet de « Remplissage, digression »…).
+- À regarder plus tard et Playlists (menu) : les cartes restent en place, la sélection se déplace.

@@ -2663,10 +2663,11 @@ impl St {
         let extra = if self.tab == 2 { 250.0 * (1.0 - ry.min(1.0)) } else { 0.0 };
         let scale = |k: usize| 1.0 - (1.0 - SMALL) * (k as f32 - ry).abs().min(1.0);
         // rangée de chaînes (rondes) ou de Shorts (verticaux) : taille fixe, comme l'appli TV
-        let special = |k: usize| rows.get(k).map_or(0, |r| if r.items.iter().any(|x| x.id.len() == 24 && x.id.starts_with("UC")) { 1 } else if !r.items.is_empty() && r.items.iter().all(|x| x.short) { 2 } else { 0 });
+        // rangée de cartes carrées (YouTube Music) ou de jaquettes de jeux : taille fixe aussi
+        let special = |k: usize| rows.get(k).map_or(0, |r| if r.items.iter().any(|x| x.id.len() == 24 && x.id.starts_with("UC")) { 1 } else if !r.items.is_empty() && r.items.iter().all(|x| x.short) { 2 } else if r.items.iter().any(|x| x.badges == "GAME" || x.badges.split(',').any(|b| b == "SQUARE")) { 3 } else { 0 });
         let pitch = |k: usize| {
             (match special(k) {
-                1 => 656.0,
+                1 | 3 => 656.0,
                 2 => 740.0,
                 _ => PITCH - CH * (1.0 - scale(k)),
             }) + rows.get(k).map_or(0.0, yt::sub_dy)
@@ -2885,6 +2886,8 @@ impl St {
         if self.playing.is_none() {
             return;
         }
+        // icône du moment fort (croix directionnelle) chargée d'avance
+        let dpad = self.dpad_tex(gl);
         // Shorts : panneaux, menu Plus et menu de gauche dessinés par le lecteur de Shorts lui-même
         if self.reel {
             return self.draw_reel(gl);
@@ -3105,15 +3108,21 @@ impl St {
                 x0 = *c;
             }
             // moment fort (SponsorBlock) : losange blanc sur la barre ; barre sélectionnée : « ▲ Moment fort »
-            if self.sb_cfg("poi_highlight").0 {
+            let (poi_on, _, poi_col) = self.sb_cfg("poi_highlight");
+            if poi_on {
                 if let Some(h) = self.skips.iter().find(|g| g.2 == "poi_highlight").map(|g| g.0) {
                     let x = 96.0 + 1728.0 * (h as f32 / p.dur.max(1) as f32).clamp(0.0, 1.0);
-                    gl.rect(x - 5.0, 709.0, 10.0, 10.0, [1.0, 0.85, 0.2, 1.0]);
+                    // couleur choisie dans les réglages (SponsorBlock → Passages)
+                    gl.rect(x - 5.0, 709.0, 10.0, 10.0, poi_col);
                     if fbar {
-                        let t = "Haut : moment fort";
-                        let w = gl.measure(t, 20, 1);
+                        // croix directionnelle (Haut) puis « Moment fort »
+                        let t = "Moment fort";
+                        let w = gl.measure(t, 20, 1) + 34.0;
                         let tx = (x - w / 2.0).clamp(96.0, 1824.0 - w);
-                        gl.text(t, tx, 698.0 - 30.0, 20, 1, [1.0, 0.85, 0.2, 1.0], 400.0);
+                        if dpad != 0 {
+                            gl.image_rgba(dpad, tx, 698.0 - 54.0, 28.0, 28.0, 1.0);
+                        }
+                        gl.text(t, tx + 34.0, 698.0 - 33.0, 20, 1, poi_col, 400.0);
                     }
                 }
             }

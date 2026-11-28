@@ -10,31 +10,12 @@ comment faire (ou il manque quelque chose de sa part). **À ignorer quand l'util
 qu'il y a dans le fichier »** ; on en parle avec lui avant d'y toucher, et un point décidé passe dans les autres
 sections.
 
-- **Assistant Google** : « Chercher X sur Ultimate Smart Tube » part vers YouTube (l'Assistant ne connaît que les
-  applis enregistrées chez Google). Remplacer YouTube pour « Cherche X sur YouTube » : pas d'interception possible
-  sans root. Pistes : désactiver l'appli YouTube (adb, réversible) et voir vers qui l'Assistant se tourne ; un
-  service d'accessibilité qui ferme YouTube et rouvre la recherche chez nous ; une recherche vocale à nous (bouton
-  micro de la télécommande dans l'appli seulement).
-- **Moment fort (SponsorBlock)** : ça fonctionne (losange, « Haut : moment fort »), mais l'utilisateur n'est pas sûr
-  de l'ergonomie (22 nov.). Quelle autre façon : bouton dans les commandes, proposition au début de la vidéo… ?
 - **Logo de l'appli** : au centre du QR code de l'écran de liaison (emplacement blanc prévu, ≈ 23 % du côté), et
   peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
-- **Bouton Remix des Shorts** : retiré à la demande de l'utilisateur (23 nov.) ; une ancienne note prévoyait de
-  l'ajouter. Le laisser retiré ?
-- **Cast : oublier un seul appareil** : YouTube ne permet que « tout oublier » côté écran (nouvel identifiant).
-  Pas de solution connue.
-- **Signaler une vidéo** : la liste de motifs de l'API officielle est plus courte que celle de l'appli TV (pas de
-  « Spam », « Problème juridique »…). Garder l'API officielle, ou passer par la session web (motifs de l'appli, mais
-  plus fragile) ?
-- **Horloge** : réglage en liste de choix ; des cases à cocher si l'utilisateur le préfère (pas encore de cases
-  dans les Paramètres).
 - **DNS chiffré (DNS over HTTPS)** : seulement si un opérateur intercepte le port 53 (plus lent : poignée de main
   TLS). Pas de besoin constaté.
 - **Pile réseau (HTTP/2 ou QUIC vers googlevideo)** : pile Rust maison déjà au débit maximal de l'Ethernet
   100 Mbit/s de la TV ; à reconsidérer seulement si une instabilité apparaît.
-- **Historique d'une vidéo déjà vue ailleurs** : YouTube peut garder « vue en entier » même après une séance correcte
-  depuis la TV (constaté le 23 nov. sur AbttFjyfxx8). Rien à faire de notre côté a priori ; à surveiller.
-
 ## Important
 
 ### URGENT : lecture coupée par des erreurs 403 (constaté le 25 nov. vers 21 h 25)
@@ -693,6 +674,23 @@ L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé
 Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
+
+Décisions du 28 nov. (soir) : abandonnés (retirés de « À réfléchir ») : Assistant Google, bouton Remix (jamais),
+cast « oublier un seul appareil », cases à cocher de l'horloge (on garde la liste), historique « vue en entier »,
+Paramètres comme l'appli officielle (les nôtres restent), bouton « À propos de ces résultats », icônes restantes,
+clignotement d'icône du menu. Signalement : on garde les motifs de l'API officielle. Moment fort : flèche du haut
+gardée.
+
+Retours du 28 nov., 20 h (version 1.0.0.0-dev.1128.1954) :
+- [ ] Accueil : rangées de cartes carrées / jaquettes de jeux dessinées à leur forme (draw_row_items gère SQUARE et
+  GAME partout : accueil, chaînes, recherche).
+- [ ] Recherche : rangée du dessous « Depuis les recherches recommandées ».
+- [ ] Aperçu des directs : vérifié sur la TV (direct lu à 30 img/s dans la carte).
+- [ ] Moment fort : réglage « [croix directionnelle] pour y accéder » ; barre de lecture « [croix] Moment fort »
+  dans la couleur choisie ; losange aussi dans cette couleur (avant : jaune figé). Non revu sur la TV.
+- [ ] Palette SponsorBlock 7 × 2 : toutes les couleurs d'origine (violet de « Remplissage, digression » ajouté) +
+  rose, marron, blanc, gris, rouge.
+- [ ] À regarder plus tard et Playlists (rubriques du menu) : grille fixe, la sélection se déplace (grid_nav).
 
 Retours du 28 nov., 19 h 20 (version 1.0.0.0-dev.1128.1920) :
 - [x] Validé le 28 nov. : Shorts en chargement (menu transparent), icône pleine du menu.
