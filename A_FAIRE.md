@@ -690,24 +690,51 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 28 nov. (version 1.0.0.0-dev.1128.0115) :
+- [ ] Bibliothèque qui ne s'affichait pas (l'écran restait sur Historique…) : quand sa page en cache avait plus de
+  5 min et que la pile partait d'une rubrique, la réponse ne trouvait pas sa page. Corrigé.
+- [ ] Bibliothèque, « À regarder plus tard » ouvrait l'historique : le serveur ignorait les paramètres de la case
+  (FEmy_youtube + params). Les cases portent maintenant « id~params~titre ».
+- [ ] Sous-pages de la Bibliothèque (À regarder plus tard, Playlists, Vos vidéos…) comme l'appli TV : grille de
+  3, titre 36 px en haut à gauche, pas de menu de gauche, flèche retour au milieu à gauche (gauche puis OK).
+- [ ] Bibliothèque : plus d'horloge par-dessus les cases ; sous-titre des rangées (« Vidéos ajoutées »).
+- [ ] Page de playlist comme l'appli TV : mosaïque 2×2 (576 px), titre 54 px, propriétaire • vidéos • vues
+  (cadenas / globe), bouton boucle (la playlist recommence après la dernière vidéo), bouton « i » si description,
+  liste à droite (288×162, 198 px), fond carré au centre assombri ; playlist vide : « Retour » et message.
+- [ ] Rubriques : toutes les rangées (4 pages de plus, comme en descendant), sous-titres (« Basées sur vos
+  abonnements… ») et icônes des rangées (Minecraft…), jaquettes des jeux (« Top des jeux en direct »).
+- [ ] Défilement vers la droite des rubriques : vérifié côté serveur, certaines rangées ont vraiment une fin
+  (YouTube n'en donne pas plus : Recommandations d'En direct 38 vidéos, Écoutes récentes 28…), d'autres continuent.
+  Jeux vidéo : aucune suite pour ses rangées. À comparer avec l'appli officielle (s'arrête-t-elle au même endroit ?).
+- [ ] Menu de gauche : séparateur après Bibliothèque (Historique en fin de liste l'empêchait) ; replié, il défile
+  pour montrer la rubrique ouverte (Musique, Actualités, Sport, Historique étaient cachées).
+- [ ] Badge « EN DIRECT » avec l'icône ((•)) comme l'appli TV.
+- [ ] Cast : écran présenté comme l'appli officielle (app « lb-v4 », clientVersion) ; nowPlaying avec
+  playabilityStatus, allowLike… et onAudioTrackChanged, comme l'appli officielle (lus par un écouteur branché sur
+  elle). Qualité, volume stable et boucle à retester.
+- [ ] Aperçu vidéo plus lancé sur les cartes non vidéo (playlists, cases : « id manquant » au journal).
+- [ ] Reste à comparer à l'appli officielle : Musique, Actualités, Sport en détail, Abonnements, Shorts,
+  Rechercher, Paramètres ; podcasts en cartes carrées (« Podcasts populaires ») ; badge « RADIO » des mix ;
+  ordre de la mosaïque des playlists ; Historique de la Bibliothèque (grille chez YouTube, par jour chez nous).
+
 Retours du 27 nov., nuit (version 1.0.0.0-dev.1127.2223) :
-- [ ] Cast, capacités : celles de l'appli YouTube officielle de la TV, lues dans son « loungeStatus » (télécommande
+- [ ] Refusé le 28 nov. (qualité indisponible, volume stable grisé ; refait plus haut) : Cast, capacités : celles de l'appli YouTube officielle de la TV, lues dans son « loungeStatus » (télécommande
   de test associée par code TV) : dsp,dpa,mic,ntb,ads,asw,apw,pas,dcn,dcp,drq,svq,sads,que,mus, plus vsp
   (vitesse). « mlm » retiré (absent de l'appli officielle, a cassé les sous-titres). « svq » devrait débloquer la
   qualité ; volume stable sans doute « asw »/« apw ».
-- [ ] Cast, boucle : comme l'appli officielle, « onPlaylistModeChanged » (shuffleEnabled, loopEnabled) ; champs
+- [ ] Refusé le 28 nov. (la boucle s'active sur le téléphone mais rien ne se passe) : Cast, boucle : comme l'appli officielle, « onPlaylistModeChanged » (shuffleEnabled, loopEnabled) ; champs
   inconnus de setPlaylist et setAutoplayMode journalisés pour trouver le message du téléphone.
-- [ ] Cast, sous-titres : retour au fonctionnement validé (sans « mlm »).
-- [ ] Rubriques (En direct, Jeux vidéo, Podcasts, Musique, Actualités, Sport…) : défilement sans fin vers la
+- [x] Validé le 28 nov. : Cast, sous-titres : retour au fonctionnement validé (sans « mlm »).
+- [ ] Refusé le 28 nov. (on atteint vite la fin ; refait plus haut) : Rubriques (En direct, Jeux vidéo, Podcasts, Musique, Actualités, Sport…) : défilement sans fin vers la
   droite dans chaque rangée (« S » après la rangée, /v1/rowmore?f=p à 8 cartes du bout).
   Vérifié côté serveur : En direct et Musique ont une suite ; Jeux vidéo n'en a pas (YouTube n'en donne aucune).
-- [ ] Paramètres : le fond blanc de la sélection glisse entre catégories et entre réglages (comme le menu de
+- [x] Validé le 28 nov. : Paramètres : le fond blanc de la sélection glisse entre catégories et entre réglages (comme le menu de
   gauche) ; la colonne de droite défile vers le haut ou le bas selon le sens (l'ancienne part, la nouvelle
   arrive), plus de fondu « bouncy ».
-- [ ] Plus aucun « Chargement… » : squelettes gris (description, commentaires, réponses, menus Signaler /
+- [x] Validé le 28 nov. : Plus aucun « Chargement… » : squelettes gris (description, commentaires, réponses, menus Signaler /
   playlists, nom de chaîne), écran noir avant une vidéo, notes de version et administration vides en attendant ;
   plus de roue dans les Shorts (la miniature suffit).
-- [ ] Playlist : fond = miniature de la carte de la playlist (sa 1re vidéo) tout de suite, squelette du titre et de
+- [x] Validé le 28 nov. : Playlist : fond = miniature de la carte de la playlist (sa 1re vidéo) tout de suite, squelette du titre et de
   la liste, tout s'affiche d'un coup à l'arrivée ; serveur : une seule page de suite au départ (le reste en
   descendant), donc plus rapide (À regarder plus tard : 1,8 s avant).
 
