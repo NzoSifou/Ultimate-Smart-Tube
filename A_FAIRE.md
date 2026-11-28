@@ -690,20 +690,32 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 28 nov., début d'après-midi (version 1.0.0.0-dev.1128.1318) :
+- [ ] Cast, boucle : le journal complet montre que le téléphone n'envoie AUCUN message pour la boucle (ni à
+  l'activation, ni à la fin). Essai : la TV annonce la fin (état 0, comme l'appli officielle) et attend 3 s que le
+  téléphone relance la vidéo (play, seekTo, setPlaylist) avant d'enchaîner. Volume stable de nouveau grisé ;
+  qualité toujours grisée.
+- [ ] Menu de gauche : Shorts encore en chargement oubliés dès qu'on passe sur une autre rubrique (ils s'affichaient
+  à leur arrivée par-dessus Historique…).
+- [ ] 2e compte (Nzo Serveur), historique : bloqué côté YouTube. Toute lecture est refusée à ce compte, par la
+  session web (« La page doit être actualisée ») comme par le compte TV (« L'application YouTube doit
+  redémarrer ») : c'est le blocage qui demande le jeton PO (attestation), écarté. La nouvelle liaison web n'y
+  change rien. Envoi de secours par le compte TV ajouté (utile si seule la session web est refusée).
+
 Retours du 28 nov., après-midi (version 1.0.0.0-dev.1128.1233) :
-- [ ] Historique : boutons affichés dès l'arrivée (ils attendaient la fin de l'animation du menu, jamais tout à
+- [x] Validé le 28 nov. : Historique : boutons affichés dès l'arrivée (ils attendaient la fin de l'animation du menu, jamais tout à
   fait finie) ; menu ouvert : ils glissent avec la page et sont coupés au bord de l'écran.
-- [ ] Suspendre / Activer : le bouton change tout de suite (l'état lu sur le site, en retard, est ignoré 20 s).
+- [x] Validé le 28 nov. : Suspendre / Activer : le bouton change tout de suite (l'état lu sur le site, en retard, est ignoré 20 s).
   Testé sur le 2e compte : suspendre puis activer, état confirmé par le site.
-- [ ] Filtres : ce sont ceux de YouTube (paramètres de l'appli TV). « Shorts » : tous en Shorts (ceux de plus d'une
+- [x] Validé le 28 nov. : Filtres : ce sont ceux de YouTube (paramètres de l'appli TV). « Shorts » : tous en Shorts (ceux de plus d'une
   minute arrivaient comme des vidéos) ; « Vidéos » : sans les Shorts ; Shorts de plus d'une minute reconnus aussi
   dans « Tout » (miniature verticale / adresse /shorts/). « Podcasts » : choix de YouTube (tests Dolby Vision).
-- [ ] 2e compte (Nzo Serveur) : rien n'arrive dans l'historique car YouTube refuse toute lecture à sa session web
+- [ ] Refusé le 28 nov. (nouvelle liaison sans effet ; voir plus haut) : 2e compte (Nzo Serveur) : rien n'arrive dans l'historique car YouTube refuse toute lecture à sa session web
   (« La page doit être actualisée », clients site, mobile, TV) ; déjà le cas avant Suspendre / Activer. À essayer :
   relier de nouveau la session web de ce compte. Point de diagnostic serveur : /v1/history/dbgplayer.
-- [ ] Abonnements sans abonnement : message « Aucun abonnement » au lieu du squelette sans fin ; gauche / Retour
+- [x] Validé le 28 nov. : Abonnements sans abonnement : message « Aucun abonnement » au lieu du squelette sans fin ; gauche / Retour
   ouvrent le menu sur une page vide.
-- [ ] Playlists vides : couverture unie avec icône (au lieu de l'image grise floue) ; « Retour » (OK) fonctionne.
+- [x] Validé le 28 nov. : Playlists vides : couverture unie avec icône (au lieu de l'image grise floue) ; « Retour » (OK) fonctionne.
 - [ ] Cast : journal complet de tout ce qu'envoie le téléphone (« cast ← … ») pour trouver boucle, volume stable
   (plus grisé mais ne s'active pas) et qualité (toujours grisée). À retester puis lire le journal.
 
