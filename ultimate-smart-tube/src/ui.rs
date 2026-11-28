@@ -100,6 +100,8 @@ pub enum Ev {
     PageToks(String, HashMap<String, String>),
     /// historique suspendu (bouton « Suspendre l'historique »)
     HistState(bool),
+    /// compte sans abonnement
+    SubsNone(bool),
     PageRowMore(String, String, Vec<Item>, String),
     /// chaînes de l'écran d'accueil d'Android TV à mettre à jour (voir jv::channels)
     Launcher(String),
@@ -545,15 +547,19 @@ fn boot(c: Cfg, bg: u64) {
             }
             Err(e) => send(Ev::HomeErr(e)),
         }
+        let mut sp_ok = false;
         if let Ok(b) = net::http(&c.srv, &format!("/v1/subspage?dev={}", c.dev)) {
             let s = String::from_utf8_lossy(&b);
             if s.starts_with("c\t") {
+                sp_ok = true;
                 let _ = std::fs::write(&fp, s.as_bytes());
                 send(Ev::SubsPage(yt::parse_subs_page(&s)));
             }
         }
         if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=200", c.dev)) {
             let s = String::from_utf8_lossy(&b);
+            // aucun abonnement : pas de page Abonnements et fil vide (message au lieu du squelette)
+            send(Ev::SubsNone(!sp_ok && parse_subs(&s).is_empty()));
             if s.starts_with('f') {
                 let _ = std::fs::write(&fs, s.as_bytes());
                 send(Ev::Subs(parse_subs(&s), true));
@@ -1065,6 +1071,8 @@ struct St {
     lback: bool,
     /// historique : filtre (0 Tout, 1 Musique, 2 Shorts, 3 Podcasts, 4 Vidéos), suspendu, menu du filtre ouvert
     hpaused: bool,
+    hist_act: Option<Instant>,
+    subs_none: bool,
     hfdrop: Option<usize>,
     /// page de playlist : bouton sélectionné à gauche (0 : la liste a la main, 1 : boucle, 2 : description)
     plbtn: u8,
@@ -2146,6 +2154,12 @@ impl St {
             return true;
         }
         if n == 0 {
+            // page vide (Abonnements sans abonnement…) : gauche ou Retour ouvrent le menu
+            if matches!(k, 21 | 4 | 111) && matches!(self.tab, 0 | 1) {
+                self.rail = true;
+                self.ri = self.rail_here();
+                return true;
+            }
             return false;
         }
         // haut de l'accueil : micro et barre de recherche (comme l'appli TV)
@@ -2363,9 +2377,15 @@ impl St {
                 gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
             }
         } else {
-            match self.tex.get(if pl { &it.th } else { &it.id }) {
-                Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
-                None => gl.rrect(x, y, w, h, RAD, CARD),
+            if pl && it.th.contains("no_thumbnail") {
+                // playlist vide : fond uni et icône (l'image grise de YouTube est floue en grand)
+                gl.rrect(x, y, w, h, RAD, [0.16, 0.16, 0.16, 1.0]);
+                gl.icon(ic::PLAYLIST_PLAY, x + w / 2.0, y + h / 2.0, (72.0 * sc) as u16, false, TXT);
+            } else {
+                match self.tex.get(if pl { &it.th } else { &it.id }) {
+                    Some(&t) => gl.rimage(t, x, y, w, h, RAD, 1.0),
+                    None => gl.rrect(x, y, w, h, RAD, CARD),
+                }
             }
         }
         let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id);
@@ -2512,7 +2532,12 @@ impl St {
         for (k, ty, foc_row) in later {
             self.draw_row_items(gl, k, X0 + sx, ty, foc_row);
         }
-        if empty && matches!(self.tab, 0 | 1) && !subs_page {
+        if empty && self.tab == 1 && self.subs_none && !subs_page {
+            // aucun abonnement : message au lieu du squelette
+            let t = "Aucun abonnement";
+            gl.text(t, X0 + sx, TY + 40.0, 36, 2, FOC, 1200.0);
+            gl.text("Abonnez-vous à des chaînes : leurs nouvelles vidéos s'afficheront ici.", X0 + sx, TY + 92.0, 26, 0, TXT, 1300.0);
+        } else if empty && matches!(self.tab, 0 | 1) && !subs_page {
             self.draw_skeleton(gl, X0 + sx, TY, 1.0, 2);
         }
         // bandeau du haut (suit le décalage du contenu) : fond, micro, recherche
@@ -3159,6 +3184,8 @@ fn new_st(c: Cfg) -> St {
         seti_seen: 0,
         lback: false,
         hpaused: false,
+        hist_act: None,
+        subs_none: false,
         hfdrop: None,
         plbtn: 0,
         pl_loop: false,
@@ -3896,7 +3923,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 }
                 Ev::HistState(p) => {
-                    st.hpaused = p;
+                    // juste après un clic, la page du site met un moment à suivre : l'état choisi reste affiché
+                    if st.hist_act.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+                        st.hpaused = p;
+                    }
+                    dirty = true;
+                }
+                Ev::SubsNone(n) => {
+                    st.subs_none = n;
                     dirty = true;
                 }
                 Ev::PageToks(b, t) => {
@@ -4365,6 +4399,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             && st.picker.is_none()
             && st.login.is_none()
             && matches!(st.tab, 0 | 1 | 4)
+            && !(st.tab == 1 && st.subs_none)
             && st.rows().is_empty()
             && (st.tab != 4 || st.lstack.last().is_some_and(|p| p.loading));
         if !empty {

@@ -1,3 +1,3 @@
-- Historique : boutons filtre (Tout, Musique, Shorts, Podcasts, Vidéos), Suspendre l'historique et Tout effacer, comme YouTube ; plus de logo Shorts devant les jours.
-- Nouvelles rubriques « À regarder plus tard » et « Playlists » (à afficher ou masquer dans Sections du menu).
-- Bibliothèque : sans Films et séries TV ; flèche retour accessible sur une page vide (Podcasts).
+- Historique : boutons affichés dès l'arrivée ; Suspendre / Activer change tout de suite ; filtres Shorts et Vidéos corrigés (Shorts de plus d'une minute).
+- Abonnements : message « Aucun abonnement » au lieu du chargement sans fin.
+- Playlists vides : couverture propre ; « Retour » fonctionne.

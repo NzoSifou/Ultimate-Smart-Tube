@@ -464,7 +464,8 @@ pub fn fetch_page_more(c: &super::Cfg, b: &str, tok: &str) {
 /// Jours suivants de l'historique (défilement vers le bas).
 pub fn fetch_hist_more(c: &super::Cfg, ck: String, tok: String) {
     let c = c.clone();
-    thread::spawn(move || match net::http_post(&c.srv, &format!("/v1/history/page?dev={}&c={}", c.dev, enc(&tok)), &ck) {
+    let f = HIST_F.load(std::sync::atomic::Ordering::Relaxed);
+    thread::spawn(move || match net::http_post(&c.srv, &format!("/v1/history/page?dev={}&f={f}&c={}", c.dev, enc(&tok)), &ck) {
         Ok(s) => {
             let more = s.lines().find_map(|l| l.strip_prefix("C ")).unwrap_or("").to_owned();
             send(Ev::PageMore("FEhistory".into(), parse_rows(&s), more));
@@ -1978,6 +1979,10 @@ impl St {
             if matches!(k, 23 | 66 | 96) {
                 if let Some(a) = ch.strip_prefix("hist:") {
                     self.confirm_text = None;
+                    if a != "clear" {
+                        self.hpaused = a == "pause";
+                        self.hist_act = Some(Instant::now());
+                    }
                     if let Some(ck) = self.web_cookie.clone() {
                         hist_ctl(&self.c, ck, match a {
                             "pause" => "pause",
@@ -5378,6 +5383,10 @@ impl St {
 
     pub(super) fn key_lib(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
+        // playlist vide : seul le bouton « Retour » (sélectionné) : OK revient en arrière
+        if self.tab == 4 && self.lstack.last().is_some_and(|p| p.b.starts_with("VL") && !p.loading && p.rows.iter().all(|r| r.items.is_empty())) && ok {
+            return self.key_lib(4);
+        }
         // page de playlist : gauche → boutons (boucle, description), droite → la liste
         if self.tab == 4 && self.lstack.last().is_some_and(|p| p.b.starts_with("VL")) {
             let desc = self.lstack.last().is_some_and(|p| p.title.split('\u{1}').nth(2).is_some_and(|d| !d.is_empty()));
@@ -5748,8 +5757,9 @@ impl St {
             let hb = if self.rail { 0 } else { self.hbar };
             gl.circle(192.0 + sx, 102.0, 36.0, if hb == 1 { FOC } else { SB });
             gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
-            // historique : boutons à droite (masqués quand le menu de gauche est ouvert) ; la barre s'arrête avant
-            let btns = !topic && self.web_cookie.is_some() && self.lstack.len() == 1 && sx < 1.0;
+            // historique : boutons à droite, placés pour le menu replié (menu ouvert : tout glisse, ils sont coupés
+            // au bord de l'écran) ; la barre s'arrête avant
+            let btns = !topic && self.web_cookie.is_some() && self.lstack.len() == 1;
             let bw = if btns { (self.hist_btn_x(gl) - 24.0 - 246.0).min(630.0) } else { 630.0 };
             gl.rrect(246.0 + sx, 66.0, bw, 72.0, 36.0, if hb == 2 { FOC } else { SB });
             gl.text(if topic { "Rechercher" } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, match hb {
@@ -5800,11 +5810,11 @@ impl St {
         self.hist_btn_layout(gl).2
     }
 
-    fn draw_hist_buttons(&mut self, gl: &mut Gl, _sx: f32, hb: u8) {
+    fn draw_hist_buttons(&mut self, gl: &mut Gl, sx: f32, hb: u8) {
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
         let f = HIST_F.load(std::sync::atomic::Ordering::Relaxed);
         let (labels, ws, x0) = self.hist_btn_layout(gl);
-        let mut x = x0;
+        let mut x = x0 + sx;
         let mut fx = x;
         for (i, l) in labels.iter().enumerate() {
             let foc = hb as usize == i + 3;
