@@ -663,7 +663,16 @@ pub fn history_tv(a: &Acct, dev: &str, v: &str, t: f64, d: f64, seg: Option<f64>
     if !known {
         let p = call("player", &tok, json!({"context": ctx(), "videoId": v, "racyCheckOk": true, "contentCheckOk": true}))?;
         let pt = &p["playbackTracking"];
-        let pb = pt["videostatsPlaybackUrl"]["baseUrl"].as_str().ok_or_else(|| format!("pas d'adresse de suivi TV ({} {} {})", p["playabilityStatus"]["status"], p["playabilityStatus"]["reason"], p["playabilityStatus"].to_string().chars().take(600).collect::<String>()))?;
+        let pb = pt["videostatsPlaybackUrl"]["baseUrl"].as_str().ok_or_else(|| format!("pas d'adresse de suivi TV ({} {} {})", p["playabilityStatus"]["status"], p["playabilityStatus"]["reason"], {
+            let js = p["playabilityStatus"].to_string();
+            let mut t = Vec::new();
+            for part in js.split("\"text\":\"").skip(1).chain(js.split("\"simpleText\":\"").skip(1)) {
+                if let Some(x) = part.split('"').next() {
+                    t.push(x.to_owned());
+                }
+            }
+            t.join(" | ")
+        }))?;
         let wt = pt["videostatsWatchtimeUrl"]["baseUrl"].as_str().unwrap_or("").to_owned();
         let cpn: String = {
             const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
