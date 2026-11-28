@@ -1,5 +1,3 @@
-- Onglets d'une chaîne (Vidéos, Shorts, Playlists…) : mise en page de l'appli TV (titre, cartes), boutons de tri
-  alignés sur la dernière carte et centrés sur le titre, tri choisi en gris clair, appliqué dès qu'on passe dessus ;
-  les cartes restent en place et la sélection se déplace ; Shorts par 5.
-- Image par image désactivée pour l'instant (à reprendre plus tard).
-- Adresse du serveur : le curseur suit les flèches du clavier Android.
+- Onglets de chaîne : plus de miniatures grises dans la grille, une seule sélection, OK sur le tri actif descend sur la première vidéo
+- Changement de tri : seules les vidéos se rechargent, en glissant dans le sens du bouton choisi
+- Squelettes des grilles : 3 vidéos ou 5 Shorts par rangée, titre et boutons de tri

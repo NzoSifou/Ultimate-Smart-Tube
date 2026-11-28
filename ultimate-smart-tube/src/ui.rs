@@ -1263,6 +1263,8 @@ struct St {
     chan_tab_ret: Option<(usize, Vec<usize>)>,
     /// bouton de tri sélectionné (page d'onglet de chaîne), None : la grille a la main
     lchip: Option<usize>,
+    /// tri changé : glissement des vidéos (début, sens : -1 vers la gauche choisi, 1 vers la droite)
+    sort_slide: Option<(Instant, f32)>,
     /// SponsorBlock : fenêtre « OK pour passer » (segment, début, fin, catégorie), son coupé, page de réglages
     /// (rangée, colonne, menu ouvert : 0 aucun / 1 actions / 2 couleurs, choix dans le menu)
     sb_prompt: Option<(usize, i64, i64, String)>,
@@ -1514,7 +1516,12 @@ impl St {
     }
     fn step(&mut self, dt: f32) -> bool {
         // changement de page ou de réglage : animation d'entrée (260 ms)
-        let page = format!("{}/{}/{}/{}", self.tab, self.lstack.last().map_or("", |p| p.b.as_str()), self.set_lv, self.chan.as_ref().map_or("", |c| c.id.as_str()));
+        // onglet de chaîne « UC…~tri~libellé » : le tri ne compte pas (même page, seules les vidéos changent)
+        let lb = self.lstack.last().map_or(String::new(), |p| match p.b.splitn(3, '~').collect::<Vec<_>>()[..] {
+            [id, _, l] if id.starts_with("UC") => format!("{id}~{l}"),
+            _ => p.b.clone(),
+        });
+        let page = format!("{}/{}/{}/{}", self.tab, lb, self.set_lv, self.chan.as_ref().map_or("", |c| c.id.as_str()));
         if page != self.page_seen {
             // première image (démarrage) : pas d'animation
             if !self.page_seen.is_empty() {
@@ -1532,7 +1539,9 @@ impl St {
             self.seti_seen = si;
             self.seti_at = Instant::now();
         }
-        let mut any = self.page_at.elapsed() < Duration::from_millis(280) || self.seti_at.elapsed() < Duration::from_millis(300);
+        let mut any = self.page_at.elapsed() < Duration::from_millis(280)
+            || self.seti_at.elapsed() < Duration::from_millis(300)
+            || self.sort_slide.is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(340));
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
             | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | (self.reel && !self.reel_ready()) | self.arsel.step(dt, 0.3) | self.arscr.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
@@ -2410,7 +2419,9 @@ impl St {
         for k in self.r.saturating_sub(1)..(self.r + ahead).min(rows.len()) {
             let c = self.cols.get(k).copied().unwrap_or(0);
             let it = &rows[k].items;
-            for j in c.saturating_sub(2)..(c + 5).min(it.len()) {
+            // grille fixe (cartes immobiles) : toute la rangée est à l'écran
+            let (j0, j1) = if self.grid_nav() { (0, it.len()) } else { (c.saturating_sub(2), (c + 5).min(it.len())) };
+            for j in j0..j1 {
                 let vertical = self.tab != 1 || self.spage.is_some();
                 let key = if it[j].id.starts_with("VL") || (it[j].th.starts_with("http") && it[j].badges.contains("MIX")) {
                     it[j].th.clone()
@@ -3531,6 +3542,7 @@ fn new_st(c: Cfg) -> St {
         chan_about: false,
         chan_tab_ret: None,
         lchip: None,
+        sort_slide: None,
         sb_prompt: None,
         sb_muted: false,
         hidden: HashMap::new(),
@@ -4376,13 +4388,21 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             p.chips = chips;
                         }
                         let title = if b.starts_with("VL") { title.split('\u{1}').take(3).collect::<Vec<_>>().join("\u{1}") } else { title };
-                        p.title = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
+                        let nt = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
+                        if !nt.is_empty() || !b.contains('~') {
+                            p.title = nt;
+                        }
                         p.loading = false;
                         if b.starts_with("FE") {
                             let pc = p.clone();
                             st.pcache.insert(b.clone(), (Instant::now(), pc));
                         }
                         if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
+                            if let Some((t, d)) = st.sort_slide {
+                                if t.elapsed() < Duration::from_secs(10) {
+                                    st.sort_slide = Some((Instant::now(), d));
+                                }
+                            }
                             st.reset_focus();
                             // sous-page vide : la flèche retour est sélectionnée (OK suffit pour revenir)
                             if st.lib_sub() && st.rows().iter().all(|r| r.items.is_empty()) {

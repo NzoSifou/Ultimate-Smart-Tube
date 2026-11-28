@@ -6009,9 +6009,17 @@ impl St {
                     return true;
                 }
             }
+            // OK sur le tri déjà affiché : comme la flèche du bas (première vidéo), sans recharger
+            if matches!(k, 23 | 66 | 96) && chips.get(i).is_some_and(|c| c.2) {
+                self.lchip = None;
+                return true;
+            }
             match k {
                 20 | 4 | 111 => self.lchip = None,
                 21 | 22 | 23 | 66 | 96 => {
+                    // sens du glissement : bouton à gauche de l'actuel -> les vidéos vont vers la droite
+                    let cur = chips.iter().position(|c| c.2).unwrap_or(i);
+                    self.sort_slide = Some((Instant::now(), if i < cur { -1.0 } else { 1.0 }));
                     // page rechargée avec ce tri (même onglet, même libellé)
                     if let (Some(c), Some(p)) = (chips.get(i), self.lstack.last()) {
                         let mut f = p.b.splitn(3, '~');
@@ -6139,18 +6147,66 @@ impl St {
 
     /// Bibliothèque (appli TV) : tuiles colorées, puis Historique, À regarder plus tard, Playlists… en cartes
     /// de 528 px ; les pages ouvertes depuis ici (Historique, playlist) ont un titre et une grille de 3.
+    /// Couleur du squelette (pulsation, apparaît après un court délai).
+    pub(super) fn skel_col(&self) -> Rgba {
+        let a = self.skel_alpha();
+        let t = self.empty_since.map_or(0.0, |s| s.elapsed().as_secs_f32());
+        let k = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
+        let g = 0.13 + 0.045 * k;
+        [g, g, g, a]
+    }
+
+    /// Squelette d'une grille (onglet de chaîne, sous-page de la Bibliothèque, À regarder plus tard, Playlists) :
+    /// n cartes par rangée, sans titre de rangée ; Shorts : titre sur la miniature (rien dessous).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_grid_skel(&self, gl: &mut Gl, x0: f32, y0: f32, n: usize, w: f32, h: f32, step: f32, pitch: f32, short: bool) {
+        let c = self.skel_col();
+        if c[3] <= 0.0 {
+            return;
+        }
+        let mut y = y0;
+        while y < 1080.0 {
+            for j in 0..n {
+                let x = x0 + step * j as f32;
+                gl.rrect(x, y, w, h, 13.0, c);
+                if !short {
+                    gl.rrect(x, y + h + 26.0, w * 0.86, 30.0, 10.0, c);
+                    gl.rrect(x, y + h + 72.0, w * 0.5, 24.0, 10.0, c);
+                }
+            }
+            y += pitch;
+        }
+    }
+
     pub(super) fn draw_lib(&mut self, gl: &mut Gl, sx: f32) {
         self.draw_lib_page(gl, sx);
         // boutons de tri (onglet de chaîne) par-dessus le bandeau du titre, alignés à droite (fin à 1772, mesuré)
         let Some(page) = self.lstack.last() else { return };
         if page.chips.is_empty() {
+            if page.loading && self.chan_tab_ret.is_some() && self.tab == 4 {
+                let label = page.b.splitn(3, '~').nth(2).unwrap_or("");
+                let ws: &[f32] = match label {
+                    l if l.contains("Vidéos") => &[307.0, 220.0, 316.0],
+                    l if l.contains("Shorts") => &[307.0, 220.0, 316.0],
+                    l if l.contains("Playlists") => &[262.0, 330.0],
+                    _ => &[],
+                };
+                let c = self.skel_col();
+                let mut x = if label.contains("Shorts") { 1827.0 } else { 1773.0 };
+                for w in ws.iter().rev() {
+                    x -= w;
+                    gl.rrect(x, 84.0, *w, 72.0, 16.0, c);
+                    x -= 23.0;
+                }
+            }
             return;
         }
         let chips = page.chips.clone();
         // bord droit des boutons = bord droit de la dernière carte de la rangée (appli TV, mesuré) : 3 vidéos
         // (117 + 2 × 564 + 528 = 1773) ou 5 Shorts (117 + 4 × 351 + 306 = 1827) ; 72 px de haut centrés sur le
         // titre (y 84 à 156), 23 px d'écart. Tri choisi : gris clair ; bouton sélectionné : blanc avec halo.
-        let shorts = page.rows.iter().flat_map(|r| r.items.iter()).next().is_some_and(|x| x.short);
+        let label = page.b.splitn(3, '~').nth(2).unwrap_or("");
+        let shorts = page.rows.iter().flat_map(|r| r.items.iter()).next().map_or(label.contains("Shorts"), |x| x.short);
         let mut x = if shorts { 1827.0 } else { 1773.0 };
         let ws: Vec<f32> = chips.iter().map(|c| gl.measure(&c.0, 24, 0) + 72.0).collect();
         for (i, c) in chips.iter().enumerate().rev() {
@@ -6214,8 +6270,26 @@ impl St {
             let tb = tight(&rows[base]) * (1.0 - f) + rows.get(base + 1).map_or(0.0, |r| tight(r)) * f;
             cum(base) + f * pitch(&rows[base]) - tb
         };
+        // tri changé : les vidéos glissent depuis le côté du bouton choisi, en fondu (300 ms)
+        let (sox, sa) = match self.sort_slide {
+            Some((t, d)) if ctab => {
+                let k = (t.elapsed().as_secs_f32() / 0.3).min(1.0);
+                let e = 1.0 - (1.0 - k).powi(3);
+                (-d * 160.0 * (1.0 - e), e)
+            }
+            _ => (0.0, 1.0),
+        };
+        let a0 = gl.alpha;
+        gl.alpha = a0 * (0.1 + 0.9 * sa);
+        // onglet Shorts (d'après les cartes, sinon son libellé pendant le chargement)
+        let label = page.b.splitn(3, '~').nth(2).unwrap_or("").to_owned();
+        let shorts_tab = rows.iter().flat_map(|r| r.items.iter()).next().map_or(label.contains("Shorts"), |x| x.short);
         if rows.is_empty() {
-            if page.loading {
+            if page.loading && grid {
+                // grille : 3 vidéos (ou 5 Shorts) par rangée, sans titre de rangée
+                let (n, w, h, step, p) = if shorts_tab && ctab { (5, 306.0, 458.0, 351.0, 645.0) } else if ctab || sub { (3, 528.0, 297.0, 564.0, 534.0) } else { (3, 528.0, 297.0, 564.0, 638.0) };
+                self.draw_grid_skel(gl, x0 + sox, 114.0 + head + 38.0, n, w, h, step, p, shorts_tab && ctab);
+            } else if page.loading {
                 self.draw_skeleton(gl, x0, 114.0 + head, 528.0 / 720.0, 2);
             } else {
                 let (i, t, d) = empty_text(&page.b);
@@ -6230,7 +6304,7 @@ impl St {
             if ty < -800.0 {
                 continue;
             }
-            let foc_row = r == self.r && !self.rail && self.hbar == 0;
+            let foc_row = r == self.r && !self.rail && self.hbar == 0 && self.lchip.is_none();
             if !row.title.is_empty() && !row.title.starts_with('\u{6}') {
                 if let (Some(u), t) = row_icon(&row.title) {
                     let u = u.to_owned();
@@ -6274,7 +6348,7 @@ impl St {
                 let k = (cf.max(0.0).floor() as usize).min(row.items.len().saturating_sub(1));
                 row.items[..k].iter().map(step_of).sum::<f32>() + (cf - k as f32) * row.items.get(k).map_or(0.0, step_of)
             };
-            let mut px = x0 - off;
+            let mut px = x0 - off + sox;
             for (j, it) in row.items.iter().enumerate() {
                 let sq = it.badges.split(',').any(|b| b == "SQUARE");
                 let x = px;
@@ -6327,6 +6401,7 @@ impl St {
                 }
             }
         }
+        gl.alpha = a0;
         if head > 0.0 && (page.b == "FEhistory" || topic) {
             // micro + « Rechercher dans l'historique » (même barre que l'accueil)
             const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
@@ -6360,6 +6435,16 @@ impl St {
         } else if head > 0.0 {
             gl.rect(0.0, 0.0, gl.w, if sub { 150.0 } else { 166.0 }, BGC);
             let t = if page.title.is_empty() && page.b == "FEhistory" { "Historique".to_owned() } else if page.title.is_empty() { self.lstack.iter().rev().nth(1).and_then(|p| p.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == page.b).map(|i| i.title.clone())).unwrap_or_default() } else { page.title.clone() };
+            if t.is_empty() && page.loading {
+                let c = self.skel_col();
+                if ctab {
+                    gl.rrect(117.0, 100.0, 340.0, 44.0, 10.0, c);
+                } else if sub {
+                    gl.rrect(156.0, 84.0, 300.0, 36.0, 10.0, c);
+                } else {
+                    gl.rrect(x0 + 18.0, 82.0, 340.0, 44.0, 10.0, c);
+                }
+            }
             if sub {
                 // titre 36 px à gauche des cartes ; flèche retour au milieu à gauche (sélectionnable)
                 gl.text(&t, 156.0, 114.0, 36, 2, FOC, 1400.0);

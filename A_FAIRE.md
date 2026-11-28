@@ -680,6 +680,17 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., 22 h 20 (version 1.0.0.0-dev.1128.2228) — onglets de chaîne :
+- [ ] Miniatures grises dans la grille (4e / 5e Short) : grille fixe = toutes les miniatures de la rangée gardées.
+- [ ] Changement de tri : plus d'animation de page (le tri n'entre plus dans la clé de page), titre et boutons
+  restent ; seules les vidéos glissent (300 ms, fondu) depuis le côté du bouton choisi (gauche -> vers la droite).
+- [ ] Une seule sélection : aucune carte sélectionnée tant qu'un bouton de tri l'est.
+- [ ] OK sur le tri déjà affiché : descend sur la première vidéo, sans recharger.
+- [ ] Squelettes des grilles (onglets de chaîne, sous-pages de la Bibliothèque, À regarder plus tard, Playlists) :
+  3 vidéos ou 5 Shorts par rangée, sans titre de rangée, place du titre de page ; onglets de chaîne : place des
+  boutons de tri selon l'onglet (Vidéos et Shorts : 3, Playlists : 2, En direct et Podcasts : aucun).
+  Non vérifié sur la TV (y aller demande de lancer une vidéo sur le compte principal).
+
 Retours du 28 nov., 22 h (version 1.0.0.0-dev.1128.2202) :
 - [x] Validé le 28 nov. : sous-titres (taille, position, fond, couleur), mode audio seul automatique (3 choix),
   4 cartes par rangée, Sections du menu, miniatures Auto, valeurs par défaut cochées, économiseur net.
