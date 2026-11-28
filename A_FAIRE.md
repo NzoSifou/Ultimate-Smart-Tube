@@ -680,6 +680,28 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., 22 h (version 1.0.0.0-dev.1128.2202) :
+- [x] Validé le 28 nov. : sous-titres (taille, position, fond, couleur), mode audio seul automatique (3 choix),
+  4 cartes par rangée, Sections du menu, miniatures Auto, valeurs par défaut cochées, économiseur net.
+- [x] Ancienne liste de validation (24 au 27 nov., 41 points) validée le 28 nov., sauf les 4 ci-dessous.
+- [ ] En attente de test par l'utilisateur (pas deux TV / pas de vidéo concernée) : deux liaisons de session web en
+  même temps ; chapitres SponsorBlock de la communauté (aucune vidéo trouvée) ; synchronisation des réglages
+  entre deux TV ; deux liaisons Ultimate Firefox Tube en même temps.
+- [ ] Image par image : désactivée (code gardé, en commentaire dans key_play ; touches CH± / Page± retirées de
+  lib.rs). À reprendre dans une future version.
+- [ ] Adresse du serveur : le curseur suit les flèches du clavier Android (Java onSelectionChanged → ks → ImeSel).
+- [ ] Onglets d'une chaîne (Vidéos, Shorts, En direct, Podcasts, Playlists), mesurés sur l'appli TV : titre 44 px
+  à x 117, cartes dès x 117 / y 192 (534 px par rangée ; Shorts 5 par rangée, 351 px, 645 px par rangée) ;
+  boutons de tri 72 px centrés sur le titre, bord droit sur la dernière carte (1773 ; 1827 en Shorts), 23 px
+  d'écart, texte 24 px, tri actif gris clair, bouton sélectionné blanc + halo ; tri appliqué dès le survol ;
+  grille fixe (sélection qui bouge) ; grilles refaites après les filtres (plus de trous) ; icônes En direct et
+  Podcasts des tuiles d'onglets. Vérifié sur la TV (Vidéos, Populaires au survol, Shorts par 5).
+- [ ] Vérifié : plus d'autre grille à l'ancien fonctionnement (sous-pages de la Bibliothèque, À regarder plus
+  tard, Playlists, onglets de chaîne = grille fixe ; les rangées horizontales de l'accueil, des rubriques, des
+  chaînes, de la recherche et des abonnements défilent comme dans l'appli TV).
+- Incident de test (28 nov., ~21 h 30) : un lien vers une chaîne dans l'appli officielle a lancé une vidéo de
+  MrBeast quelques secondes (« Conduis autour du monde en Lamborghini ») : peut-être dans l'historique du compte.
+
 Retours du 28 nov., 21 h 20 (version 1.0.0.0-dev.1128.2122) :
 - [x] Validé le 28 nov. : Shorts de la recherche, mode audio seul, couleur d'accent, taille du texte des cartes,
   qualité des miniatures, économiseur (déclenchement).

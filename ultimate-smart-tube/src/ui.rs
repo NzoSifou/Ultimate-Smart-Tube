@@ -179,6 +179,18 @@ pub fn split_rows(rows: Vec<Row>) -> Vec<Row> {
     h
 }
 
+/// Grille (rangées sans titre : onglet de chaîne, sous-page de la Bibliothèque, À regarder plus tard…) : refaite
+/// après les filtres de contenu (cartes retirées = trous dans les rangées faites par le serveur) : 3 par rangée,
+/// 5 pour une grille de Shorts.
+fn regroup(b: &str, rows: Vec<Row>) -> Vec<Row> {
+    if b.starts_with("VL") || b == "FEhistory" || rows.is_empty() || rows.iter().any(|r| !r.title.is_empty()) {
+        return rows;
+    }
+    let items: Vec<Item> = rows.into_iter().flat_map(|r| r.items).collect();
+    let n = if !items.is_empty() && items.iter().all(|x| x.short) { 5 } else { 3 };
+    items.chunks(n).map(|c| Row { title: String::new(), items: c.to_vec() }).collect()
+}
+
 /// Page dont les rangées séparent Shorts et vidéos : page du menu (pas une sous-page en grille, `i` = sa place dans
 /// la pile), sauf l'Historique (rangées par jour), À regarder plus tard et les onglets « id~params ».
 fn split_page(b: &str, i: Option<usize>) -> bool {
@@ -4296,6 +4308,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         if b.starts_with("FEtopics_") && p.more.is_empty() && p.rows.last().is_none_or(|r| r.items.first().is_none_or(|x| x.id != "FErefresh")) {
                             p.rows.push(refresh_row());
                         }
+                        if b != "FEhistory" && !b.starts_with("VL") {
+                            p.rows = regroup(&b, std::mem::take(&mut p.rows));
+                        }
                         let pc = p.clone();
                         // rangée de Shorts insérée au-dessus de la rangée regardée : le curseur la suit
                         if shift.is_some_and(|i| st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) && st.r >= i) {
@@ -4313,6 +4328,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // playlists : la liste telle quelle ; ailleurs, filtres de contenu
                     let mut rows = if b.starts_with("VL") { rows } else { st.filt(rows, yt::sbv_place(&b)) };
                     wl_reels(&b, &mut rows);
+                    let mut rows = regroup(&b, rows);
                     if b == "FEhistory" {
                         let mut h = Vec::with_capacity(rows.len() * 2);
                         for r in rows {

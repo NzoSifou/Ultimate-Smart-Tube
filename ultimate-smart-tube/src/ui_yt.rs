@@ -4740,7 +4740,17 @@ impl St {
         if foc {
             gl.ring(x - 8.5, y - 8.5, 317.0, 183.0, 24.5, 9.0, FOC);
         }
-        let icon = if it.badges.contains("PLAYLIST") { ic::PLAYLIST_PLAY } else if it.badges.contains("SHORTS") { ic::SHORTS } else { ic::SMART_DISPLAY };
+        let icon = if it.badges.contains("PLAYLIST") {
+            ic::PLAYLIST_PLAY
+        } else if it.badges.contains("SHORTS") {
+            ic::SHORTS
+        } else if it.badges.contains("LIVE") || it.badges.contains("BROADCAST") || it.title == "En direct" {
+            ic::SENSORS
+        } else if it.badges.contains("PODCAST") || it.title == "Podcasts" {
+            ic::PODCASTS
+        } else {
+            ic::SMART_DISPLAY
+        };
         gl.icon(icon, x + 42.0, y + 40.0, 36, false, FOC);
         gl.text(&it.title, x + 24.0, y + 135.0, 30, 2, FOC, 260.0);
     }
@@ -6142,7 +6152,7 @@ impl St {
         // titre (y 84 à 156), 23 px d'écart. Tri choisi : gris clair ; bouton sélectionné : blanc avec halo.
         let shorts = page.rows.iter().flat_map(|r| r.items.iter()).next().is_some_and(|x| x.short);
         let mut x = if shorts { 1827.0 } else { 1773.0 };
-        let ws: Vec<f32> = chips.iter().map(|c| gl.measure(&c.0, 26, 0) + 72.0).collect();
+        let ws: Vec<f32> = chips.iter().map(|c| gl.measure(&c.0, 24, 0) + 72.0).collect();
         for (i, c) in chips.iter().enumerate().rev() {
             x -= ws[i];
             let foc = self.lchip == Some(i) && !self.rail;
@@ -6151,7 +6161,7 @@ impl St {
             }
             let bg = if foc { FOC } else if c.2 { [0.34, 0.34, 0.34, 1.0] } else { [0.153, 0.153, 0.153, 1.0] };
             gl.rrect(x, 84.0, ws[i], 72.0, 16.0, bg);
-            gl.text(&c.0, x + 36.0, 129.0, 26, 0, if foc { INK } else { FOC }, ws[i]);
+            gl.text(&c.0, x + 36.0, 128.0, 24, 0, if foc { INK } else { FOC }, ws[i]);
             x -= 23.0;
         }
     }
