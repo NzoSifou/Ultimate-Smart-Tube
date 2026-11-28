@@ -2033,6 +2033,11 @@ impl St {
     /// Survol d'une entrée du menu : sa page s'affiche à droite, le menu reste ouvert (Shorts : rien, c'est un lecteur).
     fn preview_section(&mut self) {
         let id = self.ri;
+        // Shorts quittés : la rubrique survolée est affichée (même si c'est celle d'avant, déjà dessous) ; son
+        // icône se remplit à la place de celle des Shorts
+        if id != 2 {
+            self.from_reel = false;
+        }
         if id == 2 {
             if !self.reel {
                 self.open_shorts();
@@ -2774,7 +2779,8 @@ impl St {
         let t = self.arail.v;
         let sx = t * RAIL_SHIFT;
         // menu de gauche : sa largeur suit l'animation, les libellés apparaissent en fondu
-        if !(self.reel && self.playing.is_some()) {
+        // Shorts (même en chargement) : menu transparent sur le voile sombre, pas de fond gris
+        if !self.reel {
             gl.rect(0.0, 0.0, 140.0 + sx, gl.h, BG);
         }
         if let Some(id) = self.me.as_ref().map(|m| m.0.clone()) {

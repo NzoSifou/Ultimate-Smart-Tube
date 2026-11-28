@@ -694,6 +694,14 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., 19 h (version 1.0.0.0-dev.1128.1908) :
+- [x] Validé le 28 nov. : fondu de l'aperçu.
+- [ ] Shorts en chargement : menu de gauche transparent tout de suite (plus de fond gris tant que rien ne joue).
+  Vérifié sur la TV (roue + squelette + menu transparent).
+- [ ] Icône pleine bloquée sur Shorts : la rubrique survolée était celle d'avant (déjà dessous), preview_section ne
+  rouvrait rien et from_reel restait vrai ; remis à faux dès le survol d'une autre rubrique. Vérifié (Accueil).
+  Le clignotement vu une fois (n'importe quelle rubrique voisine) : non reproduit, à surveiller.
+
 Retours du 28 nov., fin de soirée (version 1.0.0.0-dev.1128.1846) :
 - [x] Validé le 28 nov. : mix (1re musique = image), vidéo deux fois à l'écran, glissement du menu, icône Shorts,
   « Plus », logo Shorts réservé à « Shorts ». (« Chris has passed away » : miniature noire normale.)
