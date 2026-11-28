@@ -1247,6 +1247,18 @@ fn push_prefs(c: &super::Cfg, p: &std::collections::HashMap<String, String>) {
 
 /// Valeurs par défaut des réglages.
 const PREF_DEF: &[(&str, &str)] = &[
+    // réglages jamais touchés : valeur cochée par défaut
+    ("cc_size", "0"),
+    ("cc_color", "0"),
+    ("cc_bg", "0"),
+    ("cc_pos", "0"),
+    ("audio_auto", "0"),
+    ("saver", "0"),
+    ("accent", "0"),
+    ("density", "0"),
+    ("card_text", "0"),
+    ("thumb_q", "0"),
+    ("launcher", "1"),
     ("sync", "1"),
     ("chat", "1"),
     ("chat_w", "m"),
@@ -1735,7 +1747,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Cat { name: "Affichage", icon: ic::PALETTE, desc: "Menu, aperçu des vidéos, cartes, barre de lecture et horloge" },
     SetE::Sections,
     SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Uniquement sur YouTube Music", "music"), ("Désactivé", "0")] },
-    SetE::Choice { key: "audio_auto", title: "Mode audio seul automatique", desc: "Musiques et podcasts lancés directement en mode audio seul (bouton ♪ du lecteur pour revenir à la vidéo)", icon: ic::MUSIC_NOTE, opts: &[("Désactivé", "0"), ("Depuis YouTube Music", "src_m"), ("Depuis Podcasts", "src_p"), ("Depuis YouTube Music et Podcasts", "src_mp"), ("Toutes les musiques", "m"), ("Tous les podcasts", "p"), ("Musiques et podcasts", "mp")] },
+    SetE::Choice { key: "audio_auto", title: "Mode audio seul automatique", desc: "Musiques et podcasts lancés directement en mode audio seul (bouton ♪ du lecteur pour revenir à la vidéo)", icon: ic::MUSIC_NOTE, opts: &[("Désactivé", "0"), ("Toutes les musiques", "m"), ("Tous les podcasts", "p"), ("Musiques et podcasts", "mp")] },
     SetE::Choice { key: "pv_sound", title: "Son de l'aperçu vidéo", desc: "L'aperçu d'une carte se lit avec le son, ou sans (ou seulement dans la rubrique Musique)", icon: ic::VOLUME_UP, opts: &[("Avec le son", "1"), ("Uniquement sur YouTube Music", "music"), ("Sans le son", "0")] },
     SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "c_dur", title: "Durée sur les cartes", desc: "Durée de la vidéo en bas à droite de la miniature", icon: ic::SCHEDULE, opts: &[("Affichée", "1"), ("Masquée", "0")] },
@@ -1745,7 +1757,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "accent", title: "Couleur d'accent", desc: "Cadre de sélection des cartes", icon: ic::PALETTE, opts: &[("Blanc", "0"), ("Rouge", "red"), ("Bleu", "blue"), ("Vert", "green"), ("Violet", "purple"), ("Orange", "orange"), ("Jaune", "yellow")] },
     SetE::Choice { key: "density", title: "Cartes par rangée", desc: "Taille des cartes de l'accueil et des abonnements", icon: ic::VIEW_LIST, opts: &[("Comme YouTube", "0"), ("2 par rangée", "2"), ("3 par rangée", "3"), ("4 par rangée", "4")] },
     SetE::Choice { key: "card_text", title: "Taille du texte des cartes", desc: "Titre, chaîne et vues sous les miniatures", icon: ic::TUNE, opts: &[("Petite", "s"), ("Normale", "0"), ("Grande", "l")] },
-    SetE::Choice { key: "thumb_q", title: "Qualité des miniatures", desc: "Plus nettes (plus lourdes) ou plus légères (chargement plus rapide)", icon: ic::HD, opts: &[("Légère", "light"), ("Normale", "0"), ("Nette", "sharp")] },
+    SetE::Choice { key: "thumb_q", title: "Qualité des miniatures", desc: "Auto : selon le débit de la connexion. Plus nettes (plus lourdes) ou plus légères (plus rapides)", icon: ic::HD, opts: &[("Auto", "0"), ("Légère", "light"), ("Normale", "normal"), ("Nette", "sharp")] },
     SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
     SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et commandes du lecteur", "2"), ("Pages et lecteur en permanence", "3"), ("Lecteur en permanence seulement", "4")] },
     SetE::Cat { name: "Contenus", icon: ic::TUNE, desc: "Vidéos masquées, titres et miniatures DeArrow, « Je n'aime pas »" },
@@ -2469,20 +2481,18 @@ impl St {
         let fr = (1000.0 / fps).round() as i64;
         let was = crate::play::MUTE.load(std::sync::atomic::Ordering::Relaxed);
         crate::set_mute(true);
-        let target = if fwd {
-            pos + fr
-        } else {
-            let t = (pos - 2 * fr).max(0);
-            if !crate::play_seek(t) {
-                crate::set_mute(was);
-                return;
-            }
-            self.seek_last = Some((t, Instant::now()));
-            t
-        };
-        if self.paused {
-            crate::play_pause();
+        // recherche précise sur l'image voulue (le décodeur jette les images d'avant), lecture le temps de
+        // l'afficher, puis pause ; position de départ : la dernière image montrée (pas l'horloge, en avance)
+        let from = self.fstep_at.unwrap_or(pos);
+        let t = if fwd { from + fr } else { (from - fr).max(0) };
+        if !crate::play_seek(t) {
+            crate::set_mute(was);
+            return;
         }
+        self.seek_last = Some((t, Instant::now()));
+        self.fstep_at = Some(t);
+        crate::play::pause_now(false);
+        let target = t;
         self.fstep = Some((target, Instant::now(), !fwd, was));
         self.ov_until = Instant::now() + Duration::from_secs(4);
     }
@@ -2493,17 +2503,19 @@ impl St {
         let Some((target, at, back, was)) = self.fstep else { return false };
         let el = at.elapsed();
         let pos = crate::play_pos_ms().unwrap_or(0);
-        let min = Duration::from_millis(if back { 120 } else { 20 });
-        if (pos >= target && el >= min) || el > Duration::from_secs(3) || self.playing.is_none() {
+        let _ = back;
+        // l'horloge part de l'image visée : dès qu'elle avance, l'image est à l'écran → pause (explicite)
+        if (pos > target && el >= Duration::from_millis(30)) || el > Duration::from_secs(3) || self.playing.is_none() {
             self.fstep = None;
             if self.playing.is_some() {
-                // play_pause bascule : on remet la pause (réelle) sans toucher à l'état affiché
-                crate::play_pause();
+                crate::play::pause_now(true);
                 self.paused = true;
             }
             crate::set_mute(was);
             return true;
         }
+        // pendant le pas : on garde la main (aucune autre action ne relance la lecture)
+        self.paused = true;
         false
     }
 
@@ -2600,7 +2612,7 @@ impl St {
         let (per, fade) = (7.0f32, 1.0f32);
         let i = (t / per) as usize;
         let ph = t % per;
-        let url = |id: &str| format!("https://i.ytimg.com/vi/{id}/hq720.jpg");
+        let url = |id: &str| format!("https://i.ytimg.com/vi/{id}/hq720.jpg?sv=1");
         for k in [i, i + 1] {
             self.want_img_sized(&url(&pool[k % pool.len()].id), 1280, 720);
         }
@@ -2628,6 +2640,9 @@ impl St {
     }
 
     pub(super) fn key_play(&mut self, k: i32) -> bool {
+        if !matches!(k, 166 | 167 | 92 | 93) && !self.paused {
+            self.fstep_at = None;
+        }
         // image par image (en pause seulement) : CH+ / Page+ suivante, CH- / Page- précédente
         if matches!(k, 166 | 167 | 92 | 93) {
             if self.paused && !self.ended {
@@ -6920,8 +6935,13 @@ impl St {
         let hw = gl.measure(h, 22, 0);
         gl.text(h, cx - hw / 2.0, 292.0, 22, 0, TXT, 1200.0);
         let start = self.start_sec();
+        // la liste dépasse l'écran (16 sections) : elle défile pour garder l'entrée choisie visible
+        let off = (322.0 + 64.0 * self.sec.0 as f32 + 56.0 - 1030.0).max(0.0);
         for (i, (id, on)) in self.sections().into_iter().enumerate() {
-            let y = 322.0 + 64.0 * i as f32;
+            let y = 322.0 + 64.0 * i as f32 - off;
+            if !(300.0..1080.0).contains(&y) {
+                continue;
+            }
             let (label, icon) = super::RAIL[id];
             let here = self.set_in && self.sec.0 == i;
             let f0 = here && self.sec.1 == 0;

@@ -486,7 +486,7 @@ pub fn avatar(a: &Acct, ch: &str) -> Result<Vec<u8>, String> {
 
 /// Avatar quelconque (auteurs des commentaires) : uniquement les serveurs d'images de profil de Google.
 pub fn img(u: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
-    if u.starts_with("https://i.ytimg.com/vi/") && !u.contains(['\r', '\n', ' ']) {
+    if u.starts_with("https://i.ytimg.com/vi/") && w <= 336 && !u.contains(['\r', '\n', ' ']) {
         // miniature de chapitre : recadrée au centre en 336×188 (certaines sont en 4:3 avec bandes noires)
         return sized_jpeg(u, 336, 188);
     }

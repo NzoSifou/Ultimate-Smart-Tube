@@ -1,7 +1,8 @@
-- Recherche : les Shorts que YouTube donne comme des vidéos sont reconnus et rangés avec les Shorts.
-- Image par image en pause : CH+ / Page+ image suivante, CH- / Page- image précédente.
-- Mode audio seul : bouton ♪ dans le lecteur pour les musiques et podcasts (vignette, titre, chaîne ; le même
-  bouton revient à la vidéo) ; réglage « Mode audio seul automatique ».
-- Personnalisation : couleur d'accent du cadre de sélection, cartes par rangée (2, 3 ou 4), taille du texte des
-  cartes, qualité des miniatures, sous-titres (taille, couleur, fond, position).
-- Économiseur d'écran : les vidéos des abonnements défilent en grand après 2, 5 ou 10 min sans toucher à rien.
+- Image par image en pause : chaque appui va exactement à l'image voisine (recherche précise) et la vidéo ne
+  repart plus toute seule.
+- Mode audio seul automatique : 3 choix (toutes les musiques, tous les podcasts, les deux).
+- 4 cartes par rangée : la 4e carte reste affichée en avançant vers la droite.
+- Paramètres → Sections du menu : la liste défile (elle dépassait de l'écran).
+- Qualité des miniatures : nouveau choix « Auto » (par défaut), selon le débit de la connexion.
+- Paramètres : la valeur par défaut est cochée pour les réglages jamais touchés.
+- Économiseur d'écran : images nettes (elles étaient réduites par le serveur).

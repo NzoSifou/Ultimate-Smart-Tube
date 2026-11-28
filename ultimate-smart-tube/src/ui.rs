@@ -763,6 +763,8 @@ fn check_update(c: &Cfg, offered: &mut i64) {
 
 /// Largeur des miniatures demandées (réglage « Qualité des miniatures »).
 pub static THUMB_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(640);
+/// Débit mesuré des miniatures (Ko/s) : qualité « Auto ».
+pub static THUMB_KBS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Miniatures 640x360 (le serveur réduit hq720) décodées en RVB hors du thread UI.
 fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
@@ -775,7 +777,13 @@ fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
             // qualité des miniatures (réglage) : 480 légère, 640 normale, 960 nette
             None => format!("/v1/thumb?id={id}&w={}", THUMB_W.load(std::sync::atomic::Ordering::Relaxed)),
         };
+        let t0 = Instant::now();
         let Ok(b) = net::http(&srv, &path) else { continue };
+        // débit des miniatures (Ko/s, moyenne glissante) : qualité « Auto »
+        let kbs = (b.len() as f64 / 1024.0) / t0.elapsed().as_secs_f64().max(0.005);
+        let old = THUMB_KBS.load(std::sync::atomic::Ordering::Relaxed) as f64;
+        let new = if old == 0.0 { kbs } else { old * 0.8 + kbs * 0.2 };
+        THUMB_KBS.store(new as u32, std::sync::atomic::Ordering::Relaxed);
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { continue };
         let Some(i) = d.info() else { continue };
@@ -1011,6 +1019,8 @@ struct St {
     pv: Option<yt::Prev>,
     /// image par image en pause : (position visée en ms, début, en arrière)
     fstep: Option<(i64, Instant, bool, bool)>,
+    /// image montrée par le dernier pas (point de départ du suivant), oubliée à la reprise
+    fstep_at: Option<i64>,
     /// mode audio seul (écran pochette) ; choisi à la main pour cette vidéo ; vidéo concernée
     audio_only: bool,
     /// économiseur d'écran : dernière touche, affiché depuis, écran gardé allumé (dernier rappel)
@@ -2738,7 +2748,8 @@ impl St {
             let cf = self.ax.get(k).map_or(0.0, |a| a.v);
             let c = self.cols.get(k).copied().unwrap_or(0);
             let j0 = (cf.floor() as isize - 1).max(0) as usize;
-            for j in j0..(cf.floor() as usize + 4).min(rows[k].items.len()) {
+            // petites cartes (3 ou 4 par rangée) : plus de cartes à dessiner à droite
+            for j in j0..(cf.floor() as usize + 7).min(rows[k].items.len()) {
                 let x = X0 + sx + (j as f32 - cf) * (CW * sc + GAP);
                 if x + CW < 0.0 || x > gl.w {
                     continue;
@@ -3218,8 +3229,21 @@ impl St {
         }
         let tw = match self.pref("thumb_q") {
             "light" => 480,
+            "normal" => 640,
             "sharp" => 960,
-            _ => 640,
+            // Auto : nette si le débit le permet (> 1,5 Mo/s), légère s'il est faible (< 300 Ko/s) ; ne change
+            // qu'avec un écart net (pas d'aller-retour)
+            _ => {
+                let k = THUMB_KBS.load(std::sync::atomic::Ordering::Relaxed);
+                let cur = THUMB_W.load(std::sync::atomic::Ordering::Relaxed);
+                match k {
+                    0 => cur,
+                    k if k > 1500 => 960,
+                    k if k < 300 => 480,
+                    k if (600..1200).contains(&k) => 640,
+                    _ => cur,
+                }
+            }
         };
         if THUMB_W.swap(tw, std::sync::atomic::Ordering::Relaxed) != tw {
             // qualité changée : miniatures redemandées
@@ -3342,6 +3366,7 @@ fn new_st(c: Cfg) -> St {
         flush_tex: false,
         pv: None,
         fstep: None,
+        fstep_at: None,
         audio_only: false,
         last_input: Instant::now(),
         saver: None,
