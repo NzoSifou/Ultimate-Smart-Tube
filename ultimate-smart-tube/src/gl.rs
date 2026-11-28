@@ -431,6 +431,27 @@ impl Gl {
         self.quad2(1, t, x, y, w, h, uv, [1.0; 4], [1.0; 4], rad, 0.0);
     }
 
+    /// Morceau (x, y, w, h) d'une image qui suit les coins d'un rectangle arrondi plus grand (bx, by, bw, bh) :
+    /// mosaïque 2×2 d'une playlist, coins extérieurs arrondis seulement.
+    pub fn rimage_part(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], bx: f32, by: f32, bw: f32, bh: f32, rad: f32) {
+        let c = [self.alpha; 4];
+        let st = (self.verts.len() / VF) as i32;
+        let (lx0, ly0) = (x - bx, y - by);
+        let (x, y) = (x + self.ox, y + self.oy);
+        let (x1, y1) = (x + w, y + h);
+        for (px, py, u, v, lx, ly) in [
+            (x, y, uv[0], uv[1], lx0, ly0),
+            (x1, y, uv[2], uv[1], lx0 + w, ly0),
+            (x, y1, uv[0], uv[3], lx0, ly0 + h),
+            (x1, y, uv[2], uv[1], lx0 + w, ly0),
+            (x1, y1, uv[2], uv[3], lx0 + w, ly0 + h),
+            (x, y1, uv[0], uv[3], lx0, ly0 + h),
+        ] {
+            self.verts.extend_from_slice(&[px, py, u, v, c[0], c[1], c[2], c[3], lx, ly, bw, bh, rad, 0.0]);
+        }
+        self.call(1, t, st, 6);
+    }
+
     pub fn rimage(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, rad: f32, a: f32) {
         self.quad2(1, t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], [a; 4], [a; 4], rad, 0.0);
     }

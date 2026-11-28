@@ -209,6 +209,14 @@ fn now_playing(g: &St) -> Vec<(&'static str, String)> {
         ("state", st.to_string()),
         ("seekableStartTime", "0".into()),
         ("seekableEndTime", format!("{d:.3}")),
+        // champs de l'appli officielle (lus dans son nowPlaying) : sans eux le téléphone croit la vidéo non lisible
+        // et grise ses réglages (qualité…)
+        ("playabilityStatus", "OK".into()),
+        ("allowLike", "true".into()),
+        ("allowDislike", "true".into()),
+        ("allowComment", "true".into()),
+        ("allowSubscribe", "true".into()),
+        ("allowYouChat", "false".into()),
     ];
     if !g.list_id.is_empty() {
         kv.push(("listId", g.list_id.clone()));
@@ -227,6 +235,7 @@ fn state_change(g: &St) -> Vec<(&'static str, String)> {
         ("loadedTime", format!("{d:.3}")),
         ("seekableStartTime", "0".into()),
         ("seekableEndTime", format!("{d:.3}")),
+        ("playabilityStatus", "OK".into()),
     ]
 }
 
@@ -688,6 +697,10 @@ pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u3
             g.cc = c.to_owned();
             g.cc_asr = asr;
             extra.push(cc_msg(&g));
+        }
+        // piste audio (l'appli officielle l'annonce à chaque vidéo)
+        if changed {
+            extra.push(("onAudioTrackChanged", vec![("audioTrackId", "und".to_owned()), ("videoId", v.to_owned())]));
         }
         if let Some((qual, quals, lp)) = q {
             if qual != g.qual || quals != g.quals || changed {

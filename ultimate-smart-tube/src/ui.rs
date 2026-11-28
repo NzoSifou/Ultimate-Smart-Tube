@@ -734,9 +734,10 @@ fn sec_main(id: usize) -> bool {
     id <= R_LIB || id == R_HIST
 }
 /// Entrée `i` sur `n` affichées (la dernière, Paramètres, en bas quand le menu est replié), séparateur après `sep`.
-fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32) -> f32 {
+/// Replié, la liste montre 8 entrées à partir de `w0` (elle défile pour garder la rubrique ouverte visible).
+fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32, w0: usize) -> f32 {
     // replié : Paramètres en bas, Mise à jour juste au-dessus
-    let folded = if i + 1 == n { 984.0 } else if i + 2 == n { 906.0 } else { 232.0 + 78.0 * i as f32 };
+    let folded = if i + 1 == n { 984.0 } else if i + 2 == n { 906.0 } else { 232.0 + 78.0 * (i as f32 - w0 as f32) };
     let open = 194.0 + 78.0 * i as f32 + if sep.is_some_and(|s| i > s) { 38.0 } else { 0.0 };
     folded + (open - folded) * t
 }
@@ -745,7 +746,8 @@ fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32) -> f32 {
 fn rail_sep(o: &[usize]) -> Option<usize> {
     let body = &o[..o.len().saturating_sub(2)];
     let s = body.iter().position(|x| !sec_main(*x))?;
-    (s > 0 && body[s..].iter().all(|x| !sec_main(*x))).then(|| s - 1)
+    // Historique (propre à cette appli) peut suivre les rubriques sans retirer le séparateur
+    (s > 0 && body[s..].iter().all(|x| !sec_main(*x) || *x == R_HIST)).then(|| s - 1)
 }
 
 /// Clés des sections du menu (indices de RAIL ; Paramètres reste toujours en bas).
@@ -1041,6 +1043,12 @@ struct St {
     page_seen: String,
     page_at: Instant,
     seti_seen: usize,
+    /// sous-page de la Bibliothèque : flèche retour à gauche sélectionnée
+    lback: bool,
+    /// page de playlist : bouton sélectionné à gauche (0 : la liste a la main, 1 : boucle, 2 : description)
+    plbtn: u8,
+    /// lecture en boucle de la playlist (bouton de sa page) : après la dernière vidéo, la première
+    pl_loop: bool,
     /// réglage (ou catégorie) affiché avant, et sens du déplacement (1 vers le bas, -1 vers le haut, 0 autre)
     seti_prev: Option<usize>,
     seti_dir: f32,
@@ -2367,11 +2375,14 @@ impl St {
         }
         let (label, bg) = if it.live { ("EN DIRECT", RED) } else if self.pref("c_dur") == "0" { ("", [0.0; 4]) } else { (it.dur.as_str(), [0.0, 0.0, 0.0, 0.65]) };
         if !label.is_empty() && !pv {
-            let iw = if pl { 30.0 } else { 0.0 };
+            // direct : icône « ((•)) » devant « EN DIRECT », comme l'appli TV
+            let iw = if pl || it.live { 30.0 } else { 0.0 };
             let bw = gl.measure(label, 23, 2) + 14.0 + iw;
             let (bx, by) = (x + w - 12.0 - bw, y + h - 44.0);
             gl.rrect(bx, by, bw, 32.0, 6.0, bg);
-            if pl {
+            if it.live {
+                gl.icon(ic::SENSORS, bx + 20.0, by + 16.0, 26, false, FOC);
+            } else if pl {
                 gl.icon(ic::PLAYLIST_PLAY, bx + 20.0, by + 16.0, 26, false, FOC);
             }
             gl.text(label, bx + 7.0 + iw, by + 24.0, 23, 2, FOC, bw);
@@ -2425,10 +2436,12 @@ impl St {
         let scale = |k: usize| 1.0 - (1.0 - SMALL) * (k as f32 - ry).abs().min(1.0);
         // rangée de chaînes (rondes) ou de Shorts (verticaux) : taille fixe, comme l'appli TV
         let special = |k: usize| rows.get(k).map_or(0, |r| if r.items.iter().any(|x| x.id.len() == 24 && x.id.starts_with("UC")) { 1 } else if !r.items.is_empty() && r.items.iter().all(|x| x.short) { 2 } else { 0 });
-        let pitch = |k: usize| match special(k) {
-            1 => 656.0,
-            2 => 740.0,
-            _ => PITCH - CH * (1.0 - scale(k)),
+        let pitch = |k: usize| {
+            (match special(k) {
+                1 => 656.0,
+                2 => 740.0,
+                _ => PITCH - CH * (1.0 - scale(k)),
+            }) + rows.get(k).map_or(0.0, yt::sub_dy)
         };
         let base = ry.floor().max(0.0) as usize;
         let k0 = base.saturating_sub(1);
@@ -2441,6 +2454,7 @@ impl St {
             }
         };
         let mut later = Vec::new();
+        let mut want_icons: Vec<String> = Vec::new();
         for k in k0..(base + 3).min(if subs_page { 0 } else { rows.len() }) {
             let ty = ty_of(k);
             let sc = scale(k);
@@ -2448,6 +2462,12 @@ impl St {
                 continue;
             }
             let foc_row = k == self.r && !self.rail && self.hbar == 0;
+            if let (Some(u), t) = yt::row_icon(&rows[k].title) {
+                self.avatar(gl, u, t, X0 + sx, ty - 38.0, 54.0);
+                if !self.avatars.contains_key(u) {
+                    want_icons.push(u.to_owned());
+                }
+            }
             Self::row_title(gl, &rows[k], X0 + sx, ty, foc_row);
             if special(k) != 0 {
                 later.push((k, ty, foc_row));
@@ -2461,10 +2481,13 @@ impl St {
                 if x + CW < 0.0 || x > gl.w {
                     continue;
                 }
-                self.draw_card(gl, &rows[k].items[j], x, ty + 37.0, foc_row && j == c, sc);
+                self.draw_card(gl, &rows[k].items[j], x, ty + 37.0 + yt::sub_dy(&rows[k]), foc_row && j == c, sc);
             }
         }
         let empty = rows.is_empty();
+        for u in want_icons {
+            self.want_img_sized(&u, 88, 88);
+        }
         for (k, ty, foc_row) in later {
             self.draw_row_items(gl, k, X0 + sx, ty, foc_row);
         }
@@ -2491,7 +2514,8 @@ impl St {
         }
         }
         // page « Vidéos » / « Playlists » d'une chaîne : pas de menu de gauche (appli TV)
-        if !(self.tab == 4 && self.chan_tab_ret.is_some()) {
+        // page « Vidéos » / « Playlists » d'une chaîne, sous-page de la Bibliothèque : pas de menu de gauche
+        if !(self.tab == 4 && (self.chan_tab_ret.is_some() || self.lib_sub() || self.lstack.last().is_some_and(|p| p.b.starts_with("VL")))) {
             self.draw_rail(gl);
         }
         self.draw_toast(gl, 980.0);
@@ -2512,7 +2536,9 @@ impl St {
     }
 
     fn draw_rail_in(&mut self, gl: &mut Gl) {
-        if matches!(self.pref("clock"), "1" | "2" | "3") {
+        // Bibliothèque : ses cases occupent le haut de l'écran, pas d'horloge par-dessus
+        let lib = self.tab == 4 && self.lstack.last().is_some_and(|p| p.b == "FElibrary");
+        if matches!(self.pref("clock"), "1" | "2" | "3") && !lib {
             self.draw_clock(gl, 1860.0, 118.0, false);
         }
         let t = self.arail.v;
@@ -2549,9 +2575,14 @@ impl St {
         let order = self.rail_order();
         let (n, sep) = (order.len(), rail_sep(&order));
         let rp = order.iter().position(|x| *x == self.ri).unwrap_or(0);
-        let scroll = (rail_y(rp, n, sep, 1.0) - 1010.0).max(0.0) * t;
+        // replié : fenêtre de 8 entrées autour de la rubrique ouverte (comme l'appli TV, Sport reste visible)
+        let here = self.rail_here();
+        let act = order.iter().position(|x| *x == here).unwrap_or(0);
+        let nb = n.saturating_sub(2);
+        let w0 = if act < nb { act.saturating_sub(7).min(nb.saturating_sub(8)) } else { 0 };
+        let scroll = (rail_y(rp, n, sep, 1.0, w0) - 1010.0).max(0.0) * t;
         // fond de la sélection : glisse vers l'entrée choisie (posé directement à l'ouverture du menu)
-        let ty = rail_y(rp, n, sep, t) - scroll;
+        let ty = rail_y(rp, n, sep, t, w0) - scroll;
         if t < 0.3 || self.arsel.v == 0.0 {
             self.arsel.snap(ty);
         } else {
@@ -2565,9 +2596,9 @@ impl St {
         }
         for (i, &id) in order.iter().enumerate() {
             let (label, icon) = RAIL[id];
-            let y = rail_y(i, n, sep, t) - scroll;
-            // replié : les entrées au-delà de la 8e n'ont pas la place (Mise à jour et Paramètres en bas)
-            let a = if i >= 8 && i + 2 < n { t } else { 1.0 };
+            let y = rail_y(i, n, sep, t, w0) - scroll;
+            // replié : seules 8 entrées ont la place (Mise à jour et Paramètres en bas)
+            let a = if (i < w0 || i >= w0 + 8) && i + 2 < n { t } else { 1.0 };
             if a <= 0.01 || y > 1100.0 || y < 150.0 {
                 continue;
             }
@@ -3105,6 +3136,9 @@ fn new_st(c: Cfg) -> St {
         page_seen: String::new(),
         page_at: Instant::now(),
         seti_seen: 0,
+        lback: false,
+        plbtn: 0,
+        pl_loop: false,
         seti_prev: None,
         seti_dir: 0.0,
         aseth: Anim::default(),
@@ -3920,7 +3954,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         if !chips.is_empty() {
                             p.chips = chips;
                         }
-                        let title = if b.starts_with("VL") { title.split('\u{1}').take(2).collect::<Vec<_>>().join("\u{1}") } else { title };
+                        let title = if b.starts_with("VL") { title.split('\u{1}').take(3).collect::<Vec<_>>().join("\u{1}") } else { title };
                         p.title = if b.starts_with("VL") { title } else { title.split('\u{1}').next().unwrap_or("").to_owned() };
                         p.loading = false;
                         if b.starts_with("FE") {

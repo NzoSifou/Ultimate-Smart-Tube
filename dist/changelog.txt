@@ -1,4 +1,5 @@
-- Cast : capacités de l'appli YouTube officielle (qualité, volume stable, boucle) ; sous-titres réparés.
-- Toutes les rubriques (En direct, Jeux vidéo…) : les rangées continuent sans fin vers la droite.
-- Paramètres : la sélection glisse d'une ligne à l'autre ; la colonne de droite défile vers le haut ou le bas.
-- Plus d'écran « Chargement… » : squelettes à la place ; playlist avec sa miniature en fond tout de suite, et plus rapide.
+- Bibliothèque : s'affiche toujours (bug de l'écran resté sur la rubrique précédente) ; « À regarder plus tard » ouvre la bonne liste ; sous-pages en grille comme YouTube (titre, flèche retour, sans menu).
+- Playlists : page comme YouTube (mosaïque, titre, propriétaire, bouton boucle, liste à droite).
+- Rubriques : toutes les rangées (comme en descendant), sous-titres et icônes des rangées, jaquettes des jeux, défilement vers la droite.
+- Menu de gauche : séparateur après Bibliothèque ; replié, il défile pour montrer la rubrique ouverte.
+- Cast : l'écran se présente comme l'appli officielle (qualité, volume stable, boucle à tester).
