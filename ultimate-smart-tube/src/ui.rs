@@ -863,7 +863,8 @@ fn sec_own(id: usize) -> bool {
 fn rail_y(i: usize, n: usize, sep: Option<usize>, t: f32, w0: usize) -> f32 {
     // replié : Paramètres en bas, Mise à jour juste au-dessus
     let folded = if i + 1 == n { 984.0 } else if i + 2 == n { 906.0 } else { 232.0 + 78.0 * (i as f32 - w0 as f32) };
-    let open = 194.0 + 78.0 * i as f32 + if sep.is_some_and(|s| i > s) { 38.0 } else { 0.0 };
+    // déplié : Mise à jour et Paramètres (les deux derniers, collés) un peu à l'écart de la dernière rubrique
+    let open = 194.0 + 78.0 * i as f32 + if sep.is_some_and(|s| i > s) { 38.0 } else { 0.0 } + if i + 2 >= n { 40.0 } else { 0.0 };
     folded + (open - folded) * t
 }
 

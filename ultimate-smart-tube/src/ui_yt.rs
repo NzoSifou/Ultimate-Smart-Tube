@@ -116,6 +116,39 @@ fn note_mix_seed(b: &str, pre: &Option<Item>) {
     *MIX_SEED.lock().unwrap() = pre.as_ref().and_then(|x| mix_seed(&x.th)).map(|s| (b.to_owned(), s));
 }
 
+/// Roue de chargement de YouTube (paper-spinner, Material) : arc blanc qui tourne (un tour en 1 568 ms) en
+/// s'allongeant jusqu'à 270° puis en se raccourcissant (cycle de 1 333 ms, courbe (0,4 ; 0 ; 0,2 ; 1)), chaque
+/// cycle repartant 270° plus loin. Arc tracé en petits disques serrés (bouts arrondis).
+pub fn spinner(gl: &mut Gl, cx: f32, cy: f32, r: f32, w: f32) {
+    // (modulo : un f32 n'a pas la précision d'une date en ms)
+    let t = (super::now_ms() % 5_332_000) as f32;
+    let ease = |x: f32| {
+        // cubic-bezier(0.4, 0, 0.2, 1) : recherche de u tel que x(u) = x, par dichotomie
+        let bx = |u: f32| 3.0 * (1.0 - u) * (1.0 - u) * u * 0.4 + 3.0 * (1.0 - u) * u * u * 0.2 + u * u * u;
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..12 {
+            let m = (lo + hi) / 2.0;
+            if bx(m) < x { lo = m } else { hi = m }
+        }
+        let u = (lo + hi) / 2.0;
+        3.0 * (1.0 - u) * u * u + u * u * u
+    };
+    let cyc = (t / 1333.0).floor();
+    let c = (t % 1333.0) / 1333.0;
+    let base = (cyc * 270.0) % 360.0 + 360.0 * ((t % 1568.0) / 1568.0);
+    let (start, sweep) = if c < 0.5 {
+        (base, 8.0 + 262.0 * ease(c * 2.0))
+    } else {
+        let e = ease((c - 0.5) * 2.0);
+        (base + 262.0 * e, 270.0 - 262.0 * e)
+    };
+    let n = ((sweep.to_radians() * r) / 1.2).ceil().max(2.0) as usize;
+    for k in 0..=n {
+        let a = (start + sweep * k as f32 / n as f32).to_radians();
+        gl.circle(cx + r * a.sin(), cy - r * a.cos(), w / 2.0, [1.0, 1.0, 1.0, 1.0]);
+    }
+}
+
 pub fn mix_seed(th: &str) -> Option<String> {
     let r = th.split_once("mixart?r=")?.1.split('&').next()?;
     let mut bits = 0u32;
@@ -386,7 +419,7 @@ pub(super) fn sub_dy(r: &Row) -> f32 {
 
 /// Gris d'un squelette de chargement (pulse doucement tant que l'écran se redessine) : jamais de « Chargement… ».
 pub(super) fn skel_c() -> Rgba {
-    let t = super::now_ms() as f32 / 1000.0;
+    let t = (super::now_ms() % 1_400_000) as f32 / 1000.0;
     let k = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
     let g = 0.13 + 0.045 * k;
     [g, g, g, 1.0]
@@ -5256,21 +5289,15 @@ impl St {
         } else {
             // chargement : première image du Short (sa miniature, comme l'appli TV) recadrée au format du cadre ;
             // sinon cadre noir (pas de roue)
-            gl.rect(fx, fy, fw, fh, BLACK);
+            gl.rrect(fx, fy, fw, fh, fr, BLACK);
             if let Some(&t) = self.tex.get(&format!("s/{id}")) {
                 // miniature 2:3 (340×510) → cadre plus étroit : on coupe les côtés
                 let r = (fw / fh) / (340.0 / 510.0);
                 let (u0, u1) = if r < 1.0 { ((1.0 - r) / 2.0, (1.0 + r) / 2.0) } else { (0.0, 1.0) };
                 gl.rimage_uv(t, fx, fy, fw, fh, fr, [u0, 0.0, u1, 1.0]);
             }
-            // roue de chargement au centre du cadre : 12 points dont l'éclat tourne (un tour par seconde)
-            let (cx, cy) = (fx + fw / 2.0, fy + fh / 2.0);
-            let ph = (super::now_ms() % 1000) as f32 / 1000.0;
-            for k in 0..12 {
-                let a = k as f32 / 12.0 * std::f32::consts::TAU;
-                let d = ((ph - k as f32 / 12.0).rem_euclid(1.0)) as f32;
-                gl.circle(cx + 34.0 * a.sin(), cy - 34.0 * a.cos(), 6.0, [1.0, 1.0, 1.0, 0.25 + 0.75 * (1.0 - d)]);
-            }
+            // roue de chargement de YouTube au centre du cadre
+            spinner(gl, fx + fw / 2.0, fy + fh / 2.0, 32.0, 6.0);
         }
         // contour : blanc les 3 premières secondes, puis gris (blanc à 28 %)
         if self.rfoc == 0 && !self.rail && self.panel == 0 && self.sheet == 0 {
@@ -5338,7 +5365,7 @@ impl St {
             if foc { INK } else { FOC }
         };
         // squelette (gris qui pulse) tant que la fiche du Short n'est pas arrivée
-        let k = 0.5 + 0.5 * (super::now_ms() as f32 / 1000.0 * std::f32::consts::TAU / 1.4).sin();
+        let k = 0.5 + 0.5 * ((super::now_ms() % 1_400_000) as f32 / 1000.0 * std::f32::consts::TAU / 1.4).sin();
         let sk: Rgba = [1.0, 1.0, 1.0, 0.10 + 0.06 * k];
         let mut top = 810.0;
         let mut drop_at = None;

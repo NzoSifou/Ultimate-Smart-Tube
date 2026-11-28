@@ -1,3 +1,3 @@
-- Shorts en chargement : le menu de gauche est transparent tout de suite (plus de fond gris).
-- Menu de gauche : en quittant les Shorts vers la rubrique d'avant, son icône se remplit bien (l'icône Shorts ne
-  reste plus pleine).
+- Shorts en chargement : cadre aux coins arrondis et roue de chargement de YouTube (arc blanc qui tourne).
+- Menu de gauche déplié : Mise à jour et Paramètres un peu à l'écart de la dernière rubrique, comme l'appli TV.
+- Squelettes de chargement : la pulsation douce du gris fonctionne de nouveau.

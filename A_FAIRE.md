@@ -694,6 +694,13 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., 19 h 20 (version 1.0.0.0-dev.1128.1920) :
+- [x] Validé le 28 nov. : Shorts en chargement (menu transparent), icône pleine du menu.
+- [ ] Shorts en chargement : cadre aux coins arrondis (16 px, comme le Short) ; roue de YouTube (paper-spinner :
+  arc blanc, un tour en 1 568 ms, s'allonge jusqu'à 270° puis raccourcit en 1 333 ms) à la place des 12 points.
+- [ ] Menu déplié : Mise à jour et Paramètres (collés) 40 px sous la dernière rubrique. Vérifié sur la TV.
+- [ ] Squelettes : la pulsation du gris était figée (date en ms convertie en f32) ; corrigé (skel_c, Shorts).
+
 Retours du 28 nov., 19 h (version 1.0.0.0-dev.1128.1908) :
 - [x] Validé le 28 nov. : fondu de l'aperçu.
 - [ ] Shorts en chargement : menu de gauche transparent tout de suite (plus de fond gris tant que rien ne joue).
