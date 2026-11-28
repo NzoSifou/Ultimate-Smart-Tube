@@ -495,7 +495,7 @@ pub fn img(u: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
         return r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string());
     }
     // couvertures de playlists (i.ytimg.com/pl_c/…, i9.ytimg.com/s_p/…) et avatars
-    let ok = ["https://yt3.ggpht.com/", "https://yt3.googleusercontent.com/", "https://i.ytimg.com/", "https://i9.ytimg.com/"].iter().any(|p| u.starts_with(p));
+    let ok = ["https://yt3.ggpht.com/", "https://yt3.googleusercontent.com/", "https://i.ytimg.com/", "https://i9.ytimg.com/", "https://music.youtube.com/image/", "https://lh3.googleusercontent.com/"].iter().any(|p| u.starts_with(p));
     if !ok || u.contains(['\r', '\n', ' ']) {
         return Err("adresse d'image refusée".into());
     }

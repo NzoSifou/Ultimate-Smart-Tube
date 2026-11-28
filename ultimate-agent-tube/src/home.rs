@@ -115,7 +115,13 @@ fn tile(t: &Value) -> Option<Tile> {
             hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() }).unwrap_or_default()
         });
         let count = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").map(|o| text(&o["text"])).unwrap_or_default();
-        return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0, badges: String::new() });
+        // carte carrée (appli TV : TILE_STYLE_YTLR_SQUARE) : image carrée de la playlist
+        let square = t["style"].as_str() == Some("TILE_STYLE_YTLR_SQUARE");
+        let big = || hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() }).unwrap_or_default();
+        // mix de YouTube Music : son image (« Mix Récent »…), pas la première vidéo
+        let mixart = hd["thumbnail"].to_string().contains("music.youtube.com/image/mixart");
+        let cover = if square || mixart { big() } else { cover };
+        return Some(Tile { id: b.to_owned(), title: text(&md["title"]), ch: lines.first().cloned().unwrap_or_default(), meta: lines.get(1..).map(|l| l.join(" • ")).unwrap_or_default(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0, badges: if square { "SQUARE".into() } else { String::new() } });
     }
     // carte verticale seulement pour le style « Shorts » (ailleurs l'appli TV les montre en 16:9)
     let short = t["style"].as_str() == Some("TILE_STYLE_YTLR_SHORTS");
@@ -174,6 +180,24 @@ fn tile(t: &Value) -> Option<Tile> {
     // jeu (« Top des jeux en direct ») : jaquette verticale ; th = son adresse, badge « GAME »
     let mut th = String::new();
     let mut badges = badges;
+    let big = || hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() }).unwrap_or_default();
+    // titre musical (YouTube Music) : ♪ devant la durée
+    let audio = find(&hd["thumbnailOverlays"], "thumbnailOverlayTimeStatusRenderer").is_some_and(|o| o["icon"]["iconType"].as_str() == Some("AUDIO"));
+    if audio {
+        badges = if badges.is_empty() { "AUDIO".into() } else { format!("{badges},AUDIO") };
+    }
+    // carte carrée (« Mix de titres », « Entendus dans des Shorts ») : pochette de l'album
+    if t["style"].as_str() == Some("TILE_STYLE_YTLR_SQUARE") && !short {
+        th = big();
+        badges = if badges.is_empty() { "SQUARE".into() } else { format!("SQUARE,{badges}") };
+    }
+    // mix (playlist qui se lance directement) : feuillets empilés et « ((•)) Mix »
+    if t["contentType"].as_str() == Some("TILE_CONTENT_TYPE_PLAYLIST") && oc["watchEndpoint"]["playlistId"].is_string() {
+        badges = if badges.is_empty() { "MIX".into() } else { format!("MIX,{badges}") };
+        if hd["thumbnail"].to_string().contains("music.youtube.com/image/mixart") {
+            th = big();
+        }
+    }
     if chan.is_some() && t["style"].as_str() == Some("TILE_STYLE_YTLR_GAME") {
         if let Some(u) = hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()) {
             let u = if u.starts_with("//") { format!("https:{u}") } else { u.to_owned() };
@@ -911,6 +935,9 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
     let v = browse(&tok, json!({"context": ctx(), "browseId": ch}))?;
+    if find(&v, "channelHeaderRenderer").is_none() {
+        let _ = std::fs::write("data/dbg_chan.json", v.to_string());
+    }
     let h = find(&v, "channelHeaderRenderer").ok_or("en-tête de chaîne absent")?;
     let mut o = String::with_capacity(32 << 10);
     o.push_str(&format!("n {}\n", clean(&text(&h["title"]))));
