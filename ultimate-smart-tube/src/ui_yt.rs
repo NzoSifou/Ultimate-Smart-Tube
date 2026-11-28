@@ -5093,6 +5093,7 @@ impl St {
                     if ni != self.ri {
                         // autre section : on quitte les Shorts, sa page s'affiche au survol
                         self.exit_reel();
+                        self.from_reel = true;
                         self.rail = true;
                         self.ri = ni;
                         self.rail_hover = Some(now);
@@ -5261,6 +5262,14 @@ impl St {
                 let r = (fw / fh) / (340.0 / 510.0);
                 let (u0, u1) = if r < 1.0 { ((1.0 - r) / 2.0, (1.0 + r) / 2.0) } else { (0.0, 1.0) };
                 gl.rimage_uv(t, fx, fy, fw, fh, fr, [u0, 0.0, u1, 1.0]);
+            }
+            // roue de chargement au centre du cadre : 12 points dont l'éclat tourne (un tour par seconde)
+            let (cx, cy) = (fx + fw / 2.0, fy + fh / 2.0);
+            let ph = (super::now_ms() % 1000) as f32 / 1000.0;
+            for k in 0..12 {
+                let a = k as f32 / 12.0 * std::f32::consts::TAU;
+                let d = ((ph - k as f32 / 12.0).rem_euclid(1.0)) as f32;
+                gl.circle(cx + 34.0 * a.sin(), cy - 34.0 * a.cos(), 6.0, [1.0, 1.0, 1.0, 0.25 + 0.75 * (1.0 - d)]);
             }
         }
         // contour : blanc les 3 premières secondes, puis gris (blanc à 28 %)
@@ -6187,7 +6196,7 @@ impl St {
         if self.pv.as_ref().is_some_and(|p| p.fade_at.is_none()) {
             return 1.0;
         }
-        1.0 - (ms / 300.0).clamp(0.0, 1.0)
+        1.0 - (ms / 600.0).clamp(0.0, 1.0)
     }
 
     pub(super) fn tick_preview(&mut self, animating: bool) -> bool {
@@ -6221,18 +6230,18 @@ impl St {
             // au plus tard 1,5 s après
             if p.shown && p.fade_at.is_none() {
                 let adv = match (p.pos0, crate::play_pos_ms()) {
-                    (Some(a), Some(b)) => b - a >= 250,
-                    (None, Some(b)) => b >= 250,
+                    (Some(a), Some(b)) => b - a >= 450,
+                    (None, Some(b)) => b >= 450,
                     _ => false,
                 };
-                if adv || p.shown_at.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
+                if adv || p.shown_at.is_some_and(|t| t.elapsed() > Duration::from_millis(2000)) {
                     self.pv.as_mut().unwrap().fade_at = Some(Instant::now());
                 }
                 return true;
             }
             // barre de progression de l'aperçu : redessin deux fois par seconde (barres d'un carré : en continu)
             let sq = self.cur().is_some_and(|c| c.badges.split(',').any(|b| b == "SQUARE"));
-            let fading = p.fade_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+            let fading = p.fade_at.is_some_and(|t| t.elapsed() < Duration::from_millis(700));
             if p.shown && p.drawn.is_none_or(|t| t.elapsed() >= Duration::from_millis(if fading { 16 } else if sq { 33 } else { 500 })) {
                 self.pv.as_mut().unwrap().drawn = Some(Instant::now());
                 return true;

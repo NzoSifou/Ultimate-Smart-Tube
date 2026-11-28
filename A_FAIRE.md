@@ -694,6 +694,16 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., fin de soirée (version 1.0.0.0-dev.1128.1846) :
+- [x] Validé le 28 nov. : mix (1re musique = image), vidéo deux fois à l'écran, glissement du menu, icône Shorts,
+  « Plus », logo Shorts réservé à « Shorts ». (« Chris has passed away » : miniature noire normale.)
+- [ ] Fondu de l'aperçu : mieux mais encore un peu de noir → attente portée à 450 ms d'avance de lecture (2 s au
+  plus) et fondu à 600 ms. À valider.
+- [ ] Shorts : lecteur affiché dès l'ouverture (liste en chargement comprise), roue de 12 points dans le cadre,
+  colonne de droite en squelette. Squelette vu sur la TV ; roue trop brève pour les captures.
+- [ ] Icône Accueil qui clignotait en quittant les Shorts par le menu (délai de survol) : icône Shorts gardée
+  pleine (from_reel) jusqu'à l'ouverture de la rubrique survolée.
+
 Retours du 28 nov., soir tard (version 1.0.0.0-dev.1128.1811) :
 - [ ] Aperçu : fondu de la miniature seulement quand la lecture a avancé de 250 ms depuis la 1re image (images
   vraiment affichées ; 1,5 s au plus), fondu enchaîné de 300 ms, sans passage par le noir. À valider à l'œil.

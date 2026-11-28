@@ -938,6 +938,9 @@ struct St {
     arsel: Anim,
     /// défilement du menu déplié (glisse au lieu de sauter quand la liste défile : Sport → Paramètres)
     arscr: Anim,
+    /// Shorts quittés par le menu : leur icône reste pleine jusqu'à l'ouverture de la rubrique survolée (sinon
+    /// l'onglet d'avant, Accueil, se remplissait un instant)
+    from_reel: bool,
     aov: Anim,
     tex: HashMap<String, u32>,
     want: HashSet<String>,
@@ -1491,7 +1494,7 @@ impl St {
         let mut any = self.page_at.elapsed() < Duration::from_millis(280) || self.seti_at.elapsed() < Duration::from_millis(300);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
-            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | self.arsel.step(dt, 0.3) | self.arscr.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | (self.reel && !self.reel_ready()) | self.arsel.step(dt, 0.3) | self.arscr.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -1993,6 +1996,7 @@ impl St {
 
     /// Ouvre une section du menu (indice de RAIL).
     fn open_section(&mut self, id: usize) {
+        self.from_reel = false;
         // Shorts encore en chargement (menu passé dessus) : on les oublie, sinon ils s'affichent à leur arrivée
         // par-dessus la rubrique choisie
         if id != 2 && self.reel && self.playing.is_none() {
@@ -2832,7 +2836,7 @@ impl St {
             }
             gl.alpha = a;
             // Shorts ouverts : seule leur icône est pleine (l'onglet d'avant reste dessous)
-            let active = if self.reel { id == 2 } else { (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5) || (id == R_UPD && self.tab == 6)
+            let active = if self.reel || self.from_reel { id == 2 } else { (id == R_HOME && self.tab == 0) || (id == R_SUBS && self.tab == 1) || (id == 0 && self.tab == 3) || (id == R_SET && self.tab == 5) || (id == R_UPD && self.tab == 6)
                 || (self.tab == 4 && self.lstack.first().is_some_and(|p| sec_browse(id) == Some(p.b.as_str()))) };
             // texte noir sur le fond blanc, à mesure qu'il passe dessous
             let over = if t > 0.01 { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) } else { 0.0 };
@@ -3162,7 +3166,8 @@ impl St {
             return self.draw_picker_panel(gl);
         }
         // Short en cours de chargement : le lecteur de Shorts reste affiché (cadre noir + roue)
-        if self.reel && (self.playing.is_some() || self.replay.is_some() || self.pending_play.is_some()) {
+        // (liste encore en chargement : le lecteur s'affiche tout de suite, roue dans le cadre, squelette à droite)
+        if self.reel {
             return self.draw_reel(gl);
         }
         if self.playing.is_none() && self.replay.is_some() {
@@ -3214,6 +3219,7 @@ fn new_st(c: Cfg) -> St {
         arail: Anim::default(),
         arsel: Anim::default(),
         arscr: Anim::default(),
+        from_reel: false,
         aov: Anim::default(),
         tex: HashMap::new(),
         want: HashSet::new(),
