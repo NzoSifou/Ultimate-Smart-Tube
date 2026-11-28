@@ -89,6 +89,10 @@ fn tile(t: &Value) -> Option<Tile> {
     let oc = &t["onSelectCommand"];
     let hd = &t["header"]["tileHeaderRenderer"];
     let pct = find(&hd["thumbnailOverlays"], "percentDurationWatched").and_then(|p| p.as_u64()).unwrap_or(0).min(100) as u8;
+    // Films et séries TV : contenus payants, pas affichés dans cette appli
+    if oc["browseEndpoint"]["browseId"].as_str() == Some("FEstorefront") {
+        return None;
+    }
     if let Some(b) = oc["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("FE")) {
         // tuile « trou de ver » (Historique, À regarder plus tard…) : dégradé CSS « #7B3EDB 0%, #36008C 100% »
         let g = hd["backgroundGradient"].as_str().unwrap_or("");

@@ -1203,6 +1203,9 @@ pub fn page(dev: &str, c: &str, q: &str, cont: &str) -> Result<String, String> {
     if logged_out(&v) {
         return Err("session web non connectée (cookies expirés)".into());
     }
+    if cont.is_empty() && q.is_empty() {
+        dbg_hist(&v, "");
+    }
     let (mut days, mut next) = crate::home::web_history(&v);
     // au premier affichage, assez de jours pour remplir l'écran et anticiper le défilement
     let mut pages = 1;
@@ -1389,5 +1392,23 @@ mod tests {
         assert_eq!(l("15 déc."), "15 décembre 2025");
         assert_eq!(paris_offset(days_from_civil(2026, 7, 1) * 86400), 7200);
         assert_eq!(paris_offset(t * 86400), 3600);
+    }
+}
+
+/// TEMPORAIRE : structure des filtres et boutons de la page d'historique du site.
+fn dbg_hist(v: &Value, path: &str) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                if k.contains("chip") || k.contains("Chip") || k == "buttonRenderer" || k == "buttonViewModel" || k.contains("feedFilter") || k.contains("Toggle") {
+                    let s = x.to_string();
+                    println!("DBGH {path}/{k} : {}", s.chars().take(700).collect::<String>());
+                } else {
+                    dbg_hist(x, &format!("{path}/{k}"));
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| dbg_hist(x, path)),
+        _ => {}
     }
 }
