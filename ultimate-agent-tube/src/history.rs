@@ -495,10 +495,11 @@ pub fn dbg_player(dev: &str, c: &str, v: &str) -> Result<String, String> {
     let b = innertube("browse", &c, json!({"browseId": "FEhistory"}))?;
     let vd = b["responseContext"]["visitorData"].as_str().unwrap_or("").to_owned();
     let mut o = format!("visitorData {}\n", vd.len());
-    for (k, with) in [("sans", false), ("avec", true)] {
+    for (k, cl) in [("WEB", ""), ("MWEB", "MWEB|2.20261120.01.00"), ("EMBED", "WEB_EMBEDDED_PLAYER|1.20261120.01.00"), ("TV", "TVHTML5|7.20261123.19.00")] {
         let mut body = json!({"videoId": v, "racyCheckOk": true, "contentCheckOk": true, "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}}});
-        if with {
-            body["__vd"] = json!(vd);
+        body["__vd"] = json!(vd);
+        if !cl.is_empty() {
+            body["__cl"] = json!(cl);
         }
         let p = innertube("player", &c, body)?;
         let ps = &p["playabilityStatus"];
@@ -517,6 +518,13 @@ fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
     body["context"] = json!({"client": {"clientName": "WEB", "clientVersion": ver, "hl": "fr", "gl": "FR", "timeZone": "Europe/Paris", "utcOffsetMinutes": paris_offset(unix_now()) / 60}});
     if let Some(vd) = vd {
         body["context"]["client"]["visitorData"] = json!(vd);
+    }
+    if let Some((n, cv)) = body.get("__cl").and_then(|x| x.as_str()).and_then(|x| x.split_once('|')).map(|(a, b)| (a.to_owned(), b.to_owned())) {
+        body["context"]["client"]["clientName"] = json!(n);
+        body["context"]["client"]["clientVersion"] = json!(cv);
+        if let Some(m) = body.as_object_mut() {
+            m.remove("__cl");
+        }
     }
     let mut r = agent()
         .post(&format!("https://www.youtube.com/youtubei/v1/{ep}?prettyPrint=false"))
