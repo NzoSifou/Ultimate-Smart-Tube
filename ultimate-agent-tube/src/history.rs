@@ -1357,7 +1357,8 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Op
         // format de SmartTube (client Android TV libre dont l'historique fonctionne) : adresses minimales sur
         // www.youtube.com, avec seulement docid, len, cmt (st/et), cpn et les ei / vm / of de la réponse « player »
         let Some(pb) = pt["videostatsPlaybackUrl"]["baseUrl"].as_str() else {
-            return Err(format!("pas d'adresse de suivi ({})", p["playabilityStatus"]["status"].as_str().unwrap_or("?")));
+            let ps = &p["playabilityStatus"];
+            return Err(format!("pas d'adresse de suivi ({} : {})", ps["status"].as_str().unwrap_or("?"), ps["reason"].as_str().or(ps["errorScreen"]["playerErrorMessageRenderer"]["reason"]["simpleText"].as_str()).unwrap_or("")));
         };
         let ids = track_ids(pb);
         let cpn = cpn();
