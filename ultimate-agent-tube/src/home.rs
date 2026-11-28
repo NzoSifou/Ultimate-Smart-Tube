@@ -1217,6 +1217,7 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
             let Some(c) = sec.take() else { break };
             match browse(&tok, json!({"context": ctx(), "continuation": c})) {
                 Ok(v2) => {
+                    let _ = std::fs::write(format!("data/dbg_{b}_{}.json", rows.len()), v2.to_string());
                     let (r, s2) = shelves(&v2);
                     if r.is_empty() {
                         break;
