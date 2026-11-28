@@ -489,10 +489,35 @@ fn clean(c: &str) -> Result<String, String> {
     Ok(c.to_owned())
 }
 
+/// TEMPORAIRE : statut de lecture « player » pour une session web, avec ou sans visitorData.
+pub fn dbg_player(dev: &str, c: &str, v: &str) -> Result<String, String> {
+    let c = session(dev, c)?;
+    let b = innertube("browse", &c, json!({"browseId": "FEhistory"}))?;
+    let vd = b["responseContext"]["visitorData"].as_str().unwrap_or("").to_owned();
+    let mut o = format!("visitorData {}\n", vd.len());
+    for (k, with) in [("sans", false), ("avec", true)] {
+        let mut body = json!({"videoId": v, "racyCheckOk": true, "contentCheckOk": true, "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}}});
+        if with {
+            body["__vd"] = json!(vd);
+        }
+        let p = innertube("player", &c, body)?;
+        let ps = &p["playabilityStatus"];
+        o.push_str(&format!("{k} : {} {} tracking={}\n", ps["status"], ps["reason"], p["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].is_string()));
+    }
+    Ok(o)
+}
+
 fn innertube(ep: &str, c: &str, body: Value) -> Result<Value, String> {
     let ver = web_ver();
     let mut body = body;
+    let vd = body.get("__vd").and_then(|x| x.as_str()).map(str::to_owned);
+    if let Some(m) = body.as_object_mut() {
+        m.remove("__vd");
+    }
     body["context"] = json!({"client": {"clientName": "WEB", "clientVersion": ver, "hl": "fr", "gl": "FR", "timeZone": "Europe/Paris", "utcOffsetMinutes": paris_offset(unix_now()) / 60}});
+    if let Some(vd) = vd {
+        body["context"]["client"]["visitorData"] = json!(vd);
+    }
     let mut r = agent()
         .post(&format!("https://www.youtube.com/youtubei/v1/{ep}?prettyPrint=false"))
         .header("Cookie", c)
