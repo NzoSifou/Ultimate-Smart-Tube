@@ -12,10 +12,15 @@ sections.
 
 - **Logo de l'appli** : au centre du QR code de l'écran de liaison (emplacement blanc prévu, ≈ 23 % du côté), et
   peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
-- **DNS chiffré (DNS over HTTPS)** : seulement si un opérateur intercepte le port 53 (plus lent : poignée de main
-  TLS). Pas de besoin constaté.
-- **Pile réseau (HTTP/2 ou QUIC vers googlevideo)** : pile Rust maison déjà au débit maximal de l'Ethernet
-  100 Mbit/s de la TV ; à reconsidérer seulement si une instabilité apparaît.
+## Plus tard (idées validées par l'utilisateur, pas prioritaires)
+
+- [ ] **DNS chiffré** (28 nov.) : réglage « DNS normal / DNS chiffré » ; mesurer les deux, le plus rapide par défaut,
+  l'autre en secours dans les Paramètres.
+- [ ] **Pile réseau** (28 nov.) : réglage « notre pile (HTTP/1.1) / protocole récent (HTTP/2 ou QUIC) » vers
+  googlevideo ; mesurer, le plus rapide par défaut, l'autre en secours.
+- [ ] **Home Assistant** (28 nov.) : voulu dans l'appli, mais pas sous la forme actuelle (webhook / commandes) ; à
+  repenser avec l'utilisateur ; pas pour la v1 (releases suivantes).
+
 ## Important
 
 ### URGENT : lecture coupée par des erreurs 403 (constaté le 25 nov. vers 21 h 25)
@@ -674,6 +679,26 @@ L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé
 Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
+
+Retours du 28 nov., 20 h 30 (version 1.0.0.0-dev.1128.2027) :
+- [x] Validé le 28 nov. : toute la liste « à tester » du 28 nov. (Shorts arrondis + roue, menu, squelettes,
+  Passages, « Uniquement sur YouTube Music », aperçus partout, logo Music, Shorts séparés (sauf recherche), À
+  regarder plus tard, icônes, comparaisons, Abonnements, Recherche vocale), carrés de l'accueil, titre de la
+  recherche, aperçu des directs, moment fort, palette, grille fixe.
+- [ ] Recherche : Shorts donnés comme des vidéos (sans durée ou ≤ 3 min, miniature verticale oar2/oardefault)
+  marqués REEL côté serveur (mark_reels dans search), donc rangés avec les Shorts. Vérifié par curl
+  (« minecraft mods »).
+- [ ] Image par image en pause : CH+ / Page+ suivante, CH- / Page- précédente (touches ajoutées à celles captées).
+  Mode tunnel : relance son coupé le temps d'une image puis pause ; en arrière, saut de 2 images puis pareil.
+  Approximatif (± 1 image). Non vu à l'écran.
+- [ ] Mode audio seul : bouton ♪ (après ⚙) pour une musique (catégorie 10, ♪, carré, rubrique Musique) ou un
+  podcast (rubrique / page Podcasts) ; écran vignette + titre + chaîne (titre masqué quand les commandes sont
+  affichées) ; « Revenir à la vidéo ». Réglage « Mode audio seul automatique » : Depuis YouTube Music / Podcasts /
+  les deux, Toutes les musiques / Tous les podcasts / les deux. Vérifié sur la TV (bouton et écran).
+- [ ] Personnalisation : couleur d'accent (cadre de sélection), cartes par rangée (accueil, abonnements :
+  Comme YouTube / 2 / 3 / 4), taille du texte des cartes, qualité des miniatures (480 / 640 / 960), sous-titres
+  (taille, couleur, fond, position). Économiseur d'écran (2 / 5 / 10 min hors lecture) : vidéos des abonnements en
+  grand, fondu, lent zoom, horloge ; garde l'écran allumé. Non vus sur la TV.
 
 Décisions du 28 nov. (soir) : abandonnés (retirés de « À réfléchir ») : Assistant Google, bouton Remix (jamais),
 cast « oublier un seul appareil », cases à cocher de l'horloge (on garde la liste), historique « vue en entier »,

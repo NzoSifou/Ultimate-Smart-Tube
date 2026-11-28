@@ -90,6 +90,8 @@ struct Glyph {
 }
 
 pub struct Gl {
+    /// couleur du cadre de sélection (réglage « Couleur d'accent »)
+    pub accent: [f32; 4],
     dpy: P,
     cfg: P,
     ctx: P,
@@ -197,6 +199,7 @@ impl Gl {
             }
             glTexImage2D(0x0DE1, 0, 0x8229, AT, AT, 0, 0x1903, 0x1401, null_mut());
             let mut g = Gl {
+                accent: [0.945, 0.945, 0.945, 1.0],
                 dpy,
                 cfg,
                 ctx,
@@ -385,6 +388,8 @@ impl Gl {
     }
 
     pub fn ring(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, t: f32, c: Rgba) {
+        // cadre de sélection (9 px, blanc) : couleur d'accent choisie dans les réglages
+        let c = if t == 9.0 && c[3] >= 0.99 && c[0].min(c[1]).min(c[2]) >= 0.9 { self.accent } else { c };
         self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, t);
     }
 

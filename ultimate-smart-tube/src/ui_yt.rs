@@ -22,6 +22,8 @@ pub const B_COMM: usize = 9;
 pub const B_SAVE: usize = 10;
 pub const B_CC: usize = 11;
 pub const B_SET: usize = 12;
+/// mode audio seul (musiques et podcasts seulement), après Paramètres
+pub const B_AUDIO: usize = 13;
 
 #[derive(Clone, Default)]
 pub struct VInfo {
@@ -48,6 +50,8 @@ pub struct VInfo {
     pub comments: u64,
     pub handle: String,
     pub title: String,
+    /// catégorie YouTube (« 10 » = Musique)
+    pub cat: String,
 }
 
 #[derive(Clone)]
@@ -211,6 +215,7 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
                 "m" => v.comments = x.parse().unwrap_or(0),
                 "t" => v.title = x.into(),
                 "h" => v.handle = x.into(),
+                "k" => v.cat = x.into(),
                 _ => {}
             }
         }
@@ -1715,6 +1720,10 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "chat", title: "Chat des directs", desc: "Chat affiché au départ d'un direct, à droite de la vidéo (commandes masquées) ; le bouton « Chat en direct » du lecteur l'affiche ou le masque", icon: ic::LIVE_TV, opts: &[("Affiché", "1"), ("Masqué", "0")] },
     SetE::Choice { key: "chat_w", title: "Taille du chat", desc: "Largeur de la colonne du chat et taille du texte", icon: ic::TUNE, opts: &[("Petite", "s"), ("Moyenne", "m"), ("Grande", "l")] },
     SetE::Choice { key: "chat_bg", title: "Fond du chat", desc: "Fond derrière les messages du chat (transparent : texte ombré directement sur la vidéo)", icon: ic::PALETTE, opts: &[("Sombre", "dark"), ("Translucide", "half"), ("Transparent", "none")] },
+    SetE::Choice { key: "cc_size", title: "Taille des sous-titres", desc: "Texte des sous-titres pendant la lecture", icon: ic::SUBTITLES, opts: &[("Petite", "s"), ("Normale", "0"), ("Grande", "l"), ("Très grande", "xl")] },
+    SetE::Choice { key: "cc_color", title: "Couleur des sous-titres", desc: "Couleur du texte", icon: ic::PALETTE, opts: &[("Blanc", "0"), ("Jaune", "yellow"), ("Cyan", "cyan"), ("Vert", "green")] },
+    SetE::Choice { key: "cc_bg", title: "Fond des sous-titres", desc: "Sans fond : texte ombré directement sur la vidéo", icon: ic::SUBTITLES, opts: &[("Translucide", "0"), ("Noir", "full"), ("Aucun", "none")] },
+    SetE::Choice { key: "cc_pos", title: "Position des sous-titres", desc: "Place des sous-titres à l'écran", icon: ic::SWAP_VERT, opts: &[("En bas", "0"), ("Plus haut", "mid"), ("En haut", "top")] },
     SetE::Choice { key: "cc_auto", title: "Sous-titres automatiques", desc: "Dernier choix : comme la vidéo précédente. Langue étrangère : sous-titres dans votre langue seulement quand la vidéo est dans une autre langue", icon: ic::SUBTITLES, opts: &[("Dernier choix", "mem"), ("Langue étrangère", "foreign"), ("Jamais", "never")] },
     SetE::Cat { name: "Télécommande et clavier", icon: ic::KEYBOARD, desc: "Touche OK, avance et recul, touche Retour, clavier de recherche" },
     SetE::Choice { key: "okbtn", title: "Touche OK pendant la lecture", desc: "Commandes masquées : OK les affiche, met en pause sans les afficher (une flèche les affiche), ou les deux", icon: ic::RADIO_BUTTON_CHECKED, opts: &[("Afficher les commandes", "ov"), ("Pause seulement", "pause"), ("Pause et commandes", "both")] },
@@ -1726,11 +1735,17 @@ const SETTINGS: &[SetE] = &[
     SetE::Cat { name: "Affichage", icon: ic::PALETTE, desc: "Menu, aperçu des vidéos, cartes, barre de lecture et horloge" },
     SetE::Sections,
     SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Uniquement sur YouTube Music", "music"), ("Désactivé", "0")] },
+    SetE::Choice { key: "audio_auto", title: "Mode audio seul automatique", desc: "Musiques et podcasts lancés directement en mode audio seul (bouton ♪ du lecteur pour revenir à la vidéo)", icon: ic::MUSIC_NOTE, opts: &[("Désactivé", "0"), ("Depuis YouTube Music", "src_m"), ("Depuis Podcasts", "src_p"), ("Depuis YouTube Music et Podcasts", "src_mp"), ("Toutes les musiques", "m"), ("Tous les podcasts", "p"), ("Musiques et podcasts", "mp")] },
     SetE::Choice { key: "pv_sound", title: "Son de l'aperçu vidéo", desc: "L'aperçu d'une carte se lit avec le son, ou sans (ou seulement dans la rubrique Musique)", icon: ic::VOLUME_UP, opts: &[("Avec le son", "1"), ("Uniquement sur YouTube Music", "music"), ("Sans le son", "0")] },
     SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "c_dur", title: "Durée sur les cartes", desc: "Durée de la vidéo en bas à droite de la miniature", icon: ic::SCHEDULE, opts: &[("Affichée", "1"), ("Masquée", "0")] },
     SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
     SetE::Choice { key: "c_meta", title: "Vues et date sur les cartes", desc: "Ligne sous le nom de la chaîne", icon: ic::HISTORY, opts: &[("Vues et date", "all"), ("Vues seulement", "views"), ("Date seulement", "date"), ("Masquées", "none")] },
+    SetE::Choice { key: "saver", title: "Économiseur d'écran", desc: "Sans rien toucher (hors lecture) : les vidéos de vos abonnements défilent en grand ; une touche pour revenir", icon: ic::BEDTIME, opts: &[("Désactivé", "0"), ("Après 2 min", "2"), ("Après 5 min", "5"), ("Après 10 min", "10")] },
+    SetE::Choice { key: "accent", title: "Couleur d'accent", desc: "Cadre de sélection des cartes", icon: ic::PALETTE, opts: &[("Blanc", "0"), ("Rouge", "red"), ("Bleu", "blue"), ("Vert", "green"), ("Violet", "purple"), ("Orange", "orange"), ("Jaune", "yellow")] },
+    SetE::Choice { key: "density", title: "Cartes par rangée", desc: "Taille des cartes de l'accueil et des abonnements", icon: ic::VIEW_LIST, opts: &[("Comme YouTube", "0"), ("2 par rangée", "2"), ("3 par rangée", "3"), ("4 par rangée", "4")] },
+    SetE::Choice { key: "card_text", title: "Taille du texte des cartes", desc: "Titre, chaîne et vues sous les miniatures", icon: ic::TUNE, opts: &[("Petite", "s"), ("Normale", "0"), ("Grande", "l")] },
+    SetE::Choice { key: "thumb_q", title: "Qualité des miniatures", desc: "Plus nettes (plus lourdes) ou plus légères (chargement plus rapide)", icon: ic::HD, opts: &[("Légère", "light"), ("Normale", "0"), ("Nette", "sharp")] },
     SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
     SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et commandes du lecteur", "2"), ("Pages et lecteur en permanence", "3"), ("Lecteur en permanence seulement", "4")] },
     SetE::Cat { name: "Contenus", icon: ic::TUNE, desc: "Vidéos masquées, titres et miniatures DeArrow, « Je n'aime pas »" },
@@ -2442,7 +2457,184 @@ impl St {
 
     /// Touches du lecteur : barre de progression + boutons (chaîne, description, abonnement,
     /// précédente / lecture / suivante, j'aime, je n'aime pas, commentaires).
+    /// Image par image, en pause (CH+ / Page+ : suivante, CH- / Page- : précédente). Le décodeur est en mode
+    /// tunnel (image calée sur l'horloge du son) : on relance la lecture son coupé le temps d'une image, puis pause
+    /// (en arrière : saut d'une image avant, même principe).
+    fn frame_step(&mut self, fwd: bool) {
+        if self.fstep.is_some() || self.playing.as_ref().is_some_and(|p| p.live) {
+            return;
+        }
+        let Some(pos) = crate::play_pos_ms() else { return };
+        let fps = self.playing_id.as_ref().and_then(|id| self.res.get(id)).map_or(30.0, |r| r.0.fps.max(1) as f64);
+        let fr = (1000.0 / fps).round() as i64;
+        let was = crate::play::MUTE.load(std::sync::atomic::Ordering::Relaxed);
+        crate::set_mute(true);
+        let target = if fwd {
+            pos + fr
+        } else {
+            let t = (pos - 2 * fr).max(0);
+            if !crate::play_seek(t) {
+                crate::set_mute(was);
+                return;
+            }
+            self.seek_last = Some((t, Instant::now()));
+            t
+        };
+        if self.paused {
+            crate::play_pause();
+        }
+        self.fstep = Some((target, Instant::now(), !fwd, was));
+        self.ov_until = Instant::now() + Duration::from_secs(4);
+    }
+
+    /// Fin d'un pas d'image : la position visée est atteinte (et l'image a eu le temps de s'afficher) → pause,
+    /// son rétabli. true = à redessiner.
+    pub(super) fn tick_fstep(&mut self) -> bool {
+        let Some((target, at, back, was)) = self.fstep else { return false };
+        let el = at.elapsed();
+        let pos = crate::play_pos_ms().unwrap_or(0);
+        let min = Duration::from_millis(if back { 120 } else { 20 });
+        if (pos >= target && el >= min) || el > Duration::from_secs(3) || self.playing.is_none() {
+            self.fstep = None;
+            if self.playing.is_some() {
+                // play_pause bascule : on remet la pause (réelle) sans toucher à l'état affiché
+                crate::play_pause();
+                self.paused = true;
+            }
+            crate::set_mute(was);
+            return true;
+        }
+        false
+    }
+
+    /// Vidéo en cours : (musique, podcast, lancée depuis la rubrique Musique, depuis Podcasts). Musique : catégorie
+    /// YouTube 10, titre musical (♪), carte carrée, ou rubrique Musique ; podcast : rubrique Podcasts ou page
+    /// Podcasts de la Bibliothèque (YouTube ne donne pas de catégorie « podcast »).
+    pub(super) fn av_kind(&self) -> (bool, bool, bool, bool) {
+        let src_m = self.in_music();
+        let src_p = self.tab == 4 && self.lstack.iter().any(|p| p.b == "FEtopics_podcasts" || p.b == "FEcollection_podcasts" || p.b.contains("~Podcasts"));
+        let id = self.playing_id.clone().unwrap_or_default();
+        let it = self.find_item(&id);
+        let m = src_m
+            || self.info.as_ref().is_some_and(|i| i.id == id && i.cat == "10")
+            || it.as_ref().is_some_and(|x| x.badges.split(',').any(|b| matches!(b, "AUDIO" | "SQUARE")));
+        (m, src_p, src_m, src_p)
+    }
+
+    /// Réglage « Mode audio seul automatique » appliqué à la vidéo en cours.
+    pub(super) fn audio_auto(&self) -> bool {
+        let (m, p, sm, sp) = self.av_kind();
+        match self.pref("audio_auto") {
+            "src_m" => sm,
+            "src_p" => sp,
+            "src_mp" => sm || sp,
+            "m" => m,
+            "p" => p,
+            "mp" => m || p,
+            _ => false,
+        }
+    }
+
+    /// Écran du mode audio seul (sous les commandes) : miniature en fond très atténuée, vignette au centre, titre,
+    /// chaîne et « Mode audio seul ». La vidéo continue dessous (son et position inchangés).
+    pub(super) fn draw_audio_only(&mut self, gl: &mut Gl) {
+        let id = self.playing_id.clone().unwrap_or_default();
+        gl.rect(0.0, 0.0, 1920.0, 1080.0, [0.03, 0.03, 0.03, 1.0]);
+        if let Some(&t) = self.tex.get(&id) {
+            gl.image(t, 0.0, 0.0, 1920.0, 1080.0, 0.18);
+            gl.grad(0.0, 540.0, 1920.0, 540.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.7]);
+            gl.rimage(t, 640.0, 150.0, 640.0, 360.0, 24.0, 1.0);
+        } else {
+            gl.rrect(640.0, 150.0, 640.0, 360.0, 24.0, [0.15, 0.15, 0.15, 1.0]);
+            gl.icon(ic::MUSIC_NOTE, 960.0, 330.0, 120, true, FOC);
+        }
+        // commandes affichées : leur titre suffit (le texte du dessous passerait sous la barre)
+        if self.ov_visible() {
+            return;
+        }
+        let title = self.info.as_ref().filter(|i| i.id == id).map(|i| i.title.clone()).filter(|t| !t.is_empty()).or_else(|| self.playing.as_ref().map(|p| p.title.clone())).unwrap_or_default();
+        for (k, l) in wrap(gl, &title, 44, 2, 1200.0, 2).iter().enumerate() {
+            let w = gl.measure(l, 44, 2);
+            gl.text(l, 960.0 - w / 2.0, 590.0 + 56.0 * k as f32, 44, 2, FOC, 1300.0);
+        }
+        let ch = self.info.as_ref().filter(|i| i.id == id).map(|i| i.ch_name.clone()).unwrap_or_default();
+        let w = gl.measure(&ch, 30, 0);
+        gl.text(&ch, 960.0 - w / 2.0, 700.0, 30, 0, TXT, 1200.0);
+        let l = "Mode audio seul";
+        let w = gl.measure(l, 24, 1) + 34.0;
+        gl.icon(ic::MUSIC_NOTE, 960.0 - w / 2.0 + 12.0, 752.0, 26, true, TXT);
+        gl.text(l, 960.0 - w / 2.0 + 34.0, 761.0, 24, 1, TXT, 600.0);
+    }
+
+    /// Économiseur d'écran (réglage, minutes) : sans touche depuis ce temps et hors lecture, il s'affiche ; tant
+    /// qu'il est réglé, l'écran est gardé allumé (rappel toutes les 20 s : un aperçu arrêté le relâche).
+    pub(super) fn tick_saver(&mut self) -> bool {
+        let min: u64 = self.pref("saver").parse().unwrap_or(0);
+        if min == 0 || self.playing.is_some() || self.reel {
+            return self.saver.take().is_some();
+        }
+        if self.saver_keep.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+            self.saver_keep = Some(Instant::now());
+            crate::jv::keep_on(true);
+        }
+        if self.saver.is_none() && self.last_input.elapsed() > Duration::from_secs(min * 60) && self.pv.is_none() {
+            self.saver = Some(Instant::now());
+        }
+        self.saver.is_some()
+    }
+
+    /// Économiseur : les vidéos des abonnements (sinon de l'accueil) en plein écran, l'une après l'autre (7 s,
+    /// fondu enchaîné d'1 s, lent zoom), titre et chaîne en bas à gauche sur un dégradé, horloge en haut à droite.
+    pub(super) fn draw_saver(&mut self, gl: &mut Gl) {
+        let pool: Vec<Item> = {
+            let src = if self.subs.iter().any(|r| !r.items.is_empty()) { &self.subs } else { &self.home };
+            src.iter().flat_map(|r| r.items.iter()).filter(|x| x.id.len() == 11 && !x.short && !x.live).take(40).cloned().collect()
+        };
+        let t = self.saver.map_or(0.0, |s| s.elapsed().as_secs_f32());
+        gl.rect(0.0, 0.0, 1920.0, 1080.0, BLACK);
+        if pool.is_empty() {
+            self.draw_clock(gl, 1860.0, 118.0, false);
+            gl.present(BLACK);
+            return;
+        }
+        let (per, fade) = (7.0f32, 1.0f32);
+        let i = (t / per) as usize;
+        let ph = t % per;
+        let url = |id: &str| format!("https://i.ytimg.com/vi/{id}/hq720.jpg");
+        for k in [i, i + 1] {
+            self.want_img_sized(&url(&pool[k % pool.len()].id), 1280, 720);
+        }
+        let show = |gl: &mut Gl, k: usize, a: f32, age: f32| {
+            let it = &pool[k % pool.len()];
+            if let Some(&tx) = self.avatars.get(&url(&it.id)).or_else(|| self.tex.get(&it.id)) {
+                // lent zoom (8 % sur la durée d'une image)
+                let z = 1.0 + 0.08 * (age / (per + fade)).clamp(0.0, 1.0);
+                let (w, h) = (1920.0 * z, 1080.0 * z);
+                gl.image(tx, (1920.0 - w) / 2.0, (1080.0 - h) / 2.0, w, h, a);
+            }
+        };
+        show(gl, i, 1.0, ph + fade);
+        if ph > per - fade {
+            show(gl, i + 1, (ph - (per - fade)) / fade, ph - (per - fade));
+        }
+        gl.grad(0.0, 640.0, 1920.0, 440.0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.85]);
+        let it = &pool[if ph > per - fade / 2.0 { (i + 1) % pool.len() } else { i % pool.len() }];
+        for (k, l) in wrap(gl, &it.title, 48, 2, 1400.0, 2).iter().enumerate() {
+            gl.text(l, 96.0, 940.0 + 60.0 * k as f32 - 60.0 * (it.title.len() > 60) as u8 as f32, 48, 2, FOC, 1500.0);
+        }
+        gl.text(&it.ch, 96.0, 1020.0, 30, 0, TXT, 1200.0);
+        self.draw_clock(gl, 1860.0, 118.0, false);
+        gl.present(BLACK);
+    }
+
     pub(super) fn key_play(&mut self, k: i32) -> bool {
+        // image par image (en pause seulement) : CH+ / Page+ suivante, CH- / Page- précédente
+        if matches!(k, 166 | 167 | 92 | 93) {
+            if self.paused && !self.ended {
+                self.frame_step(matches!(k, 166 | 92));
+            }
+            return true;
+        }
         // écran de fin : navigation (Haut sur « Liens dans la vidéo », ou vidéo terminée), carte « À suivre », ✕
         if self.es_nav || self.upnext.is_some() {
             if let Some(r) = self.key_end(k) {
@@ -2618,7 +2810,8 @@ impl St {
                 self.scrub(if k == 21 { -1 } else { 1 });
             }
             21 | 22 => {
-                self.ov_focus = if k == 21 { (self.ov_focus - 1).max(1) } else { (self.ov_focus + 1).min(B_SET) };
+                let last = if self.av_kind().0 || self.av_kind().1 { B_AUDIO } else { B_SET };
+                self.ov_focus = if k == 21 { (self.ov_focus - 1).max(1) } else { (self.ov_focus + 1).min(last) };
                 // vidéo de sa propre chaîne : pas de bouton S'abonner
                 if self.ov_focus == B_SUB && self.info.as_ref().is_some_and(|i| i.own) {
                     self.ov_focus = if k == 21 { B_DESC } else { B_SUB + 1 };
@@ -2664,6 +2857,10 @@ impl St {
                     // menu Paramètres du lecteur : vitesse, minuteur
                     self.sheet = 4;
                     self.sheet_i = 0;
+                }
+                B_AUDIO => {
+                    self.audio_only = !self.audio_only;
+                    self.av_manual = true;
                 }
                 _ => self.paused = crate::play_pause(),
             },
@@ -2836,8 +3033,12 @@ impl St {
         let comm = if live { (B_COMM, ic::CHAT_BUBBLE, self.chat_show) } else { (B_COMM, ic::CHAT, false) };
         let groups: [&[(usize, u32, bool)]; 2] = [
             &[(B_LIKE, ic::THUMB_UP, r == "like"), (B_DISLIKE, ic::THUMB_DOWN, r == "dislike"), comm, (B_SAVE, ic::BOOKMARK, false)],
-            &[(B_CC, ic::CLOSED_CAPTION, false), (B_SET, ic::SETTINGS, false)],
+            &[(B_CC, ic::CLOSED_CAPTION, false), (B_SET, ic::SETTINGS, false), (B_AUDIO, ic::MUSIC_NOTE, self.audio_only)],
         ];
+        // mode audio seul : seulement pour une musique ou un podcast
+        let audio_ok = self.av_kind().0 || self.av_kind().1;
+        let g1: &[(usize, u32, bool)] = if audio_ok { groups[1] } else { &groups[1][..2] };
+        let groups = [groups[0], g1];
         let mut right = 1824.0;
         for g in groups.iter().rev() {
             let gw = 72.0 * g.len() as f32;
@@ -2865,6 +3066,7 @@ impl St {
             B_SAVE => Some("Enregistrer".into()),
             B_CC => Some("Sous-titres".into()),
             B_SET => Some("Paramètres".into()),
+            B_AUDIO => Some(if self.audio_only { "Revenir à la vidéo".into() } else { "Mode audio seul".into() }),
             B_PREV => Some("Vidéo précédente".into()),
             B_NEXT => Some("Vidéo suivante".into()),
             _ => None,
@@ -2876,8 +3078,11 @@ impl St {
                 B_DISLIKE => 1488.0,
                 B_COMM => 1560.0,
                 B_SAVE => 1632.0,
+                B_CC if audio_ok => 1644.0,
+                B_SET if audio_ok => 1716.0,
                 B_CC => 1716.0,
                 B_SET => 1788.0,
+                B_AUDIO => 1788.0,
                 B_PREV => 858.0,
                 _ => 1062.0,
             };
@@ -9882,13 +10087,42 @@ impl St {
         let lines: Vec<String> = lines.into_iter().rev().take(3).rev().collect();
         let a = gl.alpha;
         gl.alpha = 1.0;
-        let bottom = if raised { 620.0 } else { 1000.0 };
+        // style choisi dans les réglages : taille, couleur, fond, position
+        let px: u16 = match self.pref("cc_size") {
+            "s" => 30,
+            "l" => 50,
+            "xl" => 60,
+            _ => 40,
+        };
+        let col: Rgba = match self.pref("cc_color") {
+            "yellow" => [1.0, 0.92, 0.23, 1.0],
+            "cyan" => [0.3, 0.95, 1.0, 1.0],
+            "green" => [0.4, 1.0, 0.4, 1.0],
+            _ => WHITE,
+        };
+        let bg: Rgba = match self.pref("cc_bg") {
+            "full" => [0.0, 0.0, 0.0, 1.0],
+            "none" => [0.0; 4],
+            _ => [0.03, 0.03, 0.03, 0.75],
+        };
+        let lh = px as f32 * 1.45;
+        let base = match self.pref("cc_pos") {
+            "mid" => 800.0,
+            "top" => 140.0 + lh * lines.len() as f32,
+            _ => 1000.0,
+        };
+        let bottom = if raised && base > 620.0 { 620.0 } else { base };
         let n = lines.len();
         for (i, l) in lines.iter().enumerate() {
-            let w = gl.measure(l, 40, 1).min(1700.0);
-            let y = bottom - 58.0 * (n - 1 - i) as f32;
-            gl.rect(960.0 - w / 2.0 - 12.0, y - 44.0, w + 24.0, 58.0, [0.03, 0.03, 0.03, 0.75]);
-            gl.text(l, 960.0 - w / 2.0, y, 40, 1, WHITE, 1700.0);
+            let w = gl.measure(l, px, 1).min(1700.0);
+            let y = bottom - lh * (n - 1 - i) as f32;
+            if bg[3] > 0.0 {
+                gl.rect(960.0 - w / 2.0 - 12.0, y - px as f32 * 1.1, w + 24.0, lh, bg);
+            } else {
+                // sans fond : ombre portée pour rester lisible
+                gl.text(l, 960.0 - w / 2.0 + 2.0, y + 2.0, px, 1, [0.0, 0.0, 0.0, 0.9], 1700.0);
+            }
+            gl.text(l, 960.0 - w / 2.0, y, px, 1, col, 1700.0);
         }
         gl.alpha = a;
     }

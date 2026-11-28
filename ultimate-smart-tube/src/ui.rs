@@ -761,6 +761,9 @@ fn check_update(c: &Cfg, offered: &mut i64) {
     }
 }
 
+/// Largeur des miniatures demandées (réglage « Qualité des miniatures »).
+pub static THUMB_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(640);
+
 /// Miniatures 640x360 (le serveur réduit hq720) décodées en RVB hors du thread UI.
 fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
     loop {
@@ -769,7 +772,8 @@ fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
             Some(v) => format!("/v1/thumb?id={v}&s=1"),
             // couverture propre d'une playlist (adresse de l'image) : réduite par le serveur
             None if id.starts_with("https://") => format!("/v1/img?u={}&w=640&h=360", id.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()),
-            None => format!("/v1/thumb?id={id}&w=640"),
+            // qualité des miniatures (réglage) : 480 légère, 640 normale, 960 nette
+            None => format!("/v1/thumb?id={id}&w={}", THUMB_W.load(std::sync::atomic::Ordering::Relaxed)),
         };
         let Ok(b) = net::http(&srv, &path) else { continue };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
@@ -1005,6 +1009,16 @@ struct St {
     flush_tex: bool,
     /// aperçu vidéo muet de la carte sélectionnée
     pv: Option<yt::Prev>,
+    /// image par image en pause : (position visée en ms, début, en arrière)
+    fstep: Option<(i64, Instant, bool, bool)>,
+    /// mode audio seul (écran pochette) ; choisi à la main pour cette vidéo ; vidéo concernée
+    audio_only: bool,
+    /// économiseur d'écran : dernière touche, affiché depuis, écran gardé allumé (dernier rappel)
+    last_input: Instant,
+    saver: Option<Instant>,
+    saver_keep: Option<Instant>,
+    av_manual: bool,
+    av_for: Option<String>,
     /// carte sélectionnée au dernier dessin : (id, x, y, l, h de la miniature)
     foc_card: std::cell::RefCell<Option<(String, f32, f32, f32, f32)>>,
     /// cast : un téléphone pilote la TV ; position de départ demandée ; dernier état envoyé ; code affiché
@@ -2171,6 +2185,11 @@ impl St {
     }
 
     fn key(&mut self, k: i32) -> bool {
+        self.last_input = Instant::now();
+        // économiseur affiché : la touche le ferme seulement
+        if self.saver.take().is_some() {
+            return true;
+        }
         if self.sed.as_ref().is_some_and(|e| e.onb) {
             return self.key_sed(k);
         }
@@ -2613,8 +2632,15 @@ impl St {
             gl.text(label, bx + 7.0 + iw, by + 24.0, 23, 2, FOC, bw);
         }
         let col = if foc { FOC } else { TXT };
-        let n = gl.text_wrap(&it.title, x, y + h + 61.0, 46.0, 36, 2, col, w, 2).max(1);
-        let b = y + h + 61.0 + 46.0 * (n - 1) as f32 + 40.0;
+        // taille du texte des cartes (réglage) ; plus petit sur les petites cartes (4 par rangée)
+        let tz = match self.pref("card_text") {
+            "s" => 0.85,
+            "l" => 1.15,
+            _ => 1.0,
+        } * if w < 450.0 { 0.85 } else { 1.0 };
+        let (tp, lh) = ((36.0 * tz) as u16, 46.0 * tz);
+        let n = gl.text_wrap(&it.title, x, y + h + 61.0 * tz, lh, tp, 2, col, w, 2).max(1);
+        let b = y + h + 61.0 * tz + lh * (n - 1) as f32 + 40.0 * tz;
         // pas de chaîne (onglet d'une chaîne) : la 1re ligne est la méta, badges (« 4K ») devant elle (appli TV)
         let bare = it.meta.is_empty() && !it.ch.is_empty() && (it.ch.contains("vues") || it.ch.contains("il y a"));
         let (b, chl) = if bare { (b - 39.0, String::new()) } else { (b, it.ch.clone()) };
@@ -2661,7 +2687,14 @@ impl St {
         let ry = self.ay.v;
         // page de chaîne : l'en-tête occupe le haut tant qu'on est sur la première rangée
         let extra = if self.tab == 2 { 250.0 * (1.0 - ry.min(1.0)) } else { 0.0 };
-        let scale = |k: usize| 1.0 - (1.0 - SMALL) * (k as f32 - ry).abs().min(1.0);
+        // nombre de cartes par rangée (réglage) : taille des cartes de l'accueil et des abonnements
+        let dz = match self.pref("density") {
+            "2" => 1.2,
+            "3" => 0.78,
+            "4" => 0.575,
+            _ => 1.0,
+        };
+        let scale = |k: usize| dz * (1.0 - (1.0 - SMALL) * (k as f32 - ry).abs().min(1.0));
         // rangée de chaînes (rondes) ou de Shorts (verticaux) : taille fixe, comme l'appli TV
         // rangée de cartes carrées (YouTube Music) ou de jaquettes de jeux : taille fixe aussi
         let special = |k: usize| rows.get(k).map_or(0, |r| if r.items.iter().any(|x| x.id.len() == 24 && x.id.starts_with("UC")) { 1 } else if !r.items.is_empty() && r.items.iter().all(|x| x.short) { 2 } else if r.items.iter().any(|x| x.badges == "GAME" || x.badges.split(',').any(|b| b == "SQUARE")) { 3 } else { 0 });
@@ -2669,7 +2702,7 @@ impl St {
             (match special(k) {
                 1 | 3 => 656.0,
                 2 => 740.0,
-                _ => PITCH - CH * (1.0 - scale(k)),
+                _ => PITCH * dz.max(0.8) - CH * (dz - scale(k)) - CH * (1.0 - dz).max(0.0) * 0.6,
             }) + rows.get(k).map_or(0.0, yt::sub_dy)
         };
         let base = ry.floor().max(0.0) as usize;
@@ -2888,6 +2921,17 @@ impl St {
         }
         // icône du moment fort (croix directionnelle) chargée d'avance
         let dpad = self.dpad_tex(gl);
+        // mode audio seul : réglage automatique tant qu'on n'a pas choisi à la main pour cette vidéo
+        if self.av_for != self.playing_id {
+            self.av_for = self.playing_id.clone();
+            self.av_manual = false;
+        }
+        if !self.av_manual {
+            self.audio_only = self.audio_auto();
+        }
+        if self.audio_only && !self.reel {
+            self.draw_audio_only(gl);
+        }
         // Shorts : panneaux, menu Plus et menu de gauche dessinés par le lecteur de Shorts lui-même
         if self.reel {
             return self.draw_reel(gl);
@@ -3169,6 +3213,27 @@ impl St {
             gl.ox = 40.0 * (1.0 - k);
         }
         *self.foc_card.borrow_mut() = None;
+        if self.saver.is_some() {
+            return self.draw_saver(gl);
+        }
+        let tw = match self.pref("thumb_q") {
+            "light" => 480,
+            "sharp" => 960,
+            _ => 640,
+        };
+        if THUMB_W.swap(tw, std::sync::atomic::Ordering::Relaxed) != tw {
+            // qualité changée : miniatures redemandées
+            self.flush_tex = true;
+        }
+        gl.accent = match self.pref("accent") {
+            "red" => [1.0, 0.0, 0.2, 1.0],
+            "blue" => [0.24, 0.6, 1.0, 1.0],
+            "green" => [0.2, 0.85, 0.4, 1.0],
+            "purple" => [0.65, 0.4, 1.0, 1.0],
+            "orange" => [1.0, 0.6, 0.0, 1.0],
+            "yellow" => [1.0, 0.85, 0.2, 1.0],
+            _ => FOC,
+        };
         if self.sed.as_ref().is_some_and(|e| e.onb) {
             return self.draw_onb(gl);
         }
@@ -3276,6 +3341,13 @@ fn new_st(c: Cfg) -> St {
         sec: (0, 0, false),
         flush_tex: false,
         pv: None,
+        fstep: None,
+        audio_only: false,
+        last_input: Instant::now(),
+        saver: None,
+        saver_keep: None,
+        av_manual: false,
+        av_for: None,
         foc_card: std::cell::RefCell::new(None),
         cast_active: false,
         cast_wait: None,
@@ -4632,6 +4704,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
 
         st.page_row_more_tick();
         dirty |= st.tick_preview(animating);
+        dirty |= st.tick_fstep();
+        dirty |= st.tick_saver();
         dirty |= st.tick_live_speed();
         if st.cast_wait.is_some() && gl.is_some() && crate::vwin_ready() {
             let l = st.cast_wait.take().unwrap_or_default();

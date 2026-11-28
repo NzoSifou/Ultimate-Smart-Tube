@@ -139,6 +139,8 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
     }
     // nombre de commentaires et @identifiant de la chaîne (fiche façon appli TV)
     o.push_str(&format!("m {}\nh {}\n", num(&st["commentCount"]), clean(c["snippet"]["customUrl"].as_str().unwrap_or(""))));
+    // catégorie (10 = Musique) : mode audio seul proposé pour les musiques
+    o.push_str(&format!("k {}\n", sn["categoryId"].as_str().unwrap_or("")));
     for l in sn["localized"]["description"].as_str().or(sn["description"].as_str()).unwrap_or("").lines() {
         o.push_str("D ");
         o.push_str(&clean(l));

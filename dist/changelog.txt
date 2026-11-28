@@ -1,7 +1,7 @@
-- Accueil : cartes carrées (YouTube Music) et jaquettes de jeux à leur vraie forme.
-- Recherche : la rangée du dessous s'appelle « Depuis les recherches recommandées », comme l'appli officielle.
-- Aperçu vidéo aussi sur les cartes de directs.
-- SponsorBlock, moment fort : icône de la flèche du haut + « pour y accéder » dans les réglages, et « Moment fort »
-  avec cette icône sur la barre de lecture ; la couleur choisie est enfin appliquée.
-- SponsorBlock : la palette contient toutes les couleurs d'origine (violet de « Remplissage, digression »…).
-- À regarder plus tard et Playlists (menu) : les cartes restent en place, la sélection se déplace.
+- Recherche : les Shorts que YouTube donne comme des vidéos sont reconnus et rangés avec les Shorts.
+- Image par image en pause : CH+ / Page+ image suivante, CH- / Page- image précédente.
+- Mode audio seul : bouton ♪ dans le lecteur pour les musiques et podcasts (vignette, titre, chaîne ; le même
+  bouton revient à la vidéo) ; réglage « Mode audio seul automatique ».
+- Personnalisation : couleur d'accent du cadre de sélection, cartes par rangée (2, 3 ou 4), taille du texte des
+  cartes, qualité des miniatures, sous-titres (taille, couleur, fond, position).
+- Économiseur d'écran : les vidéos des abonnements défilent en grand après 2, 5 ou 10 min sans toucher à rien.
