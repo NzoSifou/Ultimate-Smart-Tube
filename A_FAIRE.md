@@ -680,6 +680,31 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Optimisation (avant-dernière étape de la v1, 29 nov., version 1.0.0.0-dev.1129.0021) :
+- [ ] Bug : la vidéo mettait très longtemps à repartir après une avance rapide (il fallait pause puis lecture).
+  Cause : l'avance rapide met la vidéo en pause ; le fil du son restait bloqué à écrire dans la sortie en pause
+  et ne voyait pas le saut. Corrigé (l'écriture s'interrompt au saut). Mesuré : image ~0,2 s, son ~0,1 s après.
+- [ ] Après chaque saut : l'ancienne correspondance du son remettait l'horloge à l'ancienne position (images
+  jetées 1 à 4 s) ; vider la sortie son laissait la position du pilote de la TV en retard (+0,35 s à chaque
+  saut) : sortie son neuve à chaque saut (son entendu ~0,12 s après). Horloge provisoire à la reprise (l'image
+  ne reste plus figée en attendant le 1er horodatage), rattrapage du décodeur (horloge gelée le temps qu'il
+  rattrape), avance vidéo ≈ 1,6 s du débit avant le son, attente de données plus courte (≈ 3 s de débit).
+- [ ] Avance rapide aux flèches : position calée sur l'image clé la plus proche (2,5 s au plus ; chapitres et
+  moment fort restent précis) : plus de décodage de toutes les images depuis la clé précédente (jusqu'à 1,2 s
+  en 4K AV1). Son : trames avant la cible sautées sans décodage (le fragment en faisait décoder ~20 s).
+- [ ] Dessin : table des glyphes en hachage rapide, découpe des titres sans re-mesure, atlas 2048, caractères
+  courants préparés pendant les temps morts ; miniatures décodées en RVBA (plus de conversion du pilote au
+  1er affichage) et envoyées au GPU 3 par trame (plus de trame lente en rafale). Préparation d'une trame :
+  3-4 ms → ~1 ms en moyenne. Mesure gardée dans le journal (« perf : … » toutes les 2 s d'animation).
+- [ ] Rubriques du menu (Bibliothèque, Historique, Jeux vidéo…) : page en cache affichée tout de suite même
+  périmée, rechargée derrière (même carte sélectionnée à l'arrivée) ; toutes préchargées 3 s après la 1re
+  grille. 6 téléchargements de miniatures en parallèle (au lieu de 3).
+- [ ] Serveur : miniatures de chaque page envoyée à une TV préparées d'avance (6 ouvriers) : 2 ms au lieu de
+  ~120 ms quand la TV les demande.
+- [ ] Shorts : début des flux du Short suivant préchargé pendant qu'on regarde le courant (~0,45 s au lieu de
+  ~0,6 s). Piste plus tard : garder le décodeur d'un Short à l'autre (même format), ~0,15 s de mieux.
+- Vérifié sur la TV (compte Nzo Serveur) : sauts avant / arrière en 4K AV1, pause / lecture, Shorts, mesures.
+
 Demandes du 28 nov., 22 h 45 (version 1.0.0.0-dev.1128.2254) :
 - [ ] Lier la session web, session déjà liée : avatar du compte + pseudo dans le bouton (plus de texte dessous) ;
   survolé : « NzoSifou · Re-lier ? », OK ouvre le QR code comme avant ; « Liée : … » gardé dans la liste.
