@@ -170,6 +170,9 @@ fn tile(t: &Value) -> Option<Tile> {
     // jeu (« Top des jeux en direct ») : jaquette verticale ; th = son adresse, badge « GAME »
     let mut th = String::new();
     let mut badges = badges;
+    if chan.is_some() && std::env::var("UT_DBG").is_ok() || chan.is_some() && text(&md["title"]).starts_with("Grand Theft") {
+        println!("DBG tuile chaîne style={} hd={}", t["style"], hd.to_string().chars().take(900).collect::<String>());
+    }
     if chan.is_some() {
         if let Some(x) = hd["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()) {
             let (w, h) = (x["width"].as_u64().unwrap_or(0), x["height"].as_u64().unwrap_or(0));
