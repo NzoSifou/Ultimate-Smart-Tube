@@ -1188,7 +1188,10 @@ fn day_label(day: i64, today: i64) -> String {
 
 /// Historique du compte par jour (session web) : « T Historique », une rangée par jour (« r TAB libellé » + cartes,
 /// la plus récente à gauche), « C jeton » s'il y a une suite. `q` : recherche dans l'historique ; `cont` : page suivante.
-pub fn page(dev: &str, c: &str, q: &str, cont: &str) -> Result<String, String> {
+/// Filtres de l'historique (bouton « Tout » de l'appli TV) : Tout, Musique, Shorts, Podcasts, Vidéos.
+pub const HIST_FILTERS: [&str; 5] = ["", "oggECgIIAQ==", "oggECgIQAQ==", "oggECgIoAQ==", "oggECgIgAQ=="];
+
+pub fn page(dev: &str, c: &str, q: &str, cont: &str, f: usize) -> Result<String, String> {
     let t0 = Instant::now();
     let c = session(dev, c)?;
     let mut body = if !cont.is_empty() {
@@ -1199,12 +1202,12 @@ pub fn page(dev: &str, c: &str, q: &str, cont: &str) -> Result<String, String> {
     if !q.is_empty() && cont.is_empty() {
         body["query"] = json!(q);
     }
+    if cont.is_empty() && f > 0 && f < HIST_FILTERS.len() {
+        body["params"] = json!(HIST_FILTERS[f]);
+    }
     let v = innertube("browse", &c, body)?;
     if logged_out(&v) {
         return Err("session web non connectée (cookies expirés)".into());
-    }
-    if cont.is_empty() && q.is_empty() {
-        dbg_hist(&v, "");
     }
     let (mut days, mut next) = crate::home::web_history(&v);
     // au premier affichage, assez de jours pour remplir l'écran et anticiper le défilement
@@ -1395,20 +1398,3 @@ mod tests {
     }
 }
 
-/// TEMPORAIRE : structure des filtres et boutons de la page d'historique du site.
-pub fn dbg_hist(v: &Value, path: &str) {
-    match v {
-        Value::Object(m) => {
-            for (k, x) in m {
-                if k.contains("chip") || k.contains("Chip") || k == "buttonRenderer" || k == "buttonViewModel" || k.contains("feedFilter") || k.contains("Toggle") {
-                    let s = x.to_string();
-                    println!("DBGH {path}/{k} : {}", s.chars().take(700).collect::<String>());
-                } else {
-                    dbg_hist(x, &format!("{path}/{k}"));
-                }
-            }
-        }
-        Value::Array(a) => a.iter().for_each(|x| dbg_hist(x, path)),
-        _ => {}
-    }
-}

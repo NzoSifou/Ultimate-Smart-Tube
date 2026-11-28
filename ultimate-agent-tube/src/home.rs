@@ -1094,9 +1094,6 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
         None => json!({"context": ctx(), "browseId": b}),
     };
     let v = browse(&tok, body)?;
-    if b == "FEhistory" {
-        let _ = std::fs::write("data/dbg_fehistory.json", v["contents"]["tvBrowseRenderer"]["content"]["tvSurfaceContentRenderer"]["header"].to_string());
-    }
     let mut rest = None;
     let mut o = String::with_capacity(64 << 10);
     // onglet de chaîne : boutons de tri (« Les plus récentes », « Populaires »…) : « K titre TAB params TAB choisi »

@@ -502,7 +502,7 @@ fn handle(mut s: TcpStream) {
         "/v1/history/page" => dev(&q).and_then(|d| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
             let c = pct(q.get("c").copied().unwrap_or(""));
-            if s.len() > 200 || c.len() > 4000 || c.contains(['\n', '\r', '\t']) { Err("paramètre invalide".into()) } else { history::page(d, &body_in, &s, &c) }
+            if s.len() > 200 || c.len() > 4000 || c.contains(['\n', '\r', '\t']) { Err("paramètre invalide".into()) } else { history::page(d, &body_in, &s, &c, q.get("f").and_then(|f| f.parse().ok()).unwrap_or(0)) }
         }),
         // QR code d'une adresse (écran d'ajout de compte : google.com/device avec le code)
         "/v1/qr" => {
