@@ -1,3 +1,2 @@
-- Onglets de chaîne : plus de miniatures grises dans la grille, une seule sélection, OK sur le tri actif descend sur la première vidéo
-- Changement de tri : seules les vidéos se rechargent, en glissant dans le sens du bouton choisi
-- Squelettes des grilles : 3 vidéos ou 5 Shorts par rangée, titre et boutons de tri
+- Onglets de chaîne : plus de glissement au changement de tri
+- Onglet Vidéos : les boutons de tri apparaissent en squelette pendant le chargement

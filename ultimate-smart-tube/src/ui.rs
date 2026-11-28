@@ -1263,8 +1263,6 @@ struct St {
     chan_tab_ret: Option<(usize, Vec<usize>)>,
     /// bouton de tri sélectionné (page d'onglet de chaîne), None : la grille a la main
     lchip: Option<usize>,
-    /// tri changé : glissement des vidéos (début, sens : -1 vers la gauche choisi, 1 vers la droite)
-    sort_slide: Option<(Instant, f32)>,
     /// SponsorBlock : fenêtre « OK pour passer » (segment, début, fin, catégorie), son coupé, page de réglages
     /// (rangée, colonne, menu ouvert : 0 aucun / 1 actions / 2 couleurs, choix dans le menu)
     sb_prompt: Option<(usize, i64, i64, String)>,
@@ -1540,8 +1538,7 @@ impl St {
             self.seti_at = Instant::now();
         }
         let mut any = self.page_at.elapsed() < Duration::from_millis(280)
-            || self.seti_at.elapsed() < Duration::from_millis(300)
-            || self.sort_slide.is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(340));
+            || self.seti_at.elapsed() < Duration::from_millis(300);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
             | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | (self.reel && !self.reel_ready()) | self.arsel.step(dt, 0.3) | self.arscr.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
@@ -3542,7 +3539,6 @@ fn new_st(c: Cfg) -> St {
         chan_about: false,
         chan_tab_ret: None,
         lchip: None,
-        sort_slide: None,
         sb_prompt: None,
         sb_muted: false,
         hidden: HashMap::new(),
@@ -4398,11 +4394,6 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             st.pcache.insert(b.clone(), (Instant::now(), pc));
                         }
                         if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
-                            if let Some((t, d)) = st.sort_slide {
-                                if t.elapsed() < Duration::from_secs(10) {
-                                    st.sort_slide = Some((Instant::now(), d));
-                                }
-                            }
                             st.reset_focus();
                             // sous-page vide : la flèche retour est sélectionnée (OK suffit pour revenir)
                             if st.lib_sub() && st.rows().iter().all(|r| r.items.is_empty()) {
