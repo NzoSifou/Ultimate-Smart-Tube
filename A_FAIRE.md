@@ -680,6 +680,23 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., 21 h 20 (version 1.0.0.0-dev.1128.2122) :
+- [x] Validé le 28 nov. : Shorts de la recherche, mode audio seul, couleur d'accent, taille du texte des cartes,
+  qualité des miniatures, économiseur (déclenchement).
+- [ ] Image par image : avançait de plusieurs images et repartait seul (bascule play_pause après une recherche
+  qui relançait déjà). Maintenant : recherche précise sur l'image voisine (depuis la dernière image montrée),
+  lecture puis pause explicites (pause_now). Journal : 31,883 → 31,900 → 31,883 s, reste en pause. ~1 s par pas
+  (décodage depuis l'image clé).
+- [ ] Mode audio seul automatique : 3 choix (toutes les musiques, tous les podcasts, les deux) + Désactivé.
+- [ ] 4 cartes par rangée : la 4e carte manquait en avançant (cartes dessinées jusqu'à +7).
+- [ ] Paramètres → Sections du menu : la liste défile (16 sections dépassaient de l'écran).
+- [ ] Qualité des miniatures : « Auto » par défaut (débit moyen des miniatures : > 1,5 Mo/s nette, < 300 Ko/s
+  légère, entre 600 Ko/s et 1,2 Mo/s normale).
+- [ ] Valeurs par défaut : les nouveaux réglages (et « launcher ») n'avaient pas d'entrée dans PREF_DEF, donc rien
+  n'était coché ; ajoutées. Tous les autres réglages en avaient déjà une.
+- [ ] Économiseur pixelisé : le serveur réduisait toute image i.ytimg.com/vi/ en 336×188 (prévu pour les
+  chapitres) ; seulement quand la taille demandée est petite (≤ 336).
+
 Retours du 28 nov., 20 h 30 (version 1.0.0.0-dev.1128.2030) :
 - [x] Validé le 28 nov. : toute la liste « à tester » du 28 nov. (Shorts arrondis + roue, menu, squelettes,
   Passages, « Uniquement sur YouTube Music », aperçus partout, logo Music, Shorts séparés (sauf recherche), À
