@@ -370,7 +370,7 @@ pub(super) fn row_icon(t: &str) -> (Option<&str>, &str) {
 
 /// Rangée avec sous-titre (titre « \u{2} » sous-titre) : ses cartes descendent de 21 px (appli TV).
 pub(super) fn sub_dy(r: &Row) -> f32 {
-    if r.title.contains('\u{2}') {
+    if r.title.contains('\u{2}') && !r.title.starts_with('\u{6}') {
         12.0
     } else {
         0.0
@@ -4296,8 +4296,14 @@ impl St {
         }
         let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id);
         if pv {
-            // aperçu : le centre de la vidéo dans le carré (plan vidéo placé par tick_preview)
+            // aperçu : le centre de la vidéo dans le carré (plan vidéo placé par tick_preview), pochette fondue
             gl.punch(x, y, d, d, 16.0);
+            let a = self.pv_fade();
+            if a > 0.0 {
+                if let Some(&t) = self.avatars.get(&it.th).or_else(|| self.tex.get(&it.th)) {
+                    gl.rimage(t, x, y, d, d, 16.0, a);
+                }
+            }
         } else {
             match self.avatars.get(&it.th).or_else(|| self.tex.get(&it.th)) {
                 Some(&t) => gl.rimage(t, x, y, d, d, 16.0, 1.0),
@@ -4484,14 +4490,28 @@ impl St {
     /// Titre de rangée ; la rangée « Shorts » a le logo devant, comme l'appli TV.
     pub(super) fn row_title(gl: &mut Gl, row: &Row, x: f32, ty: f32, foc: bool) {
         let c = if foc { FOC } else { [0.87, 0.87, 0.87, 1.0] };
+        // vidéos sous leur rangée de Shorts (split_push) : pas de titre
+        if row.title.starts_with('\u{6}') {
+            return;
+        }
         // icône de la rangée (dessinée par l'appelant, voir row_icon) : le titre commence 72 px plus loin
         if let (Some(_), t) = row_icon(&row.title) {
             let r2 = Row { title: t.to_owned(), items: vec![] };
             return Self::row_title(gl, &r2, x + 72.0, ty, foc);
         }
         if !row.items.is_empty() && row.items.iter().all(|x| x.short) {
-            gl.icon(ic::SHORTS, x + 27.0, ty - 13.0, 36, false, c);
-            gl.text(&row.title, x + 54.0, ty, 30, 1, c, 1500.0);
+            // rangée de Shorts : logo devant le titre (sous-titre éventuel dessous, comme les autres rangées)
+            match row.title.split_once('\u{2}') {
+                Some((t, sub)) => {
+                    gl.icon(ic::SHORTS, x + 27.0, ty - 37.0, 36, false, c);
+                    gl.text(t, x + 54.0, ty - 24.0, 30, 1, c, 1500.0);
+                    gl.text(sub, x, ty + 10.0, 22, 0, [0.67, 0.67, 0.67, 1.0], 1600.0);
+                }
+                None => {
+                    gl.icon(ic::SHORTS, x + 27.0, ty - 13.0, 36, false, c);
+                    gl.text(&row.title, x + 54.0, ty, 30, 1, c, 1500.0);
+                }
+            }
         } else if let Some((t, sub)) = row.title.split_once('\u{2}') {
             // titre et sous-titre (« Recommandations » / « Basées sur vos abonnements… ») : le titre remonte de
             // 24 px, le sous-titre en dessous, les cartes descendent de 12 px (appli TV, mesuré)
@@ -5836,7 +5856,8 @@ impl St {
         let rows = page.rows;
         // historique : la rangée des vidéos d'un jour (sans titre) suit de près celle de ses Shorts
         let hist = page.b == "FEhistory";
-        let tight = |r: &Row| if hist && r.title.is_empty() { 110.0 } else { 0.0 };
+        // vidéos d'un jour (Historique) ou vidéos sous leur rangée de Shorts : rangée rapprochée
+        let tight = |r: &Row| if (hist && r.title.is_empty()) || r.title.starts_with('\u{6}') { 110.0 } else { 0.0 };
         let pitch = |r: &Row| {
             if r.items.iter().all(|x| x.id.starts_with("FE")) {
                 270.0
@@ -5876,7 +5897,7 @@ impl St {
                 continue;
             }
             let foc_row = r == self.r && !self.rail && self.hbar == 0;
-            if !row.title.is_empty() {
+            if !row.title.is_empty() && !row.title.starts_with('\u{6}') {
                 if let (Some(u), t) = row_icon(&row.title) {
                     let u = u.to_owned();
                     self.want_img_sized(&u, 88, 88);
@@ -6122,6 +6143,13 @@ impl St {
         }
     }
 
+    /// Opacité de la miniature au-dessus de l'aperçu : 1 jusqu'à ce que la première image soit sûrement affichée
+    /// (120 ms après « prête »), puis fondu de 280 ms vers la vidéo (comme l'appli TV : pas d'écran noir).
+    pub(super) fn pv_fade(&self) -> f32 {
+        let ms = self.pv.as_ref().and_then(|p| p.shown_at).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+        1.0 - ((ms - 120.0) / 280.0).clamp(0.0, 1.0)
+    }
+
     pub(super) fn tick_preview(&mut self, animating: bool) -> bool {
         let ok = self.pref_where("preview")
             && self.playing.is_none()
@@ -6150,7 +6178,8 @@ impl St {
             }
             // barre de progression de l'aperçu : redessin deux fois par seconde (barres d'un carré : en continu)
             let sq = self.cur().is_some_and(|c| c.badges.split(',').any(|b| b == "SQUARE"));
-            if p.shown && p.drawn.is_none_or(|t| t.elapsed() >= Duration::from_millis(if sq { 33 } else { 500 })) {
+            let fading = p.shown_at.is_some_and(|t| t.elapsed() < Duration::from_millis(450));
+            if p.shown && p.drawn.is_none_or(|t| t.elapsed() >= Duration::from_millis(if fading { 16 } else if sq { 33 } else { 500 })) {
                 self.pv.as_mut().unwrap().drawn = Some(Instant::now());
                 return true;
             }
@@ -6909,11 +6938,13 @@ impl St {
         let (r, c) = (self.r, self.cols.get(self.r).copied().unwrap_or(0));
         let Some(p) = self.lstack.last_mut() else { return };
         let Some(row) = p.rows.get(r) else { return };
-        if c + 8 < row.items.len() || p.rbusy.contains(&row.title) {
+        // rangée coupée en Shorts / vidéos : la suite est celle de la rangée d'origine
+        let t = row.title.trim_start_matches('\u{6}').to_owned();
+        if c + 8 < row.items.len() || p.rbusy.contains(&t) {
             return;
         }
-        let Some(tok) = p.rmore.get(&row.title).cloned() else { return };
-        let (b, t) = (p.b.clone(), row.title.clone());
+        let Some(tok) = p.rmore.get(&t).cloned() else { return };
+        let b = p.b.clone();
         p.rbusy.insert(t.clone());
         fetch_page_row_more(&self.c, &b, &t, &tok);
     }
@@ -10756,8 +10787,14 @@ impl St {
             *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, w, h));
         }
         if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
-            // aperçu du Short dans sa carte
+            // aperçu du Short dans sa carte, miniature fondue
             gl.punch(x, y, w, h, 13.0);
+            let a = self.pv_fade();
+            if a > 0.0 {
+                if let Some(&t) = self.tex.get(&format!("s/{}", it.id)) {
+                    gl.rimage(t, x, y, w, h, 13.0, a);
+                }
+            }
         } else {
             match self.tex.get(&format!("s/{}", it.id)) {
                 Some(&t) => gl.rimage(t, x, y, w, h, 13.0, 1.0),

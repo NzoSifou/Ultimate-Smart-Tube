@@ -150,6 +150,12 @@ pub struct Item {
     pub badges: String,
 }
 
+/// Page dont les rangées séparent Shorts et vidéos : page du menu (pas une sous-page en grille, `i` = sa place dans
+/// la pile), sauf l'Historique (rangées par jour), À regarder plus tard et les onglets « id~params ».
+fn split_page(b: &str, i: Option<usize>) -> bool {
+    i == Some(0) && b.starts_with("FE") && b != "FEhistory" && !b.contains('~')
+}
+
 /// Dernière rangée d'une rubrique : la tuile « Actualiser » (recharge la page).
 fn refresh_row() -> Row {
     Row { title: String::new(), items: vec![Item { id: "FErefresh".into(), ..Default::default() }] }
@@ -198,6 +204,57 @@ pub fn hist_push(rows: &mut Vec<Row>, r: Row) -> Option<usize> {
         }
     }
     ins
+}
+
+/// Rangée qui mêle Shorts et vidéos (Bibliothèque, Actualités, Sport…) : deux rangées, d'abord les Shorts
+/// (cartes verticales, avec le titre), puis les vidéos juste dessous (titre « \u{6}titre », non affiché, rangée
+/// rapprochée comme dans l'Historique). Les Shorts présentés en 16:9 (REEL) deviennent verticaux. Sert aussi à la
+/// suite d'une rangée (défilement sans fin) : les cartes rejoignent leurs rangées.
+pub fn split_push(rows: &mut Vec<Row>, r: Row) {
+    let t = r.title.trim_start_matches('\u{6}').to_owned();
+    let (mut s, v): (Vec<Item>, Vec<Item>) = r.items.into_iter().partition(|x| x.short || x.badges.starts_with("REEL"));
+    for x in &mut s {
+        x.short = true;
+        // marque interne (Short en 16:9) : pas un badge à afficher sur la carte verticale
+        if let Some(rest) = x.badges.strip_prefix("REEL") {
+            x.badges = rest.trim_start_matches(',').to_owned();
+        }
+    }
+    let vt = format!("\u{6}{t}");
+    let all_s = |x: &Row| !x.items.is_empty() && x.items.iter().all(|i| i.short);
+    let si = rows.iter().position(|x| x.title == t && all_s(x));
+    let mut vi = rows.iter().position(|x| x.title == vt || (x.title == t && !all_s(x)));
+    // titre vide ou rangée sans mélange (nouvelle) : telle quelle
+    if t.is_empty() || (si.is_none() && vi.is_none() && (s.is_empty() || v.is_empty())) {
+        let mut r = Row { title: t, items: s };
+        r.items.extend(v);
+        match rows.iter_mut().find(|x| !x.title.is_empty() && x.title == r.title) {
+            Some(x) => x.items.extend(r.items),
+            None => rows.push(r),
+        }
+        return;
+    }
+    if !s.is_empty() {
+        match (si, vi) {
+            (Some(i), _) => rows[i].items.extend(s),
+            (None, Some(i)) => {
+                rows[i].title = vt.clone();
+                rows.insert(i, Row { title: t.clone(), items: s });
+                vi = Some(i + 1);
+            }
+            (None, None) => rows.push(Row { title: t.clone(), items: s }),
+        }
+    }
+    let si = rows.iter().position(|x| x.title == t && all_s(x));
+    if !v.is_empty() {
+        match vi {
+            Some(i) => rows[i].items.extend(v),
+            None => match si {
+                Some(i) => rows.insert(i + 1, Row { title: vt, items: v }),
+                None => rows.push(Row { title: t, items: v }),
+            },
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -2404,8 +2461,21 @@ impl St {
                 }
                 let vw = h * 9.0 / 16.0;
                 gl.punch(x + (w - vw) / 2.0, y, vw, h, 0.0);
+                let a = self.pv_fade();
+                if a > 0.0 {
+                    if let Some(&t) = self.tex.get(&format!("s/{}", it.id)) {
+                        gl.rimage(t, x + (w - vw) / 2.0, y, vw, h, 0.0, a);
+                    }
+                }
             } else {
                 gl.punch(x, y, w, h, RAD);
+                // fondu de la miniature vers la vidéo (première image affichée dessous)
+                let a = self.pv_fade();
+                if a > 0.0 {
+                    if let Some(&t) = self.tex.get(if pl || (mix && it.th.starts_with("http")) { &it.th } else { &it.id }) {
+                        gl.rimage(t, x, y, w, h, RAD, a);
+                    }
+                }
             }
             if foc {
                 gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
@@ -4019,9 +4089,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         } else {
                             p.rmore.insert(title.clone(), next);
                         }
-                        if let Some(r) = p.rows.iter_mut().find(|r| r.title == title) {
-                            let have: HashSet<String> = r.items.iter().map(|x| x.id.clone()).collect();
-                            r.items.extend(add.into_iter().filter(|x| !have.contains(&x.id)));
+                        let vt = format!("\u{6}{title}");
+                        let have: HashSet<String> = p.rows.iter().filter(|r| r.title == title || r.title == vt).flat_map(|r| r.items.iter().map(|x| x.id.clone())).collect();
+                        let add: Vec<Item> = add.into_iter().filter(|x| !have.contains(&x.id)).collect();
+                        if split_page(&b, Some(0)) {
+                            split_push(&mut p.rows, Row { title: title.clone(), items: add });
+                        } else if let Some(r) = p.rows.iter_mut().find(|r| r.title == title) {
+                            r.items.extend(add);
                         }
                         let pc = p.clone();
                         if b.starts_with("FE") {
@@ -4070,6 +4144,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             hist_push(&mut h, r);
                         }
                         rows = h;
+                    } else if split_page(&b, st.lstack.iter().position(|p| p.b == b)) {
+                        // Shorts au-dessus des vidéos (Bibliothèque, rubriques)
+                        let mut h = Vec::with_capacity(rows.len() * 2);
+                        for r in rows {
+                            split_push(&mut h, r);
+                        }
+                        rows = h;
                     }
                     // rubrique entière (pas de suite) : tuile « Actualiser » en dernière rangée (appli TV)
                     if b.starts_with("FEtopics_") && more.is_empty() && !rows.is_empty() {
@@ -4078,11 +4159,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
                         // mix ouvert depuis sa carte : la vidéo de son image en premier (comme l'appli TV)
                         if let Some(seed) = p.pre.as_ref().and_then(|x| yt::mix_seed(&x.th)) {
-                            if let Some(r) = rows.iter_mut().find(|r| r.items.iter().any(|x| x.id == seed)) {
-                                if let Some(i) = r.items.iter().position(|x| x.id == seed) {
-                                    let it = r.items.remove(i);
-                                    r.items.insert(0, it);
-                                }
+                            // (une rangée par vidéo dans la réponse : la vidéo passe en tête de la première rangée)
+                            if let Some(ri) = rows.iter().position(|r| r.items.iter().any(|x| x.id == seed)) {
+                                let i = rows[ri].items.iter().position(|x| x.id == seed).unwrap_or(0);
+                                let it = rows[ri].items.remove(i);
+                                rows[0].items.insert(0, it);
+                                rows.retain(|r| !r.items.is_empty() || !r.title.is_empty());
                             }
                         }
                         p.rows = rows;
