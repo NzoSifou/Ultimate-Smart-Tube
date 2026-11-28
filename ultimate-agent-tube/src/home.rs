@@ -646,6 +646,61 @@ fn call(ep: &str, tok: &str, body: Value) -> Result<Value, String> {
     serde_json::from_str(&s).map_err(|e| e.to_string())
 }
 
+/// Historique par le compte TV (OAuth), comme SmartTube : utilisé quand YouTube refuse la lecture à la session
+/// web du compte (« La page doit être actualisée »). Par TV : (vidéo, adresse watchtime, cpn, dernière position).
+static TVTRACK: Mutex<Option<HashMap<String, (String, String, String, f64)>>> = Mutex::new(None);
+
+pub fn history_tv(a: &Acct, dev: &str, v: &str, t: f64, d: f64, seg: Option<f64>) -> Result<String, String> {
+    let tok = acct::token(a)?;
+    let get = |u: &str| -> Result<(), String> {
+        let r = agent().get(u).header("Authorization", &format!("Bearer {tok}")).header("User-Agent", TV_UA).call().map_err(|e| e.to_string())?;
+        if r.status().as_u16() >= 400 {
+            return Err(format!("suivi : HTTP {}", r.status()));
+        }
+        Ok(())
+    };
+    let known = TVTRACK.lock().unwrap().get_or_insert_default().get(dev).is_some_and(|x| x.0 == v);
+    if !known {
+        let p = call("player", &tok, json!({"context": ctx(), "videoId": v, "racyCheckOk": true, "contentCheckOk": true}))?;
+        let pt = &p["playbackTracking"];
+        let pb = pt["videostatsPlaybackUrl"]["baseUrl"].as_str().ok_or_else(|| format!("pas d'adresse de suivi TV ({})", p["playabilityStatus"]["status"]))?;
+        let wt = pt["videostatsWatchtimeUrl"]["baseUrl"].as_str().unwrap_or("").to_owned();
+        let cpn: String = {
+            const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let mut x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 | 1;
+            (0..16)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    A[(x & 63) as usize] as char
+                })
+                .collect()
+        };
+        get(&format!("{pb}&ver=2&cpn={cpn}&cmt={t:.3}&len={d:.3}"))?;
+        println!("historique {dev} : {v} ajoutée à l'historique (compte TV)");
+        let mut g = TVTRACK.lock().unwrap();
+        let m = g.get_or_insert_default();
+        if m.len() > 200 {
+            m.clear();
+        }
+        m.insert(dev.to_owned(), (v.to_owned(), wt, cpn, t));
+        return Ok("ok\n".into());
+    }
+    let (wt, cpn, last) = {
+        let mut g = TVTRACK.lock().unwrap();
+        let e = g.get_or_insert_default().get_mut(dev).ok_or("suivi perdu")?;
+        let last = e.3;
+        e.3 = t;
+        (e.1.clone(), e.2.clone(), last)
+    };
+    if !wt.is_empty() {
+        let st = seg.unwrap_or(last).min(t);
+        get(&format!("{wt}&ver=2&cpn={cpn}&cmt={t:.3}&st={st:.3}&et={t:.3}&len={d:.3}"))?;
+    }
+    Ok("ok\n".into())
+}
+
 fn ctx() -> Value {
     json!({"client": {"clientName": "TVHTML5", "clientVersion": tv_ver(), "userAgent": TV_UA, "hl": "fr", "gl": "FR"}})
 }

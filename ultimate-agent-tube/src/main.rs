@@ -497,7 +497,12 @@ fn handle(mut s: TcpStream) {
             // s : début du morceau regardé quand il ne suit pas le précédent (après un saut)
             let s = q.get("s").and_then(|v| v.parse::<f64>().ok());
             // f=1 : la TV quitte la vidéo (envoi final du lecteur web)
-            history::report(d, &body_in, vid(&q)?, f("t"), f("d"), q.get("p") == Some(&"1"), s, q.get("f") == Some(&"1"))
+            let v = vid(&q)?;
+            match history::report(d, &body_in, v, f("t"), f("d"), q.get("p") == Some(&"1"), s, q.get("f") == Some(&"1")) {
+                // session web refusée par YouTube pour la lecture : historique par le compte TV
+                Err(e) if e.contains("UNPLAYABLE") => acct_of(&q).and_then(|a| home::history_tv(&a, d, v, f("t"), f("d"), s)),
+                r => r,
+            }
         }),
         "/v1/history/page" => dev(&q).and_then(|d| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
