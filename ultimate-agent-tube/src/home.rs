@@ -1207,6 +1207,9 @@ pub fn page(a: &Acct, b: &str) -> Result<String, String> {
             o.push_str(&format!("D {}\n", clean(&d)));
         }
     }
+    if b.starts_with("FEtopics_") {
+        let _ = std::fs::write(format!("data/dbg_{b}.json"), v.to_string());
+    }
     let (mut rows, mut sec) = shelves(&v);
     // rubriques (Jeux vidéo, Musique…) : rangées suivantes, comme en descendant dans l'appli TV
     if !rows.is_empty() && params.is_none() {
