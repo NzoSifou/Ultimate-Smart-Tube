@@ -121,10 +121,57 @@ pub struct Gl {
     ax: i32,
     ay: i32,
     arow: i32,
-    glyphs: HashMap<(char, u16, u8), Glyph>,
+    glyphs: HashMap<(char, u16, u8), Glyph, FxBuild>,
+    /// tailles de texte déjà vues, et celles dont les caractères courants restent à préparer (index du suivant)
+    sizes: std::collections::HashSet<(u16, u8), FxBuild>,
+    warm_q: Vec<(u16, u8, usize)>,
+    /// mesure : temps passé dans present() (envoi + échange des tampons) à la dernière trame
+    pub t_present: std::time::Duration,
 }
 
-const AT: i32 = 1024;
+const AT: i32 = 2048;
+/// atlas couleur (emoji, RVBA avec mipmaps) : 1024 suffit
+const CAT: i32 = 1024;
+/// Caractères préparés d'avance (temps morts) pour chaque taille de texte utilisée : plus de trame lente à la
+/// première apparition d'un texte.
+const WARM_CHARS: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~àâäçéèêëîïôöùûüÿœæÀÂÇÉÈÊËÎÏÔÖÙÛÜŒ…«»’•·–—€°";
+
+/// Hachage rapide (FxHash) pour la table des glyphes : consultée des milliers de fois par trame.
+#[derive(Default, Clone, Copy)]
+pub struct Fx(u64);
+impl std::hash::Hasher for Fx {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, b: &[u8]) {
+        for &x in b {
+            self.0 = (self.0.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, x: u8) {
+        self.0 = (self.0.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    #[inline]
+    fn write_u16(&mut self, x: u16) {
+        self.0 = (self.0.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    #[inline]
+    fn write_u32(&mut self, x: u32) {
+        self.0 = (self.0.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    #[inline]
+    fn write_u64(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    #[inline]
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+}
+pub type FxBuild = std::hash::BuildHasherDefault<Fx>;
 /// flottants par sommet : position 2, uv 2, couleur 4, local+taille 4, rayon+contour 2
 const VF: usize = 14;
 
@@ -232,7 +279,10 @@ impl Gl {
                 ax: 1,
                 ay: 1,
                 arow: 0,
-                glyphs: HashMap::new(),
+                glyphs: HashMap::default(),
+                sizes: Default::default(),
+                warm_q: Vec::new(),
+                t_present: std::time::Duration::ZERO,
             };
             // 5 : police à chasse fixe (notes de version), Roboto si absente
             let mono = font("/system/fonts/DroidSansMono.ttf", 0).unwrap_or_else(|| g.fonts[0].clone());
@@ -249,7 +299,7 @@ impl Gl {
             for (p, v) in [(0x2801, 0x2703), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)] {
                 glTexParameteri(0x0DE1, p, v);
             }
-            glTexImage2D(0x0DE1, 0, 0x1908, AT, AT, 0, 0x1908, 0x1401, null_mut());
+            glTexImage2D(0x0DE1, 0, 0x1908, CAT, CAT, 0, 0x1908, 0x1401, null_mut());
             glGenerateMipmap(0x0DE1);
             g.resize(w, h);
             Some(g)
@@ -486,12 +536,12 @@ impl Gl {
             let m = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8; // alpha prémultiplié
             rgba.extend_from_slice(&[m(r), m(g), m(b), a]);
         }
-        if self.cx + iw + 2 > AT {
+        if self.cx + iw + 2 > CAT {
             self.cx = 1;
             self.cy += self.crow + 2;
             self.crow = 0;
         }
-        if self.cy + ih + 2 > AT {
+        if self.cy + ih + 2 > CAT {
             self.glyphs.clear();
             (self.cx, self.cy, self.crow) = (1, 1, 0);
         }
@@ -502,7 +552,7 @@ impl Gl {
             glPixelStorei(0x0CF5, 1);
             glGenerateMipmap(0x0DE1);
         }
-        let s = AT as f32;
+        let s = CAT as f32;
         let k = px as f32 * 1.15 / ppem; // à l'œil : un emoji un peu plus grand que les lettres, comme Android
         let g = Glyph {
             uv: [self.cx as f32 / s, self.cy as f32 / s, (self.cx + iw) as f32 / s, (self.cy + ih) as f32 / s],
@@ -518,9 +568,35 @@ impl Gl {
         Some(g)
     }
 
+    /// Prépare quelques caractères courants des tailles de texte vues (pendant les temps morts, `budget` au plus).
+    /// Renvoie vrai s'il en reste à préparer.
+    pub fn warm_glyphs(&mut self, budget: std::time::Duration) -> bool {
+        let t0 = std::time::Instant::now();
+        while let Some(&(px, f, i)) = self.warm_q.last() {
+            if t0.elapsed() >= budget {
+                return true;
+            }
+            match WARM_CHARS.chars().nth(i) {
+                Some(ch) => {
+                    let _ = self.glyph(ch, px, f);
+                    if let Some(l) = self.warm_q.last_mut() {
+                        l.2 += 1;
+                    }
+                }
+                None => {
+                    self.warm_q.pop();
+                }
+            }
+        }
+        false
+    }
+
     fn glyph(&mut self, ch: char, px: u16, f: u8) -> Option<&Glyph> {
         let k = (ch, px, f);
         if !self.glyphs.contains_key(&k) {
+            if self.sizes.insert((px, f)) {
+                self.warm_q.push((px, f, 0));
+            }
             let cp = ch as u32;
             // sélecteurs de variante, liants (ZWJ…), modificateurs de teinte : invisibles (pas de mise en forme complexe)
             if matches!(cp, 0xFE0E | 0xFE0F | 0x200B..=0x200D | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F) {
@@ -639,42 +715,41 @@ impl Gl {
 
     /// Texte sur au plus `lines` lignes (coupure aux espaces), la dernière tronquée. Renvoie le nombre de lignes.
     pub fn text_wrap(&mut self, s: &str, x: f32, by: f32, lh: f32, px: u16, f: u8, c: Rgba, max_w: f32, lines: usize) -> usize {
-        let words: Vec<&str> = s.split(' ').collect();
+        // mots (position de début et de fin dans `s`) et leurs largeurs, mesurés une seule fois
+        let sp = self.measure(" ", px, f);
+        let mut words: Vec<(usize, usize, f32)> = Vec::with_capacity(16);
+        let mut st = 0;
+        for (i, ch) in s.char_indices().chain(std::iter::once((s.len(), ' '))) {
+            if ch == ' ' {
+                let w = self.measure(&s[st..i], px, f);
+                words.push((st, i, w));
+                st = i + 1;
+            }
+        }
         let (mut i, mut ln) = (0, 0);
         while i < words.len() && ln < lines {
-            if ln == lines - 1 {
-                // dernière ligne (appli TV) : coupée au dernier mot entier, sans « … » ; un seul mot trop
-                // long garde les points de suspension
-                let mut line = String::from(words[i]);
-                for w in &words[i + 1..] {
-                    let t = format!("{line} {w}");
-                    if self.measure(&t, px, f) > max_w {
-                        break;
-                    }
-                    line = t;
-                }
-                self.text(&line, x, by + lh * ln as f32, px, f, c, max_w);
-                return ln + 1;
-            }
-            let mut line = String::from(words[i]);
+            // ligne : mots tant que la largeur cumulée tient (la dernière, comme l'appli TV, coupée au dernier mot
+            // entier, sans « … » ; un seul mot trop long garde les points de suspension)
+            let mut w = words[i].2;
             let mut j = i + 1;
-            while j < words.len() {
-                let t = format!("{line} {}", words[j]);
-                if self.measure(&t, px, f) > max_w {
-                    break;
-                }
-                line = t;
+            while j < words.len() && w + sp + words[j].2 <= max_w {
+                w += sp + words[j].2;
                 j += 1;
             }
-            self.text(&line, x, by + lh * ln as f32, px, f, c, max_w);
-            i = j;
+            let line = &s[words[i].0..words[j - 1].1];
+            self.text(line, x, by + lh * ln as f32, px, f, c, max_w);
             ln += 1;
+            if ln == lines {
+                return ln;
+            }
+            i = j;
         }
         ln
     }
 
     /// Envoie la trame : fond `bg` (alpha 0 = transparent sur la vidéo), puis tous les lots.
     pub fn present(&mut self, bg: Rgba) {
+        let t0 = std::time::Instant::now();
         unsafe {
             glClearColor(bg[0], bg[1], bg[2], bg[3]);
             glClear(0x4000);
@@ -697,6 +772,7 @@ impl Gl {
             }
             eglSwapBuffers(self.dpy, self.surf);
         }
+        self.t_present = t0.elapsed();
         self.verts.clear();
         self.calls.clear();
     }

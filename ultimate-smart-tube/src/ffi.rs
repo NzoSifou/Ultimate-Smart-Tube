@@ -64,6 +64,8 @@ unsafe extern "C" {
     pub fn AAudioStream_requestStart(s: *mut AAudioStream) -> c_int;
     pub fn AAudioStream_requestPause(s: *mut AAudioStream) -> c_int;
     pub fn AAudioStream_requestFlush(s: *mut AAudioStream) -> c_int;
+    pub fn AAudioStream_waitForStateChange(s: *mut AAudioStream, input: c_int, next: *mut c_int, timeout_ns: i64) -> c_int;
+    pub fn AAudioStream_getFramesRead(s: *mut AAudioStream) -> i64;
     pub fn AAudioStream_getFramesWritten(s: *mut AAudioStream) -> i64;
     pub fn AAudioStream_requestStop(s: *mut AAudioStream) -> c_int;
     pub fn AAudioStream_close(s: *mut AAudioStream) -> c_int;

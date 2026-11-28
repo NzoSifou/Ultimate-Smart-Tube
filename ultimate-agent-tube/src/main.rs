@@ -227,6 +227,7 @@ fn subs(q: &HashMap<&str, &str>) -> Result<String, String> {
     let mut o = String::with_capacity(n * 120);
     for x in v.iter().take(n) {
         // colonnes : …, 1 = Short, part regardée (%)
+        crate::yt::warm_thumb(&x.id, x.short);
         o.push_str(&format!("f\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, x.ts, x.views, clean(&x.ch), clean(&x.title), x.short as u8, w.get(&x.id).copied().unwrap_or(0)));
     }
     println!("subs dev={d} « {} » : {} vidéos ({} ms)", a.name, v.len().min(n), t.elapsed().as_millis());
@@ -244,6 +245,7 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
             // à la fin : Short vertical (rangée « Shorts ») et couverture d'une playlist (anciennes TV : ignorés)
+            crate::yt::warm_thumb(&x.id, x.short || x.badges.contains("REEL"));
             o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
         }
         if !sh.more.is_empty() {
@@ -265,6 +267,7 @@ fn next(q: &HashMap<&str, &str>) -> Result<String, String> {
     for sh in &v {
         o.push_str(&format!("s\t{}\n", clean(&sh.title)));
         for x in &sh.items {
+            crate::yt::warm_thumb(&x.id, x.short || x.badges.contains("REEL"));
             o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges)));
         }
     }
@@ -364,6 +367,10 @@ fn handle(mut s: TcpStream) {
         } else {
             q.get("id").filter(|s| s.len() == 11).ok_or_else(|| "id manquant".to_owned()).and_then(|id| {
                 let w = q.get("w").and_then(|w| w.parse().ok()).unwrap_or(0);
+                // largeur demandée par les TV : celle des miniatures préparées d'avance
+                if w > 0 {
+                    crate::yt::THUMB_W.store(w, std::sync::atomic::Ordering::Relaxed);
+                }
                 if q.get("s") == Some(&"1") {
                     yt::thumb_short(id)
                 } else if let Some(b) = (da & 2 != 0).then(|| dearrow::thumb(id, w)).flatten() {

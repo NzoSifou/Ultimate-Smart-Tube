@@ -2909,6 +2909,7 @@ impl St {
     /// Avance rapide aux flèches (barre sélectionnée) : la vidéo se met en pause le temps de choisir, rien n'est
     /// appliqué avant OK (comme l'appli YouTube).
     fn scrub(&mut self, dir: i64) {
+        self.seek_snap = true;
         if self.seek.is_none() {
             self.seek_wait = true;
             if !self.paused {
@@ -5050,9 +5051,13 @@ impl St {
         self.rloop = false;
         self.rdrop = None;
         self.play(id, None);
-        // la suite se résout d'avance ; on recharge le fil en approchant de la fin
+        // la suite se résout d'avance, et le début de ses flux est préchargé (démarrage ~0,4 s plus tôt) ; on
+        // recharge le fil en approchant de la fin
         if let Some(n) = self.rlist.get(i + 1).cloned() {
-            self.resolve(n, false);
+            match self.res.get(&n) {
+                Some((r, _)) => crate::prefetch_only(r.clone()),
+                None => self.resolve(n, false),
+            }
         }
         if i + 3 >= self.rlist.len() {
             if let Some(c) = self.rcont.take() {
@@ -5741,13 +5746,24 @@ impl St {
         self.chan_tab_ret = None;
         self.rail = false;
         self.hbar = 0;
-        // l'historique change à chaque vidéo regardée : gardé 30 s seulement
+        // l'historique change à chaque vidéo regardée : frais 30 s seulement. Plus vieux : affiché tout de suite
+        // quand même (pas de squelette), puis remplacé par la version rechargée, sélection gardée
         let keep = Duration::from_secs(if b == "FEhistory" { 30 } else { 300 });
-        match self.pcache.get(b).filter(|x| x.0.elapsed() < keep) {
-            Some((_, p)) => self.lstack = vec![p.clone()],
+        match self.pcache.get(b).filter(|x| x.0.elapsed() < Duration::from_secs(6 * 3600)) {
+            Some((t, p)) => {
+                let stale = t.elapsed() >= keep;
+                self.lstack = vec![p.clone()];
+                if stale {
+                    self.reval.insert(b.to_owned());
+                    fetch_page(&self.c, b, self.web_cookie.clone());
+                }
+            }
             None => {
                 self.lstack = vec![LPage { b: b.into(), loading: true, ..Default::default() }];
-                fetch_page(&self.c, b, self.web_cookie.clone());
+                // déjà demandée par le préchargement : sa réponse remplira cette page
+                if !self.prefetch.contains(b) {
+                    fetch_page(&self.c, b, self.web_cookie.clone());
+                }
             }
         }
         self.reset_focus();
@@ -5763,8 +5779,16 @@ impl St {
             self.lstack = vec![LPage { b: "FElibrary".into(), loading: true, ..Default::default() }];
         }
         self.lstack.truncate(1);
-        match self.pcache.get("FElibrary").filter(|x| x.0.elapsed() < Duration::from_secs(300)) {
-            Some((_, p)) => self.lstack = vec![p.clone()],
+        match self.pcache.get("FElibrary").filter(|x| x.0.elapsed() < Duration::from_secs(6 * 3600)) {
+            Some((t, p)) => {
+                let stale = t.elapsed() >= Duration::from_secs(300);
+                self.lstack = vec![p.clone()];
+                if stale {
+                    self.reval.insert("FElibrary".to_owned());
+                    fetch_page(&self.c, "FElibrary", None);
+                }
+            }
+            None if self.prefetch.contains("FElibrary") => {}
             None => fetch_page(&self.c, "FElibrary", None),
         }
         self.reset_focus();
@@ -6962,6 +6986,21 @@ impl St {
     }
 
     /// Sections du menu dans l'ordre choisi : (indice de RAIL, affichée).
+    /// Rubriques affichées dans le menu (Bibliothèque, Jeux vidéo, Historique…) : pages demandées en arrière-plan et
+    /// gardées en cache, pour s'afficher aussitôt au survol (une seule fois, 3 s après la première grille).
+    pub(super) fn prefetch_sections(&mut self) {
+        let ids: Vec<usize> = self.sections().into_iter().filter(|s| s.1).map(|s| s.0).collect();
+        for id in ids {
+            let Some(b) = super::sec_browse(id) else { continue };
+            if self.pcache.contains_key(b) || self.lstack.iter().any(|p| p.b == b) {
+                continue;
+            }
+            self.prefetch.insert(b.to_owned());
+            // la Bibliothèque est demandée sans cookie (comme à son ouverture)
+            fetch_page(&self.c, b, if b == "FElibrary" { None } else { self.web_cookie.clone() });
+        }
+    }
+
     pub(super) fn sections(&self) -> Vec<(usize, bool)> {
         let mut v: Vec<(usize, bool)> = vec![];
         for s in self.pref("sections").split(',') {

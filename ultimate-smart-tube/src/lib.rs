@@ -211,6 +211,11 @@ pub fn play_pause() -> bool {
 }
 
 /// Focus sur une vidéo : décodeur préparé et début des flux préchargé (hors lecture).
+/// Début des flux préchargé seulement (une lecture est en cours : son décodeur occupe la surface). Short suivant.
+pub fn prefetch_only(r: net::Res) {
+    std::thread::spawn(move || play::prefetch(r.v, r.a));
+}
+
 pub fn prepare(r: net::Res) {
     let w = VWIN.load(Relaxed);
     std::thread::spawn(move || {

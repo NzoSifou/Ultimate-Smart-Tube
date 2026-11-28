@@ -882,6 +882,7 @@ pub fn row_more(a: &Acct, c: &str, page: bool) -> Result<String, String> {
         rows_txt(&[(Shelf { title: String::new(), items: items.clone(), more: String::new() }, None)], &mut o);
     } else {
         for x in &items {
+            crate::yt::warm_thumb(&x.id, x.short || x.badges.contains("REEL"));
             o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
         }
     }
@@ -1162,6 +1163,7 @@ fn rows_txt(rows: &[(Shelf, Option<String>)], o: &mut String) -> usize {
         o.push_str(&format!("r\t{}\n", clean(&sh.title)));
         for x in &sh.items {
             n += 1;
+            crate::yt::warm_thumb(&x.id, x.short || x.badges.contains("REEL"));
             o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.short as u8, x.pct, x.th, x.start, clean(&x.badges)));
         }
         // suite de la rangée (défilement sans fin vers la droite)

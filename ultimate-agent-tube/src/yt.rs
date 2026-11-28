@@ -408,6 +408,45 @@ fn thumb_hd(id: &str, w: u32) -> Option<Vec<u8>> {
 
 /// Miniature JPEG via i.ytimg.com, gardée en mémoire : la TV la reçoit en clair sur le LAN.
 /// w = 0 : mqdefault 320x180 telle quelle ; sinon version HD réduite à w px.
+/// Largeur des miniatures demandée par les TV (dernière requête) : celle des miniatures préparées d'avance.
+pub static THUMB_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(640);
+/// File des miniatures à préparer d'avance (id, Short) et ids déjà demandés (vidée à 20 000).
+static WARM_TX: OnceLock<Mutex<std::sync::mpsc::Sender<(String, bool)>>> = OnceLock::new();
+static WARM_SEEN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+
+/// Miniature d'une carte envoyée à une TV : préparée d'avance en arrière-plan (téléchargée, réduite, en cache),
+/// pour que la TV la reçoive aussitôt (2 ms au lieu d'environ 120 ms) quand elle la demande.
+pub fn warm_thumb(id: &str, short: bool) {
+    if id.len() != 11 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return;
+    }
+    {
+        let mut seen = WARM_SEEN.get_or_init(Default::default).lock().unwrap();
+        if seen.len() > 20_000 {
+            seen.clear();
+        }
+        if !seen.insert(format!("{id}{}", short as u8)) {
+            return;
+        }
+    }
+    let tx = WARM_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(String, bool)>();
+        let rx = std::sync::Arc::new(Mutex::new(rx));
+        // 6 ouvriers : une page entière en quelques centaines de ms, sans saturer YouTube
+        for _ in 0..6 {
+            let rx = rx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let Ok((id, short)) = rx.lock().unwrap().recv() else { return };
+                    let _ = if short { thumb_short(&id) } else { thumb(&id, THUMB_W.load(std::sync::atomic::Ordering::Relaxed)) };
+                }
+            });
+        }
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send((id.to_owned(), short));
+}
+
 pub fn thumb(id: &str, w: u32) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let c = THUMBS.get_or_init(Default::default);
     let key = format!("{id}/{w}");

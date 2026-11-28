@@ -798,9 +798,15 @@ fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
         let old = THUMB_KBS.load(std::sync::atomic::Ordering::Relaxed) as f64;
         let new = if old == 0.0 { kbs } else { old * 0.8 + kbs * 0.2 };
         THUMB_KBS.store(new as u32, std::sync::atomic::Ordering::Relaxed);
-        let mut d = zune_jpeg::JpegDecoder::new(&b);
+        // décodée en RVBA (ici, hors du thread de l'interface) : le GPU la prend telle quelle, sans conversion du
+        // pilote à son premier affichage (trames lentes quand plusieurs miniatures arrivaient)
+        let o = zune_jpeg::zune_core::options::DecoderOptions::default().jpeg_set_out_colorspace(zune_jpeg::zune_core::colorspace::ColorSpace::RGBA);
+        let mut d = zune_jpeg::JpegDecoder::new_with_options(&b, o);
         let Ok(px) = d.decode() else { continue };
         let Some(i) = d.info() else { continue };
+        if px.len() < i.width as usize * i.height as usize * 4 {
+            continue;
+        }
         send(Ev::Thumb(id, i.width as i32, i.height as i32, px));
     }
 }
@@ -1021,6 +1027,8 @@ struct St {
     seek_grid: Option<(i64, i64)>,
     /// vidéo mise en pause le temps de choisir l'endroit (relancée à la validation ou à l'annulation)
     seek_pause: bool,
+    /// avance rapide aux flèches : la position choisie est calée sur l'image clé voisine (reprise immédiate)
+    seek_snap: bool,
     /// premier appui sur Retour (réglages « deux appuis »)
     back_at: Option<Instant>,
     /// section de départ à ouvrir dès que l'écran est prêt
@@ -1071,6 +1079,13 @@ struct St {
     acct_anim: Option<Instant>,
     /// pages des rubriques déjà chargées (affichage immédiat au survol), 5 min
     pcache: HashMap<String, (Instant, yt::LPage)>,
+    /// miniatures décodées en attente d'envoi au GPU (quelques-unes par trame : pas de trame lente)
+    tex_q: std::collections::VecDeque<(String, i32, i32, Vec<u8>)>,
+    /// pages affichées depuis un cache périmé, rechargées en arrière-plan (la sélection est gardée à l'arrivée)
+    reval: HashSet<String>,
+    /// rubriques du menu préchargées en arrière-plan (réponse rangée dans le cache, sans rien afficher)
+    prefetch: HashSet<String>,
+    prefetch_at: Option<Instant>,
     /// haut de l'accueil sélectionné : 1 micro, 2 barre de recherche (0 : les rangées)
     hbar: u8,
     /// recherche dans l'historique (ouverte depuis la barre de l'historique)
@@ -1965,8 +1980,15 @@ impl St {
 
     /// Applique la position choisie (avance rapide, chapitre, moment fort).
     fn do_seek(&mut self) {
-        self.chap_nav = None;
+        let chap = self.chap_nav.take().is_some();
         let Some((t, _)) = self.seek.take() else { return };
+        // avance rapide aux flèches (pas de 10 s) : calée sur l'image clé la plus proche, à 2,5 s au plus ; les
+        // chapitres et le moment fort restent précis
+        let t = if std::mem::take(&mut self.seek_snap) && t != i64::MAX && !chap && self.playing.as_ref().is_some_and(|p| !p.live) {
+            crate::play::key_near(t * 1000, 2_500_000).map_or(t, |k| k / 1000)
+        } else {
+            t
+        };
         if self.hist_id.is_some() && t != i64::MAX {
             let p = self.paused;
             self.hist_send(p);
@@ -1997,6 +2019,7 @@ impl St {
         }
         self.chap_nav = None;
         self.seek = None;
+        self.seek_snap = false;
         self.seek_grid = None;
         self.seek_wait = false;
         if std::mem::take(&mut self.seek_pause) && self.paused {
@@ -3367,6 +3390,7 @@ fn new_st(c: Cfg) -> St {
         seek_last: None,
         seek_wait: false,
         seek_pause: false,
+        seek_snap: false,
         aseek_from: 0.0,
         aseek_to: 0.0,
         aseek_t0: Instant::now(),
@@ -3425,6 +3449,10 @@ fn new_st(c: Cfg) -> St {
         empty_since: None,
         acct_anim: None,
         pcache: HashMap::new(),
+        tex_q: Default::default(),
+        reval: HashSet::new(),
+        prefetch: HashSet::new(),
+        prefetch_at: None,
         hbar: 0,
         hsearch: false,
         search_back: None,
@@ -3637,10 +3665,15 @@ fn new_st(c: Cfg) -> St {
     }
 }
 
+thread_local! {
+    /// mesure des trames : (nombre, préparation µs, pire préparation, envoi µs, miniatures µs, début)
+    static PERF: std::cell::RefCell<(u64, u64, u64, u64, u64, Instant)> = std::cell::RefCell::new((0, 0, 0, 0, 0, Instant::now()));
+}
+
 fn run(c: Cfg, rx: Receiver<Ev>) {
     let (ttx, trx) = channel::<String>();
     let trx = Arc::new(Mutex::new(trx));
-    for i in 0..3 {
+    for i in 0..6 {
         let (s, r) = (c.srv.clone(), trx.clone());
         thread::Builder::new().name(format!("thumb{i}")).spawn(move || thumbs(s, r)).unwrap();
     }
@@ -3658,12 +3691,16 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
     let mut win_seen = false;
     let mut dirty = true;
     let mut animating = false;
+    let mut warming = false;
     let mut last = Instant::now();
     loop {
         // réveils : animation en cours (on enchaîne les trames, cadencées par la synchro verticale),
         // commandes du lecteur affichées (le temps défile), préchargement au focus (300 ms)
         let wait = if animating {
             Duration::ZERO
+        } else if !st.tex_q.is_empty() || warming {
+            // miniatures à envoyer, caractères à préparer : on revient vite, sans tourner à vide
+            Duration::from_millis(6)
         } else if st.playing.is_some() {
             if !st.cues.is_empty() || !st.skips.is_empty() {
                 Duration::from_millis(100)
@@ -4355,7 +4392,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if b.starts_with("FEtopics_") && more.is_empty() && !rows.is_empty() {
                         rows.push(refresh_row());
                     }
-                    if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
+                    // page revalidée (affichée depuis un cache périmé) : carte sélectionnée retenue pour la garder
+                    let reval = st.reval.remove(&b) && st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b);
+                    let keep_id = if reval { st.cur().map(|x| x.id.clone()) } else { None };
+                    // rubrique préchargée (pas affichée) : rangée dans le cache des pages
+                    let mut tmp = (st.prefetch.remove(&b) && !st.lstack.iter().any(|p| p.b == b)).then(|| yt::LPage { b: b.clone(), loading: true, ..Default::default() });
+                    if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b).or(tmp.as_mut()) {
                         // mix ouvert depuis sa carte : la vidéo de son image en premier (comme l'appli TV)
                         if let Some(seed) = p.pre.as_ref().and_then(|x| yt::mix_seed(&x.th)) {
                             // (une rangée par vidéo dans la réponse : la vidéo passe en tête de la première rangée)
@@ -4394,7 +4436,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             st.pcache.insert(b.clone(), (Instant::now(), pc));
                         }
                         if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
+                            // revalidée : la même carte reste sélectionnée (sinon début de page)
+                            let at = keep_id.as_ref().and_then(|id| st.rows().iter().enumerate().find_map(|(r, row)| row.items.iter().position(|x| &x.id == id).map(|c| (r, c))));
                             st.reset_focus();
+                            if let Some((r, c)) = at {
+                                st.r = r;
+                                st.cols[r] = c;
+                                st.ay.snap(r as f32);
+                                st.ax[r].snap(c as f32);
+                            }
                             // sous-page vide : la flèche retour est sélectionnée (OK suffit pour revenir)
                             if st.lib_sub() && st.rows().iter().all(|r| r.items.is_empty()) {
                                 st.lback = true;
@@ -4562,14 +4612,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Thumb(id, w, h, px) => {
                     st.want.remove(&id);
-                    if id.starts_with("s/") && px.len() >= 3 {
-                        let n = (px.len() / 3).max(1);
+                    if id.starts_with("s/") && px.len() >= 4 {
+                        let n = (px.len() / 4).max(1);
                         let step = (n / 400).max(1);
                         // couleur du fond d'un Short : moyenne pondérée par la saturation (les pixels colorés
                         // comptent plus que les gris), puis saturation renforcée : fonds plus variés, comme YouTube
                         let (mut r, mut g, mut b, mut k) = (0f32, 0f32, 0f32, 0f32);
                         for i in (0..n).step_by(step) {
-                            let (pr, pg, pb) = (px[i * 3] as f32, px[i * 3 + 1] as f32, px[i * 3 + 2] as f32);
+                            let (pr, pg, pb) = (px[i * 4] as f32, px[i * 4 + 1] as f32, px[i * 4 + 2] as f32);
                             let w = 0.08 + (pr.max(pg).max(pb) - pr.min(pg).min(pb)) / 255.0;
                             r += pr * w;
                             g += pg * w;
@@ -4583,15 +4633,16 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.tcol.insert(id.clone(), [sat(r), sat(g), sat(b), 1.0]);
                         dirty |= st.reel;
                     }
-                    if let Some(g) = gl.as_ref() {
-                        if !st.tex.contains_key(&id) {
-                            st.tex.insert(id, g.tex_rgb(w, h, &px));
-                            dirty |= st.playing.is_none() || st.ov_visible();
-                        }
+                    if gl.is_some() && !st.tex.contains_key(&id) {
+                        st.tex_q.push_back((id, w, h, px));
                     }
                 }
                 Ev::Resolved(id, r, go) => {
                     st.res.insert(id.clone(), (r.clone(), Instant::now()));
+                    // Short suivant : début de ses flux préchargé pendant qu'on regarde le courant
+                    if !go && st.reel && st.rlist.get(st.ridx + 1) == Some(&id) {
+                        crate::prefetch_only(r.clone());
+                    }
                     if st.playing_id.as_deref() == Some(id.as_str()) {
                         st.sync_track_sel();
                     }
@@ -4773,6 +4824,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             st.on_cast(&l);
             dirty = true;
         }
+        if st.prefetch_at.is_some_and(|t| Instant::now() >= t) {
+            st.prefetch_at = None;
+            st.prefetch_sections();
+        }
         if st.rail && !st.rail_acct && st.rail_hover.is_some_and(|t| t.elapsed() >= Duration::from_millis(160)) {
             st.rail_hover = None;
             st.preview_section();
@@ -4845,21 +4900,52 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         st.sync_back();
         if let Some(g) = gl.as_mut() {
             // pendant la lecture : seulement quand l'écran change (suggestions affichées)
+            // miniatures reçues : 3 envois au GPU par trame au plus (une rafale tenait toute une trame)
+            for _ in 0..3 {
+                let Some((id, w, h, px)) = st.tex_q.pop_front() else { break };
+                if !st.tex.contains_key(&id) {
+                    st.tex.insert(id, g.tex_rgba(w, h, &px));
+                    dirty |= st.playing.is_none() || st.ov_visible();
+                }
+            }
+            let ts = Instant::now();
             if st.playing.is_none() || dirty {
                 st.sync_thumbs(g, &ttx);
             }
+            let ts = ts.elapsed();
             if dirty {
                 let td = Instant::now();
                 st.draw(g);
-                if td.elapsed() > Duration::from_millis(40) {
-                    crate::l!("dessin lent {} ms", td.elapsed().as_millis());
+                let (all, pr) = (td.elapsed(), g.t_present);
+                let cpu = all.saturating_sub(pr);
+                if all > Duration::from_millis(40) {
+                    crate::l!("dessin lent {} ms (préparation {} ms, envoi {} ms, miniatures {} ms)", all.as_millis(), cpu.as_millis(), pr.as_millis(), ts.as_millis());
                 }
+                // mesure : moyenne et pire trame toutes les 2 s d'animation
+                PERF.with(|p| {
+                    let mut p = p.borrow_mut();
+                    p.0 += 1;
+                    p.1 += cpu.as_micros() as u64;
+                    p.2 = p.2.max(cpu.as_micros() as u64);
+                    p.3 += pr.as_micros() as u64;
+                    p.4 += ts.as_micros() as u64;
+                    if p.5.elapsed() > Duration::from_secs(2) {
+                        if p.0 > 10 {
+                            crate::l!("perf : {} trames, préparation moy {} µs (pire {} µs), envoi moy {} µs, miniatures moy {} µs", p.0, p.1 / p.0, p.2, p.3 / p.0, p.4 / p.0);
+                        }
+                        *p = (0, 0, 0, 0, 0, Instant::now());
+                    }
+                });
                 animating |= st.apan.v != st.apan.to || st.alist.v != st.alist.to;
                 dirty = false;
                 if !st.drawn_once && !st.rows().is_empty() {
                     st.drawn_once = true;
+                    st.prefetch_at = Some(Instant::now() + Duration::from_secs(3));
                     crate::l!("PREMIÈRE GRILLE AFFICHÉE {} ms", ms());
                 }
+            } else if !animating && st.playing.is_none() {
+                // temps mort : caractères courants des tailles de texte vues, préparés d'avance (3 ms à la fois)
+                warming = g.warm_glyphs(Duration::from_millis(3));
             }
         }
     }
