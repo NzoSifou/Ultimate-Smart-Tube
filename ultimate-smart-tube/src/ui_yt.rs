@@ -1620,8 +1620,8 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "kbd", title: "Clavier de recherche", desc: "Clavier de l'appli ; avec le clavier TV : Haut jusqu'à la barre, puis OK ; ou clavier TV seul, ouvert dès la recherche", icon: ic::SEARCH, opts: &[("Clavier par défaut", "def"), ("Clavier par défaut + clavier TV", "both"), ("Clavier TV uniquement", "tv")] },
     SetE::Cat { name: "Affichage", icon: ic::PALETTE, desc: "Menu, aperçu des vidéos, cartes, barre de lecture et horloge" },
     SetE::Sections,
-    SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Choice { key: "pv_sound", title: "Son de l'aperçu vidéo", desc: "L'aperçu d'une carte se lit avec le son, ou sans", icon: ic::VOLUME_UP, opts: &[("Avec le son", "1"), ("Sans le son", "0")] },
+    SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Uniquement sur YouTube Music", "music"), ("Désactivé", "0")] },
+    SetE::Choice { key: "pv_sound", title: "Son de l'aperçu vidéo", desc: "L'aperçu d'une carte se lit avec le son, ou sans (ou seulement dans la rubrique Musique)", icon: ic::VOLUME_UP, opts: &[("Avec le son", "1"), ("Uniquement sur YouTube Music", "music"), ("Sans le son", "0")] },
     SetE::Choice { key: "pv_delay", title: "Délai de l'aperçu vidéo", desc: "Temps d'immobilité sur une carte avant que son aperçu démarre", icon: ic::SCHEDULE, opts: &[("1 seconde", "1000"), ("1,5 seconde", "1500"), ("3 secondes", "3000")] },
     SetE::Choice { key: "c_dur", title: "Durée sur les cartes", desc: "Durée de la vidéo en bas à droite de la miniature", icon: ic::SCHEDULE, opts: &[("Affichée", "1"), ("Masquée", "0")] },
     SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
@@ -4240,20 +4240,29 @@ impl St {
         if it.th.starts_with("http") {
             self.want_img_sized(&it.th, 594, 594);
         }
-        match self.avatars.get(&it.th).or_else(|| self.tex.get(&it.th)) {
-            Some(&t) => gl.rimage(t, x, y, d, d, 16.0, 1.0),
-            None => gl.rrect(x, y, d, d, 16.0, [0.15, 0.15, 0.15, 1.0]),
+        let pv = self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id);
+        if pv {
+            // aperçu : le centre de la vidéo dans le carré (plan vidéo placé par tick_preview)
+            gl.punch(x, y, d, d, 16.0);
+        } else {
+            match self.avatars.get(&it.th).or_else(|| self.tex.get(&it.th)) {
+                Some(&t) => gl.rimage(t, x, y, d, d, 16.0, 1.0),
+                None => gl.rrect(x, y, d, d, 16.0, [0.15, 0.15, 0.15, 1.0]),
+            }
         }
         if foc {
             gl.ring(x - 8.5, y - 8.5, d + 17.0, d + 17.0, 24.5, 9.0, FOC);
-            // titre : aperçu sonore (la pochette reste, la vidéo n'est pas montrée)
-            if it.id.len() == 11 {
+            // aperçu : titre, playlist (« Meilleurs classements ») ou mix
+            if it.id.len() == 11 || it.id.starts_with("VL") {
                 *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, d, d));
             }
         }
-        // aperçu sonore en cours : 3 barres qui dansent en bas au centre (appli TV, mesuré : 3 px, 6 px d'écart,
-        // 17 px au plus, 19 px au-dessus du bas)
-        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
+        // aperçu en cours : fondu noir depuis le bas (les barres restent lisibles sur une image claire), puis 3 barres
+        // qui dansent en bas au centre (appli TV, mesuré : 3 px, 6 px d'écart, 17 px au plus, 19 px au-dessus du bas)
+        if pv {
+            let (g0, g1) = (y + d * 0.55, y + d - 16.0);
+            gl.grad(x, g0, d, g1 - g0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.62]);
+            gl.rrect_part(x, g1, d, 16.0, x, y, d, d, 16.0, [0.0, 0.0, 0.0, 0.62]);
             let t = self.pv.as_ref().and_then(|p| p.shown_at).map_or(0.0, |s| s.elapsed().as_secs_f32());
             let cx = x + d / 2.0;
             for k in 0..3 {
@@ -6028,8 +6037,22 @@ impl St {
         false
     }
 
+    /// Rubrique Musique (YouTube Music) affichée : réglages d'aperçu « Uniquement sur YouTube Music ».
+    pub(super) fn in_music(&self) -> bool {
+        self.tab == 4 && self.lstack.first().is_some_and(|p| p.b == "FEtopics_music")
+    }
+
+    /// Réglage à trois choix : « 1 » partout, « music » seulement dans la rubrique Musique, « 0 » nulle part.
+    fn pref_where(&self, k: &str) -> bool {
+        match self.pref(k) {
+            "1" => true,
+            "music" => self.in_music(),
+            _ => false,
+        }
+    }
+
     pub(super) fn tick_preview(&mut self, animating: bool) -> bool {
-        let ok = self.pref("preview") == "1"
+        let ok = self.pref_where("preview")
             && self.playing.is_none()
             && !self.rail
             && !self.reel
@@ -6038,9 +6061,10 @@ impl St {
             && self.wait_gen.is_none()
             && self.replay.is_none()
             && self.pending_play.is_none()
-            && matches!(self.tab, 0 | 1 | 3 | 4);
+            && matches!(self.tab, 0 | 1 | 2 | 3 | 4);
         let fc = self.foc_card.borrow().clone();
-        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && c.id.len() == 11 && !c.live && !c.short) && !self.hidden.contains_key(&f.0));
+        // toute carte de vidéo : 16:9, carrée, Short, playlist et mix (leur première vidéo) ; pas les directs
+        let target = fc.filter(|_| ok).filter(|f| self.cur().is_some_and(|c| c.id == f.0 && (c.id.len() == 11 || c.id.starts_with("VL")) && !c.live) && !self.hidden.contains_key(&f.0));
         if let Some(p) = &self.pv {
             let same = target.as_ref().is_some_and(|t| t.0 == p.id && (t.1 - p.rect.0).abs() < 2.0 && (t.2 - p.rect.1).abs() < 2.0 && (t.3 - p.rect.2).abs() < 2.0);
             if !same {
@@ -6063,11 +6087,16 @@ impl St {
                 if let Some(r) = p.res.clone() {
                     let (x, y, w, h) = p.rect;
                     crate::l!("aperçu {} ({}x{})", p.id, r.w, r.h);
-                    crate::jv::vr(x as i32, y as i32, w as i32, h as i32, 0);
-                    // son de l'aperçu (réglage) : volume normalisé comme une lecture normale
-                    // carte carrée (titre musical) : l'aperçu est sonore, toujours
-                    let sq = self.cur().is_some_and(|c| c.badges.split(',').any(|b| b == "SQUARE"));
-                    let a = (sq || self.pref("pv_sound") != "0").then(|| r.a.clone());
+                    // la vidéo couvre la carte en gardant ses proportions (carré : le centre de l'image, comme l'appli
+                    // TV) ; Short dans une carte 16:9 : entier au centre. Seule la carte est découpée : le reste du
+                    // plan vidéo reste caché sous l'interface.
+                    let reel = self.cur().is_some_and(|c| c.badges.starts_with("REEL"));
+                    let (vw0, vh0) = (r.w.max(1) as f32, r.h.max(1) as f32);
+                    let k = if reel { (w / vw0).min(h / vh0) } else { (w / vw0).max(h / vh0) };
+                    let (vw, vh) = (vw0 * k, vh0 * k);
+                    crate::jv::vr((x + (w - vw) / 2.0).round() as i32, (y + (h - vh) / 2.0).round() as i32, vw.round() as i32, vh.round() as i32, 0);
+                    // son de l'aperçu (réglage, partout ou seulement dans Musique) : volume normalisé
+                    let a = self.pref_where("pv_sound").then(|| r.a.clone());
                     if a.is_some() {
                         crate::set_mute(false);
                         crate::set_gain(10f32.powf((-r.loud).min(0.0) / 20.0));
@@ -6085,8 +6114,19 @@ impl St {
         }
         self.pv = Some(Prev { id: id.clone(), rect: (x, y, w, h), res: None, started: false, shown: false, shown_at: None, drawn: None });
         let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.preview_caps());
+        // playlist / mix : sa première vidéo (couverture = première vidéo, sinon la page de la playlist)
+        let th = self.cur().map(|c| c.th.clone()).unwrap_or_default();
+        let c = self.c.clone();
         thread::spawn(move || {
-            if let Ok(r) = net::resolve(&srv, &id, &dev, &caps) {
+            let vid = if !id.starts_with("VL") {
+                Some(id.clone())
+            } else if th.len() == 11 {
+                Some(th)
+            } else {
+                q(&c, &format!("/v1/browse?b={id}")).ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("h\t")).and_then(|l| l.split('\t').next()).filter(|v| v.len() == 11).map(str::to_owned))
+            };
+            let Some(vid) = vid else { return };
+            if let Ok(r) = net::resolve(&srv, &vid, &dev, &caps) {
                 send(Ev::PrevRes(id, r));
             }
         });
@@ -6552,7 +6592,7 @@ impl St {
         const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
         const OFF: Rgba = [0.5, 0.5, 0.5, 1.0];
         const POP: Rgba = [0.16, 0.16, 0.16, 1.0];
-        let t = "SponsorBlock";
+        let t = "Passages";
         let tw = gl.measure(t, 40, 2);
         gl.text(t, cx - tw / 2.0, 252.0, 40, 2, FOC, 1200.0);
         let (r, c, pop, ps) = self.sbp;
@@ -9354,7 +9394,7 @@ impl St {
                 let e = &SETTINGS[i];
                 let (title, icon) = match e {
                     SetE::Choice { title, icon, .. } | SetE::Info { title, icon, .. } | SetE::Action { title, icon, .. } => (*title, *icon),
-                    SetE::Sponsor => ("SponsorBlock", ic::SKIP_NEXT),
+                    SetE::Sponsor => ("Passages", ic::SKIP_NEXT),
                     SetE::Sections => ("Sections du menu", ic::VIEW_LIST),
                     SetE::Admin => ("Administration du serveur", ic::TUNE),
                     SetE::Block => ("Liste noire", ic::VISIBILITY_OFF),
@@ -9455,7 +9495,7 @@ impl St {
             for (j, e) in SETTINGS[a..b].iter().take(n).enumerate() {
                 let title = match e {
                     SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
-                    SetE::Sponsor => "Catégories de segments",
+                    SetE::Sponsor => "Passages",
                     SetE::Sections => "Sections du menu",
                     SetE::Admin => "Administration du serveur",
                     SetE::Block => "Liste noire",
@@ -10649,9 +10689,17 @@ impl St {
     /// Short (carte verticale 306×458, titre gras 30 sur 2 lignes), mesuré sur l'appli TV.
     fn draw_short(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
         let (w, h) = (306.0, 458.0);
-        match self.tex.get(&format!("s/{}", it.id)) {
-            Some(&t) => gl.rimage(t, x, y, w, h, 13.0, 1.0),
-            None => gl.rrect(x, y, w, h, 13.0, [0.15, 0.15, 0.15, 1.0]),
+        if foc && it.id.len() == 11 {
+            *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, w, h));
+        }
+        if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
+            // aperçu du Short dans sa carte
+            gl.punch(x, y, w, h, 13.0);
+        } else {
+            match self.tex.get(&format!("s/{}", it.id)) {
+                Some(&t) => gl.rimage(t, x, y, w, h, 13.0, 1.0),
+                None => gl.rrect(x, y, w, h, 13.0, [0.15, 0.15, 0.15, 1.0]),
+            }
         }
         // badge en haut à gauche (« Nouveauté »), mesuré sur l'appli TV (ref 01f) : étiquette blanche de 32 px
         if !it.badges.is_empty() && self.pref("c_badge") != "0" {

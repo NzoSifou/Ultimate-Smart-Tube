@@ -694,6 +694,18 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Retours du 28 nov., soir (version 1.0.0.0-dev.1128.1637) :
+- [ ] Paramètres, catégorie SponsorBlock : le réglage « SponsorBlock » renommé « Passages » (avec « Vidéo entière »).
+- [ ] Aperçu vidéo / Son de l'aperçu vidéo : 3 choix (Activé / Uniquement sur YouTube Music / Désactivé ; Avec le
+  son / Uniquement sur YouTube Music / Sans le son). « YouTube Music » = rubrique Musique. Bug corrigé : le son
+  des cartes carrées passait outre le réglage « Sans le son ».
+- [ ] Aperçu sur toutes les cartes : carrées (centre de la vidéo, recadrée comme l'appli TV ; fondu noir en bas et
+  3 barres par-dessus), playlists et mix (première vidéo : couverture, sinon 1re vidéo de la page ; « Mix Récent »,
+  « Meilleurs classements » vérifiés dans le journal), Shorts (cartes verticales, Shorts en 16:9 entiers au centre),
+  pages de chaîne. Pas les directs (non testé, laissé de côté). Les captures d'écran ne montrent pas le plan
+  vidéo : à valider à l'œil.
+- [ ] Pas fait : cartes carrées sur l'accueil.
+
 Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1515) :
 - [ ] Rangée mêlant carrés et cartes 16:9 (« Écoutes récentes ») : positions cumulées, plus de chevauchement.
 - [ ] Titres des cartes coupés au dernier mot entier, sans « … » (relevé sur Accueil, Actualités, Sport).

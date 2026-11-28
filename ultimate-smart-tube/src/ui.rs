@@ -2391,12 +2391,22 @@ impl St {
             }
             return;
         }
-        if foc && !pl && it.id.len() == 11 {
+        // aperçu : vidéos, et playlists / mix (leur première vidéo)
+        if foc && (pl || it.id.len() == 11) {
             *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, w, h));
         }
         // aperçu en cours sur cette carte : la vidéo remplace la miniature
         if self.pv.as_ref().is_some_and(|p| p.shown && p.id == it.id) {
-            gl.punch(x, y, w, h, RAD);
+            if reel {
+                // Short en 16:9 : fond de sa couleur, la vidéo verticale au centre
+                if let Some(&t) = self.tex.get(&format!("s/{}", it.id)) {
+                    gl.rimage_uv(t, x, y, w, h, RAD, [0.01, 0.49, 0.015, 0.51]);
+                }
+                let vw = h * 9.0 / 16.0;
+                gl.punch(x + (w - vw) / 2.0, y, vw, h, 0.0);
+            } else {
+                gl.punch(x, y, w, h, RAD);
+            }
             if foc {
                 gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
             }
