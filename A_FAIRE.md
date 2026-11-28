@@ -692,6 +692,7 @@ Optimisation (avant-dernière étape de la v1, 29 nov., version 1.0.0.0-dev.1129
 - [ ] Avance rapide aux flèches : position calée sur l'image clé la plus proche (2,5 s au plus ; chapitres et
   moment fort restent précis) : plus de décodage de toutes les images depuis la clé précédente (jusqu'à 1,2 s
   en 4K AV1). Son : trames avant la cible sautées sans décodage (le fragment en faisait décoder ~20 s).
+  Calage gardé (décision de l'utilisateur, 29 nov.).
 - [ ] Dessin : table des glyphes en hachage rapide, découpe des titres sans re-mesure, atlas 2048, caractères
   courants préparés pendant les temps morts ; miniatures décodées en RVBA (plus de conversion du pilote au
   1er affichage) et envoyées au GPU 3 par trame (plus de trame lente en rafale). Préparation d'une trame :
