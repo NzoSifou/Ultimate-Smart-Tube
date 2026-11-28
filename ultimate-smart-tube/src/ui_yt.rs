@@ -7069,13 +7069,27 @@ impl St {
         let hw = gl.measure(h, 22, 0);
         gl.text(h, cx - hw / 2.0, 292.0, 22, 0, TXT, 1200.0);
         let start = self.start_sec();
-        // la liste dépasse l'écran (16 sections) : elle défile pour garder l'entrée choisie visible
-        let off = (322.0 + 64.0 * self.sec.0 as f32 + 56.0 - 1030.0).max(0.0);
-        for (i, (id, on)) in self.sections().into_iter().enumerate() {
-            let y = 322.0 + 64.0 * i as f32 - off;
-            if !(300.0..1080.0).contains(&y) {
-                continue;
-            }
+        // la liste dépasse l'écran (16 sections) : elle défile pour garder l'entrée choisie visible, avec une marge
+        // en bas comme les autres réglages ; flèches haut / bas (et « +N ») quand des entrées sont cachées
+        let secs = self.sections();
+        let vis = ((1020.0 - 322.0 + 8.0) / 64.0) as usize;
+        let first = if secs.len() > vis && self.set_in { (self.sec.0 + 1).saturating_sub(vis) } else { 0 };
+        let chev = |gl: &mut Gl, x: f32, y: f32, up: bool| {
+            let d = if up { -9.0 } else { 9.0 };
+            gl.line((x - 14.0, y - d / 2.0), (x, y + d), 4.0, TXT);
+            gl.line((x, y + d), (x + 14.0, y - d / 2.0), 4.0, TXT);
+        };
+        if first > 0 {
+            chev(gl, cx + 444.0, 322.0 + 28.0, true);
+        }
+        if first + vis < secs.len() {
+            let yl = 322.0 + 64.0 * (vis - 1) as f32 + 28.0;
+            chev(gl, cx + 444.0, yl, false);
+            let more = format!("+{}", secs.len() - first - vis);
+            gl.text(&more, cx + 426.0, yl + 50.0, 22, 1, TXT, 80.0);
+        }
+        for (i, (id, on)) in secs.into_iter().enumerate().skip(first).take(vis) {
+            let y = 322.0 + 64.0 * (i - first) as f32;
             let (label, icon) = super::RAIL[id];
             let here = self.set_in && self.sec.0 == i;
             let f0 = here && self.sec.1 == 0;
@@ -10176,12 +10190,30 @@ impl St {
                 None => pill(gl, 0, button, false, self.set_in, None),
             },
             SetE::Action { button, id, .. } => {
-                pill(gl, 0, button, false, self.set_in, None);
-                if *id == 6 {
-                    // état de la session, puis adresse de la page à ouvrir sur l'ordinateur
+                let linked = if *id == 6 && !self.web_bad && self.web_cookie.is_some() { self.web_name.clone() } else { None };
+                if let Some(n) = linked {
+                    // session liée : avatar du compte + pseudo dans le bouton ; survolé : « · Re-lier ? » (OK : QR code)
+                    let foc = self.set_in;
+                    gl.rrect(px, oy, pw, ph, ph / 2.0, if foc { FOC } else { OPT });
+                    let c = if foc { BLACK } else { FOC };
+                    let key = self.me.as_ref().map_or(String::new(), |m| m.0.clone());
+                    self.avatar(gl, &key, &n, px + 40.0, oy + ph / 2.0 - 26.0, 52.0);
+                    let lx = px + 110.0;
+                    let room = pw - 150.0;
+                    let re = " · Re-lier ?";
+                    let rw = if foc { gl.measure(re, 30, 1) } else { 0.0 };
+                    let nw = gl.measure(&n, 30, 1).min(room - rw);
+                    gl.text(&n, lx, oy + ph / 2.0 + 10.0, 30, 1, c, room - rw);
+                    if foc {
+                        gl.text(re, lx + nw, oy + ph / 2.0 + 10.0, 30, 1, c, rw + 4.0);
+                    }
+                } else {
+                    pill(gl, 0, button, false, self.set_in, None);
+                }
+                if *id == 6 && self.web_name.is_none() || *id == 6 && self.web_bad {
+                    // pas (ou plus) de session : son état sous le bouton
                     let st = match (&self.web_cookie, &self.web_name) {
                         _ if self.web_bad => "Session expirée : liez-la de nouveau".to_owned(),
-                        (Some(_), Some(n)) => format!("Session liée : {n}"),
                         (Some(_), None) => "Session reçue, en vérification".to_owned(),
                         _ => "Aucune session liée : historique non envoyé".to_owned(),
                     };

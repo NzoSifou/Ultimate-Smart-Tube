@@ -1,2 +1,2 @@
-- Onglets de chaîne : plus de glissement au changement de tri
-- Onglet Vidéos : les boutons de tri apparaissent en squelette pendant le chargement
+- Session web liée : avatar et pseudo dans le bouton, « Re-lier ? » quand il est sélectionné
+- Sections du menu : flèches et nombre d'entrées cachées, marge en bas de la liste

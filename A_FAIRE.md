@@ -680,11 +680,18 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Demandes du 28 nov., 22 h 45 (version 1.0.0.0-dev.1128.2254) :
+- [ ] Lier la session web, session déjà liée : avatar du compte + pseudo dans le bouton (plus de texte dessous) ;
+  survolé : « NzoSifou · Re-lier ? », OK ouvre le QR code comme avant ; « Liée : … » gardé dans la liste.
+  Vérifié sur la TV.
+- [ ] Sections du menu : liste par pages comme les autres réglages (marge en bas), chevron haut / bas et « +N »
+  à droite. Vérifié sur la TV.
+
 Retours du 28 nov., 22 h 35 (version 1.0.0.0-dev.1128.2236) — onglets de chaîne :
 - [x] Validé le 28 nov. : miniatures de la grille gardées, tri sans rechargement de la page, une seule sélection,
   OK sur le tri déjà affiché, squelette des boutons de Playlists (2).
-- [ ] Glissement des vidéos au changement de tri : retiré (rendait mal).
-- [ ] Squelette des boutons de l'onglet Vidéos (3) : absent car le libellé de l'onglet arrive encodé
+- [x] Glissement des vidéos au changement de tri : retiré (rendait mal). Validé le 28 nov.
+- [x] Validé le 28 nov. : squelette des boutons de l'onglet Vidéos (3) : absent car le libellé de l'onglet arrive encodé
   (« Vid%C3%A9os ») ; il est maintenant décodé (tab_label). Shorts (3), En direct et Podcasts (aucun) : trop
   rapides pour être vus, même règle.
 
