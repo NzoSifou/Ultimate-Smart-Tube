@@ -703,7 +703,10 @@ Retours du 28 nov., nuit (version 1.0.0.0-dev.1128.1725) :
   plus tard : Bibliothèque (Historique, À regarder plus tard, Playlists, J'aime), Actualités, Sport, Jeux vidéo,
   Podcasts (1 Short vu), En direct (aucun Short vu : prévu quand même). Suite d'une rangée (défilement sans fin)
   répartie aussi. Pas fait : pages de chaîne, résultats de recherche.
-- [ ] À réfléchir (À regarder plus tard) : proposition faite à l'utilisateur, en attente de son choix.
+- [ ] À regarder plus tard (choix A de l'utilisateur, 1.0.0.0-dev.1128.1731) : ordre d'ajout gardé, Shorts en
+  cartes 16:9 (image verticale au centre, logo Shorts), ouverts dans le lecteur de Shorts. YouTube les y donne
+  comme des vidéos : le serveur marque REEL toute vidéo de 3 min au plus qui a une miniature verticale (oar2 /
+  oardefault, vérifiées en parallèle, résultat gardé ; 1re ouverture ~2,5 s).
 - [ ] Aperçu : la miniature reste 120 ms après la 1re image puis s'efface en fondu (280 ms) ; plus d'écran noir.
   Non vérifiable en capture (le plan vidéo n'y apparaît pas) : à valider à l'œil.
 - [ ] Icônes : pack de YouTube (fonts.gstatic.com/s/i/youtube_{outline,fill}_experimental/<nom>/vN/24px.svg),
