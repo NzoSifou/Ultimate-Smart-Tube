@@ -2600,9 +2600,7 @@ impl St {
         }
         if empty && self.tab == 1 && self.subs_none && !subs_page {
             // aucun abonnement : message au lieu du squelette
-            let t = "Aucun abonnement";
-            gl.text(t, X0 + sx, TY + 40.0, 36, 2, FOC, 1200.0);
-            gl.text("Abonnez-vous à des chaînes : leurs nouvelles vidéos s'afficheront ici.", X0 + sx, TY + 92.0, 26, 0, TXT, 1300.0);
+            self.draw_empty(gl, (X0 + sx + 1920.0) / 2.0 - 40.0, 600.0, ic::SUBSCRIPTIONS, "Aucun abonnement pour l'instant", "Abonnez-vous à des chaînes : leurs nouvelles vidéos s'afficheront ici.");
         } else if empty && matches!(self.tab, 0 | 1) && !subs_page {
             self.draw_skeleton(gl, X0 + sx, TY, 1.0, 2);
         }
@@ -4078,6 +4076,15 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         rows.push(refresh_row());
                     }
                     if let Some(p) = st.lstack.iter_mut().find(|p| p.b == b) {
+                        // mix ouvert depuis sa carte : la vidéo de son image en premier (comme l'appli TV)
+                        if let Some(seed) = p.pre.as_ref().and_then(|x| yt::mix_seed(&x.th)) {
+                            if let Some(r) = rows.iter_mut().find(|r| r.items.iter().any(|x| x.id == seed)) {
+                                if let Some(i) = r.items.iter().position(|x| x.id == seed) {
+                                    let it = r.items.remove(i);
+                                    r.items.insert(0, it);
+                                }
+                            }
+                        }
                         p.rows = rows;
                         p.more = more;
                         p.busy = false;
@@ -4104,6 +4111,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         }
                         if st.tab == 4 && st.lstack.last().is_some_and(|p| p.b == b) {
                             st.reset_focus();
+                            // sous-page vide : la flèche retour est sélectionnée (OK suffit pour revenir)
+                            if st.lib_sub() && st.rows().iter().all(|r| r.items.is_empty()) {
+                                st.lback = true;
+                            }
                         }
                         dirty = true;
                     }

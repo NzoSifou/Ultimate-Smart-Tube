@@ -106,6 +106,35 @@ pub fn views(n: u64) -> String {
     if n >= 1_000_000 { format!("{} de vues", count(n)) } else { format!("{} vues", count(n)) }
 }
 
+/// Vidéo de départ d'un mix de YouTube Music : son image (« Mix Récent »…) est
+/// « music.youtube.com/image/mixart?r=<protobuf en base64> », où le champ 3 (0x1a, 11 octets) est l'identifiant de la
+/// vidéo montrée. L'appli TV commence le mix par elle (la page de la playlist la donne parfois en 2e).
+pub fn mix_seed(th: &str) -> Option<String> {
+    let r = th.split_once("mixart?r=")?.1.split('&').next()?;
+    let mut bits = 0u32;
+    let mut n = 0;
+    let mut out = Vec::with_capacity(r.len());
+    for ch in r.bytes() {
+        let v = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            _ => break,
+        } as u32;
+        bits = bits << 6 | v;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+        }
+    }
+    let i = out.windows(2).position(|w| w == [0x1a, 0x0b])?;
+    let id = std::str::from_utf8(out.get(i + 2..i + 13)?).ok()?;
+    id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_').then(|| id.to_owned())
+}
+
 fn q(c: &super::Cfg, path: &str) -> Result<String, String> {
     net::http(&c.srv, &format!("{path}&dev={}", c.dev)).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
@@ -386,6 +415,35 @@ pub fn fetch_shorts(c: &super::Cfg, cont: Option<String>) {
 
 /// Page de l'appli TV ; l'historique vient du site web quand la session web est reliée (`ck`) : une rangée par jour.
 /// Filtre de l'historique choisi (bouton « Tout » : 0 Tout, 1 Musique, 2 Shorts, 3 Podcasts, 4 Vidéos).
+/// Écran vide d'une page : (icône, titre, explication).
+pub fn empty_text(b: &str) -> (u32, &'static str, &'static str) {
+    if b == "FEhistory" {
+        if HIST_F.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            return (ic::TUNE, "Aucune vidéo avec ce filtre", "Choisissez un autre filtre avec le bouton en haut à droite pour retrouver vos vidéos.");
+        }
+        return (ic::HISTORY, "Votre historique est vide", "Les vidéos que vous regardez apparaîtront ici, pour les retrouver facilement.");
+    }
+    if b.starts_with("FEmy_youtube~cAc") {
+        return (ic::WATCH_LATER, "Rien à regarder plus tard", "Gardez une vidéo pour plus tard depuis son menu : elle vous attendra ici.");
+    }
+    if b == "FEplaylist_aggregation" {
+        return (ic::PLAYLIST_PLAY, "Aucune playlist pour l'instant", "Créez une playlist ou enregistrez celles qui vous plaisent : elles seront toutes réunies ici.");
+    }
+    if b.contains("~Podcasts") {
+        return (ic::PODCASTS, "Aucun podcast pour l'instant", "Enregistrez des podcasts ou des épisodes : ils vous attendront ici.");
+    }
+    if b.contains("~Musique") {
+        return (ic::MUSIC_NOTE, "Aucune musique pour l'instant", "Les titres et playlists musicales que vous enregistrez apparaîtront ici.");
+    }
+    if b.contains("~Vos%20vid") {
+        return (ic::SMART_DISPLAY, "Aucune vidéo publiée", "Les vidéos que vous mettez en ligne sur votre chaîne apparaîtront ici.");
+    }
+    if b.starts_with("FEtopics_") {
+        return (ic::EXPLORE, "Rien à découvrir pour le moment", "Revenez un peu plus tard : de nouvelles vidéos arrivent sans cesse.");
+    }
+    (ic::VIDEO_LIBRARY, "Il n'y a rien ici pour l'instant", "Cette page se remplira au fil de vos vidéos.")
+}
+
 pub static HIST_F: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 pub const HIST_FNAMES: [&str; 5] = ["Tout", "Musique", "Shorts", "Podcasts", "Vidéos"];
 
@@ -2662,7 +2720,6 @@ impl St {
     /// Bouton rond : verre, ou blanc avec icône noire quand il est sélectionné. Renvoie la couleur de l'icône.
     fn round_btn(gl: &mut Gl, x: f32, y: f32, r: f32, foc: bool) -> Rgba {
         if foc {
-            gl.halo(x - r, y - r, 2.0 * r, 2.0 * r, r);
             gl.circle(x, y, r, WHITE);
             BLACK
         } else {
@@ -2676,7 +2733,6 @@ impl St {
         let iw = if icon.is_some() { 40.0 } else { 0.0 };
         let w = gl.measure(s, 26, 1) + 72.0 + iw;
         if foc {
-            gl.halo(x, y - 36.0, w, 72.0, 36.0);
             gl.rrect(x, y - 36.0, w, 72.0, 36.0, WHITE);
         } else {
             Self::glass(gl, x, y - 36.0, w, 72.0, 36.0);
@@ -2699,7 +2755,6 @@ impl St {
         // chaîne (avatar)
         let x = 132.0;
         if f == B_CHAN {
-            gl.halo(x - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
             gl.circle(x, cy, 36.0, WHITE);
         } else {
             Self::glass(gl, x - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
@@ -2744,7 +2799,6 @@ impl St {
             for (k, &(b, icon, on)) in g.iter().enumerate() {
                 let bx = x0 + 36.0 + 72.0 * k as f32;
                 let c = if f == b {
-                    gl.halo(bx - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
                     gl.circle(bx, cy, 36.0, WHITE);
                     BLACK
                 } else {
@@ -5442,6 +5496,22 @@ impl St {
     /// Touches de la Bibliothèque : rangées, Retour remonte d'une page puis ouvre le menu.
     /// Sous-page de la Bibliothèque en grille (À regarder plus tard, Playlists, Vos vidéos…) : comme l'appli TV,
     /// sans menu de gauche, titre en haut, flèche retour à gauche.
+    /// Écran vide (page sans vidéo) : grand disque doux avec l'icône de la page, titre et phrase d'explication,
+    /// centrés autour de (cx, cy) pour remplir le vide (plutôt que l'écran nu de YouTube).
+    pub(super) fn draw_empty(&self, gl: &mut Gl, cx: f32, cy: f32, icon: u32, title: &str, desc: &str) {
+        let iy = cy - 120.0;
+        gl.circle(cx, iy, 112.0, [1.0, 1.0, 1.0, 0.035]);
+        gl.circle(cx, iy, 86.0, [1.0, 1.0, 1.0, 0.06]);
+        gl.circle(cx, iy, 62.0, [1.0, 1.0, 1.0, 0.08]);
+        gl.icon(icon, cx, iy, 72, false, [0.88, 0.88, 0.88, 1.0]);
+        let tw = gl.measure(title, 40, 2);
+        gl.text(title, cx - tw / 2.0, cy + 54.0, 40, 2, FOC, 1400.0);
+        for (k, l) in wrap(gl, desc, 28, 0, 820.0, 3).iter().enumerate() {
+            let w = gl.measure(l, 28, 0);
+            gl.text(l, cx - w / 2.0, cy + 112.0 + 40.0 * k as f32, 28, 0, [0.67, 0.67, 0.67, 1.0], 900.0);
+        }
+    }
+
     pub(super) fn lib_sub(&self) -> bool {
         self.tab == 4 && self.chan_tab_ret.is_none() && self.lstack.len() > 1 && self.lstack.last().is_some_and(|p| !p.b.starts_with("VL"))
     }
@@ -5793,7 +5863,8 @@ impl St {
             if page.loading {
                 self.draw_skeleton(gl, x0, 114.0 + head, 528.0 / 720.0, 2);
             } else {
-                gl.text("Rien à afficher", x0, 300.0, 28, 0, TXT, 900.0);
+                let (i, t, d) = empty_text(&page.b);
+                self.draw_empty(gl, (x0 + 1920.0) / 2.0 - 40.0, 560.0, i, t, d);
             }
         }
         for (r, row) in rows.iter().enumerate() {
@@ -6120,6 +6191,9 @@ impl St {
         thread::spawn(move || {
             let vid = if !id.starts_with("VL") {
                 Some(id.clone())
+            } else if let Some(v) = mix_seed(&th) {
+                // mix : la vidéo de son image
+                Some(v)
             } else if th.len() == 11 {
                 Some(th)
             } else {
@@ -7976,9 +8050,6 @@ impl St {
         let bw = gl.measure(label, 30, 1) + 124.0;
         let by = if avail { 424.0 } else { 400.0 };
         let bx = cx - bw / 2.0;
-        if foc_b {
-            gl.halo(bx, by, bw, 76.0, 38.0);
-        }
         gl.rrect(bx, by, bw, 76.0, 38.0, if foc_b { FOC } else { [0.2, 0.2, 0.2, 1.0] });
         let c = if foc_b { BLACK } else { FOC };
         gl.icon(if avail { ic::SYSTEM_UPDATE } else { ic::REFRESH }, bx + 48.0, by + 38.0, 34, false, c);
@@ -8954,16 +9025,10 @@ impl St {
             let f = !p.left && !p.help && p.sel == k;
             if k == 10 {
                 let (w, h) = (215.0, 96.0);
-                if f {
-                    gl.halo(cx - w / 2.0, cy - h / 2.0, w, h, h / 2.0);
-                }
                 gl.rrect(cx - w / 2.0, cy - h / 2.0, w, h, h / 2.0, if f { FOC } else { [1.0, 1.0, 1.0, 0.16] });
                 gl.icon(ic::BACKSPACE, cx, cy, 40, true, if f { BLACK } else { FOC });
             } else {
                 let r = if f { 52.0 } else { 48.0 };
-                if f {
-                    gl.halo(cx - r, cy - r, 2.0 * r, 2.0 * r, r);
-                }
                 gl.circle(cx, cy, r, if f { FOC } else { [1.0, 1.0, 1.0, 0.16] });
                 let d = if k == 9 { "0".to_string() } else { (k + 1).to_string() };
                 let w = gl.measure(&d, 32, 0);
@@ -10470,9 +10535,7 @@ impl St {
             gl.circle(180.0, 324.0, 36.0, FOC);
             gl.icon(ic::ARROW_BACK, 180.0, 324.0, 36, false, BLACK);
             gl.text("Retour", 144.0, 397.0, 22, 1, FOC, 300.0);
-            let m = "Cette playlist ne contient aucune vidéo pour le moment.";
-            let w = gl.measure(m, 28, 0);
-            gl.text(m, 1362.0 - w / 2.0, 556.0, 28, 0, DIM, 1000.0);
+            self.draw_empty(gl, 1362.0, 560.0, ic::PLAYLIST_PLAY, "Cette playlist est vide", "Ajoutez-y des vidéos depuis leur menu : elles apparaîtront ici.");
             return;
         }
         if items.is_empty() {

@@ -1,6 +1,6 @@
-- Paramètres : dans la catégorie SponsorBlock, le réglage « SponsorBlock » s'appelle maintenant « Passages »
-  (à côté de « Vidéo entière »).
-- Aperçu vidéo et son de l'aperçu : nouveau choix « Uniquement sur YouTube Music » (rubrique Musique). Le son
-  des aperçus respecte maintenant le réglage partout, Musique comprise.
-- Aperçu vidéo sur toutes les cartes : carrées (centre de la vidéo, avec les 3 barres et un fondu noir en bas),
-  playlists et mix (leur première vidéo), Shorts (cartes verticales et Shorts en 16:9), pages de chaîne.
+- Mix de YouTube Music (« Mix Récent »…) : l'aperçu et la playlist commencent par la musique de leur image,
+  comme l'appli officielle.
+- Écrans vides (historique, À regarder plus tard, playlists, abonnements, playlist vide…) : grande icône et message
+  centrés, plus agréables que « Rien à afficher ».
+- Sous-écran vide : la flèche retour est déjà sélectionnée, OK suffit pour revenir.
+- Halo blanc autour de tous les boutons ronds ou en pilule sélectionnés (flèches retour comprises).

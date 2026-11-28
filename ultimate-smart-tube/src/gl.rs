@@ -346,7 +346,12 @@ impl Gl {
     }
 
     /// Rectangle à coins arrondis (rad = h/2 : pilule ; carré + rad = côté/2 : cercle).
+    /// Bouton sélectionné (blanc opaque, rond ou en pilule, de 44 à 130 px de haut ; pas les petits curseurs) : halo blanc autour, partout
+    /// dans l'appli (les cartes, entrées de menu et touches du clavier, aux coins moins arrondis, n'en ont pas).
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Rgba) {
+        if c[3] >= 0.99 && c[0].min(c[1]).min(c[2]) >= 0.9 && (44.0..=130.0).contains(&h) && rad >= h / 2.0 - 0.5 && w >= h - 0.5 {
+            self.halo(x, y, w, h, rad);
+        }
         self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, 0.0);
     }
 
