@@ -940,6 +940,8 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     if find(&v, "channelHeaderRenderer").is_none() {
         let h = find(&v, "tvSurfaceHeaderRenderer").ok_or("en-tête de chaîne absent")?;
         let mut o = String::with_capacity(32 << 10);
+        // G : page d'un jeu (mise en page propre : bannière fine, nom et S'abonner sur une ligne)
+        o.push_str("G 1\n");
         let av = &h["avatar"]["avatarLockupRenderer"];
         o.push_str(&format!("n {}\n", clean(&text(&av["title"]))));
         o.push_str("d \n");
