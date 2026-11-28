@@ -690,10 +690,24 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Retours du 28 nov., midi (version 1.0.0.0-dev.1128.1148) :
+- [ ] Bibliothèque → Podcasts vide : normal (aucun podcast enregistré, la page de YouTube est vide aussi) ; la
+  flèche retour est maintenant accessible (gauche) même sur une page vide.
+- [ ] Bibliothèque : case « Films et séries TV » retirée (contenus payants).
+- [ ] Nouvelles rubriques « À regarder plus tard » et « Playlists » (Paramètres → Sections du menu) ; depuis la
+  Bibliothèque, ces pages restent des sous-pages avec la flèche retour.
+- [ ] Historique (rubrique) : trois boutons à droite de la barre de recherche, comme l'appli TV : filtre (Tout,
+  Musique, Shorts, Podcasts, Vidéos ; paramètres de l'appli TV appliqués à l'historique par jour du site),
+  « Suspendre l'historique » / « Activer l'historique » et « Tout effacer » (boutons du site, avec confirmation).
+  Le dernier bouton s'aligne sur le bord droit des cartes, à gauche de l'horloge si elle est affichée.
+  Filtre testé ; Suspendre et Tout effacer NON testés (à tester sur un autre compte).
+- [ ] Historique : plus de logo Shorts devant les jours.
+- [ ] À faire ensuite : mêmes boutons dans l'Historique de la Bibliothèque ; autres détails de la Bibliothèque.
+
 Retours du 28 nov. (version 1.0.0.0-dev.1128.0115) :
-- [ ] Bibliothèque qui ne s'affichait pas (l'écran restait sur Historique…) : quand sa page en cache avait plus de
+- [x] Validé le 28 nov. : Bibliothèque qui ne s'affichait pas (l'écran restait sur Historique…) : quand sa page en cache avait plus de
   5 min et que la pile partait d'une rubrique, la réponse ne trouvait pas sa page. Corrigé.
-- [ ] Bibliothèque, « À regarder plus tard » ouvrait l'historique : le serveur ignorait les paramètres de la case
+- [x] Validé le 28 nov. : Bibliothèque, « À regarder plus tard » ouvrait l'historique : le serveur ignorait les paramètres de la case
   (FEmy_youtube + params). Les cases portent maintenant « id~params~titre ».
 - [ ] Sous-pages de la Bibliothèque (À regarder plus tard, Playlists, Vos vidéos…) comme l'appli TV : grille de
   3, titre 36 px en haut à gauche, pas de menu de gauche, flèche retour au milieu à gauche (gauche puis OK).
