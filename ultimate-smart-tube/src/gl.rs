@@ -234,10 +234,24 @@ impl Gl {
             // police lue telle quelle (aucune analyse préalable) ; mémoire gardée pour toute la vie du processus
             // polices système projetées en mémoire : rien n'est lu au démarrage, seules les pages utilisées sont chargées
             let font = |p: &str, i: u32| map(p).and_then(|d| FontRef::try_from_slice_and_index(d, i).ok());
-            let (Some(f0), Some(f1)) = (font("/system/fonts/Roboto-Regular.ttf", 0), font("/system/fonts/Roboto-Medium.ttf", 0)) else {
-                crate::l!("polices Roboto introuvables");
+            // Roboto : fichiers statiques (Android ≤ 13), sinon Roboto variable (Android 14 : Roboto-Medium et
+            // Roboto-Bold n'existent plus, une seule police à graisse réglable), sinon une police de base du système
+            let Some(f0) = ["Roboto-Regular.ttf", "RobotoStatic-Regular.ttf", "NotoSans-Regular.ttf", "DroidSans.ttf"].iter().find_map(|n| font(&format!("/system/fonts/{n}"), 0)) else {
+                crate::l!("aucune police système utilisable");
                 return None;
             };
+            let weight = |file: &str, w: f32| {
+                font(&format!("/system/fonts/{file}"), 0).or_else(|| {
+                    let mut f = font("/system/fonts/Roboto-Regular.ttf", 0)?;
+                    use ab_glyph::VariableFont;
+                    f.variations().iter().any(|a| &a.tag == b"wght").then(|| {
+                        f.set_variation(b"wght", w);
+                        f
+                    })
+                })
+            };
+            let f1 = weight("Roboto-Medium.ttf", 500.0).unwrap_or_else(|| f0.clone());
+            let fb = weight("Roboto-Bold.ttf", 700.0).unwrap_or_else(|| f1.clone());
             let mut atlas = 0;
             glGenTextures(1, &mut atlas);
             glBindTexture(0x0DE1, atlas);
@@ -266,7 +280,7 @@ impl Gl {
                 fonts: vec![
                     f0,
                     f1.clone(),
-                    font("/system/fonts/Roboto-Bold.ttf", 0).unwrap_or(f1),
+                    fb,
                     FontRef::try_from_slice(include_bytes!("../fonts/icons-o.ttf")).ok()?,
                     FontRef::try_from_slice(include_bytes!("../fonts/icons-f.ttf")).ok()?,
                 ],
