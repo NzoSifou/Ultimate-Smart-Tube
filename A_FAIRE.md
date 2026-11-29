@@ -100,7 +100,7 @@ sections.
   Système. Vérifié sur la TV (adresse fausse, autre service web sur :3000, .local, IP, Retour, Valider).
 - [x] Écran d'accueil au premier lancement (aucun fichier de compte) : « Bienvenue sur Ultimate Smart Tube »,
   ultimate-smart-tube.local proposé, Tester puis Suivant (grisé avant un test réussi), puis « Qui regarde ? ».
-  Les TV déjà utilisées gardent 192.168.1.124 sans voir cet écran. Test forcé : `am start -n u.t/u.t.A --es srv
+  Les TV déjà utilisées gardent 192.168.1.124 sans voir cet écran. Test forcé : `am start -n fr.nzosifou.ultimatesmarttube/.A --es srv
   onboard`. Vérifié sur la TV.
 - [x] Résolution mDNS des noms .local dans l'appli (Android 10 ne la fait pas) : 2 ms sur la TV.
 - Note : un vrai redémarrage de l'appli est impossible (Android 10 bloque la relance d'une appli fermée) ; d'où la

@@ -275,15 +275,15 @@ pub fn tv_name() -> String {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_nm(env: *mut JNIEnv, _c: jclass, n: jstring) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_nm(env: *mut JNIEnv, _c: jclass, n: jstring) {
     if let Some(n) = unsafe { jstr(env, n) } {
         *TV_NAME.lock().unwrap() = n;
     }
 }
 
-/// u.t.A.i(filesDir, serveur, idAppareil, idVidéoAuto)
+/// fr.nzosifou.ultimatesmarttube.A.i(filesDir, serveur, idAppareil, idVidéoAuto)
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_i(env: *mut JNIEnv, c: jclass, files: jstring, srv: jstring, dev: jstring, auto: jstring, caps: jstring) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_i(env: *mut JNIEnv, c: jclass, files: jstring, srv: jstring, dev: jstring, auto: jstring, caps: jstring) {
     if T0.load(Relaxed) == 0 {
         T0.store(now_ns(), Relaxed);
     }
@@ -323,21 +323,21 @@ pub unsafe extern "system" fn Java_u_t_A_i(env: *mut JNIEnv, c: jclass, files: j
 
 /// Surface de l'interface prête / redimensionnée.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_us(env: *mut JNIEnv, _c: jclass, surf: jobject, w: jint, h: jint) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_us(env: *mut JNIEnv, _c: jclass, surf: jobject, w: jint, h: jint) {
     let win = unsafe { ffi::ANativeWindow_fromSurface(env as _, surf as _) } as usize;
     ui::send(ui::Ev::Surf(win, w, h));
 }
 
 /// Surface de l'interface détruite : on attend que le thread UI ait lâché son contexte EGL.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_ug(_env: *mut JNIEnv, _c: jclass) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_ug(_env: *mut JNIEnv, _c: jclass) {
     let (tx, rx) = std::sync::mpsc::channel();
     ui::send(ui::Ev::Gone(tx));
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_vs(env: *mut JNIEnv, _c: jclass, surf: jobject) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_vs(env: *mut JNIEnv, _c: jclass, surf: jobject) {
     let w = unsafe { ffi::ANativeWindow_fromSurface(env as _, surf as _) } as usize;
     SURF_GEN.fetch_add(1, Relaxed);
     let old = VWIN.swap(w, Relaxed);
@@ -347,7 +347,7 @@ pub unsafe extern "system" fn Java_u_t_A_vs(env: *mut JNIEnv, _c: jclass, surf: 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_vg(_env: *mut JNIEnv, _c: jclass) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_vg(_env: *mut JNIEnv, _c: jclass) {
     stop();
     play::drop_warm();
     ui::send(ui::Ev::Stopped);
@@ -361,7 +361,7 @@ pub unsafe extern "system" fn Java_u_t_A_vg(_env: *mut JNIEnv, _c: jclass) {
 /// OK agit au relâchement (l'appui long reste libre pour un menu) ; les flèches agissent à l'appui et se répètent.
 /// false = laisser Android la traiter (Retour sur la grille = quitter, volume…).
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: jint, down: jboolean, rep: Jint) -> jboolean {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_k(_env: *mut JNIEnv, _c: jclass, code: jint, down: jboolean, rep: Jint) -> jboolean {
     let ok = matches!(code, 23 | 66 | 96);
     if ok {
         if down != 0 {
@@ -392,26 +392,26 @@ pub unsafe extern "system" fn Java_u_t_A_k(_env: *mut JNIEnv, _c: jclass, code: 
 
 /// Clavier TV : position du curseur (en caractères UTF-16), à chaque déplacement.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_ks(_env: *mut JNIEnv, _c: jclass, pos: jint) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_ks(_env: *mut JNIEnv, _c: jclass, pos: jint) {
     ui::send(ui::Ev::ImeSel(pos.max(0) as usize));
 }
 
 /// Clavier TV : texte saisi (à chaque frappe).
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_kt(env: *mut JNIEnv, _c: jclass, t: jstring) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_kt(env: *mut JNIEnv, _c: jclass, t: jstring) {
     // texte vide (dernière lettre effacée) : à transmettre aussi (jstr le prend pour une absence de texte)
     ui::send(ui::Ev::ImeText(unsafe { jstr(env, t) }.unwrap_or_default()));
 }
 
 /// Clavier TV fermé : 1 = Rechercher, 0 = Retour.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_kd(_env: *mut JNIEnv, _c: jclass, st: jint) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_kd(_env: *mut JNIEnv, _c: jclass, st: jint) {
     ui::send(ui::Ev::ImeDone(st == 1));
 }
 
 /// Vidéo à ouvrir (rangée « Continuer à regarder » d'Android TV, notification d'une nouvelle vidéo).
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_op(env: *mut JNIEnv, _c: jclass, id: jstring) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_op(env: *mut JNIEnv, _c: jclass, id: jstring) {
     if let Some(id) = unsafe { jstr(env, id) }.filter(|i| i.len() == 11 || (i.starts_with("sec:") && i.len() < 20)) {
         l!("vidéo demandée par Android TV : {id}");
         ui::send(ui::Ev::Open(id));
@@ -420,7 +420,7 @@ pub unsafe extern "system" fn Java_u_t_A_op(env: *mut JNIEnv, _c: jclass, id: js
 
 /// Recherche transmise par l'Assistant Google.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_vq(env: *mut JNIEnv, _c: jclass, q: jstring) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_vq(env: *mut JNIEnv, _c: jclass, q: jstring) {
     if let Some(q) = unsafe { jstr(env, q) } {
         l!("recherche reçue de l'Assistant : {q}");
         ui::send(ui::Ev::Voice(10, q, 0.0));
@@ -429,13 +429,13 @@ pub unsafe extern "system" fn Java_u_t_A_vq(env: *mut JNIEnv, _c: jclass, q: jst
 
 /// Recherche vocale (état, texte, niveau sonore).
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_vo(env: *mut JNIEnv, _c: jclass, st: jint, t: jstring, lvl: jni_sys::jfloat) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_vo(env: *mut JNIEnv, _c: jclass, st: jint, t: jstring, lvl: jni_sys::jfloat) {
     let t = unsafe { jstr(env, t) }.unwrap_or_default();
     ui::send(ui::Ev::Voice(st, t, lvl));
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_u_t_A_x(_env: *mut JNIEnv, _c: jclass) {
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_x(_env: *mut JNIEnv, _c: jclass) {
     stop();
     ui::send(ui::Ev::Stopped);
 }

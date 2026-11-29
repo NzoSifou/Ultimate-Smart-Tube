@@ -42,8 +42,8 @@ for t in $ABIS; do
 done
 SO=target/armv7-linux-androideabi/release/libut.so
 
-javac -nowarn -source 8 -target 8 -bootclasspath "$JAR" -d $O/c java/u/t/*.java 2>&1 | grep -v "warning" || true
-"$BT/d8.bat" --release --min-api 29 --lib "$JAR" --output $O/dex $O/c/u/t/*.class
+javac -nowarn -source 8 -target 8 -bootclasspath "$JAR" -d $O/c java/fr/nzosifou/ultimatesmarttube/*.java 2>&1 | grep -v "warning" || true
+"$BT/d8.bat" --release --min-api 29 --lib "$JAR" --output $O/dex $O/c/fr/nzosifou/ultimatesmarttube/*.class
 "$BT/aapt2.exe" compile --dir res -o $O/res.zip
 "$BT/aapt2.exe" link -o $O/base.apk --manifest AndroidManifest.xml -I "$JAR" -R $O/res.zip --auto-add-overlay --min-sdk-version 29 --target-sdk-version 29 --version-code $VC --version-name $VN --replace-version
 python -I tools/pack.py $O/base.apk $O/u.apk $O/dex/classes.dex $LIBS

@@ -1,4 +1,4 @@
-package u.t;
+package fr.nzosifou.ultimatesmarttube;
 
 import android.app.Activity;
 import android.content.Context;
@@ -123,7 +123,7 @@ public final class A extends Activity {
                     android.widget.Toast.makeText(c, "Mise à jour impossible : " + m, android.widget.Toast.LENGTH_LONG).show();
                 }
             }
-        }, new android.content.IntentFilter("u.t.INSTALL"));
+        }, new android.content.IntentFilter("fr.nzosifou.ultimatesmarttube.INSTALL"));
         query(it);
     }
 
@@ -438,7 +438,7 @@ public final class A extends Activity {
             in.close();
             s.fsync(o);
             o.close();
-            Intent r = new Intent("u.t.INSTALL").setPackage(a.getPackageName());
+            Intent r = new Intent("fr.nzosifou.ultimatesmarttube.INSTALL").setPackage(a.getPackageName());
             android.app.PendingIntent pend = android.app.PendingIntent.getBroadcast(a, 2, r, android.app.PendingIntent.FLAG_UPDATE_CURRENT);
             s.commit(pend.getIntentSender());
             s.close();

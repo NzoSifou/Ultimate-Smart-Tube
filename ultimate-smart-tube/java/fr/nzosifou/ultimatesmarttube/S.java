@@ -1,4 +1,4 @@
-package u.t;
+package fr.nzosifou.ultimatesmarttube;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
