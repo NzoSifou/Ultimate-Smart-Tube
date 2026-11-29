@@ -14,6 +14,14 @@ sections.
   peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
 ## Plus tard (idées validées par l'utilisateur, pas prioritaires)
 
+- [ ] Gel de la TV TCL (29 nov., 23 h 49, chaîne « thierry vigneau Boiserie » ouverte depuis Abonnements) : la mémoire
+  de la TV a saturé, et l'appli occupait 426 Mo (environ 100 Mo d'habitude). Elle tournait depuis 11 h 30.
+  Cause probable : le cache des grandes images (`avatars` dans ui.rs) n'est jamais vidé, sauf quand l'écran est
+  recréé. Il garde les pochettes 594×594, les bannières de chaîne, les images de l'économiseur 1280×720 et les fonds.
+  Correctif prévu : un budget fixe (ex. 96 Mo), qui libère d'abord les images les plus anciennes, en les retirant
+  aussi de `avatar_asked` pour qu'elles soient redemandées. Ajouter aussi la mémoire de l'appli dans la ligne
+  « perf ». Reporté par l'utilisateur le 30 nov.
+
 - [ ] **DNS chiffré** (28 nov.) : réglage « DNS normal / DNS chiffré » ; mesurer les deux, le plus rapide par défaut,
   l'autre en secours dans les Paramètres.
 - [ ] **Pile réseau** (28 nov.) : réglage « notre pile (HTTP/1.1) / protocole récent (HTTP/2 ou QUIC) » vers
