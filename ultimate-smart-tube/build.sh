@@ -28,14 +28,25 @@ else
 fi
 
 export UT_VN="$VN"
-cargo build --release
+# version officielle : APK universel (ARM 32 et 64 bits, x86, x86_64) ; développement : ARM 32 bits (la TV)
+if [ "${1:-}" = release ]; then
+    ABIS="armv7-linux-androideabi=armeabi-v7a aarch64-linux-android=arm64-v8a x86_64-linux-android=x86_64 i686-linux-android=x86"
+else
+    ABIS="armv7-linux-androideabi=armeabi-v7a"
+fi
+LIBS=""
+for t in $ABIS; do
+    tr=${t%%=*}
+    cargo build --release --target "$tr"
+    LIBS="$LIBS ${t#*=}=target/$tr/release/libut.so"
+done
 SO=target/armv7-linux-androideabi/release/libut.so
 
 javac -nowarn -source 8 -target 8 -bootclasspath "$JAR" -d $O/c java/u/t/*.java 2>&1 | grep -v "warning" || true
 "$BT/d8.bat" --release --min-api 29 --lib "$JAR" --output $O/dex $O/c/u/t/*.class
 "$BT/aapt2.exe" compile --dir res -o $O/res.zip
 "$BT/aapt2.exe" link -o $O/base.apk --manifest AndroidManifest.xml -I "$JAR" -R $O/res.zip --auto-add-overlay --min-sdk-version 29 --target-sdk-version 29 --version-code $VC --version-name $VN --replace-version
-python -I tools/pack.py $O/base.apk $O/u.apk $O/dex/classes.dex $SO
+python -I tools/pack.py $O/base.apk $O/u.apk $O/dex/classes.dex $LIBS
 "$BT/zipalign.exe" -f -P 16 4 $O/u.apk $O/a.apk
 "$BT/apksigner.bat" sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out $O/ut.apk $O/a.apk
 ls -la $O/ut.apk $SO
@@ -54,7 +65,10 @@ if [ "${1:-}" = publish ] || [ "${1:-}" = release ]; then
         [ -s ../dist/changelog.txt ] || echo "- Corrections et améliorations" > ../dist/changelog.txt
     fi
     if [ "${1:-}" = release ] && command -v gh >/dev/null; then
-        gh release create "v$VN" ../dist/ut.apk -R NzoSifou/Ultimate-Smart-Tube -t "Version $VN" -F ../dist/changelog.txt >/dev/null 2>&1 \
+        # nom de fichier fixe : https://github.com/NzoSifou/Ultimate-Smart-Tube/releases/latest/download/UltimateSmartTube.apk
+        # pointe toujours vers l'APK de la dernière release (Downloader, liens de téléchargement)
+        cp $O/ut.apk $O/UltimateSmartTube.apk
+        gh release create "v$VN" $O/UltimateSmartTube.apk -R NzoSifou/Ultimate-Smart-Tube -t "Ultimate Smart Tube $VN" -F ../dist/changelog.txt --latest \
             && echo "release GitHub v$VN créée" || echo "release GitHub v$VN : échec (changelog gardé dans dist/)"
     fi
     echo "publiée : version $VN ($VC) dans dist/ (à pousser, puis redémarrer le serveur)"
