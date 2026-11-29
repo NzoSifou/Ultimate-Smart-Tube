@@ -31,6 +31,7 @@ mod history;
 mod link;
 mod preload;
 mod prefs;
+mod pot;
 mod ryd;
 mod sponsor;
 mod yt;

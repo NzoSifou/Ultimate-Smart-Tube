@@ -42,6 +42,7 @@ struct WebCfg {
     id_token: String,
     visitor: String,
     ver: String,
+    dsid: String,
 }
 
 static WCFG: Mutex<Option<HashMap<String, (Instant, WebCfg)>>> = Mutex::new(None);
@@ -68,7 +69,7 @@ fn web_cfg(c: &str) -> Result<WebCfg, String> {
     let get = |k: &str| {
         s.split(&format!("\"{k}\":\"")).nth(1).and_then(|x| x.split('"').next()).unwrap_or("").replace("\\u003d", "=").replace("\\u0026", "&")
     };
-    let w = WebCfg { xsrf: get("XSRF_TOKEN"), id_token: get("ID_TOKEN"), visitor: get("VISITOR_DATA"), ver: get("INNERTUBE_CLIENT_VERSION") };
+    let w = WebCfg { xsrf: get("XSRF_TOKEN"), id_token: get("ID_TOKEN"), visitor: get("VISITOR_DATA"), ver: get("INNERTUBE_CLIENT_VERSION"), dsid: get("DATASYNC_ID").split("||").next().unwrap_or("").to_owned() };
     if w.xsrf.is_empty() {
         return Err("jeton de la page web introuvable".into());
     }
@@ -1398,10 +1399,16 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Op
     let c = session(dev, c)?;
     let known = TRACKS.lock().unwrap().get_or_insert_default().get(dev).is_some_and(|x| x.v == v);
     if !known {
+        let w = web_cfg(&c)?;
+        let mut body = json!({"videoId": v, "racyCheckOk": true, "contentCheckOk": true, "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}}});
+        let po = crate::pot::token(&w.dsid);
+        if let Some(t) = &po {
+            body["serviceIntegrityDimensions"] = json!({"poToken": t});
+        }
         let p = innertube(
             "player",
             &c,
-            json!({"videoId": v, "racyCheckOk": true, "contentCheckOk": true, "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}}}),
+            body,
         )?;
         if logged_out(&p) {
             return Err("session web non connectée (cookies expirés)".into());
@@ -1410,12 +1417,14 @@ pub fn report(dev: &str, c: &str, v: &str, t: f64, d: f64, paused: bool, seg: Op
         // format de SmartTube (client Android TV libre dont l'historique fonctionne) : adresses minimales sur
         // www.youtube.com, avec seulement docid, len, cmt (st/et), cpn et les ei / vm / of de la réponse « player »
         let Some(pb) = pt["videostatsPlaybackUrl"]["baseUrl"].as_str() else {
+            if po.is_some() {
+                crate::pot::drop_token(&w.dsid);
+            }
             let ps = &p["playabilityStatus"];
             return Err(format!("pas d'adresse de suivi ({} : {})", ps["status"].as_str().unwrap_or("?"), ps["reason"].as_str().or(ps["errorScreen"]["playerErrorMessageRenderer"]["reason"]["simpleText"].as_str()).unwrap_or("")));
         };
         let ids = track_ids(pb);
         let cpn = cpn();
-        let w = web_cfg(&c)?;
         // déclaration (rt ≈ 2 s : chargement de la page dans le lecteur web)
         let rt = 2.0;
         let u = format!(

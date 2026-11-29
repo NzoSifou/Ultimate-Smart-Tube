@@ -381,6 +381,9 @@ pub fn page(hdr: &str, dev: &str) -> Result<String, String> {
     // informations
     let ha = if get("ha_url").is_empty() || get("ha_webhook").is_empty() { "Non configuré (ha_url et ha_webhook dans data/server.txt)".to_owned() } else { format!("Webhook {} sur {}", get("ha_webhook"), get("ha_url")) };
     o.push_str(&format!("i\tHome Assistant\t{ha}\n"));
+    let pot = get("pot_url");
+    let pot = if pot.is_empty() { "Non configuré (pot_url dans data/server.txt)".to_owned() } else { format!("{pot} ({} jeton(s) en cache)", crate::pot::count()) };
+    o.push_str(&format!("i\tJetons PO\t{pot}\n"));
     o.push_str(&format!("i\tClé des commandes de Home Assistant\t{}\n", get("ha_key")));
     let (n, sz) = crate::preload::stats();
     o.push_str(&format!("i\tVidéos préchargées\t{n} ({:.1} Go)\n", sz as f64 / 1e9));

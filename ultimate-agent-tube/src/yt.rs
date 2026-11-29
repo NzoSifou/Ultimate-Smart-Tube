@@ -209,6 +209,21 @@ pub fn forget(id: &str) {
     if let Some(c) = CACHE.get() {
         c.lock().unwrap().remove(id);
     }
+    if let Ok((_, vd)) = visitor(false) {
+        crate::pot::drop_token(&vd);
+    }
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Formats d'une vidéo, avec cache jusqu'à 10 min avant expiration des URL.
@@ -219,14 +234,22 @@ pub fn player(id: &str) -> Result<(Player, bool), String> {
             return Ok((p.clone(), true));
         }
     }
-    let (ck, vd) = visitor(false)?;
+    let (mut ck, mut vd) = visitor(false)?;
     let mut r = parse(&player_req(id, &ck, &vd)?);
     if matches!(&r, Err(e) if e.starts_with("LOGIN_REQUIRED")) {
         // session visiteur grillée : on en refait une et on réessaie une fois
-        let (ck, vd) = visitor(true)?;
+        (ck, vd) = visitor(true)?;
         r = parse(&player_req(id, &ck, &vd)?);
     }
-    let p = r?;
+    let mut p = r?;
+    if let Some(token) = crate::pot::token(&vd) {
+        let token = url_encode(&token);
+        for f in &mut p.fmts {
+            f.url.push(if f.url.contains('?') { '&' } else { '?' });
+            f.url.push_str("pot=");
+            f.url.push_str(&token);
+        }
+    }
     c.lock().unwrap().insert(id.to_owned(), p.clone());
     Ok((p, false))
 }

@@ -83,6 +83,23 @@ Réglages de `server.txt` :
 - `notify` ;
 - `ha_url`, `ha_webhook`, `ha_key`, pour Home Assistant.
 
+## Jetons PO (facultatif)
+
+Les jetons PO peuvent éviter les erreurs 403 sur les flux vidéo et rétablir la déclaration de lecture dans
+l'historique YouTube. Le générateur bgutil tourne dans un conteneur séparé. Sur le serveur, lancez :
+
+```sh
+docker run -d --name bgutil --restart unless-stopped -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider --host 0.0.0.0
+```
+
+Ajoutez ensuite dans `data/server.txt` l'adresse accessible depuis Ultimate Agent Tube :
+
+```text
+pot_url = http://127.0.0.1:4416
+```
+
+Adaptez l'adresse si le conteneur est sur une autre machine. Sans `pot_url`, cette fonction reste désactivée.
+
 ## API (résumé)
 
 Les réponses sont du texte simple, une ligne par élément, et une erreur commence par `e `. Chaque TV s'identifie
