@@ -1,2 +1,15 @@
-- Logo d'Ultimate Smart Tube : en haut à droite (à gauche de l'horloge), au centre des QR codes, sur « Qui regarde ? », le code de verrouillage et le premier lancement
-- Nouvelle icône et nouvelle bannière Android TV
+Première version publique d'Ultimate Smart Tube : un client YouTube pour Android TV, rapide et fidèle à l'appli YouTube TV, avec son serveur Ultimate Agent Tube (à installer sur le réseau local).
+
+Nouveautés
+- Interface de l'appli YouTube TV : accueil, Shorts, Abonnements, Bibliothèque, rubriques (Jeux vidéo, Podcasts, En direct, Musique, Actualités, Sport), Historique, À regarder plus tard, Playlists, recherche, pages et onglets de chaîne
+- Lecteur rapide (AV1, VP9, H.264, HDR, jusqu'à la 4K), reprise de lecture, chapitres, « les plus regardés », sous-titres personnalisables, vitesse, mode audio seul, minuteur
+- Aperçus vidéo au survol des cartes, Shorts avec lecteur dédié et préchargement
+- SponsorBlock (passages, moment fort, couleurs), DeArrow, Return YouTube Dislike
+- Plusieurs comptes avec code de verrouillage, mode invité, historique YouTube (session web liée par QR code)
+- Filtres de contenu, liste noire, couleur d'accent, taille des cartes, économiseur d'écran, horloge
+- Mises à jour de l'appli proposées automatiquement par le serveur
+- APK universel (ARM 32 et 64 bits, x86, x86_64), Android 10 ou plus
+
+Problèmes connus
+- Cast : compatibilité limitée (boucle, qualité et volume stable ne fonctionnent pas ; connexion parfois instable)
+- Erreurs 403 et historique non enregistré sur certains comptes : dus à l'anti-robot de Google (jeton PO non développé)

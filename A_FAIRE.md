@@ -680,6 +680,13 @@ Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
+Release v1.0.0.0 (29 nov. 2026) : faite à la demande de l'utilisateur, dépôt passé en public par lui.
+- APK universel (armeabi-v7a, arm64-v8a, x86, x86_64 ; ARMv7 + NEON sans réglage cortex-a55), 12,9 Mo.
+- Lien permanent vers le dernier APK (Downloader) :
+  https://github.com/NzoSifou/Ultimate-Smart-Tube/releases/latest/download/UltimateSmartTube.apk
+  (build.sh release envoie toujours le fichier sous ce nom).
+- Notes : nouveautés + problèmes connus (cast, 403 / historique sans jeton PO).
+
 Logos (dernière étape avant la v1, 29 nov., version publiée ci-dessous) :
 - [ ] Logo combiné (assets/logo_full.png, détouré du fond sombre, 195×64) en haut à droite de l'accueil, des
   Abonnements et des rubriques (bord droit 1816, comme le logo YouTube de l'appli TV ; horloge affichée : à sa
