@@ -4644,9 +4644,20 @@ impl St {
             gl.ring(x - 8.5, y - 8.5, d + 17.0, d + 17.0, d / 2.0 + 8.5, 9.0, FOC);
         }
         let cx = x + d / 2.0;
+        let new = it.badges.split(',').any(|b| b == "NEW");
         for (s, py, px, f, c) in [(&it.title, 356.0, 36u16, 2u8, if foc { FOC } else { TXT }), (&it.ch, 398.0, 24, 0, TXT), (&it.meta, 434.0, 24, 0, TXT)] {
+            if new && py == 434.0 {
+                continue;
+            }
             let w = gl.measure(s, px, f).min(d + 24.0);
             gl.text(s, cx - w / 2.0, y + py, px, f, c, d + 24.0);
+        }
+        // nouvelle vidéo sortie (pastille de la page Abonnements) : point bleu + « Nouvelle vidéo »
+        if new {
+            let l = "Nouvelle vidéo";
+            let w = gl.measure(l, 24, 1) + 22.0;
+            gl.circle(cx - w / 2.0 + 6.0, y + 426.0, 6.0, [0.24, 0.6, 0.96, 1.0]);
+            gl.text(l, cx - w / 2.0 + 22.0, y + 434.0, 24, 1, TXT, d + 24.0);
         }
     }
 
