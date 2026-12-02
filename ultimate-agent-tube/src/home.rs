@@ -1464,6 +1464,14 @@ pub fn suggest(q: &str) -> Result<String, String> {
 
 /// Page Abonnements de l'appli TV : liste des chaînes (« c TAB genre TAB jeton TAB nom TAB avatar TAB nouveau »,
 /// genre all = Tous, ch = chaîne, hdr = intertitre « A-Z »), puis le contenu de « Tous » (+ une page de suite).
+/// Chaînes avec une nouvelle vidéo (pastille bleue de la page Abonnements), par compte : reprises sur les
+/// cartes de chaîne des autres pages (« Nouvelle vidéo »).
+static NEWCH: std::sync::Mutex<Option<HashMap<String, std::collections::HashSet<String>>>> = std::sync::Mutex::new(None);
+
+pub fn has_new(acct: &str, name: &str) -> bool {
+    NEWCH.lock().unwrap().as_ref().and_then(|m| m.get(acct)).is_some_and(|s| s.contains(name.trim()))
+}
+
 pub fn subs_page(a: &Acct) -> Result<String, String> {
     let t0 = Instant::now();
     let tok = acct::token(a)?;
@@ -1472,6 +1480,7 @@ pub fn subs_page(a: &Acct) -> Result<String, String> {
     let tabs = nav["sections"][0]["tvSecondaryNavSectionRenderer"]["tabs"].as_array().ok_or("liste des chaînes absente")?;
     let mut o = String::with_capacity(256 << 10);
     let mut all = None;
+    let mut newset = std::collections::HashSet::new();
     for (i, t) in tabs.iter().enumerate() {
         let tr = &t["tabRenderer"];
         let title = clean(tr["title"].as_str().unwrap_or("").trim());
@@ -1485,11 +1494,15 @@ pub fn subs_page(a: &Acct) -> Result<String, String> {
                 let th = tr["thumbnail"]["thumbnails"].as_array().and_then(|t| t.last()).and_then(|t| t["url"].as_str()).unwrap_or("");
                 let th = if th.starts_with("//") { format!("https:{th}") } else { th.to_owned() };
                 let new = tr["presentationStyle"]["style"].as_str() == Some("NEW_CONTENT");
+                if new {
+                    newset.insert(title.trim().to_owned());
+                }
                 o.push_str(&format!("c\tch\t{c}\t{title}\t{th}\t{}\n", new as u8));
             }
             None => o.push_str(&format!("c\thdr\t\t{title}\t\t0\n")),
         }
     }
+    NEWCH.lock().unwrap().get_or_insert_default().insert(a.id.clone(), newset);
     let mut n = 0;
     if let Some(c) = all {
         let (rows, cont) = shelves(c);

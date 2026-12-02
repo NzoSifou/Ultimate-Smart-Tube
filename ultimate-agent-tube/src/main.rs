@@ -247,7 +247,13 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
         for x in &sh.items {
             // à la fin : Short vertical (rangée « Shorts ») et couverture d'une playlist (anciennes TV : ignorés)
             crate::yt::warm_thumb(&x.id, x.short || x.badges.contains("REEL"));
-            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&x.badges), x.short as u8, clean(&x.th)));
+            // carte de chaîne avec une nouvelle vidéo (pastille de la page Abonnements) : badge NEW
+            let badges = if x.id.len() == 24 && x.id.starts_with("UC") && home::has_new(&a.id, &x.title) {
+                if x.badges.is_empty() { "NEW".to_owned() } else { format!("{},NEW", x.badges) }
+            } else {
+                x.badges.clone()
+            };
+            o.push_str(&format!("h\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", x.id, clean(&x.dur), x.live as u8, clean(&x.ch), clean(&x.meta), clean(&x.title), x.pct, x.start, clean(&badges), x.short as u8, clean(&x.th)));
         }
         if !sh.more.is_empty() {
             o.push_str(&format!("S\t{}\n", sh.more));
