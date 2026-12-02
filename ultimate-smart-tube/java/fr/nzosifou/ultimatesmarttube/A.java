@@ -320,7 +320,8 @@ public final class A extends Activity {
                 if (on >= 1) {
                     // 2 : saisie d'une adresse (serveur) : clavier d'adresse, touche « OK » ; 1 : recherche
                     // 3 : saisie libre (mot-clé de la liste noire) : clavier texte, touche « OK »
-                    int ty = android.text.InputType.TYPE_CLASS_TEXT | (on == 2 ? android.text.InputType.TYPE_TEXT_VARIATION_URI : on == 3 ? 0 : android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                    // 4 : phrase de passe (clavier de mot de passe, rien de proposé ni retenu)
+                    int ty = android.text.InputType.TYPE_CLASS_TEXT | (on == 2 ? android.text.InputType.TYPE_TEXT_VARIATION_URI : on == 3 ? android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS : on == 4 ? android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD : android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
                     int act = on >= 2 ? android.view.inputmethod.EditorInfo.IME_ACTION_DONE : android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH;
                     if (a.et.getInputType() != ty) a.et.setInputType(ty);
                     a.et.setImeOptions(act | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);

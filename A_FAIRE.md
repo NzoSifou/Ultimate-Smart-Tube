@@ -706,6 +706,16 @@ Logos (dernière étape avant la v1, 29 nov., version publiée ci-dessous) :
   Le lanceur Projectivy garde l'ancienne bannière en cache : à rafraîchir dans ses réglages.
 - Vérifié sur la TV : « Qui regarde ? », accueil avec horloge, écran « Lier votre compte » (QR).
 
+Accès public par clé (3 déc., version 1.0.0.1-dev.1203.0037) :
+- [ ] Serveur : requêtes venues du proxy (X-Forwarded-For) refusées sans session ; connexion par clé Ed25519
+  (data/authorized_keys, défi signé à usage unique, jeton 30 jours, coupé dès que la clé est retirée), 20 échecs
+  / 10 min -> 15 min de blocage, délai de lecture 30 s, vidéos préchargées en https avec le jeton. Testé de bout en
+  bout avec une clé temporaire (connexion, accès, révocation), puis retirée.
+- [ ] Appli : serveur en https://, champs clé privée (OpenSSH Ed25519 collée) et phrase de passe (affiché seulement
+  si la clé est chiffrée, aes256-ctr / gcm testés), Tester = connexion réelle avec la clé. Non testé sur la TV.
+- [ ] Modèle nginx : deploy/ultimate-smart-tube.public.conf (X-Forwarded-For / -Proto obligatoires, port 443).
+- Plus tard : gestion des clés depuis la TV (Administration du serveur), ports HTTPS autres que 443.
+
 Optimisation (avant-dernière étape de la v1, 29 nov., version 1.0.0.0-dev.1129.0021) :
 - [ ] Bug : la vidéo mettait très longtemps à repartir après une avance rapide (il fallait pause puis lecture).
   Cause : l'avance rapide met la vidéo en pause ; le fil du son restait bloqué à écrire dans la sortie en pause

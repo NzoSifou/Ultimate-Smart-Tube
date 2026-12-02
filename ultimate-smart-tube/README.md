@@ -32,6 +32,13 @@ L'APK est **universel** (ARM 32 et 64 bits, x86, x86_64) et demande **Android 10
 3. Facultatif : lier la session web (Paramètres › Compte et historique › Lier la session web) pour que les
    vidéos regardées remontent dans l'historique YouTube du compte.
 
+### Accès depuis l'extérieur (sans VPN)
+
+Si le serveur est publié en HTTPS (voir [l'accès public par clé](../ultimate-agent-tube/README.md#accès-public-par-clé-famille-amis-sans-vpn)) :
+Paramètres › Système › Serveur, saisir l'adresse `https://…`, coller la **clé privée** reçue (Ed25519, format
+OpenSSH), puis la **phrase de passe** si la clé en demande une (le champ n'apparaît que dans ce cas). Tester, puis
+Valider. Coller est plus simple depuis le clavier de l'appli Google TV du téléphone.
+
 ### Mises à jour
 
 Le serveur propose automatiquement les nouvelles versions. Un point rouge apparaît sur « Mise à jour » dans le

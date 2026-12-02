@@ -449,11 +449,22 @@ impl Conn {
     }
 }
 
-/// Adresse du serveur telle que saisie (« 192.168.1.124 », « ultimate-smart-tube.local:47820 », « http://…/ »)
-/// mise sous la forme « hôte:port » (port 47820 par défaut).
+/// Adresse du serveur telle que saisie (« 192.168.1.124 », « ultimate-smart-tube.local:47820 », « http://…/ »,
+/// « https://tube.exemple.fr ») : « hôte:port » (port 47820 par défaut) en clair, « https://hôte:port » (443 par
+/// défaut) en HTTPS (accès public derrière un proxy comme nginx).
 pub fn srv_norm(s: &str) -> String {
-    let s = s.trim().trim_start_matches("http://").trim_end_matches('/');
+    let s = s.trim();
+    if let Some(h) = s.strip_prefix("https://") {
+        let h = h.split('/').next().unwrap_or("");
+        return if h.rsplit_once(':').is_some_and(|(a, p)| !a.is_empty() && p.parse::<u16>().is_ok()) { format!("https://{h}") } else { format!("https://{h}:443") };
+    }
+    let s = s.trim_start_matches("http://").split('/').next().unwrap_or("");
     if s.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok()) { s.to_owned() } else { format!("{s}:47820") }
+}
+
+/// Adresse lisible du serveur (sans le port par défaut).
+pub fn srv_show(srv: &str) -> String {
+    srv.trim_end_matches(":47820").trim_end_matches(":443").to_owned()
 }
 
 /// Serveur changé en cours de route (accueil, Paramètres) : (ancienne adresse, nouvelle). Les fils lancés avec
@@ -497,6 +508,148 @@ fn mdns(host: &str) -> io::Result<Ipv4Addr> {
     Err(last)
 }
 
+/// Flux vers le serveur : TCP en clair (réseau local) ou TLS (« https:// », accès public).
+pub trait Rw: Read + Write + Send {}
+impl<T: Read + Write + Send> Rw for T {}
+
+/// Connexion au serveur : « https://hôte:port » en TLS (certificats publics), sinon en clair.
+fn open_srv(srv: &str) -> io::Result<Box<dyn Rw>> {
+    match srv.strip_prefix("https://") {
+        Some(hp) => {
+            let t = connect_srv(hp)?;
+            t.set_nodelay(true)?;
+            t.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
+            let host = hp.rsplit_once(':').map_or(hp, |x| x.0).to_owned();
+            let name = ServerName::try_from(host).map_err(|e| io::Error::other(e.to_string()))?;
+            let c = ClientConnection::new(cfg(), name).map_err(|e| io::Error::other(e.to_string()))?;
+            Ok(Box::new(StreamOwned::new(c, t)))
+        }
+        None => {
+            let t = connect_srv(srv)?;
+            t.set_nodelay(true)?;
+            t.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
+            Ok(Box::new(t))
+        }
+    }
+}
+
+/// Valeur de l'en-tête Host : hôte seul (port par défaut omis).
+fn host_hdr(srv: &str) -> String {
+    match srv.strip_prefix("https://") {
+        Some(hp) => hp.trim_end_matches(":443").to_owned(),
+        None => srv.to_owned(),
+    }
+}
+
+/// Dossier de l'appli, clé d'accès (graine, clé publique) et jeton de session du serveur.
+static BASE: OnceLock<String> = OnceLock::new();
+static AKEY: std::sync::Mutex<Option<([u8; 32], [u8; 32])>> = std::sync::Mutex::new(None);
+static TOKEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    (s.len() % 2 == 0).then(|| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>()).flatten()
+}
+
+/// Dossier de l'appli : clé d'accès et jeton gardés (srvkey.txt, srvtok.txt).
+pub fn set_base(base: &str) {
+    let _ = BASE.set(base.to_owned());
+    if let Some(k) = std::fs::read_to_string(format!("{base}/srvkey.txt")).ok().and_then(|s| unhex(s.trim())).filter(|v| v.len() == 64) {
+        let (a, b) = k.split_at(32);
+        *AKEY.lock().unwrap() = Some((a.try_into().unwrap(), b.try_into().unwrap()));
+    }
+    if let Ok(t) = std::fs::read_to_string(format!("{base}/srvtok.txt")) {
+        *TOKEN.lock().unwrap() = t.trim().chars().filter(|c| c.is_ascii_hexdigit()).take(64).collect();
+    }
+}
+
+/// Clé d'accès choisie (None : aucune) : gardée, l'ancien jeton oublié.
+pub fn set_key(k: Option<([u8; 32], [u8; 32])>) {
+    let base = BASE.get().cloned().unwrap_or_default();
+    match k {
+        Some((s, p)) => {
+            let _ = std::fs::write(format!("{base}/srvkey.txt"), hex(&s) + &hex(&p));
+        }
+        None => {
+            let _ = std::fs::remove_file(format!("{base}/srvkey.txt"));
+        }
+    }
+    *AKEY.lock().unwrap() = k;
+    TOKEN.lock().unwrap().clear();
+    let _ = std::fs::remove_file(format!("{base}/srvtok.txt"));
+}
+
+/// Clé d'accès configurée ?
+pub fn has_key() -> bool {
+    AKEY.lock().unwrap().is_some()
+}
+
+/// Connexion au serveur avec une clé (défi signé) : jeton de session gardé ; Ok(nom de la clé sur le serveur).
+pub fn login_with(srv: &str, seed: &[u8; 32], public: &[u8; 32]) -> Result<String, String> {
+    let ch = raw(srv, "GET", "/v1/auth/challenge", None, false).map_err(|e| format!("serveur injoignable ({e})"))?;
+    let c = body_ok(&ch)?.lines().find_map(|l| l.strip_prefix("c ")).map(|c| c.trim().to_owned()).ok_or("défi absent")?;
+    let dev = TVID.get().cloned().unwrap_or_default();
+    let sig = crate::key::sign(seed, public, format!("ut-auth\n{c}\n{dev}").as_bytes()).ok_or("clé invalide")?;
+    let body = format!("k {}\ns {}\nc {c}\nd {dev}\n", crate::key::b64_enc(public), crate::key::b64_enc(&sig));
+    let r = raw(srv, "POST", "/v1/auth/login", Some(&body), false).map_err(|e| format!("serveur injoignable ({e})"))?;
+    let t = body_ok(&r)?;
+    let tok: String = t.lines().find_map(|l| l.strip_prefix("t ")).unwrap_or("").trim().to_owned();
+    if tok.len() != 64 {
+        return Err("jeton absent".into());
+    }
+    *TOKEN.lock().unwrap() = tok.clone();
+    if let Some(b) = BASE.get() {
+        let _ = std::fs::write(format!("{b}/srvtok.txt"), &tok);
+    }
+    Ok(t.lines().find_map(|l| l.strip_prefix("n ")).unwrap_or("").trim().to_owned())
+}
+
+/// Corps d'une réponse 200, sinon le message d'erreur du serveur.
+fn body_ok(b: &[u8]) -> Result<String, String> {
+    let i = b.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse invalide")?;
+    let t = String::from_utf8_lossy(&b[i + 4..]).into_owned();
+    if b.starts_with(b"HTTP/1.1 200") { Ok(t) } else { Err(t.trim().trim_start_matches("e ").to_owned()) }
+}
+
+/// Requête brute au serveur (réponse entière, en-têtes compris).
+fn raw(srv: &str, method: &str, path: &str, body: Option<&str>, auth: bool) -> io::Result<Vec<u8>> {
+    let mut s = open_srv(srv)?;
+    let tok = if auth { TOKEN.lock().unwrap().clone() } else { String::new() };
+    let ah = if tok.is_empty() { String::new() } else { format!("Authorization: Bearer {tok}\r\n") };
+    match body {
+        Some(b) => write!(s, "{method} {path} HTTP/1.1\r\nHost: {}\r\n{}{ah}Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", host_hdr(srv), tv_hdr(), b.len())?,
+        None => write!(s, "{method} {path} HTTP/1.1\r\nHost: {}\r\n{}{ah}Connection: close\r\n\r\n", host_hdr(srv), tv_hdr())?,
+    }
+    s.flush()?;
+    let mut b = Vec::with_capacity(64 << 10);
+    // TLS : une fermeture sans « close_notify » (proxy) n'est pas une erreur une fois la réponse reçue
+    match s.read_to_end(&mut b) {
+        Err(e) if b.is_empty() => return Err(e),
+        _ => {}
+    }
+    Ok(b)
+}
+
+/// Requête au serveur avec la session : refusée (401) alors qu'une clé est configurée -> connexion puis un essai de plus.
+fn call(srv: &str, method: &str, path: &str, body: Option<&str>) -> io::Result<Vec<u8>> {
+    let b = raw(srv, method, path, body, true)?;
+    if b.starts_with(b"HTTP/1.1 401") {
+        let k = *AKEY.lock().unwrap();
+        if let Some((s, p)) = k {
+            match login_with(srv, &s, &p) {
+                Ok(n) => {
+                    crate::l!("serveur : connecté avec la clé « {n} »");
+                    return raw(srv, method, path, body, true);
+                }
+                Err(e) => crate::l!("serveur : connexion par clé refusée ({e})"),
+            }
+        }
+    }
+    Ok(b)
+}
+
 /// Connexion au serveur (« hôte:port ») : nom « .local » résolu en mDNS, 4 s au plus pour se connecter.
 fn connect_srv(srv: &str) -> io::Result<TcpStream> {
     let (h, p) = srv.rsplit_once(':').ok_or_else(|| io::Error::other("adresse sans port"))?;
@@ -527,52 +680,17 @@ pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
     let srv = srv_real(srv);
     let srv = srv.as_str();
     let da = DA.load(std::sync::atomic::Ordering::Relaxed);
-    let pq;
-    let path = if da > 0 {
-        pq = format!("{path}{}da={da}", if path.contains('?') { '&' } else { '?' });
-        pq.as_str()
-    } else {
-        path
-    };
-    let r = (|| -> io::Result<Vec<u8>> {
-        let mut s = connect_srv(srv)?;
-        s.set_nodelay(true)?;
-        s.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
-        write!(s, "POST {path} HTTP/1.1\r\nHost: {srv}\r\n{}Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", tv_hdr(), body.len())?;
-        let mut b = Vec::with_capacity(4096);
-        s.read_to_end(&mut b)?;
-        Ok(b)
-    })()
-    .map_err(|e| format!("serveur injoignable ({e})"))?;
-    let i = r.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse invalide")?;
-    let t = String::from_utf8_lossy(&r[i + 4..]).into_owned();
-    if !r.starts_with(b"HTTP/1.1 200") {
-        return Err(t.trim().trim_start_matches("e ").to_owned());
-    }
-    Ok(t)
+    let path = if da > 0 { format!("{path}{}da={da}", if path.contains('?') { '&' } else { '?' }) } else { path.to_owned() };
+    let r = call(srv, "POST", &path, Some(body)).map_err(|e| format!("serveur injoignable ({e})"))?;
+    body_ok(&r)
 }
 
 pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
     let srv = srv_real(srv);
     let srv = srv.as_str();
     let da = DA.load(std::sync::atomic::Ordering::Relaxed);
-    let pq;
-    let path = if da > 0 {
-        pq = format!("{path}{}da={da}", if path.contains('?') { '&' } else { '?' });
-        pq.as_str()
-    } else {
-        path
-    };
-    let r = (|| -> io::Result<Vec<u8>> {
-        let mut s = connect_srv(srv)?;
-        s.set_nodelay(true)?;
-        s.set_read_timeout(Some(std::time::Duration::from_secs(40)))?;
-        write!(s, "GET {path} HTTP/1.1\r\nHost: {srv}\r\n{}Connection: close\r\n\r\n", tv_hdr())?;
-        let mut b = Vec::with_capacity(64 << 10);
-        s.read_to_end(&mut b)?;
-        Ok(b)
-    })();
-    let b = match r {
+    let path = if da > 0 { format!("{path}{}da={da}", if path.contains('?') { '&' } else { '?' }) } else { path.to_owned() };
+    let b = match call(srv, "GET", &path, None) {
         Ok(b) => b,
         Err(e) => {
             crate::l!("serveur {srv} : {e}");

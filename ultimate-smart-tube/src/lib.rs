@@ -8,6 +8,7 @@ mod gl;
 mod ic;
 mod jv;
 mod mp4;
+mod key;
 mod net;
 mod play;
 mod stretch;
@@ -308,6 +309,7 @@ pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_i(env: *mut J
     };
     l!("serveur {srv}{}", if onb { " (écran d'accueil)" } else { "" });
     net::set_tv(&dev);
+    net::set_base(&files);
     ui::start(ui::Cfg {
         base: files.clone(),
         dev0: dev.clone(),
