@@ -83,6 +83,35 @@ Réglages de `server.txt` :
 - `notify` ;
 - `ha_url`, `ha_webhook`, `ha_key`, pour Home Assistant.
 
+## Accès public par clé (famille, amis, sans VPN)
+
+Le serveur peut être publié sur Internet derrière un proxy HTTPS (nginx). Toute requête arrivant par le proxy doit
+alors présenter une **clé d'accès** ; le réseau local direct reste ouvert comme avant.
+
+1. **Une paire de clés par personne**, créée sur un ordinateur :
+   ```bash
+   ssh-keygen -t ed25519 -C "maman" -f maman      # phrase de passe facultative
+   ```
+   `maman` est la clé privée (à donner à la personne), `maman.pub` la clé publique.
+2. **Autoriser la clé** : ajouter la ligne de `maman.pub` dans `data/authorized_keys` du serveur (une clé par ligne,
+   format d'OpenSSH ; le texte de fin sert de nom dans les journaux). Pris en compte aussitôt, sans redémarrage.
+3. **Retirer une clé** (perdue, compromise) : supprimer sa ligne. Ses sessions sont refusées dès la requête suivante.
+   Pour la renouveler : retirer l'ancienne ligne, ajouter la nouvelle clé publique.
+4. **Proxy nginx** : modèle dans [`deploy/ultimate-smart-tube.public.conf`](../deploy/ultimate-smart-tube.public.conf).
+   Les en-têtes `X-Forwarded-For` et `X-Forwarded-Proto` y sont **obligatoires** : ce sont eux qui signalent au
+   serveur une requête venue d'Internet. HTTPS sur le port 443.
+5. **Sur la TV** : Paramètres › Système › Serveur : adresse `https://tube.exemple.fr`, clé privée collée (contenu du
+   fichier `maman`), phrase de passe si la clé en a une (le champ n'apparaît que dans ce cas), puis Tester et Valider.
+
+Fonctionnement :
+- La TV demande un défi aléatoire, le signe avec sa clé privée (Ed25519) et reçoit un jeton de session de 30 jours
+  (renouvelé tout seul tant qu'elle s'en sert, et redemandé avec la clé quand il expire).
+- La clé privée ne quitte jamais la TV ; le serveur ne garde que les clés publiques.
+- Ouvert sans clé, même depuis Internet : la page de liaison de l'historique (protégée par son code à usage unique),
+  le pont Firefox (jeton du pont), Home Assistant (`ha_key`), les mises à jour de l'appli.
+- 20 échecs en 10 min depuis une même adresse : refus pendant 15 min.
+- `auth_all = 1` dans `data/server.txt` exige la clé aussi sur le réseau local.
+
 ## Jetons PO (facultatif)
 
 Les jetons PO peuvent éviter les erreurs 403 sur les flux vidéo et rétablir la déclaration de lecture dans

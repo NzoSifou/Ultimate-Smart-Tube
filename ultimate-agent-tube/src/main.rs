@@ -17,6 +17,7 @@
 //! Erreur : "e <message>"
 mod acct;
 mod admin;
+mod auth;
 mod api;
 mod feed;
 mod home;
@@ -132,7 +133,7 @@ fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ")
 }
 
-fn play(q: &HashMap<&str, &str>, host: &str) -> Result<String, String> {
+fn play(q: &HashMap<&str, &str>, base: &str, ut: &str) -> Result<String, String> {
     let id = q.get("id").filter(|s| s.len() == 11).ok_or("id manquant")?;
     let caps = yt::Caps {
         codecs: q.get("c").unwrap_or(&"av01,vp9,avc1").split(',').map(str::to_owned).collect(),
@@ -160,7 +161,7 @@ fn play(q: &HashMap<&str, &str>, host: &str) -> Result<String, String> {
     // vidéo préchargée lisible par la TV : servie par ce serveur (réseau local)
     let pre = if p.live { None } else { preload::pick(id, &p, &caps) };
     let (v, a) = pre.unwrap_or((v, a));
-    let pl = pre.and_then(|(v, a)| preload::local(id, v, a, host));
+    let pl = pre.and_then(|(v, a)| preload::local(id, v, a, base, ut));
     // clip musical : paroles synchronisées cherchées tout de suite (piste de sous-titres « Paroles »)
     if !p.live {
         lyrics::warm(id, &p.title, p.dur_ms);
@@ -283,6 +284,8 @@ fn next(q: &HashMap<&str, &str>) -> Result<String, String> {
 
 fn handle(mut s: TcpStream) {
     let _ = s.set_nodelay(true);
+    // en-têtes et corps : 30 s au plus (connexions laissées ouvertes exprès depuis Internet)
+    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
     let mut line = String::new();
     let mut rd = BufReader::new(&s);
     if rd.read_line(&mut line).is_err() {
@@ -290,6 +293,8 @@ fn handle(mut s: TcpStream) {
     }
     // lire tous les en-têtes : fermer avec des octets non lus provoque un RST qui écrase la réponse
     let (mut h, mut clen, mut host, mut tok, mut view, mut sess, mut tvh) = (String::new(), 0usize, String::new(), String::new(), String::new(), String::new(), String::new());
+    // accès public (proxy HTTPS) : adresse du client, protocole d'origine, jeton de session
+    let (mut fwd, mut proto, mut bearer) = (None::<String>, String::new(), String::new());
     while rd.read_line(&mut h).is_ok_and(|n| n > 2) {
         if let Some((k, v)) = h.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
@@ -303,12 +308,48 @@ fn handle(mut s: TcpStream) {
             } else if k.trim().eq_ignore_ascii_case("x-ut-tv") {
                 // identité de la TV : « identifiant version nom » (droits d'administrateur, liste des TV)
                 tvh = v.trim().chars().filter(|c| !c.is_control()).take(200).collect();
+            } else if k.trim().eq_ignore_ascii_case("x-forwarded-for") || k.trim().eq_ignore_ascii_case("x-real-ip") || k.trim().eq_ignore_ascii_case("forwarded") {
+                // première adresse de la chaîne : le client vu par le proxy
+                let ip: String = v.split(',').next().unwrap_or("").trim().trim_start_matches("for=").trim_matches('"').chars().filter(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ':' | '[' | ']')).take(64).collect();
+                if fwd.as_deref().is_none_or(str::is_empty) {
+                    fwd = Some(ip);
+                }
+            } else if k.trim().eq_ignore_ascii_case("x-forwarded-proto") {
+                proto = v.trim().chars().filter(|c| c.is_ascii_alphabetic()).take(8).collect::<String>().to_ascii_lowercase();
+            } else if k.trim().eq_ignore_ascii_case("authorization") {
+                bearer = v.trim().strip_prefix("Bearer ").unwrap_or("").trim().chars().filter(|c| c.is_ascii_hexdigit()).take(64).collect();
             } else if k.trim().eq_ignore_ascii_case("host") {
                 host = v.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']')).take(100).collect();
             }
         }
         h.clear();
     }
+    // accès public : session obligatoire hors des routes ouvertes (voir auth.rs)
+    let public = fwd.is_some() || admin::get("auth_all") == "1";
+    let ip = fwd.clone().filter(|i| !i.is_empty()).unwrap_or_else(|| s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default());
+    // jeton aussi accepté dans l'adresse (« ut= ») : vidéos préchargées lues directement par le lecteur de la TV
+    if bearer.is_empty() {
+        let target = line.split(' ').nth(1).unwrap_or("");
+        bearer = target.split(['?', '&']).find_map(|kv| kv.strip_prefix("ut=")).unwrap_or("").chars().filter(|c| c.is_ascii_hexdigit()).take(64).collect();
+    }
+    if public {
+        let p = line.split(' ').nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_owned();
+        if auth::blocked(&ip) {
+            let _ = write!(s, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 30\r\nConnection: close\r\n\r\ne trop d'essais, patientez\n");
+            return;
+        }
+        if !auth::open_path(&p) && !auth::check(&bearer) {
+            if !bearer.is_empty() {
+                auth::fail(&ip);
+            }
+            let b = "e connexion requise (clé d'accès)\n";
+            let _ = write!(s, "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
+            return;
+        }
+    }
+    // base des adresses données à la TV (vidéos préchargées) : https derrière le proxy, jeton de session ajouté
+    let base = format!("{}://{host}", if public && proto != "http" { "https" } else { "http" });
+    let ut = if public && !bearer.is_empty() { format!("&ut={bearer}") } else { String::new() };
     // vidéo préchargée (« À regarder plus tard ») servie à la TV, connexion gardée ouverte
     if line.starts_with("GET /v1/pl/") || line.starts_with("HEAD /v1/pl/") {
         preload::serve(&s, &mut rd, &line);
@@ -316,6 +357,7 @@ fn handle(mut s: TcpStream) {
     }
     // corps : 32 Ko au plus, 1 Mo pour la page de liaison (fichier cookies.txt complet)
     let big = line.starts_with("POST /lier ") || line.starts_with("POST /v1/web/push ");
+    let _ = &ut;
     let mut body_in = vec![0u8; clen.min(if big { 1 << 20 } else { 32 << 10 })];
     if !body_in.is_empty() && std::io::Read::read_exact(&mut rd, &mut body_in).is_err() {
         return;
@@ -406,7 +448,10 @@ fn handle(mut s: TcpStream) {
         "/v1/hello" => Ok(format!("ultimate-agent-tube {}
 ", env!("CARGO_PKG_VERSION"))),
         "/v1/app/version" => std::fs::read_to_string("dist/version.txt").map_err(|_| "aucune version publiée".to_owned()),
-        "/v1/play" => play(&q, &host),
+        "/v1/play" => play(&q, &base, &ut),
+        // accès public : défi à signer, puis connexion par clé (jeton de session)
+        "/v1/auth/challenge" => Ok(auth::challenge()),
+        "/v1/auth/login" => auth::login(&body_in, &ip),
         // administration du serveur (droits : data/admins.txt, sur le serveur seulement)
         // Home Assistant : commandes pour les TV (clé ha_key), et changements de lecture des TV vers Home Assistant
         "/v1/ha" => ha::cmd(q.get("key").copied().unwrap_or(""), q.get("do").copied().unwrap_or(""), &pct(q.get("tv").copied().unwrap_or("all")), q.get("id").copied().unwrap_or("")),

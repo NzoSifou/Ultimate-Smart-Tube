@@ -1,0 +1,197 @@
+//! Accès public (Internet, derrière un proxy HTTPS comme nginx) : authentification par clé Ed25519.
+//!
+//! - `data/authorized_keys` : une clé publique par ligne, au format d'OpenSSH (`ssh-ed25519 AAAA… nom`), comme
+//!   `~/.ssh/authorized_keys`. Relu dès qu'il change : retirer une ligne coupe aussitôt l'accès de cette clé (ses
+//!   sessions sont refusées à la requête suivante). Lignes vides et `#` ignorées.
+//! - Connexion : la TV demande un défi (`/v1/auth/challenge`, aléatoire, 2 min, usage unique), le signe avec sa clé
+//!   privée (message `ut-auth\n<défi>\n<dev>`) et l'envoie (`/v1/auth/login`) avec sa clé publique ; si la clé est
+//!   autorisée et la signature valide, le serveur donne un jeton de session (256 bits aléatoires, 30 jours glissants),
+//!   à présenter ensuite à chaque requête (`Authorization: Bearer …`).
+//! - Requête publique = arrivée par le proxy (en-tête `X-Forwarded-For` / `X-Real-IP` / `Forwarded`), ou toutes si
+//!   `auth_all = 1` dans data/server.txt. Le réseau local direct reste ouvert comme avant (TV existantes).
+//! - Trop d'échecs depuis une même adresse (20 en 10 min) : refus 15 min.
+use ring::rand::{SecureRandom, SystemRandom};
+use ring::signature::{ED25519, UnparsedPublicKey};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+const KEYS: &str = "data/authorized_keys";
+const TTL: Duration = Duration::from_secs(30 * 86400);
+
+/// Clé autorisée : (clé publique brute 32 octets, nom).
+type Keys = Vec<([u8; 32], String)>;
+static KCACHE: Mutex<Option<(SystemTime, Keys)>> = Mutex::new(None);
+/// Défis en attente : défi -> date.
+static CHAL: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+/// Sessions : jeton -> (clé publique, nom de la clé, dernier usage).
+static SESS: Mutex<Option<HashMap<String, ([u8; 32], String, Instant)>>> = Mutex::new(None);
+/// Échecs par adresse : (nombre, début de la fenêtre, bloquée jusqu'à).
+static FAIL: Mutex<Option<HashMap<String, (u32, Instant, Option<Instant>)>>> = Mutex::new(None);
+
+fn rand_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    let _ = SystemRandom::new().fill(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Base64 standard (clés OpenSSH), sans dépendance ; None si invalide.
+pub fn b64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        } as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Clé publique Ed25519 brute d'une ligne `ssh-ed25519 AAAA… [nom]`.
+fn parse_line(l: &str) -> Option<([u8; 32], String)> {
+    let mut it = l.split_whitespace();
+    if it.next()? != "ssh-ed25519" {
+        return None;
+    }
+    let blob = b64(it.next()?)?;
+    // blob : chaîne « ssh-ed25519 » puis chaîne de 32 octets (longueurs sur 4 octets)
+    let n = u32::from_be_bytes(blob.get(0..4)?.try_into().ok()?) as usize;
+    if blob.get(4..4 + n)? != b"ssh-ed25519" {
+        return None;
+    }
+    let p = 4 + n;
+    let m = u32::from_be_bytes(blob.get(p..p + 4)?.try_into().ok()?) as usize;
+    let k: [u8; 32] = blob.get(p + 4..p + 4 + m)?.try_into().ok()?;
+    let name = it.collect::<Vec<_>>().join(" ");
+    Some((k, if name.is_empty() { "sans nom".into() } else { name }))
+}
+
+/// Clés autorisées, relues quand le fichier change.
+fn keys() -> Keys {
+    let mt = std::fs::metadata(KEYS).and_then(|m| m.modified()).ok();
+    let mut g = KCACHE.lock().unwrap();
+    if let (Some(mt), Some((t, k))) = (mt, g.as_ref()) {
+        if *t == mt {
+            return k.clone();
+        }
+    }
+    let s = std::fs::read_to_string(KEYS).unwrap_or_default();
+    let k: Keys = s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(parse_line).collect();
+    if mt.is_some() {
+        println!("clés d'accès : {} clé(s) dans {KEYS}", k.len());
+    }
+    *g = Some((mt.unwrap_or(SystemTime::UNIX_EPOCH), k.clone()));
+    k
+}
+
+/// Adresse bloquée (trop d'échecs) ?
+pub fn blocked(ip: &str) -> bool {
+    FAIL.lock().unwrap().get_or_insert_default().get(ip).and_then(|x| x.2).is_some_and(|t| t > Instant::now())
+}
+
+/// Échec d'authentification depuis `ip` (jeton invalide, signature refusée).
+pub fn fail(ip: &str) {
+    let mut g = FAIL.lock().unwrap();
+    let m = g.get_or_insert_default();
+    if m.len() > 10_000 {
+        m.clear();
+    }
+    let e = m.entry(ip.to_owned()).or_insert((0, Instant::now(), None));
+    if e.1.elapsed() > Duration::from_secs(600) {
+        *e = (0, Instant::now(), None);
+    }
+    e.0 += 1;
+    if e.0 >= 20 && e.2.is_none() {
+        e.2 = Some(Instant::now() + Duration::from_secs(900));
+        println!("accès public : {ip} bloquée 15 min (trop d'échecs)");
+    }
+}
+
+/// Nouveau défi à signer.
+pub fn challenge() -> String {
+    let c = rand_hex(32);
+    let mut g = CHAL.lock().unwrap();
+    let m = g.get_or_insert_default();
+    m.retain(|_, t| t.elapsed() < Duration::from_secs(120));
+    if m.len() < 10_000 {
+        m.insert(c.clone(), Instant::now());
+    }
+    format!("c {c}\n")
+}
+
+/// Connexion : corps « k <clé publique base64> / s <signature base64> / c <défi> / d <dev> ».
+pub fn login(body: &str, ip: &str) -> Result<String, String> {
+    let get = |k: &str| body.lines().find_map(|l| l.strip_prefix(k).map(str::trim)).unwrap_or("");
+    let (c, d) = (get("c "), get("d "));
+    let pk: [u8; 32] = b64(get("k ")).and_then(|v| v.try_into().ok()).ok_or("clé publique invalide")?;
+    let sig = b64(get("s ")).filter(|v| v.len() == 64).ok_or("signature invalide")?;
+    // défi connu et récent, consommé (usage unique)
+    let fresh = CHAL.lock().unwrap().get_or_insert_default().remove(c).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
+    if !fresh {
+        fail(ip);
+        return Err("défi expiré, réessayez".into());
+    }
+    let Some((_, name)) = keys().into_iter().find(|(k, _)| *k == pk) else {
+        fail(ip);
+        println!("accès public : clé inconnue depuis {ip}");
+        return Err("clé non autorisée sur ce serveur".into());
+    };
+    let msg = format!("ut-auth\n{c}\n{d}");
+    if UnparsedPublicKey::new(&ED25519, &pk).verify(msg.as_bytes(), &sig).is_err() {
+        fail(ip);
+        return Err("signature refusée".into());
+    }
+    let t = rand_hex(32);
+    let mut g = SESS.lock().unwrap();
+    let m = g.get_or_insert_default();
+    m.retain(|_, s| s.2.elapsed() < TTL);
+    m.insert(t.clone(), (pk, name.clone(), Instant::now()));
+    println!("accès public : connexion de « {name} » depuis {ip}");
+    Ok(format!("t {t}\nn {name}\n"))
+}
+
+/// Jeton de session valable (et clé toujours autorisée) ? Prolonge la session.
+pub fn check(tok: &str) -> bool {
+    if tok.len() != 64 {
+        return false;
+    }
+    let mut g = SESS.lock().unwrap();
+    let m = g.get_or_insert_default();
+    let Some(s) = m.get_mut(tok) else { return false };
+    if s.2.elapsed() > TTL {
+        m.remove(tok);
+        return false;
+    }
+    let pk = s.0;
+    s.2 = Instant::now();
+    drop(g);
+    if keys().iter().any(|(k, _)| *k == pk) {
+        true
+    } else {
+        // clé retirée de authorized_keys : sessions coupées
+        SESS.lock().unwrap().get_or_insert_default().retain(|_, s| s.0 != pk);
+        false
+    }
+}
+
+/// Routes ouvertes sans session même en accès public : santé, connexion, mises à jour de l'appli, page de liaison
+/// de l'historique (protégée par son code à usage unique), pont Firefox (jeton du pont), Home Assistant (ha_key).
+pub fn open_path(p: &str) -> bool {
+    matches!(
+        p,
+        "/health" | "/v1/hello" | "/v1/auth/challenge" | "/v1/auth/login" | "/v1/app/version" | "/v1/app/apk" | "/v1/app/changelog" | "/" | "/link" | "/lier" | "/lier/ff" | "/v1/web/info" | "/v1/web/status" | "/v1/web/push" | "/v1/web/ff/poll" | "/v1/web/ff/cancel" | "/v1/ha"
+    )
+}

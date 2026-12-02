@@ -74,14 +74,14 @@ pub fn pick<'a>(id: &str, p: &'a yt::Player, c: &yt::Caps) -> Option<(&'a yt::Fm
 }
 
 /// Adresses locales d'une vidéo et d'un audio préchargés.
-pub fn local(id: &str, v: &yt::Fmt, a: &yt::Fmt, host: &str) -> Option<(String, String)> {
-    if host.is_empty() {
+pub fn local(id: &str, v: &yt::Fmt, a: &yt::Fmt, base: &str, ut: &str) -> Option<(String, String)> {
+    if base.ends_with("://") {
         return None;
     }
     // date d'accès : les plus anciennes partent en premier quand la place manque
     let _ = fs::write(format!("{DIR}/{id}.t"), admin::unix().to_string());
     // mêmes paramètres que les adresses googlevideo lus par la TV (format du conteneur, taille, itag)
-    let u = |f: &yt::Fmt| format!("http://{host}/v1/pl/{id}/{0}?itag={0}&mime={1}&clen={2}", f.itag, f.mime.replace('/', "%2F"), f.clen);
+    let u = |f: &yt::Fmt| format!("{base}/v1/pl/{id}/{0}?itag={0}&mime={1}&clen={2}{ut}", f.itag, f.mime.replace('/', "%2F"), f.clen);
     Some((u(v), u(a)))
 }
 
