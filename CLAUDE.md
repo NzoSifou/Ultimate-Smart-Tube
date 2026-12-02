@@ -8,3 +8,15 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
+
+## Codebase intelligence and token efficiency
+
+- Use Serena for targeted symbol lookup, references, definitions and code navigation.
+- Use Graphify for architectural exploration, cross-module relationships and impact analysis.
+- Prefer Graphify queries over manually reading numerous files when exploring relationships between components.
+- Prefer Serena over reading entire source files when locating specific functions, types or references.
+- Consult Serena memories only when relevant to the current task.
+- Never load the entire Graphify JSON or all Serena memories into context unnecessarily.
+- Do not rebuild the Graphify index unless it is missing, invalid or needs updating.
+- After significant code changes, ensure the Graphify index is up to date using its incremental update mechanism.
+- Avoid duplicating information already available in Serena memories or Graphify reports.

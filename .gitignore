@@ -7,3 +7,11 @@ target/
 /data/
 /ref/
 ultimate-agent-tube/data/
+
+# graphify : caches et fichiers locaux (le graphe lui-même est commité)
+/graphify-out/cache/
+/graphify-out/.graphify_*
+/graphify-out/2026-*/
+# Serena : caches et réglages locaux
+/.serena/cache/
+/.serena/project.local.yml
