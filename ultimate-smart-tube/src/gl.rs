@@ -730,14 +730,19 @@ impl Gl {
     /// Texte sur au plus `lines` lignes (coupure aux espaces), la dernière tronquée. Renvoie le nombre de lignes.
     pub fn text_wrap(&mut self, s: &str, x: f32, by: f32, lh: f32, px: u16, f: u8, c: Rgba, max_w: f32, lines: usize) -> usize {
         // mots (position de début et de fin dans `s`) et leurs largeurs, mesurés une seule fois
+        // espaces en trop (début, fin, doubles) ignorés : un « mot vide » en fin de titre passait seul sur une
+        // 2e ligne invisible (titre d'une ligne affiché comme s'il en prenait deux)
+        let s = s.trim();
         let sp = self.measure(" ", px, f);
         let mut words: Vec<(usize, usize, f32)> = Vec::with_capacity(16);
         let mut st = 0;
         for (i, ch) in s.char_indices().chain(std::iter::once((s.len(), ' '))) {
-            if ch == ' ' {
-                let w = self.measure(&s[st..i], px, f);
-                words.push((st, i, w));
-                st = i + 1;
+            if ch.is_whitespace() {
+                if i > st {
+                    let w = self.measure(&s[st..i], px, f);
+                    words.push((st, i, w));
+                }
+                st = i + ch.len_utf8();
             }
         }
         let (mut i, mut ln) = (0, 0);
@@ -750,8 +755,18 @@ impl Gl {
                 w += sp + words[j].2;
                 j += 1;
             }
+            // reste fait seulement d'emoji / ponctuation (« ⚠️ », « ! ») et court : gardé au bout de cette ligne
+            // (seul sur une 2e ligne, il décalait tout ce qui suit d'une ligne pour presque rien)
+            let mut extra = 0.0;
+            if j < words.len() {
+                let rest: f32 = words[j..].iter().map(|x| sp + x.2).sum();
+                if rest <= px as f32 * 2.5 && words[j..].iter().all(|x| !s[x.0..x.1].chars().any(char::is_alphanumeric)) {
+                    extra = rest;
+                    j = words.len();
+                }
+            }
             let line = &s[words[i].0..words[j - 1].1];
-            self.text(line, x, by + lh * ln as f32, px, f, c, max_w);
+            self.text(line, x, by + lh * ln as f32, px, f, c, max_w + extra);
             ln += 1;
             if ln == lines {
                 return ln;

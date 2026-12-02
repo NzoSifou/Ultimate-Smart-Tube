@@ -282,7 +282,7 @@ fn wrap(gl: &mut Gl, s: &str, px: u16, f: u8, w: f32, max: usize) -> Vec<String>
     let sp = gl.measure(" ", px, f);
     let mut out: Vec<String> = Vec::new();
     let (mut line, mut lw) = (String::new(), 0.0f32);
-    for word in s.split(' ') {
+    for word in s.split_whitespace() {
         let ww = gl.measure(word, px, f);
         let nw = if line.is_empty() { ww } else { lw + sp + ww };
         if !line.is_empty() && nw > w {

@@ -2468,6 +2468,14 @@ impl St {
                 }
             }
         }
+        // playlist / mix ouvert : les 4 premières miniatures forment la mosaïque de gauche, gardées même en
+        // descendant dans la liste (elles disparaissaient une à une)
+        if self.tab == 4 && self.lstack.last().is_some_and(|p| p.b.starts_with("VL")) {
+            for it in rows.iter().flat_map(|r| r.items.iter()).take(4) {
+                keep.insert(it.id.clone());
+                need.push(it.id.clone());
+            }
+        }
         if self.reel {
             for id in self.rlist.iter().skip(self.ridx.saturating_sub(1)).take(4) {
                 keep.insert(format!("s/{id}"));
