@@ -655,6 +655,23 @@ pub fn account_ids(a: &Acct) -> Result<crate::history::Ids, String> {
     Ok(i)
 }
 
+/// Abonné à la chaîne `ch` ? Lu sur la page de la chaîne (client TV, même identité que la page Abonnements) :
+/// l'API Data peut viser une autre chaîne du compte Google et répondre « non » à tort.
+pub fn subscribed(tok: &str, ch: &str) -> Option<bool> {
+    let v = browse(tok, json!({"context": ctx(), "browseId": ch})).ok()?;
+    find(&v, "subscribeButtonRenderer")?["subscribed"].as_bool()
+}
+
+/// S'abonner / se désabonner par l'API interne (client TV), comme l'appli YouTube TV.
+pub fn set_subscribed(tok: &str, ch: &str, on: bool) -> Result<(), String> {
+    let ep = if on { "subscription/subscribe" } else { "subscription/unsubscribe" };
+    let v = call(ep, tok, json!({"context": ctx(), "channelIds": [ch]}))?;
+    if v.get("error").is_some() {
+        return Err(format!("{ep} : {}", v["error"]["message"].as_str().unwrap_or("refusé")));
+    }
+    Ok(())
+}
+
 fn browse(tok: &str, body: Value) -> Result<Value, String> {
     call("browse", tok, body)
 }

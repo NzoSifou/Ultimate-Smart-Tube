@@ -92,6 +92,14 @@ fn send(method: &str, url: &str, tok: &str, body: Option<Value>) -> Result<u16, 
     Ok(st)
 }
 
+/// Abonné ? Page de la chaîne (client TV) d'abord, l'API Data en secours.
+fn is_subbed(tok: &str, ch: &str) -> Result<bool, String> {
+    match crate::home::subscribed(tok, ch) {
+        Some(b) => Ok(b),
+        None => Ok(subscription_id(tok, ch)?.is_some()),
+    }
+}
+
 fn subscription_id(tok: &str, ch: &str) -> Result<Option<String>, String> {
     let v = api_get(&format!("{API}/subscriptions?part=id&mine=true&forChannelId={ch}"), tok)?;
     Ok(v["items"][0]["id"].as_str().map(str::to_owned))
@@ -118,7 +126,7 @@ pub fn video(a: &Acct, id: &str) -> Result<String, String> {
     let (rating, subbed) = if tok.is_empty() {
         ("none".to_owned(), false)
     } else {
-        (api_get(&format!("{API}/videos/getRating?id={id}"), &tok)?["items"][0]["rating"].as_str().unwrap_or("none").to_owned(), subscription_id(&tok, &ch)?.is_some())
+        (api_get(&format!("{API}/videos/getRating?id={id}"), &tok)?["items"][0]["rating"].as_str().unwrap_or("none").to_owned(), is_subbed(&tok, &ch)?)
     };
     let mut o = format!(
         "t {}\nc {}\nn {}\ns {}\nS {}\nv {}\nl {}\nr {}\np {}\n",
@@ -395,6 +403,11 @@ pub fn report(a: &Acct, id: &str, r: &str, s: &str) -> Result<String, String> {
 /// S'abonner (on) / se désabonner.
 pub fn subscribe(a: &Acct, ch: &str, on: bool) -> Result<String, String> {
     let tok = acct::token(a)?;
+    if crate::home::set_subscribed(&tok, ch, on).is_ok() {
+        println!("abonnement {} à {ch} (compte « {} »)", if on { "ajouté" } else { "retiré" }, a.name);
+        return Ok(format!("S {}
+", on as u8));
+    }
     let cur = subscription_id(&tok, ch)?;
     match (on, cur) {
         (true, None) => {
@@ -415,7 +428,7 @@ pub fn channel(a: &Acct, ch: &str) -> Result<String, String> {
     let c = channel_info(&tok, ch, "snippet,statistics,contentDetails")?;
     let name = clean(c["snippet"]["title"].as_str().unwrap_or("")).replace('\n', " ");
     let up = c["contentDetails"]["relatedPlaylists"]["uploads"].as_str().ok_or("chaîne introuvable")?.to_owned();
-    let subbed = subscription_id(&tok, ch)?.is_some();
+    let subbed = is_subbed(&tok, ch)?;
     let mut o = format!(
         "n {name}\ns {}\nS {}\nk {}\nh {}\n",
         num(&c["statistics"]["subscriberCount"]),
