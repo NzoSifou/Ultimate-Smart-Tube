@@ -1944,6 +1944,11 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
                     k.items.push(Item { id: f[1].into(), ts, ch: f[4].into(), title: f[5].into(), short: f[6] == "1", dur: f[7].into(), meta: format!("{views} • {}", super::age(ts)), live: false, ..Default::default() });
                     continue;
                 }
+                // clés « X valeur » seulement (la ligne « S TAB jeton » de suite d'une rangée passait pour
+                // l'abonnement et remettait « S'abonner »)
+                if l.as_bytes().get(1) != Some(&b' ') {
+                    continue;
+                }
                 let (key, x) = l.split_at(l.len().min(2));
                 match key.trim() {
                     "n" => k.name = x.into(),
