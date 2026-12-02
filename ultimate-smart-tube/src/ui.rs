@@ -1160,6 +1160,9 @@ struct St {
     info: Option<yt::VInfo>,
     playing_id: Option<String>,
     avatars: HashMap<String, u32>,
+    /// taille (octets) et arrivée de chaque image de `avatars` : budget mémoire (les plus anciennes libérées)
+    av_meta: HashMap<String, (usize, Instant)>,
+    av_bytes: usize,
     avatar_asked: HashSet<String>,
     panel: u8, // 0 aucun, 1 description, 2 commentaires
     pscroll: usize,
@@ -3507,6 +3510,8 @@ fn new_st(c: Cfg) -> St {
         info: None,
         playing_id: None,
         avatars: HashMap::new(),
+        av_meta: HashMap::new(),
+        av_bytes: 0,
         avatar_asked: HashSet::new(),
         panel: 0,
         pscroll: 0,
@@ -3684,6 +3689,18 @@ fn new_st(c: Cfg) -> St {
     }
 }
 
+/// Budget mémoire des grandes images (pochettes, bannières, économiseur…) selon la RAM de la TV : 1/20 de la
+/// RAM, entre 48 et 160 Mo (1,8 Go -> ~90 Mo ; 2,4 Go -> ~120 Mo). Lu une fois.
+fn img_budget() -> usize {
+    static B: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *B.get_or_init(|| {
+        let kb: usize = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| s.lines().find(|l| l.starts_with("MemTotal:")).and_then(|l| l.split_whitespace().nth(1)?.parse().ok())).unwrap_or(2 << 20);
+        let b = (kb * 1024 / 20).clamp(48 << 20, 160 << 20);
+        crate::l!("budget des images : {} Mo (RAM {} Mo)", b >> 20, kb >> 10);
+        b
+    })
+}
+
 thread_local! {
     /// mesure des trames : (nombre, préparation µs, pire préparation, envoi µs, miniatures µs, début)
     static PERF: std::cell::RefCell<(u64, u64, u64, u64, u64, Instant)> = std::cell::RefCell::new((0, 0, 0, 0, 0, Instant::now()));
@@ -3778,6 +3795,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.want.clear();
                     // les textures meurent avec le contexte : avatars et bannières seront redemandés
                     st.avatars.clear();
+                    st.av_meta.clear();
+                    st.av_bytes = 0;
                     st.dpad = None;
                     st.mlogo = None;
                     st.logo_s.set(0);
@@ -3914,6 +3933,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                             // avatar qui n'est plus affiché : texture libérée (un direct apporte des milliers d'auteurs)
                             let m = st.chat.pop_front().unwrap();
                             if !m.photo.is_empty() && !st.chat.iter().any(|x| x.photo == m.photo) {
+                                if let Some((o, _)) = st.av_meta.remove(&m.photo) {
+                                    st.av_bytes = st.av_bytes.saturating_sub(o);
+                                }
                                 if let (Some(t), Some(g)) = (st.avatars.remove(&m.photo), gl.as_mut()) {
                                     g.tex_free(t);
                                 }
@@ -4523,7 +4545,31 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Avatar(ch, w, h, px) => {
                     if let Some(g) = gl.as_ref() {
-                        st.avatars.insert(ch, g.tex_rgb(w, h, &px));
+                        let sz = (w * h * 4).max(0) as usize;
+                        if let Some(old) = st.avatars.insert(ch.clone(), g.tex_rgb(w, h, &px)) {
+                            g.tex_free(old);
+                        }
+                        if let Some((o, _)) = st.av_meta.insert(ch, (sz, Instant::now())) {
+                            st.av_bytes = st.av_bytes.saturating_sub(o);
+                        }
+                        st.av_bytes += sz;
+                        // budget dépassé : les images les plus anciennes sont libérées (redemandées si on les revoit)
+                        if st.av_bytes > img_budget() {
+                            let mut v: Vec<(String, usize, Instant)> = st.av_meta.iter().map(|(k, (s, t))| (k.clone(), *s, *t)).collect();
+                            v.sort_by_key(|x| x.2);
+                            let goal = img_budget() * 3 / 4;
+                            for (k, s, t) in v {
+                                if st.av_bytes <= goal || t.elapsed() < Duration::from_secs(5) {
+                                    break;
+                                }
+                                if let Some(tx) = st.avatars.remove(&k) {
+                                    g.tex_free(tx);
+                                }
+                                st.av_meta.remove(&k);
+                                st.avatar_asked.remove(&k);
+                                st.av_bytes -= s;
+                            }
+                        }
                         dirty = true;
                     } else {
                         // arrivée avant l'écran (compte en cache disque) : on la redemandera
@@ -4952,7 +4998,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     p.4 += ts.as_micros() as u64;
                     if p.5.elapsed() > Duration::from_secs(2) {
                         if p.0 > 10 {
-                            crate::l!("perf : {} trames, préparation moy {} µs (pire {} µs), envoi moy {} µs, miniatures moy {} µs", p.0, p.1 / p.0, p.2, p.3 / p.0, p.4 / p.0);
+                            let rss = std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<usize>().ok()).unwrap_or(0) * 4 / 1024;
+                            crate::l!("perf : {} trames, préparation moy {} µs (pire {} µs), envoi moy {} µs, miniatures moy {} µs, mémoire {} Mo, images {} Mo", p.0, p.1 / p.0, p.2, p.3 / p.0, p.4 / p.0, rss, st.av_bytes >> 20);
                         }
                         *p = (0, 0, 0, 0, 0, Instant::now());
                     }

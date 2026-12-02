@@ -14,7 +14,7 @@ sections.
   peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
 ## Plus tard (idées validées par l'utilisateur, pas prioritaires)
 
-- [ ] Gel de la TV TCL (29 nov., 23 h 49, chaîne « thierry vigneau Boiserie » ouverte depuis Abonnements) : la mémoire
+- [x] Corrigé le 2 déc. (budget = RAM/20, 48 à 160 Mo ; 89 Mo sur la Xiaomi ; libération testée) : gel de la TV TCL (29 nov., 23 h 49, chaîne « thierry vigneau Boiserie » ouverte depuis Abonnements) : la mémoire
   de la TV a saturé, et l'appli occupait 426 Mo (environ 100 Mo d'habitude). Elle tournait depuis 11 h 30.
   Cause probable : le cache des grandes images (`avatars` dans ui.rs) n'est jamais vidé, sauf quand l'écran est
   recréé. Il garde les pochettes 594×594, les bannières de chaîne, les images de l'économiseur 1280×720 et les fonds.
