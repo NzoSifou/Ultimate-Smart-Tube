@@ -692,14 +692,25 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
 Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien sur la TCL**) :
-- [ ] Pelican : allocation 47821 ajoutée (réseau local), panneau ouvert, mot de passe changé (par l'utilisateur).
+- [x] Panneau en **mode test** (`panel_open = 1` ajouté à data/server.txt le 3 déc. à la demande de l'utilisateur, la
+  saisie au clavier ne marchant pas dans le navigateur intégré) : joint par un tunnel SSH
+  (`ssh -L 47821:172.18.0.3:47821 …`, http://localhost:47821).
+- [ ] **Retirer `panel_open = 1`** de data/server.txt (puis redémarrer) une fois les tests finis, et changer le mot de
+  passe du panneau (par l'utilisateur).
+- [ ] Pelican : allocation 47821 ajoutée (réseau local).
 - [ ] Paramètres › Serveur : un seul champ ; adresse locale → Tester → Valider, sans demande d'accès.
 - [ ] Adresse publique `https://…` → Tester → « Demander l'accès » → prénom → demande visible dans le panneau ;
   Accepter → la TV se connecte seule ; Refuser / Bloquer la TV / Bloquer l'adresse → message sur la TV ; Débloquer.
-- [ ] Panneau, onglet TV : Xiaomi « En ligne » ; ⚙ : réglage changé → appliqué sur la TV (profil en cours et autre
-  profil) ; sections, SponsorBlock, liste noire ; Sauvegarder / Restaurer ; code de verrouillage défini puis retiré ;
-  Ajouter un compte (code affiché dans le panneau) ; Supprimer un compte de test.
-- [ ] Révoquer une TV à clé → elle doit refaire une demande.
+  (Les demandes ne peuvent être acceptées qu'après le changement du mot de passe du panneau.)
+- [x] Panneau, onglet TV (3 déc., Xiaomi 1.0.0.1-dev.1203.2059) : état reçu (16 Ko, JSON valide), « En ligne » ;
+  ⚙ : réglage changé → appliqué sur la TV et renvoyé ; réglage changé sur la TV → visible dans le panneau ;
+  sections (Abonnements affiché puis masqué) ; liste noire (ajout, retrait) ; Sauvegarder (fichier .bak créé) /
+  Restaurer ; code de verrouillage défini puis retiré ; Ajouter un compte (même code sur la TV et le panneau,
+  bandeau retiré après Retour sur la TV). Tout remis comme avant.
+- [ ] Non testés (destructifs sur le seul compte de la Xiaomi) : Supprimer un compte, Se déconnecter, Effacer les
+  positions, Oublier la session web, Oublier les appareils ; réglage d'un **autre** profil que celui en cours
+  (un seul profil sur la Xiaomi). À faire avec un compte de test.
+- [ ] Révoquer une TV à clé → elle doit refaire une demande (aucune TV à clé pour l'instant).
 
 Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.

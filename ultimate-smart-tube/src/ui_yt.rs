@@ -8548,6 +8548,7 @@ impl St {
 
     fn set_pref(&mut self, k: &str, v: &str) {
         self.prefs.insert(k.to_owned(), v.to_owned());
+        remote_dirty();
         // synchronisation entre les TV du compte (sauf réglages propres à cette TV)
         if !self.syncing && !self.guest() && !PREF_LOCAL.contains(&k) && self.pref("sync") != "0" {
             push_prefs(&self.c, &self.prefs);
@@ -9174,6 +9175,7 @@ impl St {
         v.insert(0, dev.to_owned());
         super::save_profiles(&c, &v);
         super::set_current(&c, dev);
+        remote_dirty();
         let mut n = super::new_st(c.clone());
         n.tex = std::mem::take(&mut self.tex);
         n.avatars = std::mem::take(&mut self.avatars);
@@ -11976,6 +11978,17 @@ fn sbv_in(p: &HashMap<String, String>, cat: &str) -> (bool, Vec<String>) {
 
 /// Serveur suivi par le fil du pilotage (change avec l'adresse choisie dans les Paramètres).
 static REMOTE_SRV: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// État à renvoyer au panneau (réglage changé sur la TV, autre profil) : un seul envoi pour une rafale.
+static REMOTE_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static IN_REMOTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// L'état de la TV a changé hors pilotage : il sera renvoyé au panneau (événement « state »).
+pub fn remote_dirty() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !IN_REMOTE.load(Relaxed) && !REMOTE_SRV.lock().unwrap().is_empty() && !REMOTE_DIRTY.swap(true, Relaxed) {
+        send(Ev::Remote("state".into()));
+    }
+}
 
 /// Fil qui attend les commandes du panneau (un seul pour l'appli) : attente longue sur le serveur courant.
 pub fn remote_start(c: &super::Cfg) {
@@ -12046,6 +12059,14 @@ const REMOTE_ACTS: [u8; 6] = [9, 10, 2, 7, 5, 1];
 impl St {
     /// Commande du panneau d'administration : appliquée, puis l'état de la TV renvoyé.
     pub(super) fn remote(&mut self, l: &str) {
+        use std::sync::atomic::Ordering::Relaxed;
+        IN_REMOTE.store(true, Relaxed);
+        self.remote_cmd(l);
+        IN_REMOTE.store(false, Relaxed);
+        REMOTE_DIRTY.store(false, Relaxed);
+    }
+
+    fn remote_cmd(&mut self, l: &str) {
         let f: Vec<&str> = l.split('\t').collect();
         let known = |d: &str| super::profiles(&self.c).iter().any(|x| x == d);
         match f[0] {

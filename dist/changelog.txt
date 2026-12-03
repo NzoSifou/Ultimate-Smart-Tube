@@ -1,1 +1,2 @@
 - Pilotage à distance depuis le panneau d'administration du serveur : réglages de chaque profil, sauvegarde et restauration, codes de verrouillage, ajout et suppression de comptes.
+- Un réglage changé sur la TV (ou un changement de profil) est aussitôt visible dans le panneau.

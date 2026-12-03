@@ -109,7 +109,7 @@ function tvs() {
   const p = $('#pane');
   if (!S.tvs.length) return p.innerHTML = `<div class="card empty">Aucune TV connue pour l'instant</div>`;
   p.innerHTML = `<div class="card"><table><tr><th>TV</th><th>Accès</th><th>Vue</th><th></th></tr>${S.tvs.map(t => `<tr>
-    <td><b>${esc(t.name || 'TV')}</b><div class="dim">${esc(t.code)} · ${esc(t.ver)} · ${t.profiles} profil${t.profiles > 1 ? 's' : ''}</div></td>
+    <td><b>${esc(t.name || 'TV')}</b>${t.online ? ' <span style="color:var(--ok)" title="Pilotable depuis le panneau">● En ligne</span>' : ''}<div class="dim">${esc(t.code)} · ${esc(t.ver)} · ${t.profiles} profil${t.profiles > 1 ? 's' : ''}</div></td>
     <td>${t.key ? `<span class="pill k">${esc(t.key)}</span>` : '<span class="pill">Réseau local</span>'}</td>
     <td class="dim">${t.online ? '<span style="color:var(--ok)">● En ligne</span>' : ago(t.seen)}</td>
     <td><div class="act"><button class="b" data-gear="${esc(t.id)}" data-n="${esc(t.name || t.code)}" title="Réglages et profils de la TV, à distance">⚙</button>
@@ -161,7 +161,7 @@ async function tvLoad(force) {
     const changed = !TV.d || d.at !== TV.d.at || d.online !== TV.d.online || d.queued !== TV.d.queued;
     TV.d = d;
     // pas de nouveau rendu pendant une saisie (le texte tapé serait perdu)
-    const typing = document.activeElement && $('#tvm').contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    const typing = document.activeElement && $('#tvm').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (force || (changed && !typing)) tvRender();
   } catch (e) { }
 }
@@ -287,7 +287,7 @@ function promptBox(t, m) {
   return new Promise(res => { const d = $('#dlgp'); $('#dlgpT').textContent = t; $('#dlgpM').textContent = m; $('#dlgpI').value = ''; d.showModal(); $('#dlgpI').focus(); $('#dlgpY').onclick = () => { d.close(); res($('#dlgpI').value.trim()); }; $('#dlgpN').onclick = () => { d.close(); res(null); }; });
 }
 $('#logout').onclick = async () => { try { await api('logout', {}); } catch (e) { } S = null; login(); };
-setInterval(() => { if (S && tab === 'req' && document.visibilityState === 'visible' && !TV) load(); }, 15000);
+setInterval(() => { if (S && (tab === 'req' || tab === 'tvs') && document.visibilityState === 'visible' && !TV) load(); }, 15000);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && TV && !$('#dlg').open && !$('#dlgp').open) tvClose(); });
 load();
 </script>
