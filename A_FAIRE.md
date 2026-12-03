@@ -14,6 +14,13 @@ sections.
   peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
 ## Plus tard (idées validées par l'utilisateur, pas prioritaires)
 
+- [ ] **Panneau d'administration, phase 2** (3 déc.) : la roue ⚙ de chaque TV (onglet TV, grisée « bientôt ») doit
+  piloter la TV à distance : tous ses réglages, sauvegarde / restauration, profils (ajout, suppression, codes de
+  verrouillage) — « tout l'existant actuellement, mais à distance ». Prévu : canal d'attente longue TV → serveur
+  (`/v1/tv/poll?dev`), la TV envoie le schéma et les valeurs de ses réglages, le panneau renvoie les changements.
+- [ ] **Port du panneau sur Pelican** (3 déc.) : ajouter l'allocation 47821 au conteneur (réseau local seulement)
+  pour ouvrir `http://192.168.1.124:47821`.
+
 - [x] Corrigé le 2 déc. (budget = RAM/20, 48 à 160 Mo ; 89 Mo sur la Xiaomi ; libération testée) : gel de la TV TCL (29 nov., 23 h 49, chaîne « thierry vigneau Boiserie » ouverte depuis Abonnements) : la mémoire
   de la TV a saturé, et l'appli occupait 426 Mo (environ 100 Mo d'habitude). Elle tournait depuis 11 h 30.
   Cause probable : le cache des grandes images (`avatars` dans ui.rs) n'est jamais vidé, sauf quand l'écran est

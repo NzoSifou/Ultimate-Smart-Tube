@@ -35,9 +35,10 @@ L'APK est **universel** (ARM 32 et 64 bits, x86, x86_64) et demande **Android 10
 ### Accès depuis l'extérieur (sans VPN)
 
 Si le serveur est publié en HTTPS (voir [l'accès public par clé](../ultimate-agent-tube/README.md#accès-public-par-clé-famille-amis-sans-vpn)) :
-Paramètres › Système › Serveur, saisir l'adresse `https://…`, coller la **clé privée** reçue (Ed25519, format
-OpenSSH), puis la **phrase de passe** si la clé en demande une (le champ n'apparaît que dans ce cas). Tester, puis
-Valider. Coller est plus simple depuis le clavier de l'appli Google TV du téléphone.
+Paramètres › Système › Serveur (ou premier lancement), saisir l'adresse `https://…` et Tester. Hors du réseau
+local, le bouton devient **Demander l'accès** : indiquer son prénom ou pseudo, puis attendre que l'administrateur du
+serveur accepte la demande dans son panneau. La TV se connecte alors toute seule. Un serveur du réseau local
+(adresse privée ou nom `.local`) ne demande rien.
 
 ### Mises à jour
 

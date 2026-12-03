@@ -1,1 +1,2 @@
-- Accès au serveur depuis l'extérieur (sans VPN) : adresse https, clé privée et phrase de passe dans Paramètres › Système › Serveur
+- Serveur hors du réseau local : après « Tester », le bouton « Demander l'accès » envoie une demande (prénom ou pseudo) à l'administrateur du serveur ; la TV se connecte toute seule dès qu'elle est acceptée.
+- Paramètres du serveur : un seul champ, l'adresse.

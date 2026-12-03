@@ -53,6 +53,7 @@ compile à part.
 | Variable | Rôle |
 | --- | --- |
 | `SERVER_PORT` | Port d'écoute (47820 par défaut). |
+| `ADMIN_PORT` | Port du panneau d'administration (47821 par défaut, réseau local seulement). |
 | `UT_PUBLIC_URL` | Adresse de la page de liaison affichée par les TV (`http://ultimate-smart-tube.local` par défaut). |
 | `GIT_ADDRESS`, `ACCESS_TOKEN` | Dépôt et jeton GitHub. Ils servent à récupérer les notes de la release officielle affichées par les TV. |
 
@@ -88,25 +89,27 @@ Réglages de `server.txt` :
 Le serveur peut être publié sur Internet derrière un proxy HTTPS (nginx). Toute requête arrivant par le proxy doit
 alors présenter une **clé d'accès** ; le réseau local direct reste ouvert comme avant.
 
-1. **Une paire de clés par personne**, créée sur un ordinateur :
-   ```bash
-   ssh-keygen -t ed25519 -C "maman" -f maman      # phrase de passe facultative
-   ```
-   `maman` est la clé privée (à donner à la personne), `maman.pub` la clé publique.
-2. **Autoriser la clé** : ajouter la ligne de `maman.pub` dans `data/authorized_keys` du serveur (une clé par ligne,
-   format d'OpenSSH ; le texte de fin sert de nom dans les journaux). Pris en compte aussitôt, sans redémarrage.
-3. **Retirer une clé** (perdue, compromise) : supprimer sa ligne. Ses sessions sont refusées dès la requête suivante.
-   Pour la renouveler : retirer l'ancienne ligne, ajouter la nouvelle clé publique.
-4. **Proxy nginx** : modèle dans [`deploy/ultimate-smart-tube.public.conf`](../deploy/ultimate-smart-tube.public.conf).
+1. **Panneau d'administration** : `http://<serveur>:47821` (variable `ADMIN_PORT`), **sur le réseau local
+   uniquement : ne jamais exposer ce port sur Internet** (le proxy ne publie que le port de la TV).
+   Mot de passe par défaut `Ultimate-Agent-Tube_2026`, à changer dès la première connexion (10 caractères au
+   moins). Tant qu'il n'est pas changé, les demandes d'accès des TV sont refusées.
+2. **Proxy nginx** : modèle dans [`deploy/ultimate-smart-tube.public.conf`](../deploy/ultimate-smart-tube.public.conf).
    Les en-têtes `X-Forwarded-For` et `X-Forwarded-Proto` y sont **obligatoires** : ce sont eux qui signalent au
    serveur une requête venue d'Internet. HTTPS sur le port 443.
-5. **Sur la TV** : Paramètres › Système › Serveur : adresse `https://tube.exemple.fr`, clé privée collée (contenu du
-   fichier `maman`), phrase de passe si la clé en a une (le champ n'apparaît que dans ce cas), puis Tester et Valider.
+3. **Sur la TV** : Paramètres › Système › Serveur (ou premier lancement) : adresse `https://tube.exemple.fr`, Tester,
+   puis **Demander l'accès** et le prénom ou pseudo. La TV crée sa clé et envoie la demande (`prénom@tv-modèle`).
+4. **Dans le panneau**, onglet Demandes : Accepter (la TV se connecte aussitôt toute seule), Refuser, Bloquer
+   cette TV (adresse IP + modèle) ou Bloquer l'adresse IP. Les blocages se lèvent dans « Bloqués ».
+5. **Retirer l'accès** : onglet TV, Révoquer (TV à clé seulement). Ses sessions sont refusées dès la requête suivante.
+
+Les clés acceptées sont écrites dans `data/authorized_keys` (format d'OpenSSH, rechargé sans redémarrage) : une
+ligne `ssh-ed25519 …` ajoutée à la main reste aussi acceptée. Demandes et blocages : `data/access.json` ; mot de
+passe du panneau (PBKDF2) : `data/admin.json` (le supprimer remet le mot de passe par défaut).
 
 Fonctionnement :
-- La TV demande un défi aléatoire, le signe avec sa clé privée (Ed25519) et reçoit un jeton de session de 30 jours
+- La TV demande un défi aléatoire, le signe avec sa clé (Ed25519) et reçoit un jeton de session de 30 jours
   (renouvelé tout seul tant qu'elle s'en sert, et redemandé avec la clé quand il expire).
-- La clé privée ne quitte jamais la TV ; le serveur ne garde que les clés publiques.
+- La clé secrète ne quitte jamais la TV ; le serveur ne garde que les clés publiques.
 - Ouvert sans clé, même depuis Internet : la page de liaison de l'historique (protégée par son code à usage unique),
   le pont Firefox (jeton du pont), Home Assistant (`ha_key`), les mises à jour de l'appli.
 - 20 échecs en 10 min depuis une même adresse : refus pendant 15 min.
