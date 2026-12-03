@@ -59,7 +59,17 @@ pub fn poll(hdr: &str) -> Result<String, String> {
 /// État envoyé par la TV (JSON).
 pub fn state(hdr: &str, body: &str) -> Result<String, String> {
     let tv = tv_of(hdr)?;
-    let v: Value = serde_json::from_str(body).map_err(|_| "état illisible".to_owned())?;
+    let v: Value = serde_json::from_str(body).map_err(|e| {
+        println!("TV {} : état illisible ({e}, {} octets)", crate::admin::code(&tv), body.len());
+        "état illisible".to_owned()
+    })?;
+    println!(
+        "TV {} : état reçu ({} octets, {} profil(s), {} catégorie(s) de réglages)",
+        crate::admin::code(&tv),
+        body.len(),
+        v["profiles"].as_array().map_or(0, Vec::len),
+        v["schema"].as_array().map_or(0, Vec::len)
+    );
     let mut g = TVS.lock().unwrap();
     let t = g.get_or_insert_default().entry(tv).or_default();
     t.state = v;
