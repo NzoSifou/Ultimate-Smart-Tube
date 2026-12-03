@@ -691,6 +691,16 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 L'utilisateur teste et valide ; une fois validé, le point passe dans « Validé par l'utilisateur » ci-dessous.
 
+Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien sur la TCL**) :
+- [ ] Pelican : allocation 47821 ajoutée (réseau local), panneau ouvert, mot de passe changé (par l'utilisateur).
+- [ ] Paramètres › Serveur : un seul champ ; adresse locale → Tester → Valider, sans demande d'accès.
+- [ ] Adresse publique `https://…` → Tester → « Demander l'accès » → prénom → demande visible dans le panneau ;
+  Accepter → la TV se connecte seule ; Refuser / Bloquer la TV / Bloquer l'adresse → message sur la TV ; Débloquer.
+- [ ] Panneau, onglet TV : Xiaomi « En ligne » ; ⚙ : réglage changé → appliqué sur la TV (profil en cours et autre
+  profil) ; sections, SponsorBlock, liste noire ; Sauvegarder / Restaurer ; code de verrouillage défini puis retiré ;
+  Ajouter un compte (code affiché dans le panneau) ; Supprimer un compte de test.
+- [ ] Révoquer une TV à clé → elle doit refaire une demande.
+
 Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
