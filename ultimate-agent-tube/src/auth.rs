@@ -97,6 +97,64 @@ fn keys() -> Keys {
     k
 }
 
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn b64_enc(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::new();
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            o.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    o
+}
+
+/// Clés autorisées : (clé publique hex, nom).
+pub fn keys_list() -> Vec<(String, String)> {
+    keys().into_iter().map(|(k, n)| (hex(&k), n)).collect()
+}
+
+/// Nom d'une clé autorisée (hex), None si elle ne l'est pas.
+pub fn key_name(k: &str) -> Option<String> {
+    keys().into_iter().find(|(x, _)| hex(x) == k).map(|x| x.1)
+}
+
+/// Clé publique (hex) ajoutée à authorized_keys, avec son commentaire « prénom@modèle ».
+pub fn authorize(k: &str, comment: &str) -> Result<(), String> {
+    let raw: Vec<u8> = (0..32).filter_map(|i| u8::from_str_radix(k.get(2 * i..2 * i + 2)?, 16).ok()).collect();
+    if raw.len() != 32 {
+        return Err("clé invalide".into());
+    }
+    if key_name(k).is_some() {
+        return Ok(());
+    }
+    let mut blob = Vec::with_capacity(51);
+    blob.extend_from_slice(&11u32.to_be_bytes());
+    blob.extend_from_slice(b"ssh-ed25519");
+    blob.extend_from_slice(&32u32.to_be_bytes());
+    blob.extend_from_slice(&raw);
+    let c: String = comment.chars().filter(|c| !c.is_control()).collect();
+    let line = format!("ssh-ed25519 {} {c}\n", b64_enc(&blob));
+    use std::io::Write as _;
+    std::fs::OpenOptions::new().create(true).append(true).open(KEYS).and_then(|mut f| f.write_all(line.as_bytes())).map_err(|e| e.to_string())?;
+    *KCACHE.lock().unwrap() = None;
+    Ok(())
+}
+
+/// Clé (hex) retirée de authorized_keys : ses sessions sont refusées aussitôt.
+pub fn revoke(k: &str) -> Result<(), String> {
+    let s = std::fs::read_to_string(KEYS).map_err(|e| e.to_string())?;
+    let out: String = s.lines().filter(|l| parse_line(l.trim()).is_none_or(|(x, _)| hex(&x) != k)).map(|l| format!("{l}\n")).collect();
+    std::fs::write(KEYS, out).map_err(|e| e.to_string())?;
+    *KCACHE.lock().unwrap() = None;
+    SESS.lock().unwrap().get_or_insert_default().retain(|_, s| hex(&s.0) != k);
+    Ok(())
+}
+
 /// Adresse bloquée (trop d'échecs) ?
 pub fn blocked(ip: &str) -> bool {
     FAIL.lock().unwrap().get_or_insert_default().get(ip).and_then(|x| x.2).is_some_and(|t| t > Instant::now())
@@ -160,6 +218,7 @@ pub fn login(body: &str, ip: &str) -> Result<String, String> {
     m.retain(|_, s| s.2.elapsed() < TTL);
     m.insert(t.clone(), (pk, name.clone(), Instant::now()));
     println!("accès public : connexion de « {name} » depuis {ip}");
+    crate::access::note_tv_key(d, &hex(&pk));
     Ok(format!("t {t}\nn {name}\n"))
 }
 
@@ -192,6 +251,6 @@ pub fn check(tok: &str) -> bool {
 pub fn open_path(p: &str) -> bool {
     matches!(
         p,
-        "/health" | "/v1/hello" | "/v1/auth/challenge" | "/v1/auth/login" | "/v1/app/version" | "/v1/app/apk" | "/v1/app/changelog" | "/" | "/link" | "/lier" | "/lier/ff" | "/v1/web/info" | "/v1/web/status" | "/v1/web/push" | "/v1/web/ff/poll" | "/v1/web/ff/cancel" | "/v1/ha"
+        "/health" | "/v1/hello" | "/v1/auth/challenge" | "/v1/auth/login" | "/v1/auth/request" | "/v1/auth/status" | "/v1/app/version" | "/v1/app/apk" | "/v1/app/changelog" | "/" | "/link" | "/lier" | "/lier/ff" | "/v1/web/info" | "/v1/web/status" | "/v1/web/push" | "/v1/web/ff/poll" | "/v1/web/ff/cancel" | "/v1/ha"
     )
 }

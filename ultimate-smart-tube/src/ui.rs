@@ -89,7 +89,9 @@ pub enum Ev {
     ImeSel(usize),
     ImeDone(bool),
     /// test d'une adresse de serveur : (adresse testée, version du serveur ou raison de l'échec)
-    SrvTest(String, Result<String, String>),
+    SrvTest(String, Result<(String, bool, bool), String>),
+    /// demande d'accès au serveur : (adresse, état, message)
+    SrvAccess(String, String, String),
     /// page d'administration du serveur (réponse de /v1/admin)
     Admin(Result<String, String>),
     /// SponsorBlock : vidéos vérifiées (catégorie si entièrement sponsorisée / en accès exclusif)
@@ -3986,8 +3988,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::ImeDone(_) if st.sed.is_some() => {
                     st.ime_open = false;
                     if let Some(e) = st.sed.as_mut() {
-                        e.foc = 1;
+                        // fenêtre de demande : vers Envoyer ; adresse : vers Tester
+                        e.foc = if e.ask { 2 } else { 1 };
                     }
+                    dirty = true;
+                }
+                Ev::SrvAccess(t, s, m) => {
+                    st.on_access(&t, &s, m);
                     dirty = true;
                 }
                 Ev::Admin(r) => {

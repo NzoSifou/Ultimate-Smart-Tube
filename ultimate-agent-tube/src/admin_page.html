@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ultimate Agent Tube · Administration</title>
+<style>
+:root { --bg:#0f0f12; --card:#1a1a20; --line:#2a2a33; --txt:#f1f1f1; --dim:#9a9aa6; --acc:#7b5cff; --acc2:#2bb3ff; --ok:#3ccf7a; --bad:#ff5a5a; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+header { display:flex; align-items:center; gap:12px; padding:16px 24px; border-bottom:1px solid var(--line); }
+header b { font-size:18px; background:linear-gradient(90deg,var(--acc2),var(--acc),#ff4fd8); -webkit-background-clip:text; background-clip:text; color:transparent; }
+header .sp { flex:1; }
+main { max-width:1100px; margin:0 auto; padding:24px 16px 60px; }
+.tabs { display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap; }
+.tab, .chip { padding:9px 18px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--txt); cursor:pointer; font:inherit; }
+.tab.on, .chip.on { background:var(--txt); color:#111; border-color:var(--txt); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:14px; }
+h2 { font-size:17px; margin:0 0 4px; } .dim { color:var(--dim); font-size:13px; }
+.row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; justify-content:space-between; }
+select, input { background:#111116; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:9px 12px; font:inherit; min-width:220px; }
+button.b { padding:8px 14px; border-radius:10px; border:1px solid var(--line); background:#24242c; color:var(--txt); cursor:pointer; font:inherit; }
+button.b:hover:not(:disabled) { border-color:var(--dim); }
+button.p { background:var(--acc); border-color:var(--acc); }
+button.ok { background:#1f3b2b; border-color:#2f6b47; } button.no { background:#3b1f22; border-color:#6b2f35; }
+button:disabled { opacity:.35; cursor:not-allowed; }
+table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+th { color:var(--dim); font-weight:500; font-size:13px; } td .act { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+.pill { font-size:12px; padding:3px 9px; border-radius:999px; background:#26262f; color:var(--dim); white-space:nowrap; }
+.pill.k { background:#2a2250; color:#c9bcff; }
+.center { max-width:420px; margin:10vh auto; } .center .card { padding:28px; } .center input { width:100%; margin:8px 0 14px; }
+.err { color:var(--bad); min-height:20px; font-size:14px; } .empty { color:var(--dim); text-align:center; padding:28px; }
+.toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#26262f; padding:10px 18px; border-radius:10px; border:1px solid var(--line); opacity:0; transition:.2s; }
+.toast.on { opacity:1; }
+dialog { background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:14px; padding:22px; max-width:420px; }
+dialog::backdrop { background:#0009; }
+@media (max-width:700px) { th:nth-child(3), td:nth-child(3) { display:none; } select, input { min-width:0; width:100%; } }
+</style>
+</head>
+<body>
+<header><b>Ultimate Agent Tube</b><span class="dim">Administration</span><span class="sp"></span><button class="b" id="logout" hidden>Se déconnecter</button></header>
+<main id="app"></main>
+<div class="toast" id="toast"></div>
+<dialog id="dlg"><h2 id="dlgT"></h2><p class="dim" id="dlgM"></p><div class="row" style="justify-content:flex-end;gap:8px"><button class="b" id="dlgN">Annuler</button><button class="b no" id="dlgY">Confirmer</button></div></dialog>
+<script>
+const $ = (s, e = document) => e.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const app = $('#app');
+let tab = 'config', chip = 'pending', S = null;
+async function api(path, body) {
+  const r = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-UTA': '1' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== 'login') { login(); throw new Error('connexion requise'); }
+  if (j.error === 'must_change') { changePass(true); throw new Error('mot de passe à changer'); }
+  if (!r.ok) throw new Error(j.error || 'erreur');
+  return j;
+}
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 2200); }
+function confirmBox(t, m) {
+  return new Promise(res => { const d = $('#dlg'); $('#dlgT').textContent = t; $('#dlgM').textContent = m; d.showModal(); $('#dlgY').onclick = () => { d.close(); res(true); }; $('#dlgN').onclick = () => { d.close(); res(false); }; });
+}
+const ago = t => { if (!t) return '—'; const s = Math.floor(Date.now() / 1000) - t; return s < 120 ? "à l'instant" : s < 7200 ? `il y a ${Math.floor(s / 60)} min` : s < 172800 ? `il y a ${Math.floor(s / 3600)} h` : new Date(t * 1000).toLocaleDateString('fr-FR'); };
+
+function login() {
+  $('#logout').hidden = true;
+  app.innerHTML = `<div class="center"><div class="card"><h2>Connexion</h2><p class="dim">Mot de passe du panneau d'administration</p>
+  <input type="password" id="pw" autocomplete="current-password" autofocus><div class="err" id="er"></div><button class="b p" id="go" style="width:100%">Se connecter</button></div></div>`;
+  const go = async () => { try { const j = await api('login', { password: $('#pw').value }); j.must_change ? changePass(true) : load(); } catch (e) { $('#er').textContent = e.message; } };
+  $('#go').onclick = go; $('#pw').onkeydown = e => e.key === 'Enter' && go();
+}
+function changePass(first) {
+  app.innerHTML = `<div class="center"><div class="card"><h2>${first ? 'Choisissez un nouveau mot de passe' : 'Changer le mot de passe'}</h2>
+  <p class="dim">${first ? "Obligatoire avant toute chose : tant qu'il n'est pas changé, les demandes d'accès des TV sont refusées." : ''}</p>
+  ${first ? '' : '<input type="password" id="old" placeholder="Mot de passe actuel">'}
+  <input type="password" id="n1" placeholder="Nouveau mot de passe (10 caractères ou plus)" autocomplete="new-password">
+  <input type="password" id="n2" placeholder="Confirmer le nouveau mot de passe" autocomplete="new-password">
+  <div class="err" id="er"></div><div class="row"><button class="b" id="cancel" ${first ? 'hidden' : ''}>Annuler</button><button class="b p" id="go">Enregistrer</button></div></div></div>`;
+  $('#cancel').onclick = load;
+  $('#go').onclick = async () => {
+    if ($('#n1').value !== $('#n2').value) return $('#er').textContent = 'Les deux mots de passe ne correspondent pas';
+    try { await api('password', { old: $('#old')?.value || '', new: $('#n1').value }); toast('Mot de passe enregistré'); load(); } catch (e) { $('#er').textContent = e.message; }
+  };
+}
+async function load() { try { S = await api('state'); $('#logout').hidden = false; render(); } catch (e) { } }
+function render() {
+  const n = S.requests.length;
+  app.innerHTML = `<div class="tabs">${[['config', 'Configuration'], ['tvs', 'TV'], ['req', 'Demandes' + (n ? ` (${n})` : '')]].map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div id="pane"></div>`;
+  app.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
+  ({ config, tvs, req })[tab]();
+}
+function config() {
+  const p = $('#pane');
+  p.innerHTML = S.opts.map(o => `<div class="card row"><div><h2>${esc(o.label)}</h2><div class="dim">${esc(o.desc)}</div></div>
+    <select data-k="${o.k}">${o.choices.map(([l, v]) => `<option value="${esc(v)}" ${v === o.v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`).join('')
+    + `<div class="card row"><div><h2>Clé exigée aussi sur le réseau local</h2><div class="dim">Par défaut, seules les TV qui passent par Internet (proxy) ont besoin d'un accès accordé</div></div>
+       <select data-k="auth_all"><option value="0" ${S.auth_all ? '' : 'selected'}>Non (réseau local ouvert)</option><option value="1" ${S.auth_all ? 'selected' : ''}>Oui</option></select></div>`
+    + S.text.map(o => `<div class="card row"><div><h2>${esc(o.label)}</h2><div class="dim">${esc(o.desc)}</div></div><input data-k="${o.k}" value="${esc(o.v)}" placeholder="vide : désactivé"></div>`).join('')
+    + `<div class="card row"><div><h2>Mot de passe du panneau</h2><div class="dim">Un seul administrateur, sans identifiant</div></div><button class="b" id="cp">Changer le mot de passe</button></div>`;
+  p.querySelectorAll('[data-k]').forEach(e => e.onchange = async () => { try { await api('config', { k: e.dataset.k, v: e.value }); toast('Enregistré'); } catch (x) { toast(x.message); } });
+  $('#cp').onclick = () => changePass(false);
+}
+function tvs() {
+  const p = $('#pane');
+  if (!S.tvs.length) return p.innerHTML = `<div class="card empty">Aucune TV connue pour l'instant</div>`;
+  p.innerHTML = `<div class="card"><table><tr><th>TV</th><th>Accès</th><th>Vue</th><th></th></tr>${S.tvs.map(t => `<tr>
+    <td><b>${esc(t.name || 'TV')}</b><div class="dim">${esc(t.code)} · ${esc(t.ver)} · ${t.profiles} profil${t.profiles > 1 ? 's' : ''}</div></td>
+    <td>${t.key ? `<span class="pill k">${esc(t.key)}</span>` : '<span class="pill">Réseau local</span>'}</td>
+    <td class="dim">${ago(t.seen)}</td>
+    <td><div class="act"><button class="b" disabled title="Réglages à distance : bientôt">⚙</button>
+    <button class="b no" data-rv="${esc(t.id)}" data-n="${esc(t.name || t.code)}" ${t.key ? '' : 'disabled title="TV du réseau local : pas de clé à révoquer"'}>Révoquer</button></div></td></tr>`).join('')}</table></div>`;
+  p.querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => {
+    if (!await confirmBox('Révoquer cet accès ?', `La TV « ${b.dataset.n} » ne pourra plus se connecter au serveur depuis l'extérieur. Elle devra refaire une demande.`)) return;
+    try { await api('revoke', { tv: b.dataset.rv }); toast('Accès révoqué'); load(); } catch (x) { toast(x.message); }
+  });
+}
+function req() {
+  const p = $('#pane');
+  const head = `<div class="tabs">${[['pending', 'En attente'], ['blocked', 'Bloqués']].map(([k, l]) => `<button class="chip ${chip === k ? 'on' : ''}" data-c="${k}">${l}</button>`).join('')}</div>`;
+  if (chip === 'pending') {
+    p.innerHTML = head + (S.requests.length ? `<div class="card"><table><tr><th>Personne</th><th>TV</th><th>Adresse</th><th></th></tr>${S.requests.map(r => `<tr>
+      <td><b>${esc(r.name)}</b><div class="dim">${ago(r.at)}</div></td><td>${esc(r.model)}</td><td class="dim">${esc(r.ip)}</td>
+      <td><div class="act"><button class="b ok" data-a="accept" data-id="${r.id}">Accepter</button><button class="b" data-a="refuse" data-id="${r.id}">Refuser</button>
+      <button class="b no" data-a="block_tv" data-id="${r.id}" title="Cette TV (même modèle) à cette adresse">Bloquer la TV</button><button class="b no" data-a="block_ip" data-id="${r.id}" title="Toutes les TV de cette adresse">Bloquer l'adresse</button></div></td></tr>`).join('')}</table></div>`
+      : `<div class="card empty">Aucune demande en attente</div>`);
+  } else {
+    p.innerHTML = head + (S.blocks.length ? `<div class="card"><table><tr><th>Blocage</th><th>Adresse</th><th>Depuis</th><th></th></tr>${S.blocks.map(b => `<tr>
+      <td><b>${b.kind === 'ip' ? "Toute l'adresse" : esc(b.model)}</b><div class="dim">${esc(b.name || '')}</div></td><td class="dim">${esc(b.ip)}</td><td class="dim">${ago(b.at)}</td>
+      <td><div class="act"><button class="b" data-ub="${b.id}">Débloquer</button></div></td></tr>`).join('')}</table></div>` : `<div class="card empty">Aucun blocage</div>`);
+  }
+  p.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { chip = b.dataset.c; req(); });
+  const names = { accept: 'Accès accordé', refuse: 'Demande refusée', block_tv: 'TV bloquée', block_ip: 'Adresse bloquée' };
+  p.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    if (b.dataset.a.startsWith('block') && !await confirmBox(b.dataset.a === 'block_ip' ? "Bloquer toute l'adresse ?" : 'Bloquer cette TV ?', b.dataset.a === 'block_ip' ? "Plus aucune TV de cette adresse ne pourra demander l'accès." : "Cette TV (ce modèle, à cette adresse) ne pourra plus demander l'accès ; les autres TV de la même maison le pourront.")) return;
+    try { await api('request', { id: b.dataset.id, do: b.dataset.a }); toast(names[b.dataset.a]); load(); } catch (x) { toast(x.message); }
+  });
+  p.querySelectorAll('[data-ub]').forEach(b => b.onclick = async () => { try { await api('unblock', { id: b.dataset.ub }); toast('Débloqué'); load(); } catch (x) { toast(x.message); } });
+}
+$('#logout').onclick = async () => { try { await api('logout', {}); } catch (e) { } S = null; login(); };
+setInterval(() => { if (S && tab === 'req' && document.visibilityState === 'visible') load(); }, 15000);
+load();
+</script>
+</body>
+</html>

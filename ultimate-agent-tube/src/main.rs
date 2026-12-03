@@ -17,6 +17,7 @@
 //! Erreur : "e <message>"
 mod acct;
 mod admin;
+mod access;
 mod auth;
 mod api;
 mod feed;
@@ -452,6 +453,9 @@ fn handle(mut s: TcpStream) {
         // accès public : défi à signer, puis connexion par clé (jeton de session)
         "/v1/auth/challenge" => Ok(auth::challenge()),
         "/v1/auth/login" => auth::login(&body_in, &ip),
+        // TV hors du réseau local : demande d'accès (sa clé publique, « prénom@modèle »), puis son état
+        "/v1/auth/request" => access::request(&body_in, &ip),
+        "/v1/auth/status" => Ok(access::status(q.get("k").copied().unwrap_or(""), &ip)),
         // administration du serveur (droits : data/admins.txt, sur le serveur seulement)
         // Home Assistant : commandes pour les TV (clé ha_key), et changements de lecture des TV vers Home Assistant
         "/v1/ha" => ha::cmd(q.get("key").copied().unwrap_or(""), q.get("do").copied().unwrap_or(""), &pct(q.get("tv").copied().unwrap_or("all")), q.get("id").copied().unwrap_or("")),
@@ -759,6 +763,7 @@ fn main() {
     thread::spawn(feed::background);
     thread::spawn(history::keeper);
     thread::spawn(dearrow::warm_loop);
+    thread::spawn(access::serve_admin);
     println!("pont Firefox : jeton {} (variable « Jeton du serveur » de l'egg Ultimate Firefox Tube)", link::token());
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {

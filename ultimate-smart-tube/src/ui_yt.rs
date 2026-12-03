@@ -1683,65 +1683,55 @@ pub struct SrvEd {
     /// 0 à tester, 1 test en cours, 2 serveur reconnu, 3 échec
     pub st: u8,
     pub msg: String,
-    /// 0 champs, 1 Tester, 2 Valider / Suivant
+    /// 0 champ, 1 Tester, 2 Valider / Suivant / Demander l'accès (fenêtre du prénom : 0 champ, 1 Annuler, 2 Envoyer)
     pub foc: u8,
     pub onb: bool,
-    /// clé privée OpenSSH collée (accès public), sa phrase de passe, champ sélectionné (0 adresse, 1 clé, 2 phrase)
-    pub key: String,
-    pub pass: String,
-    pub row: u8,
-    /// la clé collée est chiffrée (champ de la phrase de passe affiché) ; erreur de lecture de la clé
-    pub need_pass: bool,
-    pub kerr: String,
+    /// serveur du réseau local (pas de demande d'accès) ; accès déjà accordé (clé gardée acceptée)
+    pub local: bool,
+    pub authed: bool,
+    /// fenêtre « Demander l'accès » ouverte, prénom ou pseudo saisi, demande envoyée en attente de réponse
+    pub ask: bool,
+    pub name: String,
+    pub waiting: bool,
 }
-
 impl SrvEd {
     pub fn new(text: &str, onb: bool) -> SrvEd {
-        SrvEd { text: text.to_owned(), st: 0, msg: String::new(), foc: if onb { 1 } else { 0 }, onb, key: String::new(), pass: String::new(), row: 0, need_pass: false, kerr: String::new() }
+        SrvEd { text: text.to_owned(), st: 0, msg: String::new(), foc: if onb { 1 } else { 0 }, onb, local: true, authed: false, ask: false, name: String::new(), waiting: false }
     }
 
-    /// Dernier champ affiché (la phrase de passe seulement pour une clé chiffrée).
-    pub fn last_row(&self) -> u8 {
-        if self.need_pass { 2 } else { 1 }
+    /// Serveur reconnu hors du réseau local, sans accès accordé : bouton « Demander l'accès ».
+    pub fn need_access(&self) -> bool {
+        !self.local && !self.authed
     }
 
-    /// Texte modifié au clavier (champ en cours) : à tester de nouveau.
+    /// Texte modifié au clavier (adresse, ou prénom dans la fenêtre de demande) : adresse à tester de nouveau.
     pub fn edited(&mut self, t: &str) {
-        let changed = match self.row {
-            0 => {
-                let t: String = t.chars().filter(|c| !c.is_whitespace()).take(200).collect();
-                std::mem::replace(&mut self.text, t) != self.text
-            }
-            1 => {
-                let t: String = t.chars().take(6000).collect();
-                let c = std::mem::replace(&mut self.key, t) != self.key;
-                // clé chiffrée ? (le champ de la phrase de passe n'apparaît que dans ce cas)
-                (self.need_pass, self.kerr) = if self.key.trim().is_empty() {
-                    (false, String::new())
-                } else {
-                    match crate::key::needs_pass(&self.key) {
-                        Ok(b) => (b, String::new()),
-                        Err(e) => (false, e),
-                    }
-                };
-                c
-            }
-            _ => {
-                let t: String = t.chars().take(200).collect();
-                std::mem::replace(&mut self.pass, t) != self.pass
-            }
-        };
-        if changed {
+        if self.ask {
+            self.name = t.chars().filter(|c| !c.is_control() && *c != '@').take(40).collect();
+            return;
+        }
+        let t: String = t.chars().filter(|c| !c.is_whitespace()).take(200).collect();
+        if t != self.text {
+            self.text = t;
             self.st = 0;
             self.msg.clear();
+            self.waiting = false;
+            ACCESS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
-    pub fn result(&mut self, r: Result<String, String>) {
+    pub fn result(&mut self, r: Result<(String, bool, bool), String>) {
         match r {
-            Ok(v) => {
+            Ok((v, local, authed)) => {
                 self.st = 2;
-                self.msg = v;
+                (self.local, self.authed) = (local, authed);
+                self.msg = if local {
+                    format!("Ultimate Agent Tube {v} trouvé (réseau local)")
+                } else if authed {
+                    format!("Ultimate Agent Tube {v} : accès accordé")
+                } else {
+                    format!("Ultimate Agent Tube {v} trouvé : demandez l'accès")
+                };
                 self.foc = 2;
             }
             Err(e) => {
@@ -1749,6 +1739,59 @@ impl SrvEd {
                 self.msg = e;
             }
         }
+    }
+}
+
+/// Demande d'accès en cours (une seule) : un changement d'adresse ou une sortie de l'éditeur l'abandonne.
+static ACCESS_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Modèle de la TV pour la demande d'accès : « tv-fabricant-modèle » (minuscules, tirets).
+fn tv_model() -> String {
+    let n = crate::tv_name();
+    let m = n.split_once('|').map_or(n.as_str(), |x| x.1);
+    let m: String = m.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let m = m.split('-').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-");
+    format!("tv-{}", if m.is_empty() { "android" } else { &m })
+}
+
+/// Demande d'accès : nouvelle clé Ed25519, envoyée au serveur avec « prénom@modèle », puis état suivi toutes les
+/// 4 s (15 min au plus) jusqu'à la réponse de l'administrateur ; acceptée : connexion avec la clé, gardée.
+fn access_flow(t: String, who: String, g: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let alive = || ACCESS_GEN.load(Relaxed) == g;
+    let (seed, public) = crate::key::generate();
+    let msg = |s: &str, m: &str| send(Ev::SrvAccess(t.clone(), s.to_owned(), m.to_owned()));
+    let st = match net::access_request(&t, &public, &who) {
+        Ok(s) => s,
+        Err(e) => return msg("error", &e),
+    };
+    let t0 = Instant::now();
+    let mut st = st;
+    loop {
+        if !alive() {
+            return;
+        }
+        match st.as_str() {
+            "accepted" => {
+                return match net::login_with(&t, &seed, &public) {
+                    Ok(_) => {
+                        net::set_key(Some((seed, public)));
+                        let _ = net::login_with(&t, &seed, &public);
+                        msg("accepted", "Accès accordé")
+                    }
+                    Err(e) => msg("error", &format!("Accès accordé, mais connexion impossible : {e}")),
+                };
+            }
+            "refused" => return msg("refused", "L'administrateur a refusé l'accès"),
+            "blocked" => return msg("blocked", "Demandes bloquées par l'administrateur"),
+            "pending" => msg("pending", "Demande envoyée : en attente de l'administrateur du serveur"),
+            _ => return msg("error", "Demande introuvable sur le serveur"),
+        }
+        if t0.elapsed() > Duration::from_secs(900) {
+            return msg("error", "Pas de réponse de l'administrateur : réessayez plus tard");
+        }
+        std::thread::sleep(Duration::from_secs(4));
+        st = net::access_status(&t, &public).unwrap_or_else(|_| "pending".into());
     }
 }
 
@@ -9843,72 +9886,91 @@ impl St {
     pub(super) fn key_sed(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
         let Some(e) = self.sed.as_mut() else { return false };
+        // fenêtre « Demander l'accès » : champ du prénom, Annuler, Envoyer
+        if e.ask {
+            match k {
+                4 | 111 => {
+                    e.ask = false;
+                    e.foc = 2;
+                }
+                19 => e.foc = 0,
+                20 if e.foc == 0 => e.foc = 2,
+                21 if e.foc == 2 => e.foc = 1,
+                22 if e.foc == 1 => e.foc = 2,
+                _ if ok && e.foc == 0 => {
+                    let t = e.name.clone();
+                    self.ime_open = true;
+                    self.ime_sel = None;
+                    crate::jv::ime_mode(3, &t);
+                }
+                _ if ok && e.foc == 1 => {
+                    e.ask = false;
+                    e.foc = 2;
+                }
+                _ if ok && e.foc == 2 && !e.name.trim().is_empty() => {
+                    e.ask = false;
+                    e.foc = 2;
+                    e.waiting = true;
+                    e.msg = "Envoi de la demande…".into();
+                    let g = ACCESS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    let (t, who) = (net::srv_norm(&e.text), format!("{}@{}", e.name.trim(), tv_model()));
+                    thread::spawn(move || access_flow(t, who, g));
+                }
+                _ => {}
+            }
+            return true;
+        }
         match k {
             // Retour : écran d'accueil = quitter l'appli (Android) ; Paramètres = l'ancienne adresse reste
-            4 | 111 if e.onb => return false,
+            4 | 111 if e.onb => {
+                ACCESS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
             4 | 111 => {
+                ACCESS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.sed = None;
                 self.set_in = false;
             }
-            // haut / bas : champs (adresse, clé, phrase de passe), puis boutons
-            19 if e.foc == 0 => e.row = e.row.saturating_sub(1),
-            19 => {
-                e.foc = 0;
-                e.row = e.last_row();
-            }
-            20 if e.foc == 0 && e.row < e.last_row() => e.row += 1,
+            19 => e.foc = 0,
             20 if e.foc == 0 => e.foc = 1,
             21 if e.foc == 2 => e.foc = 1,
             21 if !e.onb && e.foc <= 1 => {
+                ACCESS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.sed = None;
                 self.set_in = false;
             }
             22 if e.foc == 1 => e.foc = 2,
             _ if ok && e.foc == 0 => {
-                // clavier : adresse (clavier d'adresse), clé (texte libre, à coller), phrase de passe (masquée)
-                let (m, t) = match e.row {
-                    0 => (2, e.text.clone()),
-                    1 => (3, e.key.clone()),
-                    _ => (4, e.pass.clone()),
-                };
+                let t = e.text.clone();
                 self.ime_open = true;
                 self.ime_sel = None;
-                crate::jv::ime_mode(m, &t);
+                crate::jv::ime_mode(2, &t);
             }
             _ if ok && e.foc == 1 => {
-                if e.st != 1 {
+                if e.st != 1 && !e.waiting {
                     e.st = 1;
                     e.msg = "Test en cours…".into();
                     let t = net::srv_norm(&e.text);
-                    let (key, pass) = (e.key.clone(), e.pass.clone());
                     thread::spawn(move || {
-                        // serveur, puis connexion avec la clé collée (accès public)
-                        let r = net::srv_hello(&t).and_then(|v| {
-                            if key.trim().is_empty() {
-                                return Ok(format!("Ultimate Agent Tube {v} trouvé"));
-                            }
-                            let k = crate::key::decode(&key, &pass)?;
-                            net::login_with(&t, &k.seed, &k.public).map(|n| format!("Ultimate Agent Tube {v} : clé « {n} » acceptée")).map_err(|e| format!("Clé refusée : {e}"))
+                        // serveur ; puis, hors du réseau local, l'accès déjà accordé (clé gardée) est essayé
+                        let r = net::srv_hello(&t).map(|v| {
+                            let local = net::is_local(&t);
+                            let authed = !local && net::login_saved(&t);
+                            (v, local, authed)
                         });
                         send(Ev::SrvTest(t, r));
                     });
                 }
             }
-            _ if ok && e.foc == 2 && e.st == 2 => {
+            // serveur distant sans accès : fenêtre du prénom
+            _ if ok && e.foc == 2 && e.st == 2 && e.need_access() && !e.waiting => {
+                e.ask = true;
+                e.foc = 0;
+            }
+            _ if ok && e.foc == 2 && e.st == 2 && !e.waiting => {
                 // adresse retenue : enregistrée, puis tout repart dessus sans redémarrer l'appli (Android 10 interdit
                 // à une appli fermée de se relancer) : les fils déjà lancés suivent l'alias, le compte est rechargé
                 let (t, onb) = (net::srv_norm(&e.text), e.onb);
-                // clé collée : gardée (graine déchiffrée, dans les fichiers privés de l'appli) ; vide : on garde l'actuelle
-                if !e.key.trim().is_empty() {
-                    match crate::key::decode(&e.key, &e.pass) {
-                        Ok(k) => net::set_key(Some((k.seed, k.public))),
-                        Err(m) => {
-                            e.st = 3;
-                            e.msg = m;
-                            return true;
-                        }
-                    }
-                }
                 let _ = std::fs::write(format!("{}/server.txt", self.c.base), &t);
                 crate::l!("serveur choisi : {t}");
                 net::srv_alias(&self.c.srv, &t);
@@ -9934,6 +9996,30 @@ impl St {
         true
     }
 
+    /// Réponse de la demande d'accès (fil `access_flow`) : en attente, accordé (validation automatique), refusé.
+    pub(super) fn on_access(&mut self, t: &str, st: &str, msg: String) {
+        let Some(e) = self.sed.as_mut().filter(|e| net::srv_norm(&e.text) == t) else { return };
+        match st {
+            "pending" => {
+                e.waiting = true;
+                e.msg = msg;
+            }
+            "accepted" => {
+                e.waiting = false;
+                e.authed = true;
+                e.st = 2;
+                e.foc = 2;
+                e.msg = msg;
+                self.key_sed(23);
+            }
+            _ => {
+                e.waiting = false;
+                e.st = 3;
+                e.msg = msg;
+            }
+        }
+    }
+
     /// Champ, boutons et état de l'éditeur d'adresse, centrés sur `cx` à partir de `y`.
     pub(super) fn draw_sed(&self, gl: &mut Gl, e: &SrvEd, cx: f32, y: f32) {
         const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
@@ -9942,54 +10028,76 @@ impl St {
         if self.ime_open {
             gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.82]);
             let (fx, y) = (gl.w / 2.0 - fw / 2.0, 430.0);
-            let (l, shown) = match e.row {
-                0 => ("Adresse du serveur", e.text.clone()),
-                // clé : sa fin seulement (elle est longue), phrase de passe masquée
-                1 => ("Clé privée OpenSSH (ssh-keygen -t ed25519), à coller", e.key.chars().rev().take(48).collect::<Vec<_>>().into_iter().rev().collect()),
-                _ => ("Phrase de passe de la clé", "•".repeat(e.pass.chars().count())),
-            };
+            let (l, shown) = if e.ask { ("Votre prénom ou pseudo", e.name.clone()) } else { ("Adresse du serveur", e.text.clone()) };
             let lw = gl.measure(l, 26, 1);
             gl.text(l, gl.w / 2.0 - lw / 2.0, y - 30.0, 26, 1, TXT, fw);
             gl.rrect(fx, y, fw, 96.0, 20.0, FOC);
             gl.text(&shown, fx + 36.0, y + 60.0, 32, 1, BLACK, fw - 80.0);
-            // curseur : à la position donnée par le clavier (flèches, adresse), sinon en fin de texte
-            let pre = match self.ime_sel.filter(|_| e.row == 0) {
-                Some(p) => String::from_utf16_lossy(&e.text.encode_utf16().take(p).collect::<Vec<u16>>()),
+            // curseur : à la position donnée par le clavier (flèches), sinon en fin de texte
+            let pre = match self.ime_sel {
+                Some(p) => String::from_utf16_lossy(&shown.encode_utf16().take(p).collect::<Vec<u16>>()),
                 None => shown.clone(),
             };
             let tw = gl.measure(&pre, 32, 1).min(fw - 80.0);
             gl.rect(fx + 38.0 + tw, y + 26.0, 3.0, 44.0, BLACK);
             return;
         }
-        // champs : adresse, clé privée, phrase de passe (clé chiffrée seulement), clavier à droite
-        for r in 0..=e.last_row() {
-            let fy = y + 96.0 * r as f32;
-            let f0 = e.foc == 0 && e.row == r;
-            gl.rrect(fx, fy, fw, 80.0, 18.0, if f0 { FOC } else { OPT });
-            if !f0 {
-                gl.ring(fx, fy, fw, 80.0, 18.0, 2.0, [1.0, 1.0, 1.0, 0.25]);
+        // fenêtre « Demander l'accès » : prénom ou pseudo (obligatoire), puis Envoyer
+        if e.ask {
+            gl.rect(0.0, 0.0, gl.w, gl.h, [0.0, 0.0, 0.0, 0.7]);
+            let (w, h) = (900.0, 420.0);
+            let (px, py) = (gl.w / 2.0 - w / 2.0, gl.h / 2.0 - h / 2.0);
+            gl.rrect(px, py, w, h, 28.0, [0.13, 0.13, 0.15, 1.0]);
+            let t = "Demander l'accès";
+            let tw = gl.measure(t, 40, 2);
+            gl.text(t, gl.w / 2.0 - tw / 2.0, py + 76.0, 40, 2, FOC, w);
+            let d = "Indiquez votre prénom ou pseudo : l'administrateur du serveur saura qui demande l'accès.";
+            for (k, l) in wrap(gl, d, 26, 0, w - 120.0, 2).iter().enumerate() {
+                let lw = gl.measure(l, 26, 0);
+                gl.text(l, gl.w / 2.0 - lw / 2.0, py + 126.0 + 36.0 * k as f32, 26, 0, TXT, w);
             }
+            let (fx, fy, fw2) = (px + 60.0, py + 200.0, w - 120.0);
+            let f0 = e.foc == 0;
+            gl.rrect(fx, fy, fw2, 80.0, 18.0, if f0 { FOC } else { OPT });
             let c = if f0 { BLACK } else { FOC };
-            let (t, empty) = match r {
-                0 if e.text.is_empty() => ("Adresse du serveur (https://… pour l'accès public)".to_owned(), true),
-                0 => (e.text.clone(), false),
-                1 if !e.kerr.is_empty() => (e.kerr.clone(), false),
-                1 if e.key.trim().is_empty() && net::has_key() => ("Clé privée enregistrée (vide : on la garde)".to_owned(), true),
-                1 if e.key.trim().is_empty() => ("Clé privée (accès public, facultative)".to_owned(), true),
-                1 => (if e.need_pass { "Clé Ed25519 collée · chiffrée" } else { "Clé Ed25519 collée" }.to_owned(), false),
-                _ if e.pass.is_empty() => ("Phrase de passe de la clé".to_owned(), true),
-                _ => ("•".repeat(e.pass.chars().count().min(24)), false),
-            };
-            gl.text(&t, fx + 36.0, fy + 51.0, 28, 1, if empty { TXT } else { c }, fw - 120.0);
-            gl.icon(if r == 0 { ic::KEYBOARD } else { ic::LOCK }, fx + fw - 56.0, fy + 40.0, 34, false, c);
+            let (tx, empty) = if e.name.is_empty() { ("Prénom ou pseudo", true) } else { (e.name.as_str(), false) };
+            gl.text(tx, fx + 30.0, fy + 51.0, 28, 1, if empty { TXT } else { c }, fw2 - 100.0);
+            gl.icon(ic::KEYBOARD, fx + fw2 - 50.0, fy + 40.0, 34, false, c);
+            let (bw, by) = ((fw2 - 24.0) / 2.0, py + 310.0);
+            for (i, label) in [(1u8, "Annuler"), (2u8, "Envoyer")] {
+                let bx = fx + (bw + 24.0) * (i - 1) as f32;
+                let on = i == 1 || !e.name.trim().is_empty();
+                let foc = e.foc == i;
+                gl.rrect(bx, by, bw, 76.0, 38.0, if foc && on { FOC } else if foc { [0.45, 0.45, 0.45, 1.0] } else { OPT });
+                let col = if foc && on { BLACK } else if on { FOC } else { [0.5, 0.5, 0.5, 1.0] };
+                let lw = gl.measure(label, 28, 1);
+                gl.text(label, bx + (bw - lw) / 2.0, by + 49.0, 28, 1, col, bw);
+            }
+            return;
         }
-        // boutons
-        let by = y + 96.0 * (e.last_row() + 1) as f32 + 20.0;
+        // champ : adresse, crayon à droite
+        let f0 = e.foc == 0;
+        gl.rrect(fx, y, fw, 96.0, 20.0, if f0 { FOC } else { OPT });
+        if !f0 {
+            gl.ring(fx, y, fw, 96.0, 20.0, 2.0, [1.0, 1.0, 1.0, 0.25]);
+        }
+        let c = if f0 { BLACK } else { FOC };
+        let t = if e.text.is_empty() { "Adresse du serveur" } else { e.text.as_str() };
+        gl.text(t, fx + 36.0, y + 60.0, 32, 1, if e.text.is_empty() { TXT } else { c }, fw - 120.0);
+        gl.icon(ic::KEYBOARD, fx + fw - 56.0, y + 48.0, 38, false, c);
+        // boutons : Tester, puis Valider / Suivant (serveur local ou accès déjà accordé) ou Demander l'accès
+        let by = y + 132.0;
         let bw = (fw - 24.0) / 2.0;
-        let next = if e.onb { "Suivant" } else { "Valider" };
+        let next = if e.st == 2 && e.need_access() {
+            if e.waiting { "En attente…" } else { "Demander l'accès" }
+        } else if e.onb {
+            "Suivant"
+        } else {
+            "Valider"
+        };
         for (i, label) in [(1u8, "Tester"), (2u8, next)] {
             let bx = fx + (bw + 24.0) * (i - 1) as f32;
-            let on = i == 1 || e.st == 2;
+            let on = i == 1 || (e.st == 2 && !e.waiting);
             let foc = e.foc == i;
             let bg = if foc && on { FOC } else if foc { [0.45, 0.45, 0.45, 1.0] } else { OPT };
             gl.rrect(bx, by, bw, 84.0, 42.0, bg);
@@ -9997,9 +10105,10 @@ impl St {
             let w = gl.measure(label, 30, 1);
             gl.text(label, bx + (bw - w) / 2.0, by + 53.0, 30, 1, col, bw);
         }
-        // état du test
+        // état du test / de la demande
         if !e.msg.is_empty() {
             let (ic_, col) = match e.st {
+                2 if e.waiting => (ic::REFRESH, TXT),
                 2 => (ic::CHECK, [0.35, 0.85, 0.45, 1.0]),
                 3 => (ic::CLOSE, [1.0, 0.42, 0.42, 1.0]),
                 _ => (ic::REFRESH, TXT),

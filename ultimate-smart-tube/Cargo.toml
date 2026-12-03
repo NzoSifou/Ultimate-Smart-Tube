@@ -15,11 +15,8 @@ libc = "0.2"
 ab_glyph = "0.2"
 zune-jpeg = "0.4"
 png = "0.17"
-# clé privée OpenSSH (accès public au serveur) : signature Ed25519, clé chiffrée (bcrypt + AES-CTR / GCM)
+# clé d'accès au serveur (hors réseau local) : paire Ed25519
 ring = "0.17"
-bcrypt-pbkdf = "0.10"
-aes = "0.8"
-ctr = "0.9"
 
 [profile.release]
 opt-level = 3

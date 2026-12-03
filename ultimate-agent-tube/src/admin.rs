@@ -65,6 +65,13 @@ pub fn init() {
 
 // ---------- TV connues ----------
 
+/// TV connues pour le panneau : (identifiant, nom, version, nombre de profils, dernière visite unix).
+pub fn tvs_list() -> Vec<(String, String, String, usize, u64)> {
+    let mut v: Vec<_> = with_tvs(|m| m.iter().map(|(k, t)| (k.clone(), t.name.clone(), t.ver.clone(), t.devs.len(), t.seen)).collect());
+    v.sort_by(|a, b| b.4.cmp(&a.4));
+    v
+}
+
 #[derive(Clone, Default)]
 struct Tv {
     name: String,

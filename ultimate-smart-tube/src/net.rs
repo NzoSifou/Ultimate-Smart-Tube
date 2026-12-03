@@ -581,11 +581,6 @@ pub fn set_key(k: Option<([u8; 32], [u8; 32])>) {
     let _ = std::fs::remove_file(format!("{base}/srvtok.txt"));
 }
 
-/// Clé d'accès configurée ?
-pub fn has_key() -> bool {
-    AKEY.lock().unwrap().is_some()
-}
-
 /// Connexion au serveur avec une clé (défi signé) : jeton de session gardé ; Ok(nom de la clé sur le serveur).
 pub fn login_with(srv: &str, seed: &[u8; 32], public: &[u8; 32]) -> Result<String, String> {
     let ch = raw(srv, "GET", "/v1/auth/challenge", None, false).map_err(|e| format!("serveur injoignable ({e})"))?;
@@ -604,6 +599,41 @@ pub fn login_with(srv: &str, seed: &[u8; 32], public: &[u8; 32]) -> Result<Strin
         let _ = std::fs::write(format!("{b}/srvtok.txt"), &tok);
     }
     Ok(t.lines().find_map(|l| l.strip_prefix("n ")).unwrap_or("").trim().to_owned())
+}
+
+/// Serveur du réseau local (pas de demande d'accès) : adresse IPv4 privée, nom « .local », ou nom résolu vers une
+/// adresse privée.
+pub fn is_local(srv: &str) -> bool {
+    let hp = srv.strip_prefix("https://").unwrap_or(srv);
+    let h = hp.rsplit_once(':').map_or(hp, |x| x.0);
+    if h.ends_with(".local") || h == "localhost" {
+        return true;
+    }
+    let priv_ = |a: Ipv4Addr| a.is_private() || a.is_loopback() || a.is_link_local() || (a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64);
+    if let Ok(a) = h.parse::<Ipv4Addr>() {
+        return priv_(a);
+    }
+    (h, 1u16).to_socket_addrs().ok().and_then(|mut it| it.find_map(|a| match a.ip() { std::net::IpAddr::V4(v) => Some(v), _ => None })).is_some_and(priv_)
+}
+
+/// Accès déjà accordé sur ce serveur : la clé gardée s'y connecte.
+pub fn login_saved(srv: &str) -> bool {
+    let k = *AKEY.lock().unwrap();
+    k.is_some_and(|(s, p)| login_with(srv, &s, &p).is_ok())
+}
+
+/// Demande d'accès : clé publique et « prénom@modèle » envoyés ; Ok(état : pending, accepted, blocked…).
+pub fn access_request(srv: &str, public: &[u8; 32], who: &str) -> Result<String, String> {
+    let dev = TVID.get().cloned().unwrap_or_default();
+    let body = format!("k {}\nn {}\nd {dev}\n", hex(public), who.replace('\n', " "));
+    let r = raw(srv, "POST", "/v1/auth/request", Some(&body), false).map_err(|_| "Serveur injoignable".to_owned())?;
+    Ok(body_ok(&r)?.lines().find_map(|l| l.strip_prefix("s ")).unwrap_or("").trim().to_owned())
+}
+
+/// État d'une demande d'accès (clé publique).
+pub fn access_status(srv: &str, public: &[u8; 32]) -> Result<String, String> {
+    let r = raw(srv, "GET", &format!("/v1/auth/status?k={}", hex(public)), None, false).map_err(|e| e.to_string())?;
+    Ok(body_ok(&r)?.lines().find_map(|l| l.strip_prefix("s ")).unwrap_or("").trim().to_owned())
 }
 
 /// Corps d'une réponse 200, sinon le message d'erreur du serveur.
