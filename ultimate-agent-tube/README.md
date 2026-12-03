@@ -119,6 +119,7 @@ Fonctionnement :
   le pont Firefox (jeton du pont), Home Assistant (`ha_key`), les mises à jour de l'appli.
 - 20 échecs en 10 min depuis une même adresse : refus pendant 15 min.
 - `auth_all = 1` dans `data/server.txt` exige la clé aussi sur le réseau local.
+- `panel_open = 1` dans `data/server.txt` (à la main seulement) ouvre le panneau **sans mot de passe**, pour des tests : bandeau rouge dans le panneau et avertissement au démarrage. À retirer ensuite (les demandes d'accès restent refusées tant que le mot de passe par défaut n'est pas changé).
 
 ## Jetons PO (facultatif)
 

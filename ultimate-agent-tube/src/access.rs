@@ -178,7 +178,15 @@ fn locked(ip: &str) -> bool {
     FAILS.lock().unwrap().get_or_insert_default().get(ip).is_some_and(|e| e.0 >= 10 && e.1.elapsed() < Duration::from_secs(900))
 }
 
+/// Mode test (data/server.txt : panel_open = 1, à la main seulement) : panneau ouvert sans mot de passe.
+fn open_mode() -> bool {
+    admin::get("panel_open") == "1"
+}
+
 fn session_ok(cookie: &str) -> bool {
+    if open_mode() {
+        return true;
+    }
     let t = cookie.split(';').find_map(|c| c.trim().strip_prefix("uta=")).unwrap_or("");
     let mut g = SESS.lock().unwrap();
     let m = g.get_or_insert_default();
@@ -198,6 +206,9 @@ pub fn serve_admin() {
         }
     };
     println!("panneau d'administration : http://<serveur>:{port}/{}", if configured() { "" } else { " (mot de passe par défaut à changer)" });
+    if open_mode() {
+        println!("ATTENTION : panneau d'administration ouvert SANS mot de passe (panel_open = 1 dans data/server.txt, mode test)");
+    }
     for s in l.incoming().flatten() {
         std::thread::spawn(move || admin_conn(s));
     }
@@ -248,6 +259,9 @@ fn admin_conn(mut s: TcpStream) {
         return reply(&mut s, "403 Forbidden", "application/json", "", r#"{"error":"requête refusée"}"#);
     }
     let j = |v: Value| v.to_string();
+    if path == "/api/login" && open_mode() {
+        return reply(&mut s, "200 OK", "application/json", "", &j(json!({"ok": true, "must_change": false})));
+    }
     if path == "/api/login" {
         if locked(&ip) {
             return reply(&mut s, "429 Too Many Requests", "application/json", "", &j(json!({"error": "Trop d'essais : patientez 15 minutes"})));
@@ -283,7 +297,7 @@ fn admin_conn(mut s: TcpStream) {
         println!("panneau : mot de passe changé");
         return reply(&mut s, "200 OK", "application/json", "", &j(json!({"ok": true})));
     }
-    if !configured() {
+    if !configured() && !open_mode() {
         return reply(&mut s, "403 Forbidden", "application/json", "", &j(json!({"error": "must_change"})));
     }
     let r: Result<Value, String> = match (method.as_str(), path.as_str()) {
@@ -334,6 +348,7 @@ fn state() -> Value {
         json!({
             "opts": opts, "text": text,
             "auth_all": admin::get("auth_all") == "1",
+            "open": open_mode(),
             "tvs": tvs,
             "requests": v["requests"].as_array().into_iter().flatten().filter(|r| r["state"] == "pending").cloned().collect::<Vec<_>>(),
             "blocks": v["blocks"].clone(),

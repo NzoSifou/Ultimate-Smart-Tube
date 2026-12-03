@@ -90,7 +90,7 @@ function changePass(first) {
 async function load() { try { S = await api('state'); $('#logout').hidden = false; render(); } catch (e) { } }
 function render() {
   const n = S.requests.length;
-  app.innerHTML = `<div class="tabs">${[['config', 'Configuration'], ['tvs', 'TV'], ['req', 'Demandes' + (n ? ` (${n})` : '')]].map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div id="pane"></div>`;
+  app.innerHTML = (S.open ? `<div class="err" style="margin:0 0 12px;padding:10px;border:1px solid currentColor;border-radius:8px">Mode test : panneau ouvert sans mot de passe (panel_open = 1 dans data/server.txt). À retirer après les tests.</div>` : '') + `<div class="tabs">${[['config', 'Configuration'], ['tvs', 'TV'], ['req', 'Demandes' + (n ? ` (${n})` : '')]].map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div id="pane"></div>`;
   app.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
   ({ config, tvs, req })[tab]();
 }
