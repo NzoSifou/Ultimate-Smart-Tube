@@ -1,2 +1,1 @@
-- Serveur hors du réseau local : après « Tester », le bouton « Demander l'accès » envoie une demande (prénom ou pseudo) à l'administrateur du serveur ; la TV se connecte toute seule dès qu'elle est acceptée.
-- Paramètres du serveur : un seul champ, l'adresse.
+- Pilotage à distance depuis le panneau d'administration du serveur : réglages de chaque profil, sauvegarde et restauration, codes de verrouillage, ajout et suppression de comptes.

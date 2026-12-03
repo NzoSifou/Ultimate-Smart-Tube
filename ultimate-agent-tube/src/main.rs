@@ -33,6 +33,7 @@ mod history;
 mod link;
 mod preload;
 mod prefs;
+mod remote;
 mod pot;
 mod ryd;
 mod sponsor;
@@ -357,7 +358,7 @@ fn handle(mut s: TcpStream) {
         return;
     }
     // corps : 32 Ko au plus, 1 Mo pour la page de liaison (fichier cookies.txt complet)
-    let big = line.starts_with("POST /lier ") || line.starts_with("POST /v1/web/push ");
+    let big = line.starts_with("POST /lier ") || line.starts_with("POST /v1/web/push ") || line.starts_with("POST /v1/tv/state");
     let _ = &ut;
     let mut body_in = vec![0u8; clen.min(if big { 1 << 20 } else { 32 << 10 })];
     if !body_in.is_empty() && std::io::Read::read_exact(&mut rd, &mut body_in).is_err() {
@@ -484,6 +485,9 @@ fn handle(mut s: TcpStream) {
         "/v1/admin/do" => dev(&q).and_then(|d| admin::act(&tvh, d, q.get("a").copied().unwrap_or(""))),
         // clé secrète de la TV, donnée une seule fois (premier contact)
         "/v1/tvkey" => admin::tv_key(&tvh),
+        // pilotage depuis le panneau d'administration : commandes attendues par la TV, état qu'elle envoie
+        "/v1/tv/poll" => remote::poll(&tvh),
+        "/v1/tv/state" => remote::state(&tvh, &body_in),
         "/v1/login/start" => dev(&q).and_then(acct::login_start).map(|(c, u, x)| format!("c {c}\nu {u}\nx {x}\n")),
         "/v1/login/status" => dev(&q).map(|d| format!("s {}\n", acct::login_status(d))),
         "/v1/logout" => dev(&q).map(|d| {

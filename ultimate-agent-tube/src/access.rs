@@ -303,6 +303,8 @@ fn admin_conn(mut s: TcpStream) {
             Ok(json!({"ok": true}))
         }),
         ("POST", "/api/revoke") => revoke(body["tv"].as_str().unwrap_or("")),
+        ("POST", "/api/tv") => Ok(crate::remote::get(body["id"].as_str().unwrap_or(""))),
+        ("POST", "/api/tv/cmd") => crate::remote::command(&body),
         _ => Err("route inconnue".into()),
     };
     match r {
@@ -326,7 +328,7 @@ fn state() -> Value {
             .map(|(id, name, ver, profiles, seen)| {
                 let k = tvkeys[&id].as_str().unwrap_or("");
                 let kn = keys.iter().find(|x| x.0 == k).map(|x| x.1.clone());
-                json!({"id": id, "code": admin::code(&id), "name": name, "ver": ver, "profiles": profiles, "seen": seen, "key": kn})
+                json!({"id": id, "code": admin::code(&id), "name": name, "ver": ver, "profiles": profiles, "seen": seen, "key": kn, "online": crate::remote::online(&id)})
             })
             .collect();
         json!({

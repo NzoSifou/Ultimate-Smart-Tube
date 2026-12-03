@@ -1,0 +1,134 @@
+//! Pilotage des TV depuis le panneau d'administration : chaque TV attend ses commandes (attente longue,
+//! /v1/tv/poll) et envoie son état (/v1/tv/state : réglages de chaque profil, schéma des Paramètres, profils).
+//!
+//! Commandes (une par ligne, champs séparés par des tabulations) :
+//!   state                      renvoyer l'état
+//!   set <profil> <clé> <valeur>  réglage d'un profil
+//!   act <profil> <action>      action des Paramètres (sauvegarder, restaurer, effacer les positions…)
+//!   pin <profil> <code>        code de verrouillage (vide : retiré)
+//!   del <profil>               profil supprimé de la TV
+//!   add                        ajout d'un compte (écran du code sur la TV)
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Tv {
+    state: Value,
+    /// état reçu (unix), dernière attente de la TV (unix)
+    at: u64,
+    poll: u64,
+    q: Vec<String>,
+}
+
+static TVS: Mutex<Option<HashMap<String, Tv>>> = Mutex::new(None);
+static CV: Condvar = Condvar::new();
+
+fn tv_of(hdr: &str) -> Result<String, String> {
+    if !crate::admin::trusted(hdr) {
+        return Err("TV non reconnue".into());
+    }
+    Ok(hdr.split(' ').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect())
+}
+
+/// Attente des commandes de la TV (25 s au plus) : les commandes en attente, sinon rien.
+pub fn poll(hdr: &str) -> Result<String, String> {
+    let tv = tv_of(hdr)?;
+    let end = Instant::now() + Duration::from_secs(25);
+    let mut g = TVS.lock().unwrap();
+    loop {
+        let t = g.get_or_insert_default().entry(tv.clone()).or_default();
+        t.poll = crate::admin::unix();
+        // premier contact depuis le démarrage du serveur : l'état est demandé
+        if t.state.is_null() && t.at == 0 {
+            t.at = 1;
+            return Ok("state\n".into());
+        }
+        if !t.q.is_empty() {
+            return Ok(t.q.drain(..).map(|l| l + "\n").collect());
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(String::new());
+        }
+        g = CV.wait_timeout(g, left).unwrap().0;
+    }
+}
+
+/// État envoyé par la TV (JSON).
+pub fn state(hdr: &str, body: &str) -> Result<String, String> {
+    let tv = tv_of(hdr)?;
+    let v: Value = serde_json::from_str(body).map_err(|_| "état illisible".to_owned())?;
+    let mut g = TVS.lock().unwrap();
+    let t = g.get_or_insert_default().entry(tv).or_default();
+    t.state = v;
+    t.at = crate::admin::unix();
+    Ok("ok\n".into())
+}
+
+/// TV en attente de commandes (en ligne) ?
+pub fn online(tv: &str) -> bool {
+    TVS.lock().unwrap().get_or_insert_default().get(tv).is_some_and(|t| crate::admin::unix().saturating_sub(t.poll) < 40)
+}
+
+/// Pour le panneau : état connu de la TV.
+pub fn get(tv: &str) -> Value {
+    let mut g = TVS.lock().unwrap();
+    match g.get_or_insert_default().get(tv) {
+        Some(t) => json!({"online": crate::admin::unix().saturating_sub(t.poll) < 40, "at": t.at, "queued": t.q.len(), "state": t.state}),
+        None => json!({"online": false, "at": 0, "queued": 0, "state": null}),
+    }
+}
+
+fn field(v: &Value) -> String {
+    let s = match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        x => x.to_string(),
+    };
+    s.chars().filter(|c| !c.is_control()).take(4000).collect()
+}
+
+/// Commande du panneau pour une TV : mise en file, la TV la reçoit aussitôt (attente en cours) ou à son retour.
+pub fn command(b: &Value) -> Result<Value, String> {
+    let tv = field(&b["id"]);
+    if tv.is_empty() {
+        return Err("TV manquante".into());
+    }
+    let dev = field(&b["dev"]);
+    let ok_dev = || if !dev.is_empty() && dev.len() <= 64 && dev.bytes().all(|c| c.is_ascii_alphanumeric()) { Ok(dev.clone()) } else { Err("profil invalide".to_owned()) };
+    let line = match b["op"].as_str().unwrap_or("") {
+        "state" => "state".to_owned(),
+        "set" => {
+            let k = field(&b["key"]);
+            if k.is_empty() || k.len() > 40 || !k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                return Err("réglage invalide".into());
+            }
+            format!("set\t{}\t{k}\t{}", ok_dev()?, field(&b["val"]))
+        }
+        "act" => {
+            let a = b["act"].as_u64().ok_or("action invalide")?;
+            format!("act\t{}\t{a}", ok_dev()?)
+        }
+        "pin" => {
+            let p = field(&b["pin"]);
+            if !p.is_empty() && (p.len() != 4 || !p.bytes().all(|c| c.is_ascii_digit())) {
+                return Err("le code doit faire 4 chiffres".into());
+            }
+            format!("pin\t{}\t{p}", ok_dev()?)
+        }
+        "del" => format!("del\t{}", ok_dev()?),
+        "add" => "add".to_owned(),
+        _ => return Err("commande inconnue".into()),
+    };
+    let mut g = TVS.lock().unwrap();
+    let t = g.get_or_insert_default().entry(tv.clone()).or_default();
+    if t.q.len() >= 50 {
+        return Err("trop de commandes en attente pour cette TV".into());
+    }
+    println!("panneau : TV {} : {}", crate::admin::code(&tv), line.split('\t').next().unwrap_or(""));
+    t.q.push(line);
+    CV.notify_all();
+    Ok(json!({"ok": true}))
+}

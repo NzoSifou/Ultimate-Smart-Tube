@@ -3867,39 +3867,13 @@ impl St {
     /// Réglage d'une catégorie SponsorBlock : (visible sur la barre, action 0 rien / 1 couper le son / 2 confirmer
     /// avec OK / 3 passer, couleur). « sb_<cat> » = « v a rrggbb » ; sans réglage : d'après l'ancien réglage global.
     pub(super) fn sb_cfg(&self, cat: &str) -> (bool, u8, Rgba) {
-        let def = SB_CATS.iter().find(|c| c.0 == cat).map_or([1.0, 0.6, 0.0, 1.0], |c| c.2);
-        let p = self.pref(&format!("sb_{cat}"));
-        let f: Vec<&str> = p.split(' ').collect();
-        if f.len() == 3 && f[2].len() == 6 {
-            let h = |i: usize| u8::from_str_radix(&f[2][i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
-            return (f[0] == "1", f[1].parse().unwrap_or(0).min(3), [h(0), h(2), h(4), 1.0]);
-        }
-        let old = self.pref("sponsorblock");
-        let act = if cat == "poi_highlight" {
-            0
-        } else {
-            match old {
-                "off" => 0,
-                "sponsor" => 3 * (cat == "sponsor") as u8,
-                "all" => 3,
-                _ => 3 * matches!(cat, "sponsor" | "selfpromo" | "interaction") as u8,
-            }
-        };
-        (old != "off", act, def)
+        sb_cfg_in(&self.prefs, cat)
     }
 
     /// Vidéo entière d'une catégorie : (étiquette affichée, rubriques où elle est masquée). « sbv_<cat> » =
     /// « 1 home,chan » (« - » : nulle part, « * » : partout) ; sans réglage : d'après l'ancien réglage global.
     pub(super) fn sbv(&self, cat: &str) -> (bool, Vec<String>) {
-        let p = self.pref(&format!("sbv_{cat}"));
-        if let Some((l, pl)) = p.split_once(' ') {
-            return (l == "1", pl.split(',').filter(|x| !x.is_empty() && *x != "-").map(str::to_owned).collect());
-        }
-        match self.pref("sb_full") {
-            "0" => (false, vec![]),
-            "hide" => (true, vec!["*".into()]),
-            _ => (true, vec![]),
-        }
+        sbv_in(&self.prefs, cat)
     }
 
     fn sbv_set(&mut self, cat: &str, label: bool, places: &[String]) {
@@ -11960,4 +11934,370 @@ pub fn fetch_endscreen(c: &super::Cfg, id: &str) {
             .collect();
         send(Ev::Endscreen(id, v));
     });
+}
+
+// ---------- pilotage depuis le panneau d'administration du serveur ----------
+
+/// SponsorBlock d'une catégorie d'après des réglages : (affiché sur la barre, action, couleur).
+fn sb_cfg_in(p: &HashMap<String, String>, cat: &str) -> (bool, u8, Rgba) {
+    let pref = |k: &str| p.get(k).map_or("", |s| s.as_str());
+    let def = SB_CATS.iter().find(|c| c.0 == cat).map_or([1.0, 0.6, 0.0, 1.0], |c| c.2);
+    let f: Vec<&str> = pref(&format!("sb_{cat}")).split(' ').collect();
+    if f.len() == 3 && f[2].len() == 6 {
+        let h = |i: usize| u8::from_str_radix(&f[2][i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
+        return (f[0] == "1", f[1].parse().unwrap_or(0).min(3), [h(0), h(2), h(4), 1.0]);
+    }
+    let old = pref("sponsorblock");
+    let act = if cat == "poi_highlight" {
+        0
+    } else {
+        match old {
+            "off" => 0,
+            "sponsor" => 3 * (cat == "sponsor") as u8,
+            "all" => 3,
+            _ => 3 * matches!(cat, "sponsor" | "selfpromo" | "interaction") as u8,
+        }
+    };
+    (old != "off", act, def)
+}
+
+/// Vidéo entière d'une catégorie d'après des réglages : (étiquette, rubriques où elle est masquée).
+fn sbv_in(p: &HashMap<String, String>, cat: &str) -> (bool, Vec<String>) {
+    let pref = |k: &str| p.get(k).map_or("", |s| s.as_str());
+    if let Some((l, pl)) = pref(&format!("sbv_{cat}")).split_once(' ') {
+        return (l == "1", pl.split(',').filter(|x| !x.is_empty() && *x != "-").map(str::to_owned).collect());
+    }
+    match pref("sb_full") {
+        "0" => (false, vec![]),
+        "hide" => (true, vec!["*".into()]),
+        _ => (true, vec![]),
+    }
+}
+
+/// Serveur suivi par le fil du pilotage (change avec l'adresse choisie dans les Paramètres).
+static REMOTE_SRV: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Fil qui attend les commandes du panneau (un seul pour l'appli) : attente longue sur le serveur courant.
+pub fn remote_start(c: &super::Cfg) {
+    *REMOTE_SRV.lock().unwrap() = c.srv.clone();
+    static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ON.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    thread::Builder::new()
+        .name("remote".into())
+        .spawn(|| {
+            let mut fails = 0u32;
+            loop {
+                let srv = REMOTE_SRV.lock().unwrap().clone();
+                if srv.is_empty() {
+                    thread::sleep(Duration::from_secs(5));
+                    continue;
+                }
+                match net::http(&srv, "/v1/tv/poll?x=1") {
+                    Ok(b) => {
+                        fails = 0;
+                        for l in String::from_utf8_lossy(&b).lines().filter(|l| !l.trim().is_empty()) {
+                            send(Ev::Remote(l.to_owned()));
+                        }
+                    }
+                    // serveur injoignable ou trop ancien (pas de pilotage) : nouvel essai de plus en plus espacé
+                    Err(_) => {
+                        fails = (fails + 1).min(6);
+                        thread::sleep(Duration::from_secs(5 << fails.min(5)));
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
+/// Chaîne JSON.
+fn js(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// Réglages d'un profil sans rien appliquer (valeurs par défaut, puis son fichier).
+fn prefs_of(files: &str) -> HashMap<String, String> {
+    let mut m: HashMap<String, String> = PREF_DEF.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    for l in std::fs::read_to_string(format!("{files}/settings.txt")).unwrap_or_default().lines() {
+        if let Some((k, v)) = l.split_once('=') {
+            m.insert(k.trim().to_owned(), v.trim().to_owned());
+        }
+    }
+    m
+}
+
+/// Actions des Paramètres possibles à distance (les autres demandent quelqu'un devant la TV).
+const REMOTE_ACTS: [u8; 6] = [9, 10, 2, 7, 5, 1];
+
+impl St {
+    /// Commande du panneau d'administration : appliquée, puis l'état de la TV renvoyé.
+    pub(super) fn remote(&mut self, l: &str) {
+        let f: Vec<&str> = l.split('\t').collect();
+        let known = |d: &str| super::profiles(&self.c).iter().any(|x| x == d);
+        match f[0] {
+            "state" => {}
+            "set" if f.len() >= 4 && known(f[1]) => {
+                crate::l!("pilotage : réglage {} du profil {}", f[2], f[1]);
+                if f[1] == self.c.dev {
+                    self.set_pref(f[2], f[3]);
+                } else {
+                    let pc = super::prof_cfg(&self.c, f[1]);
+                    let mut m = prefs_of(&pc.files);
+                    m.insert(f[2].to_owned(), f[3].to_owned());
+                    let s: String = m.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+                    let _ = std::fs::write(format!("{}/settings.txt", pc.files), s);
+                    if !pc.dev.starts_with('g') && !PREF_LOCAL.contains(&f[2]) && m.get("sync").is_none_or(|v| v != "0") {
+                        push_prefs(&pc, &m);
+                    }
+                }
+            }
+            "act" if f.len() >= 3 && known(f[1]) => {
+                let a: u8 = f[2].parse().unwrap_or(0);
+                if REMOTE_ACTS.contains(&a) {
+                    crate::l!("pilotage : action {a} du profil {}", f[1]);
+                    self.remote_act(f[1], a);
+                }
+            }
+            "pin" if f.len() >= 3 && known(f[1]) => {
+                let p = f[2];
+                if p.is_empty() {
+                    super::set_pin(&self.c, f[1], None);
+                    self.toast("Code de verrouillage retiré depuis le serveur");
+                } else if p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()) {
+                    super::set_pin(&self.c, f[1], Some(p));
+                    self.toast("Code de verrouillage défini depuis le serveur");
+                }
+                self.pinfo.clear();
+            }
+            "del" if f.len() >= 2 && known(f[1]) => {
+                crate::l!("pilotage : profil {} supprimé", f[1]);
+                if f[1] == self.c.dev {
+                    self.logout();
+                } else {
+                    self.remove_quiet(f[1]);
+                }
+            }
+            "add" => {
+                crate::l!("pilotage : ajout d'un compte");
+                self.add_account();
+            }
+            _ => return,
+        }
+        self.remote_send();
+    }
+
+    /// Profil supprimé à distance (pas le profil en cours) : comme « Supprimer » de « Qui regarde ? », sans
+    /// ouvrir cet écran.
+    fn remove_quiet(&mut self, dev: &str) {
+        let c = self.c.clone();
+        let d = dev.to_owned();
+        let srv = c.srv.clone();
+        thread::spawn(move || {
+            let _ = net::http(&srv, &format!("/v1/logout?dev={d}"));
+        });
+        let pc = super::prof_cfg(&c, dev);
+        if dev != c.dev0 {
+            let _ = std::fs::remove_dir_all(&pc.files);
+        } else {
+            for f in ["home.txt", "feed.txt", "subspage.txt", "me.txt", "pos.txt", "search.txt", "lock.txt", "settings.txt"] {
+                let _ = std::fs::remove_file(format!("{}/{f}", pc.files));
+            }
+        }
+        let mut v = super::profiles(&c);
+        v.retain(|d| d != dev);
+        if v.is_empty() {
+            v.push(c.dev0.clone());
+        }
+        super::save_profiles(&c, &v);
+        self.pinfo.clear();
+        if let Some(p) = self.picker.as_ref() {
+            let start = p.2;
+            self.open_picker(start);
+        }
+        self.toast("Compte supprimé de cette TV depuis le serveur");
+    }
+
+    /// Action des Paramètres pour un profil (celui en cours ou un autre).
+    fn remote_act(&mut self, dev: &str, a: u8) {
+        let cur = dev == self.c.dev;
+        let pc = if cur { self.c.clone() } else { super::prof_cfg(&self.c, dev) };
+        match a {
+            9 => {
+                let body = sync_body(&if cur { self.prefs.clone() } else { prefs_of(&pc.files) });
+                thread::spawn(move || match net::http_post(&pc.srv, &format!("/v1/prefs/backup?dev={}", pc.dev), &body) {
+                    Ok(s) => send(Ev::Msg(s.lines().find_map(|l| l.strip_prefix("m ")).unwrap_or("Réglages sauvegardés").to_owned())),
+                    Err(e) => send(Ev::Msg(format!("Sauvegarde impossible : {e}"))),
+                });
+            }
+            10 => {
+                thread::spawn(move || match q(&pc, "/v1/prefs/restore?x=1") {
+                    Ok(s) => {
+                        let (t, v) = parse_prefs(&s);
+                        if cur {
+                            send(Ev::Prefs(pc.dev.clone(), v, t, Some("Réglages restaurés depuis le serveur".into())));
+                        } else {
+                            let mut m = prefs_of(&pc.files);
+                            for (k, x) in v {
+                                if !PREF_LOCAL.contains(&k.as_str()) {
+                                    m.insert(k, x);
+                                }
+                            }
+                            let s: String = m.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+                            let _ = std::fs::write(format!("{}/settings.txt", pc.files), s);
+                            let _ = std::fs::write(format!("{}/sync_ts.txt", pc.files), t.to_string());
+                        }
+                        send(Ev::Remote("state".into()));
+                    }
+                    Err(e) => send(Ev::Msg(format!("Restauration impossible : {e}"))),
+                });
+            }
+            2 => {
+                if cur {
+                    self.pos.clear();
+                    self.pos_loaded = true;
+                }
+                let _ = std::fs::remove_file(format!("{}/pos.txt", pc.files));
+            }
+            7 => {
+                if cur {
+                    self.web_forget();
+                } else {
+                    thread::spawn(move || {
+                        let _ = q(&pc, "/v1/web/forget?x=1");
+                    });
+                }
+            }
+            5 => {
+                self.cast_code = None;
+                crate::cast::forget();
+            }
+            1 => {
+                if cur {
+                    self.logout();
+                } else {
+                    self.remove_quiet(dev);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// État de la TV pour le panneau : schéma des Paramètres, profils et leurs réglages, écran d'ajout de compte.
+    pub(super) fn remote_send(&self) {
+        let mut o = String::with_capacity(48 << 10);
+        o.push_str(&format!("{{\"ver\":{},\"srv\":{},\"cur\":{}", js(option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))), js(&net::srv_show(&self.c.srv)), js(&self.c.dev)));
+        if let Some((code, url)) = &self.login {
+            o.push_str(&format!(",\"login\":{{\"code\":{},\"url\":{}}}", js(code), js(url)));
+        }
+        // schéma : catégories, choix, actions possibles à distance, éditeurs particuliers
+        o.push_str(",\"schema\":[");
+        let mut first_cat = true;
+        let mut first_item = true;
+        for e in SETTINGS {
+            let item = match e {
+                SetE::Cat { name, desc, .. } => {
+                    if !first_cat {
+                        o.push_str("]}");
+                        o.push(',');
+                    }
+                    first_cat = false;
+                    first_item = true;
+                    o.push_str(&format!("{{\"cat\":{},\"desc\":{},\"items\":[", js(name), js(desc)));
+                    continue;
+                }
+                SetE::Choice { key, title, desc, opts, .. } => format!(
+                    "{{\"t\":\"c\",\"key\":{},\"title\":{},\"desc\":{},\"local\":{},\"opts\":[{}]}}",
+                    js(key),
+                    js(title),
+                    js(desc),
+                    PREF_LOCAL.contains(key),
+                    opts.iter().map(|(l, v)| format!("[{},{}]", js(l), js(v))).collect::<Vec<_>>().join(",")
+                ),
+                SetE::Action { id, title, desc, button, .. } if REMOTE_ACTS.contains(id) => format!("{{\"t\":\"a\",\"id\":{id},\"title\":{},\"desc\":{},\"button\":{}}}", js(title), js(desc), js(button)),
+                SetE::Sections => "{\"t\":\"sections\",\"title\":\"Sections du menu\"}".to_owned(),
+                SetE::Sponsor => "{\"t\":\"sponsor\",\"title\":\"Passages SponsorBlock\"}".to_owned(),
+                SetE::SbFull => "{\"t\":\"sbfull\",\"title\":\"Vidéo entière\"}".to_owned(),
+                SetE::Block => "{\"t\":\"block\",\"title\":\"Liste noire\"}".to_owned(),
+                _ => continue,
+            };
+            if !first_item {
+                o.push(',');
+            }
+            first_item = false;
+            o.push_str(&item);
+        }
+        if !first_cat {
+            o.push_str("]}");
+        }
+        o.push(']');
+        // listes des éditeurs particuliers
+        let sec = super::SEC_KEYS.iter().enumerate().map(|(i, k)| format!("[{},{}]", js(k), js(super::RAIL[i].0))).collect::<Vec<_>>().join(",");
+        let sbc = SB_CATS.iter().map(|c| format!("[{},{}]", js(c.0), js(c.1))).collect::<Vec<_>>().join(",");
+        let sba = SB_ACTS.iter().map(|a| js(a)).collect::<Vec<_>>().join(",");
+        let svc = SBV_CATS.iter().map(|c| format!("[{},{}]", js(c.0), js(c.1))).collect::<Vec<_>>().join(",");
+        let svp = SBV_PLACES.iter().map(|c| format!("[{},{}]", js(c.0), js(c.1))).collect::<Vec<_>>().join(",");
+        o.push_str(&format!(",\"lists\":{{\"sections\":[{sec}],\"sb_cats\":[{sbc}],\"sb_acts\":[{sba}],\"sbv_cats\":[{svc}],\"sbv_places\":[{svp}]}}"));
+        // profils
+        o.push_str(",\"profiles\":[");
+        let hx = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        for (n, d) in super::profiles(&self.c).iter().enumerate() {
+            let cur = *d == self.c.dev;
+            let pc = super::prof_cfg(&self.c, d);
+            let p = if cur { self.prefs.clone() } else { prefs_of(&pc.files) };
+            let (ch, name, handle, mail) = super::prof_info(&self.c, d).unwrap_or_default();
+            let mut kv: Vec<_> = p.iter().collect();
+            kv.sort();
+            let prefs = kv.iter().map(|(k, v)| format!("{}:{}", js(k), js(v))).collect::<Vec<_>>().join(",");
+            let sb = SB_CATS
+                .iter()
+                .map(|c| {
+                    let (v, a, col) = sb_cfg_in(&p, c.0);
+                    format!("{}:[{},{a},\"{:02x}{:02x}{:02x}\"]", js(c.0), v, hx(col[0]), hx(col[1]), hx(col[2]))
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let sbv = SBV_CATS
+                .iter()
+                .map(|c| {
+                    let (l, pl) = sbv_in(&p, c.0);
+                    format!("{}:[{l},[{}]]", js(c.0), pl.iter().map(|x| js(x)).collect::<Vec<_>>().join(","))
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            if n > 0 {
+                o.push(',');
+            }
+            o.push_str(&format!(
+                "{{\"dev\":{},\"cur\":{cur},\"guest\":{},\"name\":{},\"handle\":{},\"mail\":{},\"chan\":{},\"locked\":{},\"prefs\":{{{prefs}}},\"sb\":{{{sb}}},\"sbv\":{{{sbv}}}}}",
+                js(d),
+                d.starts_with('g'),
+                js(&name),
+                js(&handle),
+                js(&mail),
+                js(&ch),
+                super::prof_locked(&self.c, d)
+            ));
+        }
+        o.push_str("]}");
+        let srv = self.c.srv.clone();
+        thread::spawn(move || {
+            if let Err(e) = net::http_post(&srv, "/v1/tv/state?x=1", &o) {
+                crate::l!("pilotage : état non envoyé ({e})");
+            }
+        });
+    }
 }

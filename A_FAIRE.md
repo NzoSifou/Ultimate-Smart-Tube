@@ -14,7 +14,7 @@ sections.
   peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
 ## Plus tard (idées validées par l'utilisateur, pas prioritaires)
 
-- [ ] **Panneau d'administration, phase 2** (3 déc.) : la roue ⚙ de chaque TV (onglet TV, grisée « bientôt ») doit
+- [x] Fait le 3 déc., **à tester sur la Xiaomi** : **Panneau d'administration, phase 2** (3 déc.) : la roue ⚙ de chaque TV (onglet TV, grisée « bientôt ») doit
   piloter la TV à distance : tous ses réglages, sauvegarde / restauration, profils (ajout, suppression, codes de
   verrouillage) — « tout l'existant actuellement, mais à distance ». Prévu : canal d'attente longue TV → serveur
   (`/v1/tv/poll?dev`), la TV envoie le schéma et les valeurs de ses réglages, le panneau renvoie les changements.

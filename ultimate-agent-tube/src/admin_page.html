@@ -34,6 +34,10 @@ th { color:var(--dim); font-weight:500; font-size:13px; } td .act { display:flex
 .toast.on { opacity:1; }
 dialog { background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:14px; padding:22px; max-width:420px; }
 dialog::backdrop { background:#0009; }
+#tvm { position:fixed; inset:0; background:#000a; overflow:auto; z-index:5; } #tvmb { max-width:980px; margin:4vh auto; background:var(--bg); border:1px solid var(--line); border-radius:16px; padding:22px; }
+details.card > summary { cursor:pointer; list-style:none; } details.card > summary::before { content:'▸ '; color:var(--dim); } details.card[open] > summary::before { content:'▾ '; }
+input[type=checkbox] { min-width:0; width:auto; padding:0; margin:0 6px 0 0; vertical-align:middle; accent-color:var(--acc); } label { white-space:nowrap; cursor:pointer; }
+.it { padding:12px 0; border-top:1px solid var(--line); } .it:first-of-type { margin-top:10px; } .sec { padding:6px 0; } code { color:#c9bcff; }
 @media (max-width:700px) { th:nth-child(3), td:nth-child(3) { display:none; } select, input { min-width:0; width:100%; } }
 </style>
 </head>
@@ -41,6 +45,8 @@ dialog::backdrop { background:#0009; }
 <header><b>Ultimate Agent Tube</b><span class="dim">Administration</span><span class="sp"></span><button class="b" id="logout" hidden>Se déconnecter</button></header>
 <main id="app"></main>
 <div class="toast" id="toast"></div>
+<div id="tvm" hidden><div id="tvmb"></div></div>
+<dialog id="dlgp"><h2 id="dlgpT"></h2><p class="dim" id="dlgpM"></p><input id="dlgpI" inputmode="numeric" maxlength="4" style="width:100%;margin-bottom:14px"><div class="row" style="justify-content:flex-end;gap:8px"><button class="b" id="dlgpN">Annuler</button><button class="b p" id="dlgpY">Valider</button></div></dialog>
 <dialog id="dlg"><h2 id="dlgT"></h2><p class="dim" id="dlgM"></p><div class="row" style="justify-content:flex-end;gap:8px"><button class="b" id="dlgN">Annuler</button><button class="b no" id="dlgY">Confirmer</button></div></dialog>
 <script>
 const $ = (s, e = document) => e.querySelector(s);
@@ -105,9 +111,10 @@ function tvs() {
   p.innerHTML = `<div class="card"><table><tr><th>TV</th><th>Accès</th><th>Vue</th><th></th></tr>${S.tvs.map(t => `<tr>
     <td><b>${esc(t.name || 'TV')}</b><div class="dim">${esc(t.code)} · ${esc(t.ver)} · ${t.profiles} profil${t.profiles > 1 ? 's' : ''}</div></td>
     <td>${t.key ? `<span class="pill k">${esc(t.key)}</span>` : '<span class="pill">Réseau local</span>'}</td>
-    <td class="dim">${ago(t.seen)}</td>
-    <td><div class="act"><button class="b" disabled title="Réglages à distance : bientôt">⚙</button>
+    <td class="dim">${t.online ? '<span style="color:var(--ok)">● En ligne</span>' : ago(t.seen)}</td>
+    <td><div class="act"><button class="b" data-gear="${esc(t.id)}" data-n="${esc(t.name || t.code)}" title="Réglages et profils de la TV, à distance">⚙</button>
     <button class="b no" data-rv="${esc(t.id)}" data-n="${esc(t.name || t.code)}" ${t.key ? '' : 'disabled title="TV du réseau local : pas de clé à révoquer"'}>Révoquer</button></div></td></tr>`).join('')}</table></div>`;
+  p.querySelectorAll('[data-gear]').forEach(b => b.onclick = () => tvOpen(b.dataset.gear, b.dataset.n));
   p.querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => {
     if (!await confirmBox('Révoquer cet accès ?', `La TV « ${b.dataset.n} » ne pourra plus se connecter au serveur depuis l'extérieur. Elle devra refaire une demande.`)) return;
     try { await api('revoke', { tv: b.dataset.rv }); toast('Accès révoqué'); load(); } catch (x) { toast(x.message); }
@@ -135,8 +142,153 @@ function req() {
   });
   p.querySelectorAll('[data-ub]').forEach(b => b.onclick = async () => { try { await api('unblock', { id: b.dataset.ub }); toast('Débloqué'); load(); } catch (x) { toast(x.message); } });
 }
+// ---------- pilotage d'une TV (roue ⚙) ----------
+let TV = null; // { id, name, d: réponse de /api/tv, dev: profil choisi, open: catégories ouvertes, timer }
+const ACT_CONFIRM = { 10: 'Les réglages de la dernière sauvegarde remplaceront ceux de ce profil.', 2: 'Les vidéos commencées repartiront du début.', 7: "Le serveur oubliera la session web de ce compte ; l'historique ne sera plus envoyé.", 5: 'Les téléphones associés à cette TV devront être associés de nouveau.', 1: 'Ce compte sera retiré de la TV.' };
+async function tvOpen(id, name) {
+  TV = { id, name, d: null, dev: null, open: new Set(), timer: null };
+  $('#tvm').hidden = false; document.body.style.overflow = 'hidden';
+  tvRender();
+  try { await api('tv/cmd', { id, op: 'state' }); } catch (e) { }
+  await tvLoad(true);
+  TV.timer = setInterval(() => tvLoad(false), 2500);
+}
+function tvClose() { if (TV) clearInterval(TV.timer); TV = null; $('#tvm').hidden = true; document.body.style.overflow = ''; }
+async function tvLoad(force) {
+  if (!TV) return;
+  try {
+    const d = await api('tv', { id: TV.id });
+    const changed = !TV.d || d.at !== TV.d.at || d.online !== TV.d.online || d.queued !== TV.d.queued;
+    TV.d = d;
+    // pas de nouveau rendu pendant une saisie (le texte tapé serait perdu)
+    const typing = document.activeElement && $('#tvm').contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    if (force || (changed && !typing)) tvRender();
+  } catch (e) { }
+}
+async function tvCmd(o, msg) {
+  try { await api('tv/cmd', { id: TV.id, ...o }); toast(msg || 'Envoyé à la TV'); setTimeout(() => tvLoad(false), 900); } catch (x) { toast(x.message); }
+}
+// réglage envoyé, et appliqué tout de suite à l'état affiché (un rafraîchissement avant la réponse de la TV ne
+// réaffiche pas l'ancienne valeur)
+function setp(dev, key, val) {
+  val = String(val);
+  const P = TV.d?.state?.profiles.find(p => p.dev === dev);
+  if (P) {
+    P.prefs[key] = val;
+    const [a, b, c] = val.split(' ');
+    if (key.startsWith('sb_') && P.sb[key.slice(3)]) P.sb[key.slice(3)] = [a === '1', +b, c];
+    if (key.startsWith('sbv_') && P.sbv[key.slice(4)]) P.sbv[key.slice(4)] = [a === '1', (b || '').split(',').filter(x => x && x !== '-')];
+    tvRender();
+  }
+  tvCmd({ op: 'set', dev, key, val }, 'Réglage envoyé à la TV');
+}
+function tvRender() {
+  if (!TV) return;
+  const box = $('#tvmb'), d = TV.d, st = d && d.state;
+  const head = `<div class="row" style="margin-bottom:14px"><div><h2>${esc(TV.name)}</h2><div class="dim">${d ? (d.online ? '<span style="color:var(--ok)">● En ligne</span>' : '<span style="color:var(--bad)">● Hors ligne</span>') + (d.at > 1 ? ' · état reçu ' + ago(d.at) : '') + (d.queued ? ` · ${d.queued} commande${d.queued > 1 ? 's' : ''} en attente` : '') : 'Chargement…'}</div></div><button class="b" id="tvx">Fermer</button></div>`;
+  if (!st) {
+    box.innerHTML = head + `<div class="card empty">${d && !d.online ? "La TV n'est pas connectée au serveur (éteinte, ou version de l'appli sans pilotage à distance). Les commandes seront appliquées à son retour." : 'En attente de la TV…'}</div>`;
+    $('#tvx').onclick = tvClose; return;
+  }
+  const profs = st.profiles.filter(p => !p.guest);
+  if (!TV.dev || !st.profiles.some(p => p.dev === TV.dev)) TV.dev = st.cur;
+  const P = st.profiles.find(p => p.dev === TV.dev) || st.profiles[0];
+  const pv = k => P.prefs[k] ?? '';
+  let h = head;
+  if (st.login) h += `<div class="card" style="border-color:var(--acc)"><h2>Ajout d'un compte en cours sur la TV</h2><div>Sur un ordinateur ou un téléphone, ouvrez <b>${esc(st.login.url)}</b> et saisissez le code <b style="font-size:20px;letter-spacing:2px">${esc(st.login.code)}</b></div></div>`;
+  // profils
+  h += `<div class="card"><div class="row"><h2>Profils</h2><button class="b" id="tvadd">Ajouter un compte</button></div><div class="tabs" style="margin:12px 0 6px">${profs.map(p => `<button class="chip ${p.dev === P.dev ? 'on' : ''}" data-pd="${esc(p.dev)}">${p.locked ? '🔒 ' : ''}${esc(p.name || 'Compte non connecté')}${p.cur ? ' · en cours' : ''}</button>`).join('')}</div>
+    <div class="row"><div class="dim">${esc([P.handle, P.mail].filter(Boolean).join(' · ') || P.dev)}</div><div class="act" style="display:flex;gap:6px;flex-wrap:wrap">
+    <button class="b" id="pinset">${P.locked ? 'Changer le code' : 'Définir un code de verrouillage'}</button>${P.locked ? '<button class="b" id="pindel">Retirer le code</button>' : ''}<button class="b no" id="pdel">Supprimer de la TV</button></div></div></div>`;
+  // réglages par catégorie
+  const known = new Set(['sections', 'start', 'f_block', 'sponsorblock', 'sb_full']);
+  for (const c of st.schema) {
+    const items = c.items.map(it => {
+      if (it.t === 'c') { known.add(it.key); return `<div class="row it"><div><b>${esc(it.title)}</b>${it.local ? ' <span class="pill">propre à cette TV</span>' : ''}<div class="dim">${esc(it.desc)}</div></div><select data-sk="${esc(it.key)}">${it.opts.map(([l, v]) => `<option value="${esc(v)}" ${v === pv(it.key) ? 'selected' : ''}>${esc(l)}</option>`).join('')}${it.opts.some(o => o[1] === pv(it.key)) ? '' : `<option selected value="${esc(pv(it.key))}">${esc(pv(it.key) || '—')}</option>`}</select></div>`; }
+      if (it.t === 'a') return `<div class="row it"><div><b>${esc(it.title)}</b><div class="dim">${esc(it.desc)}</div></div><button class="b ${it.id === 1 ? 'no' : ''}" data-act="${it.id}" data-tt="${esc(it.title)}">${esc(it.button)}</button></div>`;
+      if (it.t === 'sections') return edSections(st, P);
+      if (it.t === 'sponsor') { st.lists.sb_cats.forEach(([k]) => known.add('sb_' + k)); return edSponsor(st, P); }
+      if (it.t === 'sbfull') { st.lists.sbv_cats.forEach(([k]) => known.add('sbv_' + k)); return edSbFull(st, P); }
+      if (it.t === 'block') return edBlock(P);
+      return '';
+    }).join('');
+    h += `<details class="card" data-cat="${esc(c.cat)}" ${TV.open.has(c.cat) ? 'open' : ''}><summary><b>${esc(c.cat)}</b> <span class="dim">${esc(c.desc)}</span></summary>${items}</details>`;
+  }
+  const rest = Object.keys(P.prefs).filter(k => !known.has(k)).sort();
+  h += `<details class="card" data-cat="_adv" ${TV.open.has('_adv') ? 'open' : ''}><summary><b>Réglages avancés</b> <span class="dim">Autres valeurs enregistrées par la TV (clé = valeur)</span></summary>${rest.map(k => `<div class="row it"><code>${esc(k)}</code><input data-raw="${esc(k)}" value="${esc(P.prefs[k])}"></div>`).join('') || '<div class="dim">Aucun</div>'}</details>`;
+  h += `<div class="card row"><div><b>Sauvegarde et restauration</b><div class="dim">Dans la catégorie « Compte et historique » : la sauvegarde est gardée sur le serveur (les 5 dernières)</div></div><div class="dim">Serveur de la TV : ${esc(st.srv)} · v${esc(st.ver)}</div></div>`;
+  box.innerHTML = h;
+  // évènements
+  $('#tvx').onclick = tvClose;
+  box.querySelectorAll('details[data-cat]').forEach(e => e.ontoggle = () => e.open ? TV.open.add(e.dataset.cat) : TV.open.delete(e.dataset.cat));
+  box.querySelectorAll('[data-pd]').forEach(b => b.onclick = () => { TV.dev = b.dataset.pd; tvRender(); });
+  box.querySelectorAll('[data-sk]').forEach(e => e.onchange = () => setp(P.dev, e.dataset.sk, e.value));
+  box.querySelectorAll('[data-raw]').forEach(e => e.onchange = () => setp(P.dev, e.dataset.raw, e.value));
+  box.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+    const id = +b.dataset.act;
+    if (ACT_CONFIRM[id] && !await confirmBox(b.dataset.tt + ' ?', ACT_CONFIRM[id])) return;
+    tvCmd({ op: 'act', dev: P.dev, act: id }, b.dataset.tt + ' : envoyé à la TV');
+  });
+  $('#tvadd').onclick = async () => { if (await confirmBox('Ajouter un compte ?', "La TV passe sur l'écran de connexion d'un nouveau compte (la vidéo en cours s'arrête). Le code à saisir s'affichera ici.")) tvCmd({ op: 'add' }); };
+  $('#pinset').onclick = async () => { const p = await promptBox('Code de verrouillage', `4 chiffres, demandés sur la TV pour ouvrir le profil « ${P.name || P.dev} »`); if (p !== null) { if (!/^\d{4}$/.test(p)) return toast('Le code doit faire 4 chiffres'); tvCmd({ op: 'pin', dev: P.dev, pin: p }, 'Code envoyé à la TV'); } };
+  if ($('#pindel')) $('#pindel').onclick = async () => { if (await confirmBox('Retirer le code ?', "Le profil s'ouvrira sans code sur la TV.")) tvCmd({ op: 'pin', dev: P.dev, pin: '' }); };
+  $('#pdel').onclick = async () => { if (await confirmBox('Supprimer ce compte de la TV ?', `« ${P.name || P.dev} » sera retiré de la TV ; il faudra le reconnecter avec un code.`)) tvCmd({ op: 'del', dev: P.dev }); };
+  bindSections(box, st, P); bindSponsor(box, st, P); bindSbFull(box, st, P); bindBlock(box, P);
+}
+// sections du menu : ordre, affichées, section de départ
+function secList(st, P) {
+  const keys = st.lists.sections.map(s => s[0]), v = [];
+  for (const s of (P.prefs.sections || '').split(',')) { const hid = s.trim().startsWith('!'), k = s.trim().replace(/^!/, ''); if (keys.includes(k) && !v.some(x => x[0] === k)) v.push([k, !hid]); }
+  keys.forEach(k => { if (!v.some(x => x[0] === k)) v.push([k, true]); });
+  return v;
+}
+function edSections(st, P) {
+  const lab = Object.fromEntries(st.lists.sections), v = secList(st, P), start = P.prefs.start || 'home';
+  return `<div class="it"><b>Sections du menu</b><div class="dim">Ordre, sections affichées et section de départ</div><div class="secs">${v.map(([k, on], i) => `<div class="row sec"><label><input type="checkbox" data-son="${i}" ${on ? 'checked' : ''}> ${esc(lab[k])}</label><span><button class="b" data-sup="${i}" ${i ? '' : 'disabled'}>▲</button> <button class="b" data-sdn="${i}" ${i < v.length - 1 ? '' : 'disabled'}>▼</button></span></div>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><span>Section de départ</span><select id="sstart">${v.filter(x => x[1]).map(([k]) => `<option value="${k}" ${k === start ? 'selected' : ''}>${esc(lab[k])}</option>`).join('')}</select></div></div>`;
+}
+function bindSections(box, st, P) {
+  const v = secList(st, P), save = () => setp(P.dev, 'sections', v.map(([k, on]) => (on ? '' : '!') + k).join(','));
+  box.querySelectorAll('[data-son]').forEach(e => e.onchange = () => { v[+e.dataset.son][1] = e.checked; save(); });
+  box.querySelectorAll('[data-sup]').forEach(e => e.onclick = () => { const i = +e.dataset.sup; [v[i - 1], v[i]] = [v[i], v[i - 1]]; save(); });
+  box.querySelectorAll('[data-sdn]').forEach(e => e.onclick = () => { const i = +e.dataset.sdn; [v[i + 1], v[i]] = [v[i], v[i + 1]]; save(); });
+  if ($('#sstart')) $('#sstart').onchange = e => setp(P.dev, 'start', e.target.value);
+}
+// SponsorBlock : par catégorie, affiché sur la barre, action, couleur
+function edSponsor(st, P) {
+  return `<div class="it"><b>Passages SponsorBlock</b><div class="dim">Par catégorie : affichage sur la barre de lecture, action et couleur</div><table>${st.lists.sb_cats.map(([k, l]) => { const [vis, a, col] = P.sb[k]; return `<tr><td>${esc(l)}</td><td><label><input type="checkbox" data-sbv="${k}" ${vis ? 'checked' : ''}> sur la barre</label></td>
+    <td><select data-sba="${k}">${st.lists.sb_acts.map((t, i) => `<option value="${i}" ${i === a ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td><input type="color" data-sbc="${k}" value="#${col}" style="min-width:0;width:48px;padding:2px"></td></tr>`; }).join('')}</table></div>`;
+}
+function bindSponsor(box, st, P) {
+  const save = k => { const v = box.querySelector(`[data-sbv="${k}"]`).checked ? 1 : 0, a = box.querySelector(`[data-sba="${k}"]`).value, c = box.querySelector(`[data-sbc="${k}"]`).value.slice(1); setp(P.dev, 'sb_' + k, `${v} ${a} ${c}`); };
+  box.querySelectorAll('[data-sbv],[data-sba],[data-sbc]').forEach(e => e.onchange = () => save(e.dataset.sbv || e.dataset.sba || e.dataset.sbc));
+}
+// SponsorBlock, vidéo entière : étiquette, rubriques où ces vidéos sont masquées
+function edSbFull(st, P) {
+  return `<div class="it"><b>Vidéo entière</b><div class="dim">Vidéos entièrement sponsorisées : étiquette sur la carte, rubriques où elles sont masquées</div>${st.lists.sbv_cats.map(([k, l]) => { const [lab, pl] = P.sbv[k]; return `<div class="sec"><b>${esc(l)}</b> <label><input type="checkbox" data-svl="${k}" ${lab ? 'checked' : ''}> étiquette</label><div class="dim" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px">${st.lists.sbv_places.map(([p, pn]) => `<label><input type="checkbox" data-svp="${k}" value="${p}" ${pl.includes(p) ? 'checked' : ''}> ${esc(pn)}</label>`).join('')}</div></div>`; }).join('')}</div>`;
+}
+function bindSbFull(box, st, P) {
+  const save = k => { const l = box.querySelector(`[data-svl="${k}"]`).checked ? 1 : 0, pl = [...box.querySelectorAll(`[data-svp="${k}"]:checked`)].map(e => e.value); setp(P.dev, 'sbv_' + k, `${l} ${pl.length ? pl.join(',') : '-'}`); };
+  box.querySelectorAll('[data-svl],[data-svp]').forEach(e => e.onchange = () => save(e.dataset.svl || e.dataset.svp));
+}
+// liste noire : chaînes (c:) et mots-clés (w:)
+const blockList = P => (P.prefs.f_block || '').split('|').map(e => [e.slice(0, 2), e.slice(2)]).filter(([t, n]) => (t === 'c:' || t === 'w:') && n);
+function edBlock(P) {
+  const v = blockList(P);
+  return `<div class="it"><b>Liste noire</b><div class="dim">Chaînes et mots-clés masqués</div>${v.map(([t, n], i) => `<div class="row sec"><span>${t === 'c:' ? '📺 Chaîne' : '🔤 Mot-clé'} : <b>${esc(n)}</b></span><button class="b" data-bdel="${i}">Retirer</button></div>`).join('') || '<div class="dim">Vide</div>'}
+    <div class="row" style="margin-top:8px"><select id="btype" style="min-width:0"><option value="w:">Mot-clé</option><option value="c:">Chaîne</option></select><input id="bname" placeholder="Nom de la chaîne ou mot-clé" style="flex:1"><button class="b" id="badd">Ajouter</button></div></div>`;
+}
+function bindBlock(box, P) {
+  const v = blockList(P), save = () => setp(P.dev, 'f_block', v.map(([t, n]) => t + n.replace(/[|\n\r=]/g, ' ')).join('|'));
+  box.querySelectorAll('[data-bdel]').forEach(b => b.onclick = () => { v.splice(+b.dataset.bdel, 1); save(); });
+  if ($('#badd')) $('#badd').onclick = () => { const n = $('#bname').value.trim(); if (!n) return; v.push([$('#btype').value, n]); save(); $('#bname').value = ''; };
+}
+function promptBox(t, m) {
+  return new Promise(res => { const d = $('#dlgp'); $('#dlgpT').textContent = t; $('#dlgpM').textContent = m; $('#dlgpI').value = ''; d.showModal(); $('#dlgpI').focus(); $('#dlgpY').onclick = () => { d.close(); res($('#dlgpI').value.trim()); }; $('#dlgpN').onclick = () => { d.close(); res(null); }; });
+}
 $('#logout').onclick = async () => { try { await api('logout', {}); } catch (e) { } S = null; login(); };
-setInterval(() => { if (S && tab === 'req' && document.visibilityState === 'visible') load(); }, 15000);
+setInterval(() => { if (S && tab === 'req' && document.visibilityState === 'visible' && !TV) load(); }, 15000);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && TV && !$('#dlg').open && !$('#dlgp').open) tvClose(); });
 load();
 </script>
 </body>

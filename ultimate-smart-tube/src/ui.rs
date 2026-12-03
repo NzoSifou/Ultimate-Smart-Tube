@@ -92,6 +92,8 @@ pub enum Ev {
     SrvTest(String, Result<(String, bool, bool), String>),
     /// demande d'accès au serveur : (adresse, état, message)
     SrvAccess(String, String, String),
+    /// commande du panneau d'administration du serveur (pilotage à distance), une ligne
+    Remote(String),
     /// page d'administration du serveur (réponse de /v1/admin)
     Admin(Result<String, String>),
     /// SponsorBlock : vidéos vérifiées (catégorie si entièrement sponsorisée / en accès exclusif)
@@ -447,6 +449,7 @@ fn bsend(bg: u64, e: Ev) {
 }
 
 pub fn spawn_boot(c: Cfg, bg: u64) {
+    yt::remote_start(&c);
     thread::Builder::new().name("boot".into()).spawn(move || boot(c, bg)).unwrap();
 }
 
@@ -3993,6 +3996,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                     dirty = true;
                 }
+                Ev::Remote(l) => {
+                    st.remote(&l);
+                    dirty = true;
+                }
                 Ev::SrvAccess(t, s, m) => {
                     st.on_access(&t, &s, m);
                     dirty = true;
@@ -4683,13 +4690,18 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // fond de l'écran de connexion de l'appli TV
                     st.want_banner(yt::LINK_BG);
                     // nouveau code : QR code de google.com/device avec ce code (Google n'a plus qu'à le confirmer)
-                    if st.login.as_ref().map(|l| &l.0) != Some(&code) {
+                    let newc = st.login.as_ref().map(|l| &l.0) != Some(&code);
+                    if newc {
                         st.login_qr = None;
                         if !code.is_empty() && !url.is_empty() {
                             yt::fetch_qr(&st.c, &format!("{url}?user_code={code}"));
                         }
                     }
                     st.login = Some((code, url));
+                    // nouveau code : le panneau d'administration l'affiche (ajout d'un compte à distance)
+                    if newc {
+                        st.remote_send();
+                    }
                     dirty = true;
                 }
                 Ev::Thumb(id, w, h, px) => {

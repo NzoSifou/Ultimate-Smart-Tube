@@ -101,6 +101,11 @@ alors présenter une **clé d'accès** ; le réseau local direct reste ouvert co
 4. **Dans le panneau**, onglet Demandes : Accepter (la TV se connecte aussitôt toute seule), Refuser, Bloquer
    cette TV (adresse IP + modèle) ou Bloquer l'adresse IP. Les blocages se lèvent dans « Bloqués ».
 5. **Retirer l'accès** : onglet TV, Révoquer (TV à clé seulement). Ses sessions sont refusées dès la requête suivante.
+6. **Piloter une TV à distance** : onglet TV, roue ⚙ (TV allumée, appli à jour). Tous les réglages de chaque profil
+   (par catégorie, comme sur la TV, avec les sections du menu, SponsorBlock et la liste noire), sauvegarde et
+   restauration, codes de verrouillage, suppression ou ajout d'un compte (le code à saisir s'affiche dans le panneau).
+   La TV attend les commandes du serveur (`/v1/tv/poll`) et lui renvoie son état (`/v1/tv/state`) ; une TV éteinte
+   reçoit les commandes en attente à son retour (tant que le serveur n'a pas redémarré).
 
 Les clés acceptées sont écrites dans `data/authorized_keys` (format d'OpenSSH, rechargé sans redémarrage) : une
 ligne `ssh-ed25519 …` ajoutée à la main reste aussi acceptée. Demandes et blocages : `data/access.json` ; mot de
