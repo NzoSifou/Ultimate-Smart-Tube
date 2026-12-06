@@ -276,6 +276,7 @@ async function tvLoad(force) {
     const d = await api('tv', { id: V.tvId });
     const changed = !TVD || d.at !== TVD.at || d.online !== TVD.online || d.queued !== TVD.queued;
     TVD = d;
+    const st = S && S.tvs.find(t => t.id === V.tvId); if (st && st.online !== !!d.online) { st.online = !!d.online; if (d.online) st.seen = Math.floor(Date.now() / 1000); }
     // pas de nouveau rendu pendant une saisie, un glisser-déposer ou une fenêtre ouverte
     const a = document.activeElement, typing = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
     if (force || (changed && !typing && !dragging && !V.dlg && !$('#dlgp').open)) R();
