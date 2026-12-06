@@ -21,6 +21,17 @@ bloquerait aussi l'appli.
 - [ ] Serveur : plafond des demandes en attente (ex. 20) et limite par IP réelle (CF-Connecting-IP, accepté
   seulement derrière le tunnel).
 
+## Panneau d'administration : parties absentes de la maquette Claude Design (6 déc.)
+
+Le panneau suit la maquette « Ultimate Admin Tube ». Ces parties n'y figurent pas et sont restées dans l'ancien style,
+à dessiner dans Claude Design :
+- [ ] Page « Changer le mot de passe » (obligatoire au premier lancement, et depuis Configuration).
+- [ ] Fenêtre du code de verrouillage d'un profil (4 chiffres) et bouton « Retirer le code ».
+- [ ] Encadré « Ajout d'un compte en cours » avec le code à saisir.
+- [ ] TV sans état reçu (hors ligne ou en attente) dans le détail d'une TV.
+- [ ] Message d'erreur de la connexion (mot de passe incorrect, verrouillage).
+- [ ] Bouton « Refuser » d'une demande (ajouté à côté de Bloquer, au style de la maquette).
+
 ## À réfléchir (ne pas faire sans décision de l'utilisateur)
 
 Idées et problèmes gardés pour ne pas les perdre, mais sans solution choisie : l'utilisateur n'a pas encore décidé
