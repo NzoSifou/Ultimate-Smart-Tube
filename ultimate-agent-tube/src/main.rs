@@ -303,7 +303,13 @@ fn handle(mut s: TcpStream) {
     let (mut h, mut clen, mut host, mut tok, mut view, mut sess, mut tvh) = (String::new(), 0usize, String::new(), String::new(), String::new(), String::new(), String::new());
     // accès public (proxy HTTPS) : adresse du client, protocole d'origine, jeton de session
     let (mut fwd, mut proto, mut bearer) = (None::<String>, String::new(), String::new());
+    // en-têtes bruts : relayés tels quels vers Ultimate Firefox Tube (/firefox/…)
+    let ffw = line.split(' ').nth(1).is_some_and(|p| p == "/firefox" || p.starts_with("/firefox/"));
+    let mut raw: Vec<String> = Vec::new();
     while rd.read_line(&mut h).is_ok_and(|n| n > 2) {
+        if ffw && raw.len() < 100 {
+            raw.push(h.clone());
+        }
         if let Some((k, v)) = h.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 clen = v.trim().parse().unwrap_or(0);
@@ -331,6 +337,13 @@ fn handle(mut s: TcpStream) {
             }
         }
         h.clear();
+    }
+    // navigateur de liaison (Ultimate Firefox Tube) servi à la même adresse : protégé par son jeton et son mot de
+    // passe propres à chaque connexion (page noVNC et websocket relayés tels quels)
+    if ffw {
+        let rest = rd.buffer().to_vec();
+        drop(rd);
+        return link::ff_relay(s, &line, &raw, &rest);
     }
     // accès public : session obligatoire hors des routes ouvertes (voir auth.rs)
     let public = fwd.is_some() || admin::get("auth_all") == "1";
@@ -590,7 +603,8 @@ fn handle(mut s: TcpStream) {
             let t = pct(q.get("t").copied().unwrap_or(""));
             if t.is_empty() || t.len() > 300 { Err("texte invalide".into()) } else { Ok(link::qr_line(&t)) }
         }
-        "/v1/web/code" => dev(&q).and_then(|d| link::new_code(d, &host, &pct(q.get("tv").copied().unwrap_or("")))),
+        // adresse de la page : celle par laquelle la TV joint le serveur quand elle passe par Internet
+        "/v1/web/code" => dev(&q).and_then(|d| link::new_code(d, &host, if public { &base } else { "" }, &pct(q.get("tv").copied().unwrap_or("")))),
         "/v1/web/info" => link::info(q.get("c").copied().unwrap_or("")),
         "/v1/web/status" => Ok(link::status(q.get("c").copied().unwrap_or(""))),
         "/v1/web/forget" => dev(&q).and_then(history::forget),
