@@ -419,7 +419,7 @@ function vTvDetail() {
   // ajout d'un compte en cours : absent de la maquette, gardé tel qu'avant
   // étape 1 : connexion Google (code de google.com/device) ; étape 2 : liaison de la session web (page du serveur)
   const pairBox = (step, title, url, href, code) => `<div class="old"><div class="card" style="border-color:var(--acc);margin:0">${step ? `<div style="font-size:13px;color:#aaa;margin-bottom:4px">${step}</div>` : ''}<h2>${title}</h2><div>Sur cet ordinateur ou un téléphone, ouvrez <a href="${esc(href)}" target="_blank" rel="noopener" style="color:#3ea6ff;font-weight:700">${esc(url.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a> et saisissez le code <b style="font-size:20px;letter-spacing:2px">${esc(code)}</b></div></div></div>`;
-  if (st.login && st.login.code) h += pairBox('Étape 1 sur 2', "Ajout d'un compte : connexion Google", st.login.url, st.login.url + '?user_code=' + encodeURIComponent(st.login.code), st.login.code);
+  if (st.login && st.login.code) h += pairBox('Étape 1 sur 2', "Ajout d'un compte : connexion Google", st.login.url, st.login.url, st.login.code);
   else if (st.link && st.link.code) h += pairBox(st.link.step ? 'Étape 2 sur 2' : '', 'Lier la session web (historique YouTube)', st.link.url, st.link.url.replace(/\/$/, '') + '/link?code=' + encodeURIComponent(st.link.code), st.link.code.length === 6 ? st.link.code.slice(0, 3) + '-' + st.link.code.slice(3) : st.link.code);
   h += `<div style="background:#1a1a1a;border-radius:16px;padding:20px 24px;display:flex;flex-direction:column;gap:16px">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div style="font-size:16px;font-weight:700">Profils</div>

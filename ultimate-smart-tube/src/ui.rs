@@ -4726,12 +4726,13 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.rail = false;
                     // fond de l'écran de connexion de l'appli TV
                     st.want_banner(yt::LINK_BG);
-                    // nouveau code : QR code de google.com/device avec ce code (Google n'a plus qu'à le confirmer)
+                    // QR code de google.com/device sans le code : avec « ?user_code= », Google le fait confirmer puis
+                    // le perd et le redemande (saisi une fois ici, puis connexion directe)
                     let newc = st.login.as_ref().map(|l| &l.0) != Some(&code);
                     if newc {
                         st.login_qr = None;
                         if !code.is_empty() && !url.is_empty() {
-                            yt::fetch_qr(&st.c, &format!("{url}?user_code={code}"));
+                            yt::fetch_qr(&st.c, &url);
                         }
                     }
                     st.login = Some((code, url));
