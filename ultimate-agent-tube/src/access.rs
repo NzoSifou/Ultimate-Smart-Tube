@@ -355,6 +355,7 @@ fn state() -> Value {
             "opts": opts, "text": text,
             "auth_all": admin::get("auth_all") == "1",
             "open": open_mode(),
+            "version": env!("CARGO_PKG_VERSION"),
             "tvs": tvs,
             "requests": v["requests"].as_array().into_iter().flatten().filter(|r| r["state"] == "pending").cloned().collect::<Vec<_>>(),
             "blocks": v["blocks"].clone(),
