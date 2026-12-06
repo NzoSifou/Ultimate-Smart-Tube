@@ -131,7 +131,7 @@ let toastT;
 function toast(t) { clearTimeout(toastT); $('#toastw').innerHTML = `<div id="toast">${esc(t)}</div>`; toastT = setTimeout(() => $('#toastw').innerHTML = '', 2400); }
 const ago = t => { if (!t) return '—'; const s = Math.floor(Date.now() / 1000) - t; return s < 120 ? "à l'instant" : s < 7200 ? `il y a ${Math.floor(s / 60)} min` : s < 172800 ? `il y a ${Math.floor(s / 3600)} h` : 'le ' + new Date(t * 1000).toLocaleDateString('fr-FR'); };
 // nom « Prénom|Fabricant Modèle » envoyé par la TV
-const tvName = t => { const [n, m] = String(t.name || '').split('|'); return { name: (n || '').trim() || 'TV', model: (m || '').trim() || 'Android TV' }; };
+const tvName = t => { const s = String(t.name || ''), m = s.match(/^(.*?)\s*\(([^()]*)\)$/) || s.match(/^(.*?)\|(.*)$/) || [0, s, '']; return { name: m[1].trim() || 'TV', model: m[2].trim() || 'Android TV' }; };
 const plural = (n, w) => n + ' ' + w + (n > 1 ? 's' : '');
 
 // ---------- contrôles des réglages (communs au serveur et aux TV) ----------
@@ -154,8 +154,8 @@ function control(it) {
   if (k === 'steps') { const i = it.opts.findIndex(o => o[1] === v), n = it.opts.length;
     return `<div class="steps"><div class="fillb" style="width:calc((100% - 6px) * ${(Math.max(i, 0) + 1) / n})"></div>${it.opts.map(([l, x], j) => `<button title="${esc(l)}" data-k="${on(() => it.set(x))}">${j === i ? `<span class="act"></span><span style="position:relative;color:#0f0f0f;font-weight:700">` : `<span style="position:relative;color:${j < i ? '#cfe8ff' : '#aaa'};font-weight:500">`}${esc(SHORT(l))}</span></button>`).join('')}</div>`; }
   if (k === 'colors') return `<div class="cols">${it.opts.map(([l, x]) => `<button class="${x === v ? 'on' : ''}" title="${esc(l)}" style="background:${COLORS[x]}" data-k="${on(() => it.set(x))}"></button>`).join('')}</div>`;
-  if (k === 'text' || k === 'secret') return `<div class="txt"><input id="t_${esc(it.key)}" type="${k === 'secret' && !V.reveal ? 'password' : 'text'}" value="${esc(v)}" placeholder="Vide : désactivé" data-ch="${on(e => it.set(e.target.value))}">${k === 'secret' ? `<button class="rb" style="width:30px;height:30px;color:#aaa" title="Afficher / masquer" data-k="${on(() => { V.reveal = !V.reveal; R(); })}">${I(V.reveal ? 'visibility_off' : 'visibility', 18)}</button>` : ''}</div>`;
-  if (k === 'kv') return `<input class="kv" value="${esc(v)}" data-ch="${on(e => it.set(e.target.value))}">`;
+  if (k === 'text' || k === 'secret') return `<div class="txt"><input id="t_${esc(it.key)}" type="${k === 'secret' && !V.reveal ? 'password' : 'text'}" value="${esc(v)}" placeholder="Vide : désactivé" autocomplete="${k === 'secret' ? 'new-password' : 'off'}" spellcheck="false" data-ch="${on(e => it.set(e.target.value))}">${k === 'secret' ? `<button class="rb" style="width:30px;height:30px;color:#aaa" title="Afficher / masquer" data-k="${on(() => { V.reveal = !V.reveal; R(); })}">${I(V.reveal ? 'visibility_off' : 'visibility', 18)}</button>` : ''}</div>`;
+  if (k === 'kv') return `<input class="kv" autocomplete="off" spellcheck="false" value="${esc(v)}" data-ch="${on(e => it.set(e.target.value))}">`;
   if (k === 'btn') return `<button class="b2" data-k="${on(it.run)}">${esc(it.label)}</button>`;
   if (k === 'danger') return `<button class="bd" data-k="${on(it.run)}">${esc(it.label)}</button>`;
   return it.html ? it.html() : '';
