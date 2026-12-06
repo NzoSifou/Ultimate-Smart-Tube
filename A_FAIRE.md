@@ -9,16 +9,16 @@ Mise en ligne prévue sur uat.leaj.ovh (Cloudflare). But : qu'un essaim de bots 
 saturer le serveur ni enregistrer de fausses demandes d'accès. Turnstile écarté : il lui faut une page web
 (mini-navigateur sur la TV, case à cocher à la télécommande) et une vérification forcée chez Cloudflare
 bloquerait aussi l'appli.
-- [ ] Cloudflare Tunnel (cloudflared) au lieu d'un port ouvert sur la Livebox : IP cachée ; le panneau 47821
+- [x] Fait le 7 déc. (tunnel en place, site nginx deploy/ultimate-smart-tube.tunnel.conf) : Cloudflare Tunnel (cloudflared) au lieu d'un port ouvert sur la Livebox : IP cachée ; le panneau 47821
   jamais exposé (réseau local seulement).
 - [ ] Règles WAF Cloudflare (gratuites) : seuls les chemins /v1/ de l'API, en-tête propre à l'appli exigé,
   limitation par IP ; pas de « Bot Fight Mode » ni de vérification forcée sur l'API (casserait l'appli).
-- [ ] Preuve de travail sur la demande d'accès (façon Anubis) : défi donné par le serveur, 1 à 2 s de calcul sur
+- [x] Fait le 7 déc. (18 bits, réglable : pow_bits dans data/server.txt) : Preuve de travail sur la demande d'accès (façon Anubis) : défi donné par le serveur, 1 à 2 s de calcul sur
   la TV, vérification instantanée.
-- [ ] Signature des requêtes par l'appli : clé cachée dans le code natif Rust, HMAC sur l'heure et le défi, pour
+- [x] Fait le 7 déc. (routes /v1/auth/, clés dans secrets/app_keys.txt et data/server.txt, jamais dans git) : Signature des requêtes par l'appli : clé cachée dans le code natif Rust, HMAC sur l'heure et le défi, pour
   que copier ou rejouer une requête ne serve à rien. Limite assumée : tout secret embarqué finit par être extrait.
   Play Integrity écarté : projet Google Cloud, et l'appli hors Play Store n'est pas reconnue.
-- [ ] Serveur : plafond des demandes en attente (ex. 20) et limite par IP réelle (CF-Connecting-IP, accepté
+- [x] Fait le 7 déc. (20 en attente, 5 demandes par IP et par 10 min, IP de CF-Connecting-IP posée par nginx) : Serveur : plafond des demandes en attente (ex. 20) et limite par IP réelle (CF-Connecting-IP, accepté
   seulement derrière le tunnel).
 
 ## Panneau d'administration : parties absentes de la maquette Claude Design (6 déc.)
