@@ -3,6 +3,24 @@
 Liste tenue à jour au fil du travail : rien de ce qui est prévu ne doit se perdre. Les points cochés sont
 faits ; une fois faits, on les retire au bout d'un moment.
 
+## PRIORITÉ ABSOLUE : sécuriser l'API publique (avant la prochaine release, décision du 6 déc.)
+
+Mise en ligne prévue sur uat.leaj.ovh (Cloudflare). But : qu'un essaim de bots (beaucoup d'IP) ne puisse ni
+saturer le serveur ni enregistrer de fausses demandes d'accès. Turnstile écarté : il lui faut une page web
+(mini-navigateur sur la TV, case à cocher à la télécommande) et une vérification forcée chez Cloudflare
+bloquerait aussi l'appli.
+- [ ] Cloudflare Tunnel (cloudflared) au lieu d'un port ouvert sur la Livebox : IP cachée ; le panneau 47821
+  jamais exposé (réseau local seulement).
+- [ ] Règles WAF Cloudflare (gratuites) : seuls les chemins /v1/ de l'API, en-tête propre à l'appli exigé,
+  limitation par IP ; pas de « Bot Fight Mode » ni de vérification forcée sur l'API (casserait l'appli).
+- [ ] Preuve de travail sur la demande d'accès (façon Anubis) : défi donné par le serveur, 1 à 2 s de calcul sur
+  la TV, vérification instantanée.
+- [ ] Signature des requêtes par l'appli : clé cachée dans le code natif Rust, HMAC sur l'heure et le défi, pour
+  que copier ou rejouer une requête ne serve à rien. Limite assumée : tout secret embarqué finit par être extrait.
+  Play Integrity écarté : projet Google Cloud, et l'appli hors Play Store n'est pas reconnue.
+- [ ] Serveur : plafond des demandes en attente (ex. 20) et limite par IP réelle (CF-Connecting-IP, accepté
+  seulement derrière le tunnel).
+
 ## À réfléchir (ne pas faire sans décision de l'utilisateur)
 
 Idées et problèmes gardés pour ne pas les perdre, mais sans solution choisie : l'utilisateur n'a pas encore décidé
