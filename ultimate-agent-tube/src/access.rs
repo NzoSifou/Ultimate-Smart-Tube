@@ -71,6 +71,27 @@ pub fn request(body: &str, ip: &str) -> Result<String, String> {
         return Err("prénom ou pseudo manquant".into());
     }
     let tv: String = get("d ").chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
+    // défi à usage unique et preuve de travail (1 à 2 s de calcul sur la TV)
+    let c = get("c ");
+    if !auth::take_challenge(&c) || !auth::pow_ok(&c, &get("p ")) {
+        auth::fail(ip);
+        return Err("preuve de travail invalide : mettez l'appli à jour".into());
+    }
+    // 5 demandes par adresse et par 10 min
+    {
+        static RL: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
+        let mut g = RL.lock().unwrap();
+        let m = g.get_or_insert_default();
+        if m.len() > 10_000 {
+            m.clear();
+        }
+        let e = m.entry(ip.to_owned()).or_default();
+        e.retain(|t| t.elapsed() < Duration::from_secs(600));
+        if e.len() >= 5 {
+            return Err("trop de demandes depuis cette adresse, réessayez dans 10 minutes".into());
+        }
+        e.push(Instant::now());
+    }
     if auth::key_name(&k).is_some() {
         return Ok("s accepted\n".into());
     }
@@ -83,6 +104,10 @@ pub fn request(body: &str, ip: &str) -> Result<String, String> {
         reqs.retain(|r| !(r["state"] == "pending" && r["ip"] == ip && r["comment"] == n.as_str()));
         if reqs.iter().filter(|r| r["state"] == "pending" && r["ip"] == ip).count() >= 3 {
             return Err("trop de demandes en attente depuis cette adresse".to_owned());
+        }
+        // 20 demandes en attente au plus, toutes adresses confondues
+        if reqs.iter().filter(|r| r["state"] == "pending").count() >= 20 {
+            return Err("trop de demandes en attente sur ce serveur, réessayez plus tard".to_owned());
         }
         if reqs.len() > 500 {
             reqs.drain(..100);

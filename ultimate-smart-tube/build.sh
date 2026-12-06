@@ -28,6 +28,12 @@ else
 fi
 
 export UT_VN="$VN"
+# clés de l'appli pour l'accès public (en-tête du WAF, signature HMAC) : hors du dépôt
+if [ -f ../secrets/app_keys.txt ]; then
+    export UT_APP_HDR="$(sed -n 's/^hdr=//p' ../secrets/app_keys.txt)" UT_APP_HMAC="$(sed -n 's/^hmac=//p' ../secrets/app_keys.txt)"
+else
+    echo "ATTENTION : secrets/app_keys.txt absent : appli sans signature (accès public refusé)"
+fi
 # version officielle : APK universel (ARM 32 et 64 bits, x86, x86_64) ; développement : ARM 32 bits (la TV)
 if [ "${1:-}" = release ]; then
     ABIS="armv7-linux-androideabi=armeabi-v7a aarch64-linux-android=arm64-v8a x86_64-linux-android=x86_64 i686-linux-android=x86"

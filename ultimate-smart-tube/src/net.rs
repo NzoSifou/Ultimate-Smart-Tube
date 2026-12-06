@@ -622,10 +622,38 @@ pub fn login_saved(srv: &str) -> bool {
     k.is_some_and(|(s, p)| login_with(srv, &s, &p).is_ok())
 }
 
-/// Demande d'accès : clé publique et « prénom@modèle » envoyés ; Ok(état : pending, accepted, blocked…).
+/// En-têtes de l'appli sur les routes de connexion (accès public) : valeur fixe (filtre du WAF Cloudflare) et
+/// signature HMAC-SHA256 de « méthode, chemin, heure » (clés gardées hors du dépôt : secrets/app_keys.txt au build).
+fn app_sig(method: &str, path: &str) -> String {
+    let (h, k) = (option_env!("UT_APP_HDR").unwrap_or(""), option_env!("UT_APP_HMAC").unwrap_or(""));
+    if k.is_empty() {
+        return String::new();
+    }
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, k.as_bytes()), format!("{method}\n{path}\n{ts}").as_bytes());
+    format!("X-UT-App: {h}\r\nX-UT-Sig: {ts} {}\r\n", hex(tag.as_ref()))
+}
+
+/// Preuve de travail d'une demande d'accès : nombre n tel que SHA-256(« défi:n ») commence par `bits` bits nuls.
+fn pow(c: &str, bits: u32) -> u64 {
+    (0u64..)
+        .find(|n| {
+            let d = ring::digest::digest(&ring::digest::SHA256, format!("{c}:{n}").as_bytes());
+            u32::from_be_bytes(d.as_ref()[..4].try_into().unwrap()).leading_zeros() >= bits
+        })
+        .unwrap_or(0)
+}
+
+/// Demande d'accès : défi du serveur, preuve de travail (difficulté « b » donnée par le serveur), puis clé publique
+/// et « prénom@modèle » envoyés ; Ok(état : pending, accepted, blocked…).
 pub fn access_request(srv: &str, public: &[u8; 32], who: &str) -> Result<String, String> {
     let dev = TVID.get().cloned().unwrap_or_default();
-    let body = format!("k {}\nn {}\nd {dev}\n", hex(public), who.replace('\n', " "));
+    let ch = raw(srv, "GET", "/v1/auth/challenge", None, false).map_err(|_| "Serveur injoignable".to_owned())?;
+    let ch = body_ok(&ch)?;
+    let c = ch.lines().find_map(|l| l.strip_prefix("c ")).unwrap_or("").trim().to_owned();
+    let bits: u32 = ch.lines().find_map(|l| l.strip_prefix("b ")).and_then(|b| b.trim().parse().ok()).unwrap_or(0).min(28);
+    let n = pow(&c, bits);
+    let body = format!("k {}\nn {}\nd {dev}\nc {c}\np {n}\n", hex(public), who.replace('\n', " "));
     let r = raw(srv, "POST", "/v1/auth/request", Some(&body), false).map_err(|_| "Serveur injoignable".to_owned())?;
     Ok(body_ok(&r)?.lines().find_map(|l| l.strip_prefix("s ")).unwrap_or("").trim().to_owned())
 }
@@ -647,7 +675,10 @@ fn body_ok(b: &[u8]) -> Result<String, String> {
 fn raw(srv: &str, method: &str, path: &str, body: Option<&str>, auth: bool) -> io::Result<Vec<u8>> {
     let mut s = open_srv(srv)?;
     let tok = if auth { TOKEN.lock().unwrap().clone() } else { String::new() };
-    let ah = if tok.is_empty() { String::new() } else { format!("Authorization: Bearer {tok}\r\n") };
+    let mut ah = if tok.is_empty() { String::new() } else { format!("Authorization: Bearer {tok}\r\n") };
+    if path.starts_with("/v1/auth/") {
+        ah += &app_sig(method, path.split('?').next().unwrap_or(path));
+    }
     match body {
         Some(b) => write!(s, "{method} {path} HTTP/1.1\r\nHost: {}\r\n{}{ah}Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", host_hdr(srv), tv_hdr(), b.len())?,
         None => write!(s, "{method} {path} HTTP/1.1\r\nHost: {}\r\n{}{ah}Connection: close\r\n\r\n", host_hdr(srv), tv_hdr())?,

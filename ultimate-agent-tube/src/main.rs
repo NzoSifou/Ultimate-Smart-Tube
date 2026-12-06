@@ -303,6 +303,8 @@ fn handle(mut s: TcpStream) {
     let (mut h, mut clen, mut host, mut tok, mut view, mut sess, mut tvh) = (String::new(), 0usize, String::new(), String::new(), String::new(), String::new(), String::new());
     // accès public (proxy HTTPS) : adresse du client, protocole d'origine, jeton de session
     let (mut fwd, mut proto, mut bearer) = (None::<String>, String::new(), String::new());
+    // signature de l'appli (routes de connexion en accès public)
+    let (mut apph, mut appsig) = (String::new(), String::new());
     // en-têtes bruts : relayés tels quels vers Ultimate Firefox Tube (/firefox/…)
     let ffw = line.split(' ').nth(1).is_some_and(|p| p == "/firefox" || p.starts_with("/firefox/"));
     let mut raw: Vec<String> = Vec::new();
@@ -328,6 +330,10 @@ fn handle(mut s: TcpStream) {
                 if fwd.as_deref().is_none_or(str::is_empty) {
                     fwd = Some(ip);
                 }
+            } else if k.trim().eq_ignore_ascii_case("x-ut-app") {
+                apph = v.trim().chars().take(128).collect();
+            } else if k.trim().eq_ignore_ascii_case("x-ut-sig") {
+                appsig = v.trim().chars().take(128).collect();
             } else if k.trim().eq_ignore_ascii_case("x-forwarded-proto") {
                 proto = v.trim().chars().filter(|c| c.is_ascii_alphabetic()).take(8).collect::<String>().to_ascii_lowercase();
             } else if k.trim().eq_ignore_ascii_case("authorization") {
@@ -359,6 +365,12 @@ fn handle(mut s: TcpStream) {
             let _ = write!(s, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 30\r\nConnection: close\r\n\r\ne trop d'essais, patientez\n");
             return;
         }
+        if p.starts_with("/v1/auth/") && !auth::app_ok(&apph, &appsig, line.split(' ').next().unwrap_or(""), &p) {
+            auth::fail(&ip);
+            let b = "e appli non reconnue\n";
+            let _ = write!(s, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
+            return;
+        }
         if !auth::open_path(&p) && !auth::check(&bearer) {
             if !bearer.is_empty() {
                 auth::fail(&ip);
@@ -377,7 +389,7 @@ fn handle(mut s: TcpStream) {
         return;
     }
     // corps : 32 Ko au plus, 1 Mo pour la page de liaison (fichier cookies.txt complet)
-    let big = line.starts_with("POST /lier ") || line.starts_with("POST /v1/web/push ") || line.starts_with("POST /v1/tv/state");
+    let big = line.starts_with("POST /lier ") || line.starts_with("POST /link ") || line.starts_with("POST /v1/web/push ") || line.starts_with("POST /v1/tv/state");
     let _ = &ut;
     let mut body_in = vec![0u8; clen.min(if big { 1 << 20 } else { 32 << 10 })];
     if !body_in.is_empty() && std::io::Read::read_exact(&mut rd, &mut body_in).is_err() {
@@ -400,9 +412,9 @@ fn handle(mut s: TcpStream) {
         let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{b}", b.len());
         return;
     }
-    if path == "/" || path == "/link" || path == "/lier" || path == "/lier/ff" {
+    if path == "/" || path == "/link" || path == "/lier" || path == "/lier/ff" || path == "/link/ff" {
         let (code, ctype, b) = if line.starts_with("POST ") {
-            match if path == "/lier/ff" { link::ff_start(&body_in) } else { link::post(&body_in) } {
+            match if path == "/lier/ff" || path == "/link/ff" { link::ff_start(&body_in) } else { link::post(&body_in) } {
                 Ok(b) => ("200 OK", "text/plain", b),
                 Err(e) => ("400 Bad Request", "text/plain", format!("e {e}\n")),
             }

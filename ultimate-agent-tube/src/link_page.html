@@ -193,7 +193,7 @@ const phone=!!((navigator.userAgentData&&navigator.userAgentData.mobile)||/Andro
 const dpr=Math.min(4,Math.max(1,window.devicePixelRatio||1)).toFixed(2);
 $('ffgo').onclick=async()=>{$('ffmsg').classList.remove('on');$('ffgo').disabled=true;
  const w=window.open('about:blank','_blank');ffw=w;
- const r=await fetch('/lier/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+(phone?'&mob=1&dpr='+dpr:'')});
+ const r=await fetch('/link/ff',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+(phone?'&mob=1&dpr='+dpr:'')});
  const t=await r.text();
  if(!r.ok){if(w)w.close();ffw=null;$('ffgo').disabled=false;$('ffmsg').textContent=t.replace(/^e /,'');$('ffmsg').classList.add('on');return}
  const u=field(t,'u');fft=(u.match(/token%3D([A-Z0-9]+)/)||[])[1]||'';
@@ -209,7 +209,7 @@ drop.onclick=()=>$('file').click();$('file').onchange=e=>load(e.target.files[0])
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');load(e.dataTransfer.files[0])};
 go.onclick=async()=>{go.disabled=true;go.textContent='Vérification auprès de YouTube…';$('mmsg').classList.remove('on');
- try{const r=await fetch('/lier',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+'&k='+encodeURIComponent(k.value)});const t=await r.text();
+ try{const r=await fetch('/link',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+'&k='+encodeURIComponent(k.value)});const t=await r.text();
   if(r.ok)finish(field(t,'n'));else{$('mmsg').textContent=t.replace(/^e /,'');$('mmsg').classList.add('on');go.textContent='Lier la session';check()}}
  catch(e){$('mmsg').textContent='Serveur injoignable.';$('mmsg').classList.add('on');go.textContent='Lier la session';check()}};
 

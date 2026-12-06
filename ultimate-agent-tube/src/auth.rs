@@ -187,7 +187,45 @@ pub fn challenge() -> String {
     if m.len() < 10_000 {
         m.insert(c.clone(), Instant::now());
     }
-    format!("c {c}\n")
+    format!("c {c}\nb {}\n", pow_bits())
+}
+
+/// Difficulté de la preuve de travail des demandes d'accès (bits nuls ; pow_bits dans data/server.txt, 18 par défaut).
+pub fn pow_bits() -> u32 {
+    crate::admin::get("pow_bits").parse().unwrap_or(18).min(28)
+}
+
+/// Défi connu, récent (2 min), consommé (usage unique).
+pub fn take_challenge(c: &str) -> bool {
+    CHAL.lock().unwrap().get_or_insert_default().remove(c).is_some_and(|t| t.elapsed() < Duration::from_secs(120))
+}
+
+/// Preuve de travail : SHA-256(« défi:n ») commence par `pow_bits()` bits nuls.
+pub fn pow_ok(c: &str, n: &str) -> bool {
+    let d = ring::digest::digest(&ring::digest::SHA256, format!("{c}:{n}").as_bytes());
+    n.len() <= 20 && n.bytes().all(|b| b.is_ascii_digit()) && u32::from_be_bytes(d.as_ref()[..4].try_into().unwrap()).leading_zeros() >= pow_bits()
+}
+
+/// Signature de l'appli sur les routes de connexion (accès public) : en-tête X-UT-App égal à app_hdr et X-UT-Sig =
+/// « heure hex(HMAC-SHA256(app_hmac, méthode\nchemin\nheure)) », à 5 min près. Clés dans data/server.txt (hors du
+/// dépôt) ; sans app_hmac, pas de vérification.
+pub fn app_ok(app: &str, sig: &str, method: &str, path: &str) -> bool {
+    let k = crate::admin::get("app_hmac");
+    if k.is_empty() {
+        return true;
+    }
+    let h = crate::admin::get("app_hdr");
+    if !h.is_empty() && h != app {
+        return false;
+    }
+    let Some((ts, mac)) = sig.split_once(' ') else { return false };
+    let Ok(t) = ts.parse::<u64>() else { return false };
+    let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if t.abs_diff(now) > 300 || mac.len() != 64 || !mac.is_ascii() {
+        return false;
+    }
+    let Some(mac) = (0..32).map(|i| u8::from_str_radix(&mac[i * 2..i * 2 + 2], 16).ok()).collect::<Option<Vec<u8>>>() else { return false };
+    ring::hmac::verify(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, k.as_bytes()), format!("{method}\n{path}\n{t}").as_bytes(), &mac).is_ok()
 }
 
 /// Connexion : corps « k <clé publique base64> / s <signature base64> / c <défi> / d <dev> ».
@@ -197,8 +235,7 @@ pub fn login(body: &str, ip: &str) -> Result<String, String> {
     let pk: [u8; 32] = b64(get("k ")).and_then(|v| v.try_into().ok()).ok_or("clé publique invalide")?;
     let sig = b64(get("s ")).filter(|v| v.len() == 64).ok_or("signature invalide")?;
     // défi connu et récent, consommé (usage unique)
-    let fresh = CHAL.lock().unwrap().get_or_insert_default().remove(c).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
-    if !fresh {
+    if !take_challenge(c) {
         fail(ip);
         return Err("défi expiré, réessayez".into());
     }
@@ -251,6 +288,6 @@ pub fn check(tok: &str) -> bool {
 pub fn open_path(p: &str) -> bool {
     matches!(
         p,
-        "/health" | "/v1/hello" | "/v1/auth/challenge" | "/v1/auth/login" | "/v1/auth/request" | "/v1/auth/status" | "/v1/app/version" | "/v1/app/apk" | "/v1/app/changelog" | "/" | "/link" | "/lier" | "/lier/ff" | "/v1/web/info" | "/v1/web/status" | "/v1/web/push" | "/v1/web/ff/poll" | "/v1/web/ff/cancel" | "/v1/ha"
+        "/health" | "/v1/hello" | "/v1/auth/challenge" | "/v1/auth/login" | "/v1/auth/request" | "/v1/auth/status" | "/v1/app/version" | "/v1/app/apk" | "/v1/app/changelog" | "/" | "/link" | "/lier" | "/lier/ff" | "/link/ff" | "/v1/web/info" | "/v1/web/status" | "/v1/web/push" | "/v1/web/ff/poll" | "/v1/web/ff/cancel" | "/v1/ha"
     )
 }
