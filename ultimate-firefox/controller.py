@@ -195,13 +195,16 @@ class KbHandler(hsrv.BaseHTTPRequestHandler):
             if s is not None and not s.get("yt"):
                 s["yt"] = time.time()
                 print(f"connexion {tok[:4]}… : arrivée sur YouTube, récupération de la session", flush=True)
-                # la vue se ferme (kb/<jeton>.yt), la page de liaison affiche « Récupération… »
-                try:
-                    with open(os.path.join(KB, tok + ".yt"), "w") as f:
-                        f.write("1")
-                except OSError:
-                    pass
-                threading.Thread(target=http, args=(f"/v1/web/ff/yt?t={tok}",), daemon=True).start()
+                # serveur prévenu d'abord (la page de liaison affiche « Récupération… »), puis la vue se ferme
+                # (kb/<jeton>.yt) : sinon la page voit l'onglet fermé avant et annule la connexion
+                def notify(tok=tok):
+                    http(f"/v1/web/ff/yt?t={tok}")
+                    try:
+                        with open(os.path.join(KB, tok + ".yt"), "w") as f:
+                            f.write("1")
+                    except OSError:
+                        pass
+                threading.Thread(target=notify, daemon=True).start()
             self.send_response(204)
             self.end_headers()
             return

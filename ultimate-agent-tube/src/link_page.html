@@ -142,7 +142,7 @@ textarea:focus{outline:none;border-color:var(--blue)}
 <script>
 const $=id=>document.getElementById(id);
 const boxes=[...document.querySelectorAll('#code div:not(.sep)')],codeEl=$('code'),hint=$('hint'),ci=$('ci');
-let code='',tv=null,ffAvail=false,timer=0,ffw=null,fft='';
+let code='',tv=null,ffAvail=false,timer=0,ffw=null,fft='',ffClosed=0;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const field=(t,k)=>(t.match(new RegExp('^'+k+' (.*)$','m'))||[])[1]||'';
 
@@ -182,7 +182,7 @@ function startPoll(){clearInterval(timer);timer=setInterval(async()=>{
   else if(s.includes('s err'))ffFail(field(s,'e'));
   else if(s.includes('s fetch'))ffFetch();
   else if(s.includes('s gone')){clearInterval(timer);$('back').click();codeEl.classList.add('bad');hint.className='hint bad';hint.textContent='Code expiré : affichez-en un nouveau sur la TV.'}
-  else if(s.includes('s cancel')||(ffw&&ffw.closed&&$('ffwait').classList.contains('on')))ffFail('La fenêtre a été fermée avant la fin de la connexion : la session n\'a pas été liée. Vous pouvez recommencer.')}catch(e){}},1000)}
+  else if(s.includes('s cancel')||(ffw&&ffw.closed&&$('ffwait').classList.contains('on')&&++ffClosed>=4))ffFail('La fenêtre a été fermée avant la fin de la connexion : la session n\'a pas été liée. Vous pouvez recommencer.')}catch(e){}},1000)}
 // mot de passe accepté (Firefox arrivé sur YouTube) : son onglet est fermé, la session est récupérée en arrière-plan
 function ffFetch(){if($('fffetch').classList.contains('on'))return;try{if(ffw&&!ffw.closed)ffw.close()}catch(e){}ffw=null;window.focus();
  $('ffwait').classList.remove('on');$('ffgo').style.display='none';$('ffmsg').classList.remove('on');$('fffetch').classList.add('on')}
@@ -199,7 +199,7 @@ $('ffgo').onclick=async()=>{$('ffmsg').classList.remove('on');$('ffgo').disabled
  const u=field(t,'u');fft=(u.match(/token%3D([A-Z0-9]+)/)||[])[1]||'';
  const uu=u+'&srv='+encodeURIComponent(location.origin)+(phone?'&mob=1&dpr='+dpr:'');
  if(w)w.location=uu;else ffw=window.open(uu,'_blank');
- $('ffwait').classList.add('on')};
+ ffClosed=0;$('ffwait').classList.add('on')};
 
 // manuel
 const k=$('k'),go=$('go'),drop=$('drop');
