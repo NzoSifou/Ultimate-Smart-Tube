@@ -72,7 +72,7 @@ function login() {
   app.innerHTML = `<div class="center"><div class="card"><h2>Connexion</h2><p class="dim">Mot de passe du panneau d'administration</p>
   <input type="password" id="pw" autocomplete="current-password" autofocus><div class="err" id="er"></div><button class="b p" id="go" style="width:100%">Se connecter</button></div></div>`;
   const go = async () => { try { const j = await api('login', { password: $('#pw').value }); j.must_change ? changePass(true) : load(); } catch (e) { $('#er').textContent = e.message; } };
-  $('#go').onclick = go; $('#pw').onkeydown = e => e.key === 'Enter' && go();
+  $('#go').onclick = go; $('#pw').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 function changePass(first) {
   app.innerHTML = `<div class="center"><div class="card"><h2>${first ? 'Choisissez un nouveau mot de passe' : 'Changer le mot de passe'}</h2>
