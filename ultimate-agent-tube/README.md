@@ -65,6 +65,10 @@ Les TV cherchent le serveur à `ultimate-smart-tube.local`. Le dossier [`deploy/
 
 À défaut, on peut saisir l'adresse IP et le port du serveur dans l'appli.
 
+De même, le panneau d'administration répond à `http://ultimate-admin-tube.local` : `ut-admin-mdns.service` et
+`ultimate-admin-tube.local.conf` (vers le port 47821, adresse réelle du client transmise par `X-Real-IP` pour le
+verrouillage après 10 échecs ; 100 échecs en tout verrouillent le panneau 15 min).
+
 ## Fichiers de données (`data/`)
 
 | Fichier | Contenu |

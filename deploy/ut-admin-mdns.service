@@ -1,0 +1,12 @@
+[Unit]
+Description=Ultimate Agent Tube : panneau d'administration : nom local ultimate-admin-tube.local (mDNS)
+After=avahi-daemon.service network-online.target
+Requires=avahi-daemon.service
+
+[Service]
+ExecStart=/usr/bin/avahi-publish -a -R ultimate-admin-tube.local 192.168.1.124
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

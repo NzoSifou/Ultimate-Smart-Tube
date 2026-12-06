@@ -171,11 +171,16 @@ fn fail(ip: &str) -> bool {
         *e = (0, Instant::now());
     }
     e.0 += 1;
-    e.0 >= 10
+    e.0 >= lim(ip)
+}
+
+/// 10 échecs par adresse, 100 en tout (X-Real-IP falsifiable : borne globale contre l'essai en masse)
+fn lim(ip: &str) -> u32 {
+    if ip == "*" { 100 } else { 10 }
 }
 
 fn locked(ip: &str) -> bool {
-    FAILS.lock().unwrap().get_or_insert_default().get(ip).is_some_and(|e| e.0 >= 10 && e.1.elapsed() < Duration::from_secs(900))
+    FAILS.lock().unwrap().get_or_insert_default().get(ip).is_some_and(|e| e.0 >= lim(ip) && e.1.elapsed() < Duration::from_secs(900))
 }
 
 /// Mode test (data/server.txt : panel_open = 1, à la main seulement) : panneau ouvert sans mot de passe.
@@ -263,11 +268,12 @@ fn admin_conn(mut s: TcpStream) {
         return reply(&mut s, "200 OK", "application/json", "", &j(json!({"ok": true, "must_change": false})));
     }
     if path == "/api/login" {
-        if locked(&ip) {
+        if locked(&ip) || locked("*") {
             return reply(&mut s, "429 Too Many Requests", "application/json", "", &j(json!({"error": "Trop d'essais : patientez 15 minutes"})));
         }
         if !check_pass(body["password"].as_str().unwrap_or("")) {
             fail(&ip);
+            fail("*");
             println!("panneau : mot de passe refusé depuis {ip}");
             return reply(&mut s, "401 Unauthorized", "application/json", "", &j(json!({"error": "Mot de passe incorrect"})));
         }
