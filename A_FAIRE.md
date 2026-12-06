@@ -698,7 +698,7 @@ Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien
 - [x] `panel_open = 1` retiré (6 déc.) ; la saisie du mot de passe était bloquée par la page elle-même
   (`onkeydown` renvoyait false hors Entrée), corrigé et vérifié.
 - [ ] Changer le mot de passe du panneau (par l'utilisateur).
-- [ ] Pelican : allocation 47821 ajoutée (réseau local).
+- [x] Pelican : allocation 47821 ajoutée (6 déc.), http://192.168.1.124:47821 ; nom ultimate-admin-tube.local (mDNS + nginx). Sur le PC, Tailscale (MagicDNS) empêche la résolution des noms .local.
 - [ ] Paramètres › Serveur : un seul champ ; adresse locale → Tester → Valider, sans demande d'accès.
 - [ ] Adresse publique `https://…` → Tester → « Demander l'accès » → prénom → demande visible dans le panneau ;
   Accepter → la TV se connecte seule ; Refuser / Bloquer la TV / Bloquer l'adresse → message sur la TV ; Débloquer.
