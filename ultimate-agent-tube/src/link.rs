@@ -49,6 +49,8 @@ struct FfSess {
     at: Instant,
     sent: bool,
     done: bool,
+    /// connexion Google réussie (Firefox arrivé sur YouTube) : la page affiche « Récupération… »
+    yt: bool,
 }
 static FF: Mutex<Option<HashMap<String, FfSess>>> = Mutex::new(None);
 /// codes dont la fenêtre Firefox a été fermée avant la fin (la page de liaison l'affiche)
@@ -156,6 +158,32 @@ fn complete_ff(code: &str, c: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// Firefox arrivé sur YouTube (mot de passe accepté) : la page passe à « Récupération des informations du compte ».
+pub fn ff_yt(tok: &str, view: &str, sess: &str) -> Result<String, String> {
+    auth(tok, view)?;
+    if let Some(x) = FF.lock().unwrap().get_or_insert_default().get_mut(sess).filter(|x| !x.done) {
+        x.yt = true;
+        println!("liaison web : connexion Google réussie (code {}), récupération de la session", x.code);
+    }
+    Ok("ok\n".into())
+}
+
+/// Session introuvable après la connexion : la page revient à l'étape 2 avec ce message.
+pub fn ff_fail(tok: &str, view: &str, sess: &str) -> Result<String, String> {
+    auth(tok, view)?;
+    let code = {
+        let mut g = FF.lock().unwrap();
+        let Some(x) = g.get_or_insert_default().get_mut(sess).filter(|x| !x.done) else { return Ok("ok\n".into()) };
+        x.done = true;
+        x.code.clone()
+    };
+    if let Some(c) = CODES.lock().unwrap().get_or_insert_default().get_mut(&code) {
+        c.err = Some("Les informations du compte n'ont pas pu être récupérées : reconnectez-vous avec votre compte Google.".into());
+    }
+    println!("liaison web : session introuvable après la connexion (code {code})");
+    Ok("ok\n".into())
+}
+
 /// Fenêtre Firefox fermée sur la page avant la fin : ce Firefox est fermé (le contrôleur reçoit « k jeton »).
 pub fn ff_cancel(sess: &str) -> Result<String, String> {
     let mut g = FF.lock().unwrap();
@@ -198,6 +226,10 @@ pub fn ff_start(body: &str) -> Result<String, String> {
         return Err("Trop de connexions en cours : réessayez dans quelques minutes.".into());
     }
     FF_CANCELLED.lock().unwrap().get_or_insert_default().remove(&code);
+    // nouvel essai : l'erreur du précédent ne compte plus
+    if let Some(c) = CODES.lock().unwrap().get_or_insert_default().get_mut(&code) {
+        c.err = None;
+    }
     // un seul Firefox par code (la page relancée réutilise le même)
     m.retain(|_, x| x.code != code || x.done);
     let (tok, pw) = (rnd(20), rnd(8));
@@ -215,7 +247,7 @@ pub fn ff_start(body: &str) -> Result<String, String> {
         .unwrap_or_default();
     let mut g = FF.lock().unwrap();
     let m = g.get_or_insert_default();
-    m.insert(tok.clone(), FfSess { code: code.clone(), email, mob, pw: pw.clone(), at: Instant::now(), sent: false, done: false });
+    m.insert(tok.clone(), FfSess { code: code.clone(), email, mob, pw: pw.clone(), at: Instant::now(), sent: false, done: false, yt: false });
     println!("liaison web : connexion Firefox demandée (code {code})");
     let u = format!("{view}/ut.html?path=websockify%3Ftoken%3D{tok}&password={pw}");
     Ok(format!("wait\nu {u}\n"))
@@ -291,11 +323,13 @@ pub fn info(code: &str) -> Result<String, String> {
 pub fn status(code: &str) -> String {
     let code = norm_code(code);
     let cancelled = FF_CANCELLED.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(&code));
+    let fetching = FF.lock().unwrap().as_ref().is_some_and(|m| m.values().any(|x| x.code == code && x.yt && !x.done));
     let g = CODES.lock().unwrap();
     match g.as_ref().and_then(|m| m.get(&code)) {
         Some(c) if c.at.elapsed() < TTL => match &c.done {
             Some(n) => format!("s ok\nn {n}\n"),
             None if c.err.is_some() => format!("s err\ne {}\n", c.err.as_deref().unwrap_or("")),
+            None if fetching => "s fetch\n".into(),
             None if cancelled => "s cancel\n".into(),
             None => "s wait\n".into(),
         },

@@ -229,12 +229,18 @@ fn is_ff(k: &str) -> bool {
 
 /// Oublie la session web du compte de la TV.
 pub fn forget(dev: &str) -> Result<String, String> {
-    let k = key(dev)?;
-    JARS.lock().unwrap().get_or_insert_default().remove(&k);
-    let _ = std::fs::remove_file(jar_path(&k));
-    mark_ff(&k, false);
-    println!("historique : session web du compte {k} oubliée");
+    forget_account(&key(dev)?);
     Ok("ok\n".into())
+}
+
+/// Oublie la session web d'un compte (aussi quand le compte n'est plus sur aucune TV).
+pub fn forget_account(acct: &str) {
+    let k = safe(acct);
+    let had = JARS.lock().unwrap().get_or_insert_default().remove(&k).is_some() | std::fs::remove_file(jar_path(&k)).is_ok();
+    mark_ff(&k, false);
+    if had {
+        println!("historique : session web du compte {k} oubliée");
+    }
 }
 
 /// Remplace / ajoute des cookies « nom=valeur » dans un en-tête Cookie.

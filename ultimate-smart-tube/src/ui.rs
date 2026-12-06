@@ -1113,6 +1113,10 @@ struct St {
     mlogo: Option<u32>,
     /// logos d'Ultimate Smart Tube (simple, combiné) : textures chargées une fois (0 : pas encore)
     logo_s: std::cell::Cell<u32>,
+    /// logo de Google (QR code de l'étape 1 : connexion Google), chargé une fois
+    logo_g: std::cell::Cell<u32>,
+    /// étape d'ajout de compte / de liaison déjà envoyée au panneau d'administration
+    pair_sig: String,
     logo_f: std::cell::Cell<u32>,
     /// écran de fin : éléments du créateur, élément sélectionné (ou carte « À suivre » / ✕), vidéo terminée
     es: Vec<yt::Es>,
@@ -2187,7 +2191,8 @@ impl St {
     /// Écran de départ (menu, ou page vide pendant le chargement) : Retour y ferme l'appli.
     fn at_root(&self) -> bool {
         let adding = self.login.is_some() && profiles(&self.c).len() > 1;
-        !adding && self.playing.is_none() && self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)
+        // écran de liaison (étape 2 ou Paramètres) : Retour le ferme, l'appli reste ouverte
+        !adding && !self.link_scr && self.playing.is_none() && self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)
     }
 
     /// Premier appui sur Retour fait il y a moins de 3 s (durée du message) (réglages « deux appuis »).
@@ -2558,6 +2563,7 @@ impl St {
                 qr: self.login_qr.as_ref(),
                 host: if host.is_empty() { "google.com/device" } else { &host },
                 code: &code,
+                google: true,
             },
         );
     }
@@ -3496,6 +3502,8 @@ fn new_st(c: Cfg) -> St {
         dpad: None,
         mlogo: None,
         logo_s: std::cell::Cell::new(0),
+        logo_g: std::cell::Cell::new(0),
+        pair_sig: String::new(),
         logo_f: std::cell::Cell::new(0),
         es: vec![],
         es_foc: yt::ES_CARD,
@@ -3813,6 +3821,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.dpad = None;
                     st.mlogo = None;
                     st.logo_s.set(0);
+                    st.logo_g.set(0);
                     st.logo_f.set(0);
                     st.avatar_asked.clear();
                     let _ = ack.send(());
@@ -4992,6 +5001,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             st.ri = st.rail_order()[0];
         }
         st.sync_back();
+        st.pair_sync();
         if let Some(g) = gl.as_mut() {
             // pendant la lecture : seulement quand l'écran change (suggestions affichées)
             // miniatures reçues : 3 envois au GPU par trame au plus (une rafale tenait toute une trame)

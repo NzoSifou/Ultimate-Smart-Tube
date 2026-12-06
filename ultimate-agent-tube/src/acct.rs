@@ -218,15 +218,23 @@ pub fn login_status(dev: &str) -> String {
     }
 }
 
+/// Retire le compte de la TV. Compte présent sur aucune autre TV (ni profil) : oublié, avec sa session web
+/// (cookies d'un compte de passage : rien n'est gardé ni renouvelé sur le serveur).
 pub fn logout(dev: &str) {
-    with_db(|db| {
-        if let Some(a) = db.dev.remove(dev) {
-            if !db.dev.values().any(|x| *x == a) {
-                db.acc.remove(&a);
-            }
+    let gone = with_db(|db| {
+        let a = db.dev.remove(dev);
+        let gone = a.filter(|a| a != GUEST && !db.dev.values().any(|x| x == a));
+        if let Some(a) = &gone {
+            db.acc.remove(a);
         }
         save(db);
+        gone
     });
+    if let Some(a) = gone {
+        TOK.lock().unwrap().get_or_insert_default().remove(&a);
+        println!("compte {a} retiré de sa dernière TV : oublié");
+        crate::history::forget_account(&a);
+    }
 }
 
 pub fn account_of(dev: &str) -> Option<Acct> {

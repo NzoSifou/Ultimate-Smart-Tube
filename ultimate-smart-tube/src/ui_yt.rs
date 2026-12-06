@@ -1362,6 +1362,8 @@ pub struct Pair<'a> {
     pub qr: Option<&'a (usize, Vec<bool>)>,
     pub host: &'a str,
     pub code: &'a str,
+    /// logo de Google au centre du QR code (étape 1, connexion Google) au lieu de celui de l'appli
+    pub google: bool,
 }
 
 /// QR code d'une adresse (calculé par le serveur).
@@ -8068,6 +8070,14 @@ impl St {
         c.get()
     }
 
+    /// Logo de Google (assets/google.png), chargé une fois.
+    pub(super) fn logo_google(&self, gl: &mut Gl) -> u32 {
+        if self.logo_g.get() == 0 {
+            self.logo_g.set(png_tex(gl, include_bytes!("../assets/google.png")));
+        }
+        self.logo_g.get()
+    }
+
     /// Icône « croix directionnelle » (assets/dpad.png, dessinée d'après l'appli YouTube), chargée une fois.
     pub(super) fn dpad_tex(&mut self, gl: &mut Gl) -> u32 {
         if let Some(t) = self.dpad {
@@ -8834,7 +8844,6 @@ impl St {
     /// code (points ronds, repères arrondis, centre libre pour le logo) sur une carte blanche, l'adresse et le code.
     pub(super) fn draw_link_scr(&self, gl: &mut Gl) {
         let st = match (&self.web_cookie, &self.web_name) {
-            _ if self.web_bad => "Session expirée : liez-la de nouveau".to_owned(),
             (Some(_), Some(n)) if !self.link_step => format!("Session actuelle : {n}"),
             _ => "Aucune session liée : historique non envoyé".to_owned(),
         };
@@ -8852,6 +8861,7 @@ impl St {
                 qr: self.web_qr.as_ref(),
                 host: &host,
                 code: &cd,
+                google: false,
             },
         );
     }
@@ -8906,8 +8916,8 @@ impl St {
                     gl.circle(ox + (x as f32 + 0.5) * ms, oy + (y as f32 + 0.5) * ms, ms * 0.44, K);
                 }
             }
-            // logo d'Ultimate Smart Tube dans le centre laissé libre (marge d'un demi-module)
-            let lt = self.logo(gl, false);
+            // logo d'Ultimate Smart Tube (ou de Google à l'étape 1) dans le centre laissé libre (marge d'un demi-module)
+            let lt = if p.google { self.logo_google(gl) } else { self.logo(gl, false) };
             let (lx, lw) = (c0 as f32 * ms + 0.5 * ms, (c as f32 - 1.0) * ms);
             gl.image_rgba(lt, ox + lx, oy + lx, lw, lw, 1.0);
             // repères : anneau arrondi épais et carré arrondi au centre
@@ -12217,12 +12227,30 @@ impl St {
         }
     }
 
+    /// Écran d'ajout de compte ou de liaison changé (nouveau code, étape suivante, fermé) : le panneau suit.
+    pub(super) fn pair_sync(&mut self) {
+        let sig = match (&self.login, self.link_scr, &self.web_link) {
+            (Some((c, _)), _, _) => format!("1{c}"),
+            (None, true, Some((_, c))) => format!("2{c}"),
+            (None, true, None) => "2".into(),
+            _ => String::new(),
+        };
+        if sig != self.pair_sig {
+            self.pair_sig = sig;
+            self.remote_send();
+        }
+    }
+
     /// État de la TV pour le panneau : schéma des Paramètres, profils et leurs réglages, écran d'ajout de compte.
     pub(super) fn remote_send(&self) {
         let mut o = String::with_capacity(48 << 10);
         o.push_str(&format!("{{\"ver\":{},\"srv\":{},\"cur\":{}", js(option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))), js(&net::srv_show(&self.c.srv)), js(&self.c.dev)));
         if let Some((code, url)) = &self.login {
             o.push_str(&format!(",\"login\":{{\"code\":{},\"url\":{}}}", js(code), js(url)));
+        }
+        // liaison de la session web (étape 2 après l'ajout, ou Paramètres) : adresse de la page et code
+        if let (true, Some((u, code))) = (self.link_scr, &self.web_link) {
+            o.push_str(&format!(",\"link\":{{\"code\":{},\"url\":{},\"step\":{}}}", js(code), js(u.lines().next().unwrap_or("")), self.link_step));
         }
         // schéma : catégories, choix, actions possibles à distance, éditeurs particuliers
         o.push_str(",\"schema\":[");

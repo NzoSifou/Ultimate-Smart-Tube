@@ -124,7 +124,28 @@ pub fn note_tv_key(tv: &str, k: &str) {
 
 // ---------- mot de passe et sessions du panneau ----------
 
-static SESS: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+/// Sessions : empreinte SHA-256 du jeton -> fin de validité (s), gardées dans data/admin_sessions.json
+/// pour survivre aux redémarrages (le fichier seul ne permet pas de se connecter).
+static SESS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+const SESS_DB: &str = "data/admin_sessions.json";
+
+fn tok_hash(t: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, t.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn with_sess<R>(f: impl FnOnce(&mut HashMap<String, u64>) -> R) -> R {
+    let mut g = SESS.lock().unwrap();
+    let m = g.get_or_insert_with(|| std::fs::read_to_string(SESS_DB).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default());
+    let n0 = m.len();
+    let t = now();
+    m.retain(|_, e| *e > t);
+    let n1 = m.len();
+    let r = f(m);
+    if n0 != n1 || n1 != m.len() {
+        let _ = std::fs::write(SESS_DB, serde_json::to_string(&*m).unwrap_or_default());
+    }
+    r
+}
 static FAILS: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
 
 fn pass_db() -> Value {
@@ -193,10 +214,7 @@ fn session_ok(cookie: &str) -> bool {
         return true;
     }
     let t = cookie.split(';').find_map(|c| c.trim().strip_prefix("uta=")).unwrap_or("");
-    let mut g = SESS.lock().unwrap();
-    let m = g.get_or_insert_default();
-    m.retain(|_, t| t.elapsed() < Duration::from_secs(12 * 3600));
-    t.len() == 64 && m.contains_key(t)
+    t.len() == 64 && with_sess(|m| m.contains_key(&tok_hash(t)))
 }
 
 // ---------- panneau : serveur HTTP sur son propre port ----------
@@ -278,7 +296,7 @@ fn admin_conn(mut s: TcpStream) {
             return reply(&mut s, "401 Unauthorized", "application/json", "", &j(json!({"error": "Mot de passe incorrect"})));
         }
         let t = rand_hex(32);
-        SESS.lock().unwrap().get_or_insert_default().insert(t.clone(), Instant::now());
+        with_sess(|m| m.insert(tok_hash(&t), now() + 12 * 3600));
         println!("panneau : connexion depuis {ip}");
         let c = format!("Set-Cookie: uta={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200\r\n");
         return reply(&mut s, "200 OK", "application/json", &c, &j(json!({"ok": true, "must_change": !configured()})));
@@ -288,7 +306,7 @@ fn admin_conn(mut s: TcpStream) {
     }
     if path == "/api/logout" {
         let t = cookie.split(';').find_map(|c| c.trim().strip_prefix("uta=")).unwrap_or("").to_owned();
-        SESS.lock().unwrap().get_or_insert_default().remove(&t);
+        with_sess(|m| m.remove(&tok_hash(&t)));
         return reply(&mut s, "200 OK", "application/json", "Set-Cookie: uta=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0\r\n", &j(json!({"ok": true})));
     }
     if path == "/api/password" {

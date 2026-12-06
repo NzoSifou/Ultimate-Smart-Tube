@@ -3,6 +3,14 @@
 // le ferme quand on en sort, et choisit le bon clavier (adresse e-mail, mot de passe, chiffres).
 (() => {
   if (window.top !== window) return; // coordonnées de la fenêtre principale seulement
+  // Arrivée sur YouTube = mot de passe accepté : la page n'est jamais montrée (fond uni), le contrôleur est
+  // prévenu tout de suite (la vue se ferme, la page de liaison affiche « Récupération… ») et récupère la session.
+  if (/(^|\.)youtube\.com$/.test(location.hostname) && !/^\/signin/.test(location.pathname)) {
+    const st = document.createElement('style');
+    st.textContent = 'html{background:#0f0f0f!important}body{visibility:hidden!important}';
+    (document.head || document.documentElement).appendChild(st);
+    browser.runtime.sendMessage('yt').catch(() => {});
+  }
   const NOKB = new Set(['button', 'checkbox', 'radio', 'submit', 'reset', 'file', 'image', 'range', 'color', 'hidden']);
   const editable = e => !!e && !e.disabled && !e.readOnly &&
     (e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !NOKB.has((e.type || 'text').toLowerCase())));

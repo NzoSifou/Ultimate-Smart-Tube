@@ -32,6 +32,8 @@ WORK = "/home/container/sessions"
 USERJS = "/opt/ut/user.js"
 START = "https://accounts.google.com/ServiceLogin?service=youtube&hl=fr&continue=https%3A%2F%2Fwww.youtube.com%2F"
 MAX_AGE = 15 * 60
+# après l'arrivée sur YouTube : délai pour récupérer une session complète, sinon échec (la page revient à l'étape 2)
+YT_WAIT = 40
 
 sessions = {}  # jeton -> dict(n, procs, profile, at, last)
 
@@ -149,7 +151,7 @@ def stop(tok, why):
         except subprocess.TimeoutExpired:
             p.kill()
     shutil.rmtree(s["profile"], ignore_errors=True)
-    for f in (os.path.join(TOKENS, tok), os.path.join(KB, tok + ".json")):
+    for f in (os.path.join(TOKENS, tok), os.path.join(KB, tok + ".json"), os.path.join(KB, tok + ".yt")):
         try:
             os.remove(f)
         except OSError:
@@ -188,6 +190,21 @@ class KbHandler(hsrv.BaseHTTPRequestHandler):
 
     def do_POST(self):
         tok = self.path.partition("s=")[2].split("&")[0]
+        if self.path.startswith("/yt?"):
+            s = sessions.get(tok)
+            if s is not None and not s.get("yt"):
+                s["yt"] = time.time()
+                print(f"connexion {tok[:4]}… : arrivée sur YouTube, récupération de la session", flush=True)
+                # la vue se ferme (kb/<jeton>.yt), la page de liaison affiche « Récupération… »
+                try:
+                    with open(os.path.join(KB, tok + ".yt"), "w") as f:
+                        f.write("1")
+                except OSError:
+                    pass
+                threading.Thread(target=http, args=(f"/v1/web/ff/yt?t={tok}",), daemon=True).start()
+            self.send_response(204)
+            self.end_headers()
+            return
         n = min(int(self.headers.get("Content-Length") or 0), 8192)
         body = self.rfile.read(n)
         if tok in sessions and tok.isalnum():
@@ -250,7 +267,8 @@ def main():
             watch()
         except Exception as e:  # une erreur sur une connexion ne doit jamais arrêter le contrôleur
             print(f"contrôleur : {e}", flush=True)
-        time.sleep(2)
+        # une connexion arrivée sur YouTube : session lue plus souvent
+        time.sleep(0.5 if any(s.get("yt") for s in sessions.values()) else 2)
 
 
 def watch():
@@ -260,16 +278,22 @@ def watch():
             if now - s["at"] > MAX_AGE:
                 stop(tok, "délai dépassé")
                 continue
+            yt = s.get("yt")
+            if yt and now - yt > YT_WAIT:
+                http(f"/v1/web/ff/fail?t={tok}")
+                stop(tok, "session introuvable après la connexion")
+                continue
             # onglet fermé (plus de vue connectée depuis 6 s) avant l'envoi de la session : annulée
-            if s.get("closed_at") and now - s["closed_at"] > 6:
+            # (sauf une fois sur YouTube : la vue se ferme d'elle-même, la session est récupérée en arrière-plan)
+            if not yt and s.get("closed_at") and now - s["closed_at"] > 6:
                 http(f"/v1/web/ff/cancel?t={tok}")
                 stop(tok, "onglet fermé avant la fin de la connexion")
                 continue
             c = cookies(s["profile"])
             if c and c != s["last"]:
                 s["last"] = c
-                # laisser les redirections de la connexion se terminer (cookies complets)
-                time.sleep(4)
+                # laisser les redirections de la connexion se terminer (cookies complets) ; déjà sur YouTube : court
+                time.sleep(1 if yt else 4)
                 c = cookies(s["profile"]) or c
                 r = http("/v1/web/push", c, {"X-UT-Session": tok})
                 if r.startswith("ok"):

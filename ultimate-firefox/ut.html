@@ -20,7 +20,7 @@ const q = new URLSearchParams(location.search);
 const url = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/' + (q.get('path') || 'websockify');
 const m = document.getElementById('m'), cb = document.getElementById('cb');
 const CTRL = 0xffe3, RET = 0xff0d;
-let rfb = null, seen = false, tries = 0, pasting = false, visH = 0;
+let rfb = null, seen = false, tries = 0, pasting = false, visH = 0, ytDone = false;
 // téléphone (demandé par la page de liaison) : écran de Firefox en pixels réels (taille CSS × densité), réduit à
 // l'affichage par noVNC ; Firefox utilise la même densité, la page garde donc la largeur du téléphone et reste nette
 const MOB = q.get('mob') === '1';
@@ -51,6 +51,7 @@ function go() {
   }
   rfb.addEventListener('connect', () => { seen = true; m.style.display = 'none'; if (TOUCH) { touchMode(); kbPoll(); } else rfb.focus(); });
   rfb.addEventListener('disconnect', () => {
+    if (ytDone) return;
     m.style.display = 'grid';
     if (seen) {
       // Firefox fermé après la connexion : retour à la page de liaison, qui affiche le résultat
@@ -211,6 +212,27 @@ document.addEventListener('dblclick', e => { if (TOUCH) e.preventDefault(); }, {
 const ki = document.getElementById('ki');
 const TOK = ((q.get('path') || '').split('token=')[1] || '').replace(/[^A-Za-z0-9]/g, '');
 let kv = '', kst = { f: 0, t: '', r: [] }, kn = 0;
+// mot de passe accepté (Firefox arrivé sur YouTube, kb/<jeton>.yt) : la page YouTube n'est pas montrée, la vue se
+// ferme et rend la main à la page de liaison, qui affiche la récupération de la session
+(async () => {
+  if (!TOK) return;
+  for (let i = 0; i < 4000; i++) {
+    try {
+      const r = await fetch('kb/' + TOK + '.yt?' + i, { cache: 'no-store' });
+      if (r.ok) {
+        ytDone = true;
+        document.getElementById('s').style.visibility = 'hidden';
+        m.style.display = 'grid';
+        m.textContent = 'Connexion réussie : récupération des informations du compte…';
+        try { window.opener && window.opener.focus(); } catch (e) {}
+        try { if (rfb) rfb.disconnect(); } catch (e) {}
+        setTimeout(() => window.close(), 150);
+        return;
+      }
+    } catch (e) {}
+    await new Promise(res => setTimeout(res, 250));
+  }
+})();
 // point de l'écran (px CSS de la vue) -> px CSS de la fenêtre de Firefox
 function fieldAt(cx, cy) {
   if (!rfb || !rfb._fbWidth) return null;
