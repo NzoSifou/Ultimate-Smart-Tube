@@ -64,6 +64,13 @@ pub struct Shelf {
 }
 
 static CACHE: Mutex<Option<HashMap<String, (Instant, Arc<Vec<Shelf>>)>>> = Mutex::new(None);
+/// Message de l'accueil quand YouTube n'y propose aucune vidéo (compte neuf) : (titre, texte).
+static NUDGE: Mutex<Option<HashMap<String, Option<(String, String)>>>> = Mutex::new(None);
+
+/// Message de YouTube pour un accueil vide (compte neuf), s'il y en a un.
+pub fn nudge(acct: &str) -> Option<(String, String)> {
+    NUDGE.lock().unwrap().as_ref().and_then(|m| m.get(acct).cloned()).flatten()
+}
 
 fn text(v: &Value) -> String {
     if let Some(s) = v["simpleText"].as_str() {
@@ -795,10 +802,9 @@ fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
     let v = browse(&tok, json!({"context": ctx(), "browseId": "default"}))?;
     let logged = v["responseContext"]["serviceTrackingParams"].to_string().contains("logged_in\",\"value\":\"1");
     let (mut rows, mut sec) = shelves(&v);
-    if rows.is_empty() {
-        // accueil vide (compte neuf, historique désactivé…) : réponse gardée pour l'analyse
-        let _ = std::fs::write("data/home_vide.json", v.to_string());
-    }
+    // accueil sans vidéos (compte neuf) : message de YouTube (« Faites des recherches pour commencer »)
+    let nudge = find(&v, "feedNudgeRenderer").map(|n| (text(&n["title"]), text(&n["subtitle"]))).filter(|n| !n.0.is_empty());
+    NUDGE.lock().unwrap().get_or_insert_default().insert(a.id.clone(), nudge);
     save_menus(a);
     // rangées suivantes (comme en faisant défiler l'accueil)
     for _ in 0..MAX_PAGES {

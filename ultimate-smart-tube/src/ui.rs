@@ -24,6 +24,8 @@ pub enum Ev {
     LongOk,
     Subs(Vec<Item>, bool),
     Home(Vec<Row>, bool),
+    /// accueil sans vidéos (compte neuf) : message de YouTube (titre, texte)
+    HomeNudge(Option<(String, String)>),
     HomeErr(String),
     Login(String, String),
     Thumb(String, i32, i32, Vec<u8>),
@@ -551,6 +553,14 @@ fn parse_home_more(s: &str) -> Vec<(String, String)> {
     v
 }
 
+/// « n TAB titre TAB texte » : accueil sans vidéos (compte neuf), message de YouTube.
+fn parse_nudge(s: &str) -> Option<(String, String)> {
+    s.lines().find_map(|l| l.strip_prefix("n\t")).map(|l| {
+        let (t, d) = l.split_once('\t').unwrap_or((l, ""));
+        (t.to_owned(), d.to_owned())
+    })
+}
+
 fn parse_home(s: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     for l in s.lines() {
@@ -596,6 +606,7 @@ fn boot(c: Cfg, bg: u64) {
         send(Ev::SubsPage(yt::parse_subs_page(&s)));
     }
     if let Ok(s) = std::fs::read_to_string(&fh) {
+        send(Ev::HomeNudge(parse_nudge(&s)));
         send(Ev::Home(parse_home(&s), false));
     }
     if let Ok(s) = std::fs::read_to_string(&fs) {
@@ -663,6 +674,7 @@ fn boot(c: Cfg, bg: u64) {
                 let s = String::from_utf8_lossy(&b);
                 let _ = std::fs::write(&fh, s.as_bytes());
                 send(Ev::HomeMore(parse_home_more(&s), None));
+                send(Ev::HomeNudge(parse_nudge(&s)));
                 send(Ev::Home(parse_home(&s), true));
             }
             Err(e) => send(Ev::HomeErr(e)),
@@ -1249,6 +1261,8 @@ struct St {
     hpaused: bool,
     hist_act: Option<Instant>,
     subs_none: bool,
+    /// accueil sans vidéos (compte neuf) : message de YouTube au lieu du squelette
+    home_nudge: Option<(String, String)>,
     hfdrop: Option<usize>,
     /// page de playlist : bouton sélectionné à gauche (0 : la liste a la main, 1 : boucle, 2 : description)
     plbtn: u8,
@@ -2311,6 +2325,11 @@ impl St {
         if self.playing.is_some() || (self.reel && (self.replay.is_some() || self.pending_play.is_some())) {
             return self.key_play(k);
         }
+        // accueil vide d'un compte neuf : OK lance la recherche (comme le bouton de YouTube)
+        if matches!(k, 23 | 66 | 96) && self.tab == 0 && !self.rail && self.hbar == 0 && self.home.is_empty() && self.home_nudge.is_some() && self.playing.is_none() {
+            self.open_search();
+            return true;
+        }
         let n = self.rows().len();
         if self.tab == 2 {
             return self.key_channel(k);
@@ -2839,6 +2858,9 @@ impl St {
         if empty && self.tab == 1 && self.subs_none && !subs_page {
             // aucun abonnement : message au lieu du squelette
             self.draw_empty(gl, (X0 + sx + 1920.0) / 2.0 - 40.0, 600.0, ic::SUBSCRIPTIONS, "Aucun abonnement pour l'instant", "Abonnez-vous à des chaînes : leurs nouvelles vidéos s'afficheront ici.");
+        } else if let (true, 0, false, Some((t, d))) = (empty, self.tab, subs_page, &self.home_nudge) {
+            // compte neuf : YouTube ne propose encore rien (« Faites des recherches pour commencer »)
+            self.draw_empty(gl, (X0 + sx + 1920.0) / 2.0 - 40.0, 600.0, ic::SEARCH, t, &format!("{d} OK : lancer la recherche."));
         } else if empty && matches!(self.tab, 0 | 1) && !subs_page {
             self.draw_skeleton(gl, X0 + sx, TY, 1.0, 2);
         }
@@ -3587,6 +3609,7 @@ fn new_st(c: Cfg) -> St {
         hpaused: false,
         hist_act: None,
         subs_none: false,
+        home_nudge: None,
         hfdrop: None,
         plbtn: 0,
         pl_loop: false,
@@ -4217,9 +4240,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     dirty = true;
                 }
                 Ev::WebExpired(e) => {
+                    // pas de message : le point rouge des Paramètres (menu de gauche) suffit
                     if !st.web_bad {
                         st.web_bad = true;
-                        st.toast(format!("Historique YouTube : session expirée ({e}), reliez-la dans les Paramètres"));
+                        println!("historique : session web expirée ({e})");
                         dirty = true;
                     }
                 }
@@ -4372,6 +4396,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if st.hist_act.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
                         st.hpaused = p;
                     }
+                    dirty = true;
+                }
+                Ev::HomeNudge(n) => {
+                    st.home_nudge = n;
                     dirty = true;
                 }
                 Ev::SubsNone(n) => {
@@ -4941,6 +4969,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             && st.login.is_none()
             && matches!(st.tab, 0 | 1 | 4)
             && !(st.tab == 1 && st.subs_none)
+            && !(st.tab == 0 && st.home_nudge.is_some())
             && st.rows().is_empty()
             && (st.tab != 4 || st.lstack.last().is_some_and(|p| p.loading));
         if !empty {

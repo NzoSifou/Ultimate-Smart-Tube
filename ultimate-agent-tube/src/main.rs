@@ -262,6 +262,12 @@ fn home(q: &HashMap<&str, &str>) -> Result<String, String> {
             o.push_str(&format!("S\t{}\n", sh.more));
         }
     }
+    // aucune vidéo (compte neuf) : « n TAB titre TAB texte », message affiché à la place des rangées
+    if v.is_empty() {
+        if let Some((t, s)) = home::nudge(&a.id) {
+            o.push_str(&format!("n\t{}\t{}\n", clean(&t), clean(&s)));
+        }
+    }
     println!("home dev={d} « {} » : {} rangées ({} ms)", a.name, v.len(), t.elapsed().as_millis());
     Ok(o)
 }
