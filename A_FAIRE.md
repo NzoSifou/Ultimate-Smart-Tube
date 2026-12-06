@@ -695,8 +695,9 @@ Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien
 - [x] Panneau en **mode test** (`panel_open = 1` ajouté à data/server.txt le 3 déc. à la demande de l'utilisateur, la
   saisie au clavier ne marchant pas dans le navigateur intégré) : joint par un tunnel SSH
   (`ssh -L 47821:172.18.0.3:47821 …`, http://localhost:47821).
-- [ ] **Retirer `panel_open = 1`** de data/server.txt (puis redémarrer) une fois les tests finis, et changer le mot de
-  passe du panneau (par l'utilisateur).
+- [x] `panel_open = 1` retiré (6 déc.) ; la saisie du mot de passe était bloquée par la page elle-même
+  (`onkeydown` renvoyait false hors Entrée), corrigé et vérifié.
+- [ ] Changer le mot de passe du panneau (par l'utilisateur).
 - [ ] Pelican : allocation 47821 ajoutée (réseau local).
 - [ ] Paramètres › Serveur : un seul champ ; adresse locale → Tester → Valider, sans demande d'accès.
 - [ ] Adresse publique `https://…` → Tester → « Demander l'accès » → prénom → demande visible dans le panneau ;
