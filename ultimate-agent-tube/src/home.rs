@@ -795,6 +795,10 @@ fn fetch(a: &Acct) -> Result<Vec<Shelf>, String> {
     let v = browse(&tok, json!({"context": ctx(), "browseId": "default"}))?;
     let logged = v["responseContext"]["serviceTrackingParams"].to_string().contains("logged_in\",\"value\":\"1");
     let (mut rows, mut sec) = shelves(&v);
+    if rows.is_empty() {
+        // accueil vide (compte neuf, historique désactivé…) : réponse gardée pour l'analyse
+        let _ = std::fs::write("data/home_vide.json", v.to_string());
+    }
     save_menus(a);
     // rangées suivantes (comme en faisant défiler l'accueil)
     for _ in 0..MAX_PAGES {
