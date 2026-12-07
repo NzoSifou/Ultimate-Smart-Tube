@@ -104,8 +104,6 @@ sections.
 
 - [x] Fait le 7 déc. (Paramètres › DNS : « Google chiffré » et « Cloudflare chiffré », DNS sur TLS avec connexion gardée ; mesuré sur la Xiaomi : système 21-23 ms à froid puis 1-4 ms grâce au cache d'Android, chiffré ~100 ms la 1re fois puis 8-30 ms → le DNS du système reste le défaut) : **DNS chiffré** (28 nov.) : réglage « DNS normal / DNS chiffré » ; mesurer les deux, le plus rapide par défaut,
   l'autre en secours dans les Paramètres.
-- [ ] **Pile réseau** (28 nov.) : réglage « notre pile (HTTP/1.1) / protocole récent (HTTP/2 ou QUIC) » vers
-  googlevideo ; mesurer, le plus rapide par défaut, l'autre en secours.
 - [ ] **Home Assistant** (28 nov.) : voulu dans l'appli, mais pas sous la forme actuelle (webhook / commandes) ; à
   repenser avec l'utilisateur ; pas pour la v1 (releases suivantes).
 
