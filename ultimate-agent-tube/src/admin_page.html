@@ -118,6 +118,11 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || 'erreur');
   return j;
 }
+// copie : API du presse-papiers (HTTPS seulement), sinon zone de texte et execCommand (panneau en HTTP local)
+function copyText(t) {
+  const old = () => { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (_) { } a.remove(); toast(ok ? 'Code copié' : 'Copie impossible : sélectionnez le code à la main'); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(() => toast('Code copié'), old); else old();
+}
 let toastT;
 function toast(t) { clearTimeout(toastT); $('#toastw').innerHTML = `<div id="toast">${esc(t)}</div>`; toastT = setTimeout(() => $('#toastw').innerHTML = '', 2400); }
 const ago = t => { if (!t) return '—'; const s = Math.floor(Date.now() / 1000) - t; return s < 120 ? "à l'instant" : s < 7200 ? `il y a ${Math.floor(s / 60)} min` : s < 172800 ? `il y a ${Math.floor(s / 3600)} h` : 'le ' + new Date(t * 1000).toLocaleDateString('fr-FR'); };
@@ -433,7 +438,7 @@ function vTvDetail() {
     <div style="flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:6px">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${step ? `<span style="height:22px;padding:0 10px;border-radius:999px;background:rgba(62,166,255,0.16);color:#8cc8ff;font-size:12px;font-weight:700;display:flex;align-items:center">${step}</span>` : ''}<span style="font-size:16px;font-weight:700">${title}</span></div>
       <div style="font-size:14px;color:#aaa;line-height:1.5">Sur cet ordinateur ou un téléphone, ouvrez <a href="${esc(href)}" target="_blank" rel="noopener" style="font-weight:600">${esc(url.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a> et saisissez ce code.</div></div>
-    <button class="mono" title="Copier le code" data-k="${on(() => { navigator.clipboard?.writeText(code); toast('Code copié'); })}" style="height:56px;padding:0 20px;border-radius:12px;border:1px dashed #3a3a3a;background:#0f0f0f;color:#f1f1f1;font-size:26px;font-weight:500;letter-spacing:4px;cursor:pointer;display:flex;align-items:center;gap:12px;flex:0 0 auto">${esc(code)}${I('content_copy', 20, 'color:#717171;letter-spacing:0')}</button></div>`;
+    <button class="mono" title="Copier le code" data-k="${on(() => { copyText(code); })}" style="height:56px;padding:0 20px;border-radius:12px;border:1px dashed #3a3a3a;background:#0f0f0f;color:#f1f1f1;font-size:26px;font-weight:500;letter-spacing:4px;cursor:pointer;display:flex;align-items:center;gap:12px;flex:0 0 auto">${esc(code)}${I('content_copy', 20, 'color:#717171;letter-spacing:0')}</button></div>`;
   if (st.login && st.login.code) h += pairBox('Étape 1 sur 2', "Ajout d'un compte : connexion Google", st.login.url, st.login.url, st.login.code);
   else if (st.link && st.link.code) h += pairBox(st.link.step ? 'Étape 2 sur 2' : '', 'Lier la session web (historique YouTube)', st.link.url, st.link.url.replace(/\/$/, '') + '/link?code=' + encodeURIComponent(st.link.code), st.link.code.length === 6 ? st.link.code.slice(0, 3) + '-' + st.link.code.slice(3) : st.link.code);
   h += `<div style="background:#1a1a1a;border-radius:16px;padding:20px 24px;display:flex;flex-direction:column;gap:16px">
