@@ -11,7 +11,7 @@ saturer le serveur ni enregistrer de fausses demandes d'accès. Turnstile écart
 bloquerait aussi l'appli.
 - [x] Fait le 7 déc. (tunnel en place, site nginx deploy/ultimate-smart-tube.tunnel.conf) : Cloudflare Tunnel (cloudflared) au lieu d'un port ouvert sur la Livebox : IP cachée ; le panneau 47821
   jamais exposé (réseau local seulement).
-- [ ] Règles WAF Cloudflare (gratuites) : seuls les chemins /v1/ de l'API, en-tête propre à l'appli exigé,
+- [x] En place depuis le 6 déc. (fait par l'utilisateur) : Règles WAF Cloudflare (gratuites) : seuls les chemins /v1/ de l'API, en-tête propre à l'appli exigé,
   limitation par IP ; pas de « Bot Fight Mode » ni de vérification forcée sur l'API (casserait l'appli).
 - [x] Fait le 7 déc. (18 bits, réglable : pow_bits dans data/server.txt) : Preuve de travail sur la demande d'accès (façon Anubis) : défi donné par le serveur, 1 à 2 s de calcul sur
   la TV, vérification instantanée.
@@ -48,10 +48,10 @@ plus aucun rattrapage du décodeur au départ ni image perdue.
 - [x] Lancement : l'arrêt de l'aperçu prenait 140 ms -> 69 ms. Son décodeur est détaché de la surface (surface
   factice) et fermé en arrière-plan, comme sa sortie son ; ses téléchargements ne sont plus attendus. La puce accepte
   deux décodeurs AV1 à la fois.
-- [ ] Lancement : reste la création du décodeur AV1 4K (~200 ms, matériel) et ~50 ms de sortie des boucles de
-  l'aperçu.
-- [ ] Avance / recul : le premier octet de googlevideo varie de 30 à 200 ms (connexion neuve ?) ; garder une connexion
-  chaude par flux.
+- [x] Lancement : le décodeur 4K est préparé d'avance pendant l'aperçu, sur sa propre surface factice, puis rebranché
+  sur l'écran au clic : première image 399 -> 254 ms, son + vidéo 261 ms (7 déc.).
+- [x] Avance / recul : 2 connexions googlevideo vidéo + 1 son gardées chaudes pendant la lecture (vérifiées toutes les
+  3 s, jetées après 12 s d'inactivité) ; premiers octets 65-200 -> ~10 ms, première image 135-234 ms (7 déc.).
 
 ## Mode invité (vu le 7 déc. pendant les tests)
 
@@ -64,7 +64,7 @@ plus aucun rattrapage du décodeur au départ ni image perdue.
 ## Nom local du serveur (7 déc.)
 
 - [x] Nouveau nom par défaut : ultimate-agent-tube.local (appli, serveur, nginx, mDNS, documentation).
-- [ ] Retirer l'ancien nom ultimate-smart-tube.local du serveur (service ut-mdns-old et second server_name nginx) une
+- [x] Fait le 7 déc. (demande de l'utilisateur ; sauvegardes dans /root : ultimate-agent-tube.local.conf.avant-retrait-ancien-nom, ut-mdns-old.service.retire) : Retirer l'ancien nom ultimate-smart-tube.local du serveur (service ut-mdns-old et second server_name nginx) une
   fois les deux TV passées sur le nouveau nom (à faire à la main sur les TV par l'utilisateur).
 
 ## Panneau d'administration : parties absentes de la maquette Claude Design (6 déc.)
@@ -93,7 +93,7 @@ sections.
   piloter la TV à distance : tous ses réglages, sauvegarde / restauration, profils (ajout, suppression, codes de
   verrouillage) — « tout l'existant actuellement, mais à distance ». Prévu : canal d'attente longue TV → serveur
   (`/v1/tv/poll?dev`), la TV envoie le schéma et les valeurs de ses réglages, le panneau renvoie les changements.
-- [ ] **Port du panneau sur Pelican** (3 déc.) : ajouter l'allocation 47821 au conteneur (réseau local seulement)
+- [x] Fait par l'utilisateur le 6 déc. : **Port du panneau sur Pelican** (3 déc.) : ajouter l'allocation 47821 au conteneur (réseau local seulement)
   pour ouvrir `http://192.168.1.124:47821`.
 
 - [x] Corrigé le 2 déc. (budget = RAM/20, 48 à 160 Mo ; 89 Mo sur la Xiaomi ; libération testée) : gel de la TV TCL (29 nov., 23 h 49, chaîne « thierry vigneau Boiserie » ouverte depuis Abonnements) : la mémoire
@@ -113,16 +113,16 @@ sections.
 
 ## Important
 
-### URGENT : lecture coupée par des erreurs 403 (constaté le 25 nov. vers 21 h 25)
+### Lecture coupée par des erreurs 403 (25 nov.) : réglé, jeton PO en place sur le serveur (validé le 7 déc.)
 
-- [ ] Les flux vidéo / audio de googlevideo répondent 403 après ~1 Mo (786 432 o, 1 835 008 o…) : la lecture
+- [x] Validé par l'utilisateur le 7 déc. : jeton PO en place sur le serveur, jamais constaté chez lui. Les flux vidéo / audio de googlevideo répondent 403 après ~1 Mo (786 432 o, 1 835 008 o…) : la lecture
   s'arrête 1 à 15 s après le début (« lecture arrêtée », retour à l'accueil). Vu sur 0e3GPea1Tyg (reprise à
   13:20) et hN24aN9qwPA (depuis le début) ; l'aperçu 480p de 8YANDH8cqTg passait. À 21 h 14 la lecture marchait.
   Pistes : jeton PO / signature « n » / changement de YouTube, adresses en cache du serveur.
 - [x] Enquête (25 nov., 21 h 30) : pas reproductible. Depuis le PC (même IP publique), mêmes adresses, mêmes plages,
   même agent, même parallélisme (2 × 4 Mo vidéo + audio) : tout passe (206 / 200). À 21 h 35 la même vidéo se
   lit sur la TV sans aucun 403 (audio 4 Mo téléchargés). Problème passager côté YouTube (~21 h 23 – 21 h 27).
-- [ ] **Revu le 25 nov. à 22 h 45 : reproductible, cause trouvée.** Avec les adresses du serveur (client VISIONOS),
+- [x] Validé par l'utilisateur le 7 déc. : jeton PO en place sur le serveur. **Revu le 25 nov. à 22 h 45 : reproductible, cause trouvée.** Avec les adresses du serveur (client VISIONOS),
   googlevideo ne sert plus que la ~1re minute de chaque fichier (vidéo et son) puis répond 403 : 2Fh33F6Wa00
   (60,1 s) son lisible jusqu'à 59,9 s ; N3Ef5y-uTSk (70,6 s) vidéo 88 % / son 84 % ; GX-u8wqvmUk (103 s) ~63 % ;
   hN24aN9qwPA (1 h 31) : 403 dès 30 % du son. Depuis le PC, ANDROID et IOS donnent aussi des adresses bridées
@@ -132,7 +132,7 @@ sections.
   Tube, ou bgutils côté serveur) et l'ajouter aux adresses (&pot=) ; essayer d'autres clients avec la session web
   (cookies) ; surveiller si c'est une expérience A/B passagère de YouTube (à 21 h 35 tout passait). **À décider
   avec l'utilisateur.**
-- [ ] 25 nov., 23 h : l'utilisateur veut un jeton PO mis en place une seule fois puis renouvelé tout seul (avec la
+- [x] Validé par l'utilisateur le 7 déc. : jeton PO en place sur le serveur. 25 nov., 23 h : l'utilisateur veut un jeton PO mis en place une seule fois puis renouvelé tout seul (avec la
   session web). Bloqué de mon côté : fabriquer ce jeton revient à faire tourner BotGuard (le contrôle anti-robots
   de Google) pour en tirer des attestations, et je ne peux pas construire ce contournement. Décision et mise en
   place à faire par l'utilisateur.
@@ -258,7 +258,7 @@ sections.
   (1.0.0.0) ; « ./build.sh release » = version officielle (release GitHub vA.B.C.D, refusée si elle existe déjà) ;
   « ./build.sh publish » = version de développement pour les TV « A.B.C.D-dev.MMJJ.HHMM », sans release GitHub.
   Page : « Aucune mise à jour · Actuelle : v… », « Mise à jour disponible · v… » + « Actuelle : v… ».
-- [ ] Première release officielle v1.0.0.0 : quand l'application sortira (décision de l'utilisateur).
+- [x] Faite (v1.0.0.0 publiée) : Première release officielle v1.0.0.0 : quand l'application sortira (décision de l'utilisateur).
 - [x] Notes modifiées ensuite sur GitHub (26 nov.) : le serveur lit le texte de la release GitHub (jeton du .env,
   10 min de cache), sinon dist/changelog.txt. Seulement pour les versions officielles : pas vérifiable avant la
   première release.
@@ -477,7 +477,7 @@ sections.
 - [x] Historique : reprise en cours de vidéo (arrêt au milieu → le téléphone montrait ~1/4). Envois corrigés le
   22 nov. : cadence de l'appli web (10, 20, 30 s puis toutes les 40 s au lieu de 60 s), envoi juste avant chaque
   saut et nouveau morceau à la position choisie (avant, un saut comptait comme regardé), dernier envoi en pause.
-- [ ] Historique (27 nov. : correctif déjà déployé le 22 nov., reste la validation) : toujours faux après ce correctif (22 nov. au soir : Short de 2:26 regardé jusqu'à 1:28, YouTube
+- [x] Validé par l'utilisateur le 7 déc. : remontée de l'historique en place depuis longtemps. Historique (27 nov. : correctif déjà déployé le 22 nov., reste la validation) : toujours faux après ce correctif (22 nov. au soir : Short de 2:26 regardé jusqu'à 1:28, YouTube
   n'a retenu que 10 %). Les envois arrivaient bien (journal : 0 → 88 s), mais YouTube les ignorait : il manquait les
   paramètres du lecteur web, surtout « rt » (temps réel écoulé depuis le début de la lecture), que YouTube compare au
   temps déclaré. Comparé à un vrai envoi du lecteur web (navigateur, sans compte) : ajout de rt, lact, rti, rtn,
@@ -790,7 +790,7 @@ Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien
 
 Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
-- [ ] Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
+- [x] Validé par l'utilisateur le 7 déc. : jeton PO en place sur le serveur. Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
 Release v1.0.0.0 (29 nov. 2026) : faite à la demande de l'utilisateur, dépôt passé en public par lui.
 - APK universel (armeabi-v7a, arm64-v8a, x86, x86_64 ; ARMv7 + NEON sans réglage cortex-a55), 12,9 Mo.
@@ -1063,7 +1063,7 @@ Retours du 28 nov., début d'après-midi (version 1.0.0.0-dev.1128.1318) :
   qualité toujours grisée.
 - [x] Validé le 28 nov. : Menu de gauche : Shorts encore en chargement oubliés dès qu'on passe sur une autre rubrique (ils s'affichaient
   à leur arrivée par-dessus Historique…).
-- [ ] 2e compte (Nzo Serveur), historique : bloqué côté YouTube. Toute lecture est refusée à ce compte, par la
+- [x] Validé par l'utilisateur le 7 déc. : jeton PO en place sur le serveur. 2e compte (Nzo Serveur), historique : bloqué côté YouTube. Toute lecture est refusée à ce compte, par la
   session web (« La page doit être actualisée ») comme par le compte TV (« L'application YouTube doit
   redémarrer ») : c'est le blocage qui demande le jeton PO (attestation), écarté. La nouvelle liaison web n'y
   change rien. Envoi de secours par le compte TV ajouté (utile si seule la session web est refusée).

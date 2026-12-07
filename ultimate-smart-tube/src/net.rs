@@ -211,21 +211,31 @@ pub fn param<'a>(url: &'a str, k: &str) -> Option<&'a str> {
     q.split('&').find_map(|kv| kv.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
 }
 
-/// Connexions TLS ouvertes d'avance (préchargement) et réutilisées au clic.
-static POOL: std::sync::Mutex<Vec<Conn>> = std::sync::Mutex::new(Vec::new());
+/// Connexions TLS ouvertes d'avance (préchargement, lecture en cours) et réutilisées au clic ou à une avance /
+/// recul : (connexion, mise en réserve). Plus de 12 s sans servir, elle a pu être fermée par YouTube : écartée.
+static POOL: std::sync::Mutex<Vec<(Conn, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+const POOL_AGE: std::time::Duration = std::time::Duration::from_secs(12);
 
 pub fn pool_take(host: &str) -> Option<Conn> {
     let mut g = POOL.lock().unwrap();
-    let i = g.iter().position(|c| c.host == host)?;
-    Some(g.swap_remove(i))
+    g.retain(|x| x.1.elapsed() < POOL_AGE);
+    // la plus récente d'abord (la plus sûrement encore ouverte)
+    let i = g.iter().rposition(|c| c.0.host == host)?;
+    Some(g.remove(i).0)
 }
 
 pub fn pool_put(c: Conn) {
     let mut g = POOL.lock().unwrap();
-    if g.len() >= 4 {
+    g.retain(|x| x.1.elapsed() < POOL_AGE);
+    if g.len() >= 6 {
         g.remove(0);
     }
-    g.push(c);
+    g.push((c, std::time::Instant::now()));
+}
+
+/// Connexions en réserve vers `host` encore fraîches dans `margin` (elles le seront au moins jusque-là).
+pub fn pool_fresh(host: &str, margin: std::time::Duration) -> usize {
+    POOL.lock().unwrap().iter().filter(|x| x.0.host == host && x.1.elapsed() + margin < POOL_AGE).count()
 }
 
 /// Résultat d'une résolution : URL des flux + codec et taille de la vidéo (pour préparer le décodeur).

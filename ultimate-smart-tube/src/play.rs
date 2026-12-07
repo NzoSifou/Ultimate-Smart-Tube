@@ -505,6 +505,40 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
             break;
         }
     }
+    // fin normale (fichier entier, réponse lue jusqu'au bout) : connexion rendue à la réserve, pour une avance / recul
+    // (sinon, coupée en plein bloc par un saut, elle n'est plus réutilisable)
+    if !p.dead() && !sh.dead.load(Relaxed) {
+        if let Some(c) = c {
+            net::pool_put(c);
+        }
+    }
+}
+
+/// Lecture en cours : connexions ouvertes d'avance vers les serveurs des flux (2 vidéo, 1 son), renouvelées avant
+/// d'être trop vieilles ; une avance / recul en prend une au lieu d'ouvrir une connexion TLS (30 à 200 ms).
+static KEEP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn keep_conns(v: &str, a: &str) {
+    let id = KEEP_ID.fetch_add(1, Relaxed) + 1;
+    if v.contains("&live=1") {
+        return;
+    }
+    let (hv, ha) = (net::split(v).0, net::split(a).0);
+    std::thread::spawn(move || {
+        // pas pendant le démarrage (les téléchargements ouvrent déjà les leurs)
+        sleep(Duration::from_secs(3));
+        while !STOP.load(Relaxed) && KEEP_ID.load(Relaxed) == id {
+            for (h, n) in [(&hv, 2), (&ha, 1)] {
+                // fraîche encore au moins 4 s (le prochain passage)
+                for _ in net::pool_fresh(h, Duration::from_secs(4))..n {
+                    match net::Conn::open(h) {
+                        Ok(c) if !STOP.load(Relaxed) && KEEP_ID.load(Relaxed) == id => net::pool_put(c),
+                        _ => break,
+                    }
+                }
+            }
+            sleep(Duration::from_secs(3));
+        }
+    });
 }
 
 /// Direct : premier segment commun à la vidéo et à l'audio (pour qu'elles restent synchrones).
@@ -926,8 +960,10 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
     Some((s, dm, mime, w, h, csd))
 }
 
-/// Décodeur vidéo préparé d'avance (focus sur une miniature) : (mime, largeur, hauteur, décodeur).
-static WARM: Mutex<Option<(String, i32, i32, usize)>> = Mutex::new(None);
+/// Décodeur vidéo préparé d'avance (focus sur une miniature) : (mime, largeur, hauteur, décodeur, lecteur d'images
+/// factice sur lequel il est branché). Il ne prend pas la surface vidéo : l'aperçu (qui l'occupe) ne le détruit plus,
+/// et au clic il y est rebranché (setOutputSurface) au lieu d'être créé (~200 ms en AV1 4K).
+static WARM: Mutex<Option<(String, i32, i32, usize, usize)>> = Mutex::new(None);
 /// HDR de la vidéo à lire (0 SDR, 1 PQ, 2 HLG) : transmis au décodeur, qui bascule l'écran en HDR.
 pub static VCOLOR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 /// Débuts de flux préchargés : (url vidéo, octets vidéo, octets audio), les plus récents à la fin.
@@ -935,10 +971,41 @@ static PRE: Mutex<Vec<(String, Arc<Vec<u8>>, Arc<Vec<u8>>)>> = Mutex::new(Vec::n
 const PRE_V: u64 = 1 << 20;
 const PRE_A: u64 = 64 << 10;
 
-/// Prépare le décodeur vidéo (créé, configuré sur la surface, démarré) pour la vidéo sélectionnée.
+/// Lecteur d'images factice (surface jamais lue) : (lecteur, sa surface). `max` images : le décodeur prévoit d'après
+/// elle le nombre de tampons retenus par la surface ; 2 (il en retient 3) couvre la surface vidéo (2), qu'il rejoindra.
+fn reader(max: i32) -> Option<(usize, usize)> {
+    unsafe {
+        let mut r = null_mut();
+        // AIMAGE_FORMAT_PRIVATE (format interne du décodeur), usage GPU_SAMPLED_IMAGE (exigé avec PRIVATE)
+        let e = AImageReader_newWithUsage(16, 16, 0x22, 0x100, max, &mut r);
+        if e != 0 || r.is_null() {
+            l!("surface factice : AImageReader_newWithUsage {e}");
+            return None;
+        }
+        let mut w = null_mut();
+        if AImageReader_getWindow(r, &mut w) != 0 || w.is_null() {
+            AImageReader_delete(r);
+            return None;
+        }
+        Some((r as usize, w as usize))
+    }
+}
+
+/// Fermeture d'un décodeur préparé et de son lecteur factice (en arrière-plan : ~150 ms en AV1).
+fn free_warm(c: usize, r: usize) {
+    std::thread::spawn(move || unsafe {
+        AMediaCodec_stop(c as _);
+        AMediaCodec_delete(c as _);
+        if r != 0 {
+            AImageReader_delete(r as _);
+        }
+    });
+}
+
+/// Prépare le décodeur vidéo (créé, configuré sur une surface factice, démarré) pour la vidéo sélectionnée.
 /// H.264 exclu : sa configuration (SPS/PPS) n'existe que dans le fichier.
-pub fn warm(mime: &str, w: i32, h: i32, col: i32, win: usize) {
-    if mime == "video/avc" || w <= 0 || win == 0 {
+pub fn warm(mime: &str, w: i32, h: i32, col: i32, _win: usize) {
+    if mime == "video/avc" || w <= 0 {
         return;
     }
     let key = format!("{mime}#{col}");
@@ -946,36 +1013,48 @@ pub fn warm(mime: &str, w: i32, h: i32, col: i32, win: usize) {
     if g.as_ref().is_some_and(|x| x.0 == key && x.1 == w && x.2 == h) {
         return;
     }
-    if let Some((.., c)) = g.take() {
-        unsafe {
-            AMediaCodec_stop(c as _);
-            AMediaCodec_delete(c as _);
-        }
+    if let Some((.., c, r)) = g.take() {
+        free_warm(c, r);
     }
+    let Some((r, rw)) = reader(2) else { return };
     let t = now_ns();
-    if let Some(c) = unsafe { codec(mime, w, h, &[], (0, 0), win as *mut ANativeWindow, 0, col) } {
-        l!("décodeur {mime} {w}x{h}{} préparé d'avance en {} ms", if col > 0 { " HDR" } else { "" }, (now_ns() - t) / 1_000_000);
-        *g = Some((key, w, h, c as usize));
-    }
-}
-
-/// Libère le décodeur préparé (la surface ne peut avoir qu'un décodeur à la fois).
-pub fn drop_warm() {
-    if let Some((.., c)) = WARM.lock().unwrap().take() {
-        unsafe {
-            AMediaCodec_stop(c as _);
-            AMediaCodec_delete(c as _);
+    match unsafe { codec(mime, w, h, &[], (0, 0), rw as *mut ANativeWindow, 0, col) } {
+        Some(c) => {
+            l!("décodeur {mime} {w}x{h}{} préparé d'avance en {} ms", if col > 0 { " HDR" } else { "" }, (now_ns() - t) / 1_000_000);
+            *g = Some((key, w, h, c as usize, r));
         }
+        None => unsafe { AImageReader_delete(r as _) },
     }
 }
 
-fn take_warm(mime: &str, w: i32, h: i32) -> Option<*mut AMediaCodec> {
+/// Libère le décodeur préparé.
+pub fn drop_warm() {
+    if let Some((.., c, r)) = WARM.lock().unwrap().take() {
+        free_warm(c, r);
+    }
+}
+
+/// Décodeur préparé pour cette vidéo, rebranché sur la surface vidéo `win` ; None : à créer.
+fn take_warm(mime: &str, w: i32, h: i32, win: usize) -> Option<*mut AMediaCodec> {
     let key = format!("{mime}#{}", VCOLOR.load(Relaxed));
     let mut g = WARM.lock().unwrap();
-    if g.as_ref().is_some_and(|x| x.0 == key && x.1 == w && x.2 == h) {
-        return g.take().map(|x| x.3 as *mut AMediaCodec);
+    if !g.as_ref().is_some_and(|x| x.0 == key && x.1 == w && x.2 == h) {
+        return None;
     }
-    None
+    let (.., c, r) = g.take()?;
+    drop(g);
+    let e = unsafe { AMediaCodec_setOutputSurface(c as _, win as *mut ANativeWindow) };
+    if e != 0 {
+        l!("v décodeur préparé : rebranchement sur la surface impossible ({e})");
+        free_warm(c, r);
+        return None;
+    }
+    // le lecteur factice n'a plus de producteur : libéré un peu plus tard (par prudence)
+    std::thread::spawn(move || {
+        sleep(Duration::from_secs(2));
+        unsafe { AImageReader_delete(r as _) };
+    });
+    Some(c as *mut AMediaCodec)
 }
 
 fn get_range(url: &str, n: u64) -> Option<Vec<u8>> {
@@ -1161,13 +1240,13 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     let (mut s, mut dm, mime, w, h, csd) = vopen(&p, mp4)?;
     l!("v en-tête {mime} {w}x{h} {} ms", ms());
     stats(|x| *x = Stats { mime: mime.to_owned(), w, h, ..Default::default() });
-    let c = match take_warm(mime, w, h) {
+    let c = match take_warm(mime, w, h, win) {
         Some(c) => {
             l!("v décodeur préparé d'avance réutilisé {} ms", ms());
             c
         }
         None => {
-            drop_warm(); // la surface ne peut avoir qu'un décodeur
+            // aperçu (autre taille) : le décodeur préparé pour la vraie lecture est gardé (il n'occupe pas la surface)
             let cs: Vec<&[u8]> = csd.iter().map(|x| x.as_slice()).collect();
             // la mémoire 4K du décodeur précédent peut mettre un instant à revenir : jusqu'à 3 essais
             let mut got = None;
@@ -1396,19 +1475,9 @@ static CLOSING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// Surface factice (lecteur d'images jamais lu) : un décodeur qu'on ferme y est branché, ce qui libère aussitôt la
 /// surface vidéo pour le suivant.
 fn dummy_win() -> Option<*mut ANativeWindow> {
+    // une seule image : le décodeur refuse une surface qui en retient plus qu'il n'en a prévu (2 avec 2 images)
     static W: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let w = *W.get_or_init(|| unsafe {
-        let mut r = null_mut();
-        // AIMAGE_FORMAT_PRIVATE (format interne du décodeur, sans conversion), usage GPU_SAMPLED_IMAGE (exigé avec PRIVATE) ;
-        // une seule image : le décodeur refuse une surface qui en retient plus qu’il n’en a prévu (2 avec 2 images)
-        let e = AImageReader_newWithUsage(16, 16, 0x22, 0x100, 1, &mut r);
-        if e != 0 || r.is_null() {
-            l!("surface factice : AImageReader_newWithUsage {e}");
-            return 0;
-        }
-        let mut w = null_mut();
-        if AImageReader_getWindow(r, &mut w) != 0 { 0 } else { w as usize }
-    });
+    let w = *W.get_or_init(|| reader(1).map_or(0, |x| x.1));
     (w != 0).then_some(w as *mut ANativeWindow)
 }
 

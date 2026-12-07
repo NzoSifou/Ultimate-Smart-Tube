@@ -148,6 +148,7 @@ static CUR: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// Lance la lecture (mode tunneled) sur la surface vidéo.
 pub fn play_urls(v: String, a: String) {
     *CUR.lock().unwrap() = Some((v.clone(), a.clone()));
+    play::keep_conns(&v, &a);
     play::PENDING_MS.store(-1, Relaxed);
     play::SKIP_US.store(-1, Relaxed);
     // nouvelle vidéo : l'index de recherche de la précédente ne vaut plus (il est conservé pendant les sauts)

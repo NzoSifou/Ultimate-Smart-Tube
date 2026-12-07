@@ -37,6 +37,7 @@ unsafe extern "C" {
     pub fn AMediaCodec_releaseOutputBufferAtTime(c: *mut AMediaCodec, i: usize, ns: i64) -> c_int;
     pub fn AMediaCodec_setOutputSurface(c: *mut AMediaCodec, w: *mut ANativeWindow) -> c_int;
     pub fn AImageReader_newWithUsage(w: i32, h: i32, fmt: i32, usage: u64, max: i32, r: *mut *mut AImageReader) -> c_int;
+    pub fn AImageReader_delete(r: *mut AImageReader);
     pub fn AImageReader_getWindow(r: *mut AImageReader, w: *mut *mut ANativeWindow) -> c_int;
     pub fn AMediaFormat_new() -> *mut AMediaFormat;
     pub fn AMediaFormat_delete(f: *mut AMediaFormat) -> c_int;
