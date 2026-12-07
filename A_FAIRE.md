@@ -55,9 +55,10 @@ plus aucun rattrapage du décodeur au départ ni image perdue.
 
 ## Mode invité (vu le 7 déc. pendant les tests)
 
-- [ ] Le serveur répond 502 pour Abonnements, Historique et Playlists en invité (subspage, FEhistory,
-  FEplaylist_aggregation) et l'appli affiche le message brut « Bibliothèque : error code: 502 ». En invité, ne pas
-  demander ces pages (ou rendre une page vide avec un écran « Connectez-vous ») au lieu d'une erreur.
+- [x] Fait le 7 déc. (testé sur la Xiaomi : plus aucun message, plus aucune erreur au serveur) : en invité, YouTube
+  répond 401 pour Abonnements, Historique, Playlists, Bibliothèque, À regarder plus tard ; l'appli les demandait quand
+  même (préchargement des rubriques, abonnements au démarrage, vérification de la session web) et affichait l'erreur.
+  Plus rien de tout ça en invité ; le serveur répond « Connectez-vous à un compte pour voir cette page » à un 401.
 
 ## Nom local du serveur (7 déc.)
 

@@ -697,6 +697,11 @@ fn call(ep: &str, tok: &str, body: Value) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
     let st = r.status().as_u16();
     let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
+    if st == 401 {
+        // page réservée aux comptes (Historique, Playlists… demandés sans compte : profil invité)
+        println!("{ep} 401 : connexion requise");
+        return Err("Connectez-vous à un compte pour voir cette page".into());
+    }
     if st != 200 {
         return Err(format!("{ep} {st} : {}", s.chars().take(300).collect::<String>()));
     }

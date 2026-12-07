@@ -682,7 +682,10 @@ fn boot(c: Cfg, bg: u64) {
             Err(e) => send(Ev::HomeErr(e)),
         }
         let mut sp_ok = false;
-        if let Ok(b) = net::http(&c.srv, &format!("/v1/subspage?dev={}", c.dev)) {
+        // invité (identifiant « g… ») : pas d'abonnements, YouTube refuserait (401) ; rien à demander
+        let guest = c.dev.starts_with('g');
+        if guest {
+        } else if let Ok(b) = net::http(&c.srv, &format!("/v1/subspage?dev={}", c.dev)) {
             let s = String::from_utf8_lossy(&b);
             if s.starts_with("c\t") {
                 sp_ok = true;
@@ -690,7 +693,8 @@ fn boot(c: Cfg, bg: u64) {
                 send(Ev::SubsPage(yt::parse_subs_page(&s)));
             }
         }
-        if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=200", c.dev)) {
+        if guest {
+        } else if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=200", c.dev)) {
             let s = String::from_utf8_lossy(&b);
             // aucun abonnement : pas de page Abonnements et fil vide (message au lieu du squelette)
             send(Ev::SubsNone(!sp_ok && parse_subs(&s).is_empty()));
@@ -903,6 +907,11 @@ fn sec_browse(id: usize) -> Option<&'static str> {
         5..=10 => Some(["FEtopics_gaming", "FEtopics_podcasts", "FEtopics_live", "FEtopics_music", "FEtopics_news", "FEtopics_sports"][id - 5]),
         _ => None,
     }
+}
+
+/// Sections qui demandent un compte Google (YouTube répond 401 en invité) : ni affichées ni préchargées en invité.
+fn account_only(id: usize) -> bool {
+    matches!(id, R_SUBS | R_LIB | R_HIST | R_WL | R_PL)
 }
 
 /// Sections « principales » (au-dessus du séparateur) : Rechercher, Accueil, Shorts, Abonnements, Bibliothèque, Historique.
@@ -5007,9 +5016,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         st.cast_tick();
         st.ha_tick();
         // session web : vérifiée (et renouvelée) au démarrage puis toutes les heures, même sans regarder de vidéo
+        // (invité : pas de session web, rien à vérifier)
         if st.web_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
             st.web_checked = Some(Instant::now());
-            yt::web_check(&st.c);
+            if !st.c.dev.starts_with('g') {
+                yt::web_check(&st.c);
+            }
         }
         // code de liaison affiché (Paramètres) : la page du serveur l'a-t-elle utilisé ?
         if !st.link_scr && st.web_link.is_some() {

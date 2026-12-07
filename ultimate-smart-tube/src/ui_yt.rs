@@ -7074,7 +7074,8 @@ impl St {
     /// Rubriques affichées dans le menu (Bibliothèque, Jeux vidéo, Historique…) : pages demandées en arrière-plan et
     /// gardées en cache, pour s'afficher aussitôt au survol (une seule fois, 3 s après la première grille).
     pub(super) fn prefetch_sections(&mut self) {
-        let ids: Vec<usize> = self.sections().into_iter().filter(|s| s.1).map(|s| s.0).collect();
+        // sections du menu affichées seulement (invité : sans celles qui demandent un compte, refusées par YouTube)
+        let ids: Vec<usize> = self.rail_order();
         for id in ids {
             let Some(b) = super::sec_browse(id) else { continue };
             if self.pcache.contains_key(b) || self.lstack.iter().any(|p| p.b == b) {
@@ -7114,9 +7115,8 @@ impl St {
 
     /// Entrées affichées du menu de gauche (indices de RAIL), Paramètres en dernier.
     pub(super) fn rail_order(&self) -> Vec<usize> {
-        // invité : pas d'Abonnements, de Bibliothèque ni d'Historique (il faut un compte)
         let guest = self.guest();
-        let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1 && !(guest && matches!(x.0, super::R_SUBS | super::R_LIB | super::R_HIST | super::R_WL | super::R_PL))).map(|x| x.0).collect();
+        let mut o: Vec<usize> = self.sections().into_iter().filter(|x| x.1 && !(guest && super::account_only(x.0))).map(|x| x.0).collect();
         o.push(super::R_UPD);
         o.push(super::R_SET);
         o
