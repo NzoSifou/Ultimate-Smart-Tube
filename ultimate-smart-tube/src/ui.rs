@@ -742,7 +742,10 @@ fn launcher(c: &Cfg, fh: &str) {
     if let Ok(s) = std::fs::read_to_string(fh) {
         add("home", "Recommandations", &mut rows(&parse_home(&s)).into_iter());
     }
-    if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=30", c.dev)) {
+    // invité : pas d'abonnements, de Bibliothèque, d'historique ni de liste « À regarder plus tard » (401)
+    let guest = c.dev.starts_with('g');
+    if guest {
+    } else if let Ok(b) = net::http(&c.srv, &format!("/v1/subs?dev={}&n=30", c.dev)) {
         let v = parse_subs(&String::from_utf8_lossy(&b));
         add("subs", "Abonnements", &mut v.into_iter().filter(|x| !x.short).map(|x| (x.id, x.title, ms(&x.dur))));
     }
@@ -761,6 +764,9 @@ fn launcher(c: &Cfg, fh: &str) {
         ("hist", "Historique", "FEhistory"),
         ("wl", "À regarder plus tard", WL_PAGE),
     ] {
+        if guest && matches!(key, "lib" | "hist" | "wl") {
+            continue;
+        }
         if let Ok(x) = net::http(&c.srv, &format!("/v1/browse?b={b}&dev={}", c.dev)) {
             add(key, name, &mut rows(&yt::parse_rows(&String::from_utf8_lossy(&x))).into_iter());
         }
