@@ -1,0 +1,72 @@
+{
+    "_comment": "Egg Pelican / Pterodactyl pour LibreTranslate (traduction locale des sous-titres d'Ultimate Agent Tube)",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-07T21:30:00+01:00",
+    "name": "LibreTranslate",
+    "author": "ultimate-agent-tube@local",
+    "description": "LibreTranslate : API de traduction libre et locale (Python, modèles Argos Translate). Le premier démarrage installe LibreTranslate (PyTorch CPU) dans /home/container/venv puis télécharge les modèles des langues choisies : plusieurs minutes et ~2 à 3 Go de disque. Prévoir 2 à 4 Go de RAM.",
+    "features": null,
+    "docker_images": {
+        "Python 3.11": "ghcr.io/parkervcp/yolks:python_3.11"
+    },
+    "file_denylist": [],
+    "startup": "if [ ! -x venv/bin/libretranslate ]; then python -m venv venv && venv/bin/pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && venv/bin/pip install --no-cache-dir {{LT_PIP}}; fi; exec ./venv/bin/libretranslate --host 0.0.0.0 --port {{SERVER_PORT}} --load-only {{LT_LOAD_ONLY}} --threads {{LT_THREADS}} --char-limit {{LT_CHAR_LIMIT}}",
+    "config": {
+        "files": "{}",
+        "startup": "{\r\n    \"done\": \"Running on\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Rien à installer ici : le premier démarrage crée l'environnement Python dans /home/container/venv\n# (il doit être créé à son emplacement définitif, /home/container, pas /mnt/server).\n# Réinstaller le serveur depuis le panneau efface venv : LibreTranslate est alors réinstallé au démarrage suivant.\nmkdir -p /mnt/server\nrm -rf /mnt/server/venv\necho \"Installation terminée : LibreTranslate sera installé au premier démarrage.\"",
+            "container": "python:3.11-slim",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Langues chargées",
+            "description": "Codes des langues à charger, séparés par des virgules (moins de langues = moins de RAM et un démarrage plus rapide). Exemple : en,fr ou en,fr,es,de,ja.",
+            "env_variable": "LT_LOAD_ONLY",
+            "default_value": "en,fr,es,de,it,pt,ja,ko,zh,ru,ar",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|regex:/^[a-z]{2,3}(,[a-z]{2,3})*$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Fils de traduction",
+            "description": "Nombre de fils de calcul (au plus le nombre de cœurs alloués au conteneur).",
+            "env_variable": "LT_THREADS",
+            "default_value": "4",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,64",
+            "field_type": "text"
+        },
+        {
+            "name": "Taille maximale d'une requête",
+            "description": "Nombre maximal de caractères par requête (-1 : sans limite). Les sous-titres d'une longue vidéo dépassent facilement 20 000 caractères.",
+            "env_variable": "LT_CHAR_LIMIT",
+            "default_value": "-1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer",
+            "field_type": "text"
+        },
+        {
+            "name": "Paquet pip",
+            "description": "Paquet installé au premier démarrage : libretranslate (dernière version) ou une version fixe, par exemple libretranslate==1.6.4. Pour changer de version : supprimer le dossier venv puis redémarrer.",
+            "env_variable": "LT_PIP",
+            "default_value": "libretranslate",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:80",
+            "field_type": "text"
+        }
+    ]
+}
