@@ -3829,6 +3829,20 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
         } else {
             Duration::from_millis(300).saturating_sub(st.focus_at.elapsed()).max(Duration::from_millis(20)).min(Duration::from_secs(1))
         };
+        // accès au serveur retiré (TV révoquée dans le panneau) : arrêt de la lecture, écran d'accueil
+        if net::REVOKED.load(Relaxed) && !st.sed.as_ref().is_some_and(|e| e.onb) {
+            crate::l!("accès au serveur retiré : retour à l'écran d'accueil");
+            if st.playing.is_some() {
+                st.stop_playing();
+            }
+            st.saver = None;
+            let mut e = yt::SrvEd::new(&st.srv_text(), true);
+            e.st = 3;
+            e.msg = "Accès retiré par l'administrateur du serveur.".into();
+            st.sed = Some(e);
+            st.c.onb = true;
+            dirty = true;
+        }
         let first = match rx.recv_timeout(wait) {
             Ok(e) => Some(e),
             Err(RecvTimeoutError::Timeout) => None,
@@ -4064,21 +4078,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.remote(&l);
                     dirty = true;
                 }
-                Ev::Revoked => {
-                    if !st.sed.as_ref().is_some_and(|e| e.onb) {
-                        crate::l!("accès au serveur retiré : retour à l'écran d'accueil");
-                        if st.playing.is_some() {
-                            st.stop_playing();
-                        }
-                        st.saver = None;
-                        let mut e = yt::SrvEd::new(&st.srv_text(), true);
-                        e.st = 3;
-                        e.msg = "Accès retiré par l'administrateur du serveur. Demandez-le de nouveau ou choisissez un autre serveur.".into();
-                        st.sed = Some(e);
-                        st.c.onb = true;
-                    }
-                    dirty = true;
-                }
+                // traité après les événements (état net::REVOKED, vérifié à chaque tour)
+                Ev::Revoked => dirty = true,
                 Ev::SrvAccess(t, s, m) => {
                     st.on_access(&t, &s, m);
                     dirty = true;

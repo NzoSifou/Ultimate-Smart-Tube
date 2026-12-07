@@ -742,6 +742,7 @@ fn call(srv: &str, method: &str, path: &str, body: Option<&str>) -> io::Result<V
                     crate::l!("serveur : connexion par clé refusée ({e})");
                     // accès retiré dans le panneau : retour à l'écran d'accueil (une seule fois)
                     if (e.contains("révoqué") || e.contains("non autorisée")) && !REVOKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        crate::l!("serveur : accès retiré, retour à l'écran d'accueil demandé");
                         crate::ui::send(crate::ui::Ev::Revoked);
                     }
                 }
