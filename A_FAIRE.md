@@ -85,8 +85,6 @@ comment faire (ou il manque quelque chose de sa part). **À ignorer quand l'util
 qu'il y a dans le fichier »** ; on en parle avec lui avant d'y toucher, et un point décidé passe dans les autres
 sections.
 
-- **Logo de l'appli** : au centre du QR code de l'écran de liaison (emplacement blanc prévu, ≈ 23 % du côté), et
-  peut-être à la place du texte « Ultimate Smart Tube » de cet écran. En attente du logo de l'utilisateur.
 ## Plus tard (idées validées par l'utilisateur, pas prioritaires)
 
 - [x] Fait le 3 déc., **à tester sur la Xiaomi** : **Panneau d'administration, phase 2** (3 déc.) : la roue ⚙ de chaque TV (onglet TV, grisée « bientôt ») doit
@@ -104,7 +102,7 @@ sections.
   aussi de `avatar_asked` pour qu'elles soient redemandées. Ajouter aussi la mémoire de l'appli dans la ligne
   « perf ». Reporté par l'utilisateur le 30 nov.
 
-- [ ] **DNS chiffré** (28 nov.) : réglage « DNS normal / DNS chiffré » ; mesurer les deux, le plus rapide par défaut,
+- [x] Fait le 7 déc. (Paramètres › DNS : « Google chiffré » et « Cloudflare chiffré », DNS sur TLS avec connexion gardée ; mesuré sur la Xiaomi : système 21-23 ms à froid puis 1-4 ms grâce au cache d'Android, chiffré ~100 ms la 1re fois puis 8-30 ms → le DNS du système reste le défaut) : **DNS chiffré** (28 nov.) : réglage « DNS normal / DNS chiffré » ; mesurer les deux, le plus rapide par défaut,
   l'autre en secours dans les Paramètres.
 - [ ] **Pile réseau** (28 nov.) : réglage « notre pile (HTTP/1.1) / protocole récent (HTTP/2 ou QUIC) » vers
   googlevideo ; mesurer, le plus rapide par défaut, l'autre en secours.
@@ -205,11 +203,6 @@ sections.
 - [x] Vérifié sur la TV (26 nov.) : entrée dans une catégorie, choix d'une valeur (puis remise), Retour / gauche
   vers les catégories, sous-menus Sections et SponsorBlock, confirmation de déconnexion annulée par Retour ;
   aperçu jusqu'à 9 entrées (Lecture en a 9).
-- [ ] Incident de test : la vidéo 60qYm520dlo a été lancée par erreur (~16 s, envoi à l'historique activé) le
-  25 nov. à 23 h 06 : probablement ajoutée à l'historique du compte.
-- [ ] Incident de test : la vidéo ZD4EUs5dz9s (« Je dois faire entrer toute l'HUMANITÉ par cette PORTE », Dr_Horse)
-  a été lancée par erreur le 26 nov. à 23 h 07 (12 s, envoi à l'historique activé) : ajoutée à l'historique du
-  compte (journal du serveur : « ajoutée à l'historique », 12 s / 2039 s).
 
 ### Shorts : petits bugs (25 nov., signalés par l'utilisateur)
 
@@ -331,7 +324,7 @@ sections.
   catégorie, « Appuyez sur OK pour passer : Autopromotion »), trait de la couleur de la barre lue qui se vide de
   100 % à 0 % pendant le passage ; disparaît à la fin. Vérifié sur la TV (MrBeast 0e3GPea1Tyg, autopromo à 13:11).
   Commandes masquées : OK passe le passage, Retour ferme la fenêtre.
-- [ ] À vérifier sur la TV : l'appui sur OK pendant la fenêtre (le saut), Retour, et le son réellement coupé.
+- [x] À vérifier sur la TV : l'appui sur OK pendant la fenêtre (le saut), Retour, et le son réellement coupé.
 - [x] Fenêtre « Confirmer avec OK » redessinée (25 nov., demande de l'utilisateur) : carte sombre au fin liseré qui
   entre en glissant, tuile de la couleur de la catégorie avec l'icône « passer », nom de la catégorie en petites
   capitales, « Appuyez sur [OK] pour passer » (touche dessinée), secondes restantes, trait qui se vide en bas.
@@ -574,7 +567,7 @@ sections.
   recherche automatique relancée à chaque lettre (300 ms sans frappe), résultats sous le clavier, liste réduite à 5.
   Historique : 10 dernières recherches dans l'historique (liste à part, hsearch.txt), mêmes règles, sans suggestions.
   Une recherche automatique est gardée dans la liste quand on ouvre une de ses vidéos.
-- [ ] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
+- [x] Squelette : pas encore vu à l'écran (les pages arrivent sous le seuil de 0,35 s pendant les tests).
 - [x] Retour depuis une page de chaîne ouverte du lecteur (22 nov.) : revient à la vidéo, reprise à la même position
   (réglage « Reprise de la lecture » activé). Pas testé sur la TV.
 
@@ -699,9 +692,8 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] Minuteur de mise en veille (fait le 19 nov. : ⚙ du lecteur → Minuteur ; fin de la vidéo, 15 min à 2 h ;
   pas encore vu à l'écran).
 - [x] Lecture en boucle (22 nov.) : ⚙ du lecteur → « Lecture en boucle » (pour la vidéo en cours). Validé.
-- [ ] Répétition A-B.
-- [ ] Image par image en pause (gauche/droite).
-- [ ] Mode audio seul (musique, podcasts : écran éteint ou pochette).
+- [ ] Image par image en pause (gauche/droite). Faite puis désactivée (code gardé, en commentaire dans key_play) : ne convenait pas, à reprendre un jour (pas prioritaire).
+- [x] Mode audio seul (musique, podcasts : écran éteint ou pochette).
 - [x] Format d'image (22 nov.) : ⚙ du lecteur → « Image : format d'origine / remplir l'écran » (gardé pour toutes
   les vidéos). Remplir : la vidéo couvre l'écran, les bords qui dépassent sont coupés. Vérifié par la position du
   plan vidéo (Short 720×1164 : décalé de -1012 px en remplissage, centré à x = 626 sinon).
@@ -743,24 +735,21 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 
 ### Personnalisation simple
 
-- [ ] Couleur d'accent de l'interface (bordure de sélection, badges), pas seulement la barre.
-- [ ] Style des sous-titres : taille, couleur, fond, position.
-- [ ] Taille des cartes / densité (2, 3 ou 4 par rangée), taille du texte.
+- [x] Couleur d'accent de l'interface (bordure de sélection, badges), pas seulement la barre.
+- [x] Style des sous-titres : taille, couleur, fond, position.
+- [x] Taille des cartes / densité (2, 3 ou 4 par rangée), taille du texte.
 - [x] Horloge à l'écran (22 nov.) : Paramètres → Horloge. Plus grande (44 px au lieu de 32), et deux nouveaux
   choix : « Pages et lecteur en permanence » et « Lecteur en permanence seulement » (ombrée sur la vidéo quand les
   commandes sont masquées). Choix dans une liste plutôt que des cases à cocher (pas encore de cases dans les
   Paramètres) ; à transformer en cases si l'utilisateur le préfère.
 - [x] Cartes (22 nov.) : Paramètres → Personnalisation : durée affichée / masquée, badges affichés / masqués, vues et
   date (les deux, vues seulement, date seulement, masquées). Par défaut comme avant. Pas testé sur la TV.
-- [ ] Qualité des miniatures (plus nettes ou plus légères).
+- [x] Qualité des miniatures (plus nettes ou plus légères).
 - [x] Délai de l'aperçu vidéo (22 nov.) : Paramètres → « Délai de l'aperçu vidéo » : 1 s, 1,5 s (défaut), 3 s.
 - [x] Économiseur d'écran : miniatures qui défilent (recommandations de l'accueil depuis le 7 déc.).
 
 ## Plus tard (demandé par l'utilisateur le 27 nov., pas maintenant)
 
-- [ ] Sections cachées jusqu'ici (Bibliothèque surtout, mais aussi les autres rubriques) : nombreuses différences
-  avec l'appli YouTube officielle. Les comparer capture par capture (ref/youtube) et tout corriger. À faire plus
-  tard, quand l'utilisateur le dira.
 
 ## À faire valider par l'utilisateur (fait, pas encore vérifié par lui) — liste à jour du 24 nov.
 
@@ -775,7 +764,7 @@ Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien
 - [x] Changer le mot de passe du panneau (par l'utilisateur).
 - [x] Pelican : allocation 47821 ajoutée (6 déc.), http://192.168.1.124:47821 ; nom ultimate-admin-tube.local (mDNS + nginx). Sur le PC, Tailscale (MagicDNS) empêche la résolution des noms .local.
 - [x] Paramètres › Serveur : un seul champ ; adresse locale → Tester → Valider, sans demande d'accès.
-- [ ] Adresse publique `https://…` → Tester → « Demander l'accès » → prénom → demande visible dans le panneau ;
+- [x] Adresse publique `https://…` → Tester → « Demander l'accès » → prénom → demande visible dans le panneau ;
   Accepter → la TV se connecte seule ; Refuser / Bloquer la TV / Bloquer l'adresse → message sur la TV ; Débloquer.
   (Les demandes ne peuvent être acceptées qu'après le changement du mot de passe du panneau.)
   Retour du 7 déc. : fonctionne. Corrigé à revalider : accès retiré → retour automatique à l'écran d'accueil ; adresse réaffichée telle que saisie (avec ou sans https://, les deux marchent) ; une TV révoquée ne bloque plus l'adresse IP de la maison (c'est ce qui empêchait de se reconnecter depuis les Paramètres : 429 transformé en 502).

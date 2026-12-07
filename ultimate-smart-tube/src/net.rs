@@ -6,7 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
 
-/// DNS de la TV pour les serveurs vidéo : 0 système (opérateur), 1 Google, 2 Cloudflare.
+/// DNS de la TV pour les serveurs vidéo : 0 système (opérateur), 1 Google, 2 Cloudflare, 3 Google chiffré,
+/// 4 Cloudflare chiffré (DNS sur TLS, port 853).
 /// Toujours en IPv4 : les adresses googlevideo sont liées à l'IPv4 publique du serveur.
 static DNS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static DCACHE: std::sync::Mutex<Option<std::collections::HashMap<String, (Ipv4Addr, std::time::Instant)>>> = std::sync::Mutex::new(None);
@@ -73,6 +74,8 @@ pub fn set_dns(m: &str) {
     let v = match m {
         "google" => 1,
         "cf" => 2,
+        "google_tls" => 3,
+        "cf_tls" => 4,
         _ => 0,
     };
     if DNS.swap(v, std::sync::atomic::Ordering::Relaxed) != v {
@@ -103,9 +106,10 @@ fn addr4(host: &str) -> io::Result<SocketAddr> {
                 return Ok(SocketAddr::from((ip, 443)));
             }
         }
-        let srvs: [[u8; 4]; 2] = if m == 1 { [[8, 8, 8, 8], [8, 8, 4, 4]] } else { [[1, 1, 1, 1], [1, 0, 0, 1]] };
+        let srvs: [[u8; 4]; 2] = if m & 1 == 1 { [[8, 8, 8, 8], [8, 8, 4, 4]] } else { [[1, 1, 1, 1], [1, 0, 0, 1]] };
         for s in srvs {
-            match query_a(host, SocketAddr::from((s, 53))) {
+            let r = if m >= 3 { query_tls(host, s) } else { query_a(host, SocketAddr::from((s, 53))) };
+            match r {
                 Ok((ip, ttl)) => {
                     crate::l!("DNS {}.{}.{}.{} : {host} → {ip} en {} ms", s[0], s[1], s[2], s[3], now.elapsed().as_millis());
                     let mut g = DCACHE.lock().unwrap();
@@ -124,10 +128,8 @@ fn addr4(host: &str) -> io::Result<SocketAddr> {
     (host, 443).to_socket_addrs()?.find(|a| a.is_ipv4()).ok_or_else(|| io::Error::other("no ipv4"))
 }
 
-/// Requête DNS de type A (UDP, 400 ms au plus) : (adresse, durée de vie en s).
-fn query_a(host: &str, srv: impl Into<SocketAddr>) -> io::Result<(Ipv4Addr, u64)> {
-    let s = UdpSocket::bind("0.0.0.0:0")?;
-    s.set_read_timeout(Some(std::time::Duration::from_millis(400)))?;
+/// Question DNS de type A pour `host`.
+fn dns_q(host: &str) -> io::Result<Vec<u8>> {
     let id = (crate::now_ns() >> 10) as u16;
     let mut q = vec![(id >> 8) as u8, id as u8, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
     for l in host.trim_end_matches('.').split('.') {
@@ -138,14 +140,76 @@ fn query_a(host: &str, srv: impl Into<SocketAddr>) -> io::Result<(Ipv4Addr, u64)
         q.extend_from_slice(l.as_bytes());
     }
     q.extend_from_slice(&[0, 0, 1, 0, 1]);
+    Ok(q)
+}
+
+/// Requête DNS de type A (UDP, 400 ms au plus) : (adresse, durée de vie en s).
+fn query_a(host: &str, srv: impl Into<SocketAddr>) -> io::Result<(Ipv4Addr, u64)> {
+    let s = UdpSocket::bind("0.0.0.0:0")?;
+    s.set_read_timeout(Some(std::time::Duration::from_millis(400)))?;
+    let q = dns_q(host)?;
     s.send_to(&q, srv.into())?;
     let mut buf = [0u8; 1500];
     loop {
         let (n, _) = s.recv_from(&mut buf)?;
-        let b = &buf[..n];
-        if n < q.len() || b[..2] != q[..2] {
+        if n < q.len() || buf[..2] != q[..2] {
             continue;
         }
+        return dns_a(&q, &buf[..n]);
+    }
+}
+
+/// DNS chiffré (DNS sur TLS, RFC 7858) : une connexion TLS par serveur gardée ouverte et réutilisée (la poignée de
+/// main TLS ne se paie qu'une fois), refaite si le serveur l'a fermée. 400 ms au plus par réponse.
+fn query_tls(host: &str, s: [u8; 4]) -> io::Result<(Ipv4Addr, u64)> {
+    type Dot = StreamOwned<ClientConnection, TcpStream>;
+    static DOT: std::sync::Mutex<Option<([u8; 4], Box<Dot>)>> = std::sync::Mutex::new(None);
+    let q = dns_q(host)?;
+    let mut m = vec![(q.len() >> 8) as u8, q.len() as u8];
+    m.extend_from_slice(&q);
+    let mut g = DOT.lock().unwrap();
+    for fresh in [false, true] {
+        if fresh || g.as_ref().is_none_or(|(a, _)| *a != s) {
+            let t = TcpStream::connect_timeout(&SocketAddr::from((s, 853)), std::time::Duration::from_millis(800))?;
+            t.set_nodelay(true)?;
+            t.set_read_timeout(Some(std::time::Duration::from_millis(400)))?;
+            static DCFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+            let c = DCFG.get_or_init(|| {
+                let mut c = (*cfg()).clone();
+                c.alpn_protocols = vec![b"dot".to_vec()];
+                Arc::new(c)
+            });
+            let sn = ServerName::try_from(if s[0] == 8 { "dns.google" } else { "one.one.one.one" }).map_err(io::Error::other)?;
+            *g = Some((s, Box::new(StreamOwned::new(ClientConnection::new(c.clone(), sn).map_err(io::Error::other)?, t))));
+        }
+        let st = &mut g.as_mut().unwrap().1;
+        let r = (|| {
+            st.write_all(&m)?;
+            st.flush()?;
+            let mut l = [0u8; 2];
+            st.read_exact(&mut l)?;
+            let mut b = vec![0u8; u16::from_be_bytes(l) as usize];
+            st.read_exact(&mut b)?;
+            Ok::<_, io::Error>(b)
+        })();
+        match r {
+            Ok(b) if b.len() >= q.len() && b[..2] == q[..2] => return dns_a(&q, &b),
+            // connexion fermée par le serveur (inactivité) : une nouvelle, une seule fois
+            Err(_) | Ok(_) if !fresh => *g = None,
+            Ok(_) => return Err(io::Error::other("réponse DNS invalide")),
+            Err(e) => {
+                *g = None;
+                return Err(e);
+            }
+        }
+    }
+    Err(io::Error::other("DNS chiffré injoignable"))
+}
+
+/// Adresse IPv4 (et durée de vie) de la réponse `b` à la question `q`.
+fn dns_a(q: &[u8], b: &[u8]) -> io::Result<(Ipv4Addr, u64)> {
+    let n = b.len();
+    {
         if b[3] & 0xf != 0 {
             return Err(io::Error::other(format!("code {}", b[3] & 0xf)));
         }

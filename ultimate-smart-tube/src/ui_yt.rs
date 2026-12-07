@@ -1887,7 +1887,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Action { id: 4, title: "Associer un appareil", desc: "Dans l'appli YouTube : Paramètres → Regarder sur la télé → Saisir le code TV", icon: ic::ADD, button: "Afficher le code TV" },
     SetE::Action { id: 5, title: "Oublier tous les appareils", desc: "Les téléphones associés à cette TV devront être associés de nouveau", icon: ic::CLOSE, button: "Oublier les appareils" },
     SetE::Cat { name: "Système", icon: ic::INFO, desc: "Réseau, version de l'application et serveur" },
-    SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf")] },
+    SetE::Choice { key: "dns", title: "DNS", desc: "Serveur DNS de la TV pour joindre les serveurs vidéo de YouTube (toujours en IPv4). Chiffré : l'opérateur ne voit plus les noms demandés (un peu plus lent la première fois)", icon: ic::DNS, opts: &[("DNS du système (opérateur)", "sys"), ("Google (8.8.8.8)", "google"), ("Cloudflare (1.1.1.1)", "cf"), ("Google chiffré", "google_tls"), ("Cloudflare chiffré", "cf_tls")] },
     SetE::Info { id: 1, title: "Version de l'application", desc: "Ultimate Smart Tube", icon: ic::SMART_DISPLAY },
     SetE::Action { id: 8, title: "Serveur", desc: "Adresse du serveur Ultimate Agent Tube de cette TV (nom .local, adresse IP, port)", icon: ic::DNS, button: "Modifier l'adresse" },
     SetE::Admin,
