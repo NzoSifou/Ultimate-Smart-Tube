@@ -12049,9 +12049,14 @@ pub fn remote_start(c: &super::Cfg) {
                         }
                     }
                     // serveur injoignable ou trop ancien (pas de pilotage) : nouvel essai de plus en plus espacé
+                    // (20 s au plus ; repart aussitôt si le serveur change : sinon la TV restait « hors ligne » dans
+                    // le panneau jusqu'à 2 min 40 après une révocation ou un changement de serveur)
                     Err(_) => {
-                        fails = (fails + 1).min(6);
-                        thread::sleep(Duration::from_secs(5 << fails.min(5)));
+                        fails = (fails + 1).min(3);
+                        let t = Instant::now() + Duration::from_millis(2500 << fails);
+                        while Instant::now() < t && *REMOTE_SRV.lock().unwrap() == srv {
+                            thread::sleep(Duration::from_millis(250));
+                        }
                     }
                 }
             }
