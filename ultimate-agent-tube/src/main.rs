@@ -808,6 +808,7 @@ fn main() {
     thread::spawn(history::keeper);
     thread::spawn(dearrow::warm_loop);
     thread::spawn(access::serve_admin);
+    thread::spawn(remote::watch);
     println!("pont Firefox : jeton {} (variable « Jeton du serveur » de l'egg Ultimate Firefox Tube)", link::token());
     println!("ut-agent prêt sur le port {port}");
     for s in l.incoming().flatten() {

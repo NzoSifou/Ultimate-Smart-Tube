@@ -25,10 +25,15 @@ bloquerait aussi l'appli.
 
 Aujourd'hui le panneau ne se met pas à jour tout seul : il faut F5 ou un clic (détail d'une TV relu toutes les 2,5 s
 seulement s'il change, listes des TV et des demandes toutes les 15 s, et pas du tout ailleurs). Objectif : 1 s au plus.
-- [ ] Ajout d'un compte : l'encadré (étape 1, puis étape 2, puis disparition) suit la TV dès que le QR code s'affiche.
-- [ ] Profils, réglages, TV en ligne / hors ligne, demandes d'accès : à jour sans rien toucher.
-- [ ] Méthode envisagée : le serveur pousse les changements (requête longue « /api/events » ou flux SSE), le panneau
+- [x] Fait le 7 déc. : Ajout d'un compte : l'encadré (étape 1, puis étape 2, puis disparition) suit la TV dès que le QR code s'affiche.
+- [x] Fait le 7 déc. : Profils, réglages, TV en ligne / hors ligne, demandes d'accès : à jour sans rien toucher.
+- [x] Fait le 7 déc. (/api/events, requête longue ; TV hors ligne détectée en 30 s au plus si elle est coupée net, sinon en moins de 5 s) : Méthode envisagée : le serveur pousse les changements (requête longue « /api/events » ou flux SSE), le panneau
   relit seulement ce qui a changé ; à la place d'une relecture toutes les secondes.
+
+## Économiseur d'écran plus pertinent (7 déc., demande de l'utilisateur)
+
+- [ ] Montrer les vidéos recommandées de l'accueil (celles du compte en cours) au lieu des vidéos actuelles, pour
+  donner envie d'en regarder une en passant devant la TV.
 
 ## Performance du lecteur (7 déc., demande de l'utilisateur)
 

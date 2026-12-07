@@ -46,8 +46,12 @@ fn with_db<R>(f: impl FnOnce(&mut Value) -> R) -> R {
     if !v["tvkeys"].is_object() {
         v["tvkeys"] = json!({});
     }
+    let before = v.to_string();
     let r = f(v);
-    let _ = std::fs::write(DB, serde_json::to_string_pretty(v).unwrap_or_default());
+    if v.to_string() != before {
+        let _ = std::fs::write(DB, serde_json::to_string_pretty(v).unwrap_or_default());
+        crate::remote::bump();
+    }
     r
 }
 
@@ -366,6 +370,7 @@ fn admin_conn(mut s: TcpStream) {
             Ok(json!({"ok": true}))
         }),
         ("POST", "/api/revoke") => revoke(body["tv"].as_str().unwrap_or("")),
+        ("POST", "/api/events") => Ok(json!({"v": crate::remote::wait(body["v"].as_u64().unwrap_or(0))})),
         ("POST", "/api/tv") => Ok(crate::remote::get(body["id"].as_str().unwrap_or(""))),
         ("POST", "/api/tv/cmd") => crate::remote::command(&body),
         _ => Err("route inconnue".into()),

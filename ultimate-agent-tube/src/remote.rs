@@ -13,6 +13,49 @@ use std::collections::HashMap;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+// ---------- évènements du panneau (temps réel) ----------
+
+/// Version des données du panneau : augmentée à chaque changement (état d'une TV, TV en ligne / hors ligne,
+/// demande d'accès…) ; le panneau attend la suivante (/api/events) puis relit ce qui a changé.
+static EVV: Mutex<u64> = Mutex::new(1);
+static EVC: Condvar = Condvar::new();
+
+pub fn bump() {
+    *EVV.lock().unwrap() += 1;
+    EVC.notify_all();
+}
+
+/// Attente d'une version différente de `v` (25 s au plus) : la version courante.
+pub fn wait(v: u64) -> u64 {
+    let end = Instant::now() + Duration::from_secs(25);
+    let mut g = EVV.lock().unwrap();
+    while *g == v {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        g = EVC.wait_timeout(g, left).unwrap().0;
+    }
+    *g
+}
+
+/// Surveillance (toutes les 500 ms) : TV apparue, en ligne ou hors ligne -> évènement.
+pub fn watch() {
+    let mut last = String::new();
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let mut sig: Vec<String> = crate::admin::tvs_list().into_iter().map(|t| format!("{}:{}:{}", t.0, t.3, online(&t.0))).collect();
+        sig.sort();
+        let sig = sig.join(",");
+        if sig != last {
+            if !last.is_empty() {
+                bump();
+            }
+            last = sig;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Tv {
     state: Value,
@@ -20,6 +63,8 @@ struct Tv {
     at: u64,
     poll: u64,
     q: Vec<String>,
+    /// attente de commandes en cours (la TV est là)
+    waiting: bool,
 }
 
 static TVS: Mutex<Option<HashMap<String, Tv>>> = Mutex::new(None);
@@ -40,6 +85,7 @@ pub fn poll(hdr: &str) -> Result<String, String> {
     loop {
         let t = g.get_or_insert_default().entry(tv.clone()).or_default();
         t.poll = crate::admin::unix();
+        t.waiting = false;
         // premier contact depuis le démarrage du serveur : l'état est demandé
         if t.state.is_null() && t.at == 0 {
             t.at = 1;
@@ -50,10 +96,16 @@ pub fn poll(hdr: &str) -> Result<String, String> {
         }
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(String::new());
+            break;
         }
+        t.waiting = true;
         g = CV.wait_timeout(g, left).unwrap().0;
     }
+    if let Some(t) = g.get_or_insert_default().get_mut(&tv) {
+        t.waiting = false;
+        t.poll = crate::admin::unix();
+    }
+    Ok(String::new())
 }
 
 /// État envoyé par la TV (JSON).
@@ -74,19 +126,26 @@ pub fn state(hdr: &str, body: &str) -> Result<String, String> {
     let t = g.get_or_insert_default().entry(tv).or_default();
     t.state = v;
     t.at = crate::admin::unix();
+    drop(g);
+    bump();
     Ok("ok\n".into())
 }
 
 /// TV en attente de commandes (en ligne) ?
+/// En ligne : attente en cours, ou terminée il y a moins de 5 s (la TV en relance une aussitôt).
+fn is_on(t: &Tv) -> bool {
+    t.waiting || crate::admin::unix().saturating_sub(t.poll) < 5
+}
+
 pub fn online(tv: &str) -> bool {
-    TVS.lock().unwrap().get_or_insert_default().get(tv).is_some_and(|t| crate::admin::unix().saturating_sub(t.poll) < 40)
+    TVS.lock().unwrap().get_or_insert_default().get(tv).is_some_and(is_on)
 }
 
 /// Pour le panneau : état connu de la TV.
 pub fn get(tv: &str) -> Value {
     let mut g = TVS.lock().unwrap();
     match g.get_or_insert_default().get(tv) {
-        Some(t) => json!({"online": crate::admin::unix().saturating_sub(t.poll) < 40, "at": t.at, "queued": t.q.len(), "state": t.state}),
+        Some(t) => json!({"online": is_on(t), "at": t.at, "queued": t.q.len(), "state": t.state}),
         None => json!({"online": false, "at": 0, "queued": 0, "state": null}),
     }
 }
@@ -140,5 +199,7 @@ pub fn command(b: &Value) -> Result<Value, String> {
     println!("panneau : TV {} : {}", crate::admin::code(&tv), line.split('\t').next().unwrap_or(""));
     t.q.push(line);
     CV.notify_all();
+    drop(g);
+    bump();
     Ok(json!({"ok": true}))
 }
