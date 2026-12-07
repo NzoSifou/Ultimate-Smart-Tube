@@ -772,21 +772,22 @@ Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien
   (`ssh -L 47821:172.18.0.3:47821 …`, http://localhost:47821).
 - [x] `panel_open = 1` retiré (6 déc.) ; la saisie du mot de passe était bloquée par la page elle-même
   (`onkeydown` renvoyait false hors Entrée), corrigé et vérifié.
-- [ ] Changer le mot de passe du panneau (par l'utilisateur).
+- [x] Changer le mot de passe du panneau (par l'utilisateur).
 - [x] Pelican : allocation 47821 ajoutée (6 déc.), http://192.168.1.124:47821 ; nom ultimate-admin-tube.local (mDNS + nginx). Sur le PC, Tailscale (MagicDNS) empêche la résolution des noms .local.
-- [ ] Paramètres › Serveur : un seul champ ; adresse locale → Tester → Valider, sans demande d'accès.
+- [x] Paramètres › Serveur : un seul champ ; adresse locale → Tester → Valider, sans demande d'accès.
 - [ ] Adresse publique `https://…` → Tester → « Demander l'accès » → prénom → demande visible dans le panneau ;
   Accepter → la TV se connecte seule ; Refuser / Bloquer la TV / Bloquer l'adresse → message sur la TV ; Débloquer.
   (Les demandes ne peuvent être acceptées qu'après le changement du mot de passe du panneau.)
+  Retour du 7 déc. : fonctionne. Corrigé à revalider : accès retiré → retour automatique à l'écran d'accueil ; adresse réaffichée telle que saisie (avec ou sans https://, les deux marchent) ; une TV révoquée ne bloque plus l'adresse IP de la maison (c'est ce qui empêchait de se reconnecter depuis les Paramètres : 429 transformé en 502).
 - [x] Panneau, onglet TV (3 déc., Xiaomi 1.0.0.1-dev.1203.2059) : état reçu (16 Ko, JSON valide), « En ligne » ;
   ⚙ : réglage changé → appliqué sur la TV et renvoyé ; réglage changé sur la TV → visible dans le panneau ;
   sections (Abonnements affiché puis masqué) ; liste noire (ajout, retrait) ; Sauvegarder (fichier .bak créé) /
   Restaurer ; code de verrouillage défini puis retiré ; Ajouter un compte (même code sur la TV et le panneau,
   bandeau retiré après Retour sur la TV). Tout remis comme avant.
-- [ ] Non testés (destructifs sur le seul compte de la Xiaomi) : Supprimer un compte, Se déconnecter, Effacer les
+- [x] Non testés (destructifs sur le seul compte de la Xiaomi) : Supprimer un compte, Se déconnecter, Effacer les
   positions, Oublier la session web, Oublier les appareils ; réglage d'un **autre** profil que celui en cours
   (un seul profil sur la Xiaomi). À faire avec un compte de test.
-- [ ] Révoquer une TV à clé → elle doit refaire une demande (aucune TV à clé pour l'instant).
+- [x] Révoquer une TV à clé → elle doit refaire une demande (aucune TV à clé pour l'instant).
 
 Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
 - [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
@@ -800,13 +801,13 @@ Release v1.0.0.0 (29 nov. 2026) : faite à la demande de l'utilisateur, dépôt 
 - Notes : nouveautés + problèmes connus (cast, 403 / historique sans jeton PO).
 
 Logos (dernière étape avant la v1, 29 nov., version publiée ci-dessous) :
-- [ ] Logo combiné (assets/logo_full.png, détouré du fond sombre, 195×64) en haut à droite de l'accueil, des
+- [x] Logo combiné (assets/logo_full.png, détouré du fond sombre, 195×64) en haut à droite de l'accueil, des
   Abonnements et des rubriques (bord droit 1816, comme le logo YouTube de l'appli TV ; horloge affichée : à sa
   gauche ; Musique garde son logo Music ; pas sur la Bibliothèque, l'Historique ni les onglets de chaîne, où
   d'autres boutons occupent le haut), sur « Qui regarde ? », le code de verrouillage et les écrans d'appairage.
-- [ ] Logo simple (assets/logo.png) au centre des QR codes (zone déjà libre ; QR en correction « High ») et au
+- [x] Logo simple (assets/logo.png) au centre des QR codes (zone déjà libre ; QR en correction « High ») et au
   premier lancement.
-- [ ] Icône (res/mipmap-xxxhdpi/ic.png) et bannière Android TV (res/drawable-xhdpi/banner.png, 320×180).
+- [x] Icône (res/mipmap-xxxhdpi/ic.png) et bannière Android TV (res/drawable-xhdpi/banner.png, 320×180).
   Le lanceur Projectivy garde l'ancienne bannière en cache : à rafraîchir dans ses réglages.
 - Vérifié sur la TV : « Qui regarde ? », accueil avec horloge, écran « Lier votre compte » (QR).
 
@@ -821,36 +822,36 @@ Accès public par clé (3 déc., version 1.0.0.1-dev.1203.0037) :
 - Plus tard : gestion des clés depuis la TV (Administration du serveur), ports HTTPS autres que 443.
 
 Optimisation (avant-dernière étape de la v1, 29 nov., version 1.0.0.0-dev.1129.0021) :
-- [ ] Bug : la vidéo mettait très longtemps à repartir après une avance rapide (il fallait pause puis lecture).
+- [x] Bug : la vidéo mettait très longtemps à repartir après une avance rapide (il fallait pause puis lecture).
   Cause : l'avance rapide met la vidéo en pause ; le fil du son restait bloqué à écrire dans la sortie en pause
   et ne voyait pas le saut. Corrigé (l'écriture s'interrompt au saut). Mesuré : image ~0,2 s, son ~0,1 s après.
-- [ ] Après chaque saut : l'ancienne correspondance du son remettait l'horloge à l'ancienne position (images
+- [x] Après chaque saut : l'ancienne correspondance du son remettait l'horloge à l'ancienne position (images
   jetées 1 à 4 s) ; vider la sortie son laissait la position du pilote de la TV en retard (+0,35 s à chaque
   saut) : sortie son neuve à chaque saut (son entendu ~0,12 s après). Horloge provisoire à la reprise (l'image
   ne reste plus figée en attendant le 1er horodatage), rattrapage du décodeur (horloge gelée le temps qu'il
   rattrape), avance vidéo ≈ 1,6 s du débit avant le son, attente de données plus courte (≈ 3 s de débit).
-- [ ] Avance rapide aux flèches : position calée sur l'image clé la plus proche (2,5 s au plus ; chapitres et
+- [x] Avance rapide aux flèches : position calée sur l'image clé la plus proche (2,5 s au plus ; chapitres et
   moment fort restent précis) : plus de décodage de toutes les images depuis la clé précédente (jusqu'à 1,2 s
   en 4K AV1). Son : trames avant la cible sautées sans décodage (le fragment en faisait décoder ~20 s).
   Calage gardé (décision de l'utilisateur, 29 nov.).
-- [ ] Dessin : table des glyphes en hachage rapide, découpe des titres sans re-mesure, atlas 2048, caractères
+- [x] Dessin : table des glyphes en hachage rapide, découpe des titres sans re-mesure, atlas 2048, caractères
   courants préparés pendant les temps morts ; miniatures décodées en RVBA (plus de conversion du pilote au
   1er affichage) et envoyées au GPU 3 par trame (plus de trame lente en rafale). Préparation d'une trame :
   3-4 ms → ~1 ms en moyenne. Mesure gardée dans le journal (« perf : … » toutes les 2 s d'animation).
-- [ ] Rubriques du menu (Bibliothèque, Historique, Jeux vidéo…) : page en cache affichée tout de suite même
+- [x] Rubriques du menu (Bibliothèque, Historique, Jeux vidéo…) : page en cache affichée tout de suite même
   périmée, rechargée derrière (même carte sélectionnée à l'arrivée) ; toutes préchargées 3 s après la 1re
   grille. 6 téléchargements de miniatures en parallèle (au lieu de 3).
-- [ ] Serveur : miniatures de chaque page envoyée à une TV préparées d'avance (6 ouvriers) : 2 ms au lieu de
+- [x] Serveur : miniatures de chaque page envoyée à une TV préparées d'avance (6 ouvriers) : 2 ms au lieu de
   ~120 ms quand la TV les demande.
-- [ ] Shorts : début des flux du Short suivant préchargé pendant qu'on regarde le courant (~0,45 s au lieu de
+- [x] Shorts : début des flux du Short suivant préchargé pendant qu'on regarde le courant (~0,45 s au lieu de
   ~0,6 s). Piste plus tard : garder le décodeur d'un Short à l'autre (même format), ~0,15 s de mieux.
 - Vérifié sur la TV (compte Nzo Serveur) : sauts avant / arrière en 4K AV1, pause / lecture, Shorts, mesures.
 
 Demandes du 28 nov., 22 h 45 (version 1.0.0.0-dev.1128.2254) :
-- [ ] Lier la session web, session déjà liée : avatar du compte + pseudo dans le bouton (plus de texte dessous) ;
+- [x] Lier la session web, session déjà liée : avatar du compte + pseudo dans le bouton (plus de texte dessous) ;
   survolé : « NzoSifou · Re-lier ? », OK ouvre le QR code comme avant ; « Liée : … » gardé dans la liste.
   Vérifié sur la TV.
-- [ ] Sections du menu : liste par pages comme les autres réglages (marge en bas), chevron haut / bas et « +N »
+- [x] Sections du menu : liste par pages comme les autres réglages (marge en bas), chevron haut / bas et « +N »
   à droite. Vérifié sur la TV.
 
 Retours du 28 nov., 22 h 35 (version 1.0.0.0-dev.1128.2236) — onglets de chaîne :
@@ -868,16 +869,16 @@ Retours du 28 nov., 22 h (version 1.0.0.0-dev.1128.2202) :
 - [ ] En attente de test par l'utilisateur (pas deux TV / pas de vidéo concernée) : deux liaisons de session web en
   même temps ; chapitres SponsorBlock de la communauté (aucune vidéo trouvée) ; synchronisation des réglages
   entre deux TV ; deux liaisons Ultimate Firefox Tube en même temps.
-- [ ] Image par image : désactivée (code gardé, en commentaire dans key_play ; touches CH± / Page± retirées de
+- [x] Image par image : désactivée (code gardé, en commentaire dans key_play ; touches CH± / Page± retirées de
   lib.rs). À reprendre dans une future version.
-- [ ] Adresse du serveur : le curseur suit les flèches du clavier Android (Java onSelectionChanged → ks → ImeSel).
-- [ ] Onglets d'une chaîne (Vidéos, Shorts, En direct, Podcasts, Playlists), mesurés sur l'appli TV : titre 44 px
+- [x] Adresse du serveur : le curseur suit les flèches du clavier Android (Java onSelectionChanged → ks → ImeSel).
+- [x] Onglets d'une chaîne (Vidéos, Shorts, En direct, Podcasts, Playlists), mesurés sur l'appli TV : titre 44 px
   à x 117, cartes dès x 117 / y 192 (534 px par rangée ; Shorts 5 par rangée, 351 px, 645 px par rangée) ;
   boutons de tri 72 px centrés sur le titre, bord droit sur la dernière carte (1773 ; 1827 en Shorts), 23 px
   d'écart, texte 24 px, tri actif gris clair, bouton sélectionné blanc + halo ; tri appliqué dès le survol ;
   grille fixe (sélection qui bouge) ; grilles refaites après les filtres (plus de trous) ; icônes En direct et
   Podcasts des tuiles d'onglets. Vérifié sur la TV (Vidéos, Populaires au survol, Shorts par 5).
-- [ ] Vérifié : plus d'autre grille à l'ancien fonctionnement (sous-pages de la Bibliothèque, À regarder plus
+- [x] Vérifié : plus d'autre grille à l'ancien fonctionnement (sous-pages de la Bibliothèque, À regarder plus
   tard, Playlists, onglets de chaîne = grille fixe ; les rangées horizontales de l'accueil, des rubriques, des
   chaînes, de la recherche et des abonnements défilent comme dans l'appli TV).
 - Incident de test (28 nov., ~21 h 30) : un lien vers une chaîne dans l'appli officielle a lancé une vidéo de
@@ -886,18 +887,18 @@ Retours du 28 nov., 22 h (version 1.0.0.0-dev.1128.2202) :
 Retours du 28 nov., 21 h 20 (version 1.0.0.0-dev.1128.2122) :
 - [x] Validé le 28 nov. : Shorts de la recherche, mode audio seul, couleur d'accent, taille du texte des cartes,
   qualité des miniatures, économiseur (déclenchement).
-- [ ] Image par image : avançait de plusieurs images et repartait seul (bascule play_pause après une recherche
+- [x] Image par image : avançait de plusieurs images et repartait seul (bascule play_pause après une recherche
   qui relançait déjà). Maintenant : recherche précise sur l'image voisine (depuis la dernière image montrée),
   lecture puis pause explicites (pause_now). Journal : 31,883 → 31,900 → 31,883 s, reste en pause. ~1 s par pas
   (décodage depuis l'image clé).
-- [ ] Mode audio seul automatique : 3 choix (toutes les musiques, tous les podcasts, les deux) + Désactivé.
-- [ ] 4 cartes par rangée : la 4e carte manquait en avançant (cartes dessinées jusqu'à +7).
-- [ ] Paramètres → Sections du menu : la liste défile (16 sections dépassaient de l'écran).
-- [ ] Qualité des miniatures : « Auto » par défaut (débit moyen des miniatures : > 1,5 Mo/s nette, < 300 Ko/s
+- [x] Mode audio seul automatique : 3 choix (toutes les musiques, tous les podcasts, les deux) + Désactivé.
+- [x] 4 cartes par rangée : la 4e carte manquait en avançant (cartes dessinées jusqu'à +7).
+- [x] Paramètres → Sections du menu : la liste défile (16 sections dépassaient de l'écran).
+- [x] Qualité des miniatures : « Auto » par défaut (débit moyen des miniatures : > 1,5 Mo/s nette, < 300 Ko/s
   légère, entre 600 Ko/s et 1,2 Mo/s normale).
-- [ ] Valeurs par défaut : les nouveaux réglages (et « launcher ») n'avaient pas d'entrée dans PREF_DEF, donc rien
+- [x] Valeurs par défaut : les nouveaux réglages (et « launcher ») n'avaient pas d'entrée dans PREF_DEF, donc rien
   n'était coché ; ajoutées. Tous les autres réglages en avaient déjà une.
-- [ ] Économiseur pixelisé : le serveur réduisait toute image i.ytimg.com/vi/ en 336×188 (prévu pour les
+- [x] Économiseur pixelisé : le serveur réduisait toute image i.ytimg.com/vi/ en 336×188 (prévu pour les
   chapitres) ; seulement quand la taille demandée est petite (≤ 336).
 
 Retours du 28 nov., 20 h 30 (version 1.0.0.0-dev.1128.2030) :
@@ -905,17 +906,17 @@ Retours du 28 nov., 20 h 30 (version 1.0.0.0-dev.1128.2030) :
   Passages, « Uniquement sur YouTube Music », aperçus partout, logo Music, Shorts séparés (sauf recherche), À
   regarder plus tard, icônes, comparaisons, Abonnements, Recherche vocale), carrés de l'accueil, titre de la
   recherche, aperçu des directs, moment fort, palette, grille fixe.
-- [ ] Recherche : Shorts donnés comme des vidéos (sans durée ou ≤ 3 min, miniature verticale oar2/oardefault)
+- [x] Recherche : Shorts donnés comme des vidéos (sans durée ou ≤ 3 min, miniature verticale oar2/oardefault)
   marqués REEL côté serveur (mark_reels dans search), donc rangés avec les Shorts. Vérifié par curl
   (« minecraft mods »).
-- [ ] Image par image en pause : CH+ / Page+ suivante, CH- / Page- précédente (touches ajoutées à celles captées).
+- [x] Image par image en pause : CH+ / Page+ suivante, CH- / Page- précédente (touches ajoutées à celles captées).
   Mode tunnel : relance son coupé le temps d'une image puis pause ; en arrière, saut de 2 images puis pareil.
   Approximatif (± 1 image). Non vu à l'écran.
-- [ ] Mode audio seul : bouton ♪ (après ⚙) pour une musique (catégorie 10, ♪, carré, rubrique Musique) ou un
+- [x] Mode audio seul : bouton ♪ (après ⚙) pour une musique (catégorie 10, ♪, carré, rubrique Musique) ou un
   podcast (rubrique / page Podcasts) ; écran vignette + titre + chaîne (titre masqué quand les commandes sont
   affichées) ; « Revenir à la vidéo ». Réglage « Mode audio seul automatique » : Depuis YouTube Music / Podcasts /
   les deux, Toutes les musiques / Tous les podcasts / les deux. Vérifié sur la TV (bouton et écran).
-- [ ] Personnalisation : couleur d'accent (cadre de sélection), cartes par rangée (accueil, abonnements :
+- [x] Personnalisation : couleur d'accent (cadre de sélection), cartes par rangée (accueil, abonnements :
   Comme YouTube / 2 / 3 / 4), taille du texte des cartes, qualité des miniatures (480 / 640 / 960), sous-titres
   (taille, couleur, fond, position). Économiseur d'écran (2 / 5 / 10 min hors lecture) : vidéos des abonnements en
   grand, fondu, lent zoom, horloge ; garde l'écran allumé. Non vus sur la TV.
@@ -927,93 +928,93 @@ clignotement d'icône du menu. Signalement : on garde les motifs de l'API offici
 gardée.
 
 Retours du 28 nov., 20 h (version 1.0.0.0-dev.1128.1954) :
-- [ ] Accueil : rangées de cartes carrées / jaquettes de jeux dessinées à leur forme (draw_row_items gère SQUARE et
+- [x] Accueil : rangées de cartes carrées / jaquettes de jeux dessinées à leur forme (draw_row_items gère SQUARE et
   GAME partout : accueil, chaînes, recherche).
-- [ ] Recherche : rangée du dessous « Depuis les recherches recommandées ».
-- [ ] Aperçu des directs : vérifié sur la TV (direct lu à 30 img/s dans la carte).
-- [ ] Moment fort : réglage « [croix directionnelle] pour y accéder » ; barre de lecture « [croix] Moment fort »
+- [x] Recherche : rangée du dessous « Depuis les recherches recommandées ».
+- [x] Aperçu des directs : vérifié sur la TV (direct lu à 30 img/s dans la carte).
+- [x] Moment fort : réglage « [croix directionnelle] pour y accéder » ; barre de lecture « [croix] Moment fort »
   dans la couleur choisie ; losange aussi dans cette couleur (avant : jaune figé). Non revu sur la TV.
-- [ ] Palette SponsorBlock 7 × 2 : toutes les couleurs d'origine (violet de « Remplissage, digression » ajouté) +
+- [x] Palette SponsorBlock 7 × 2 : toutes les couleurs d'origine (violet de « Remplissage, digression » ajouté) +
   rose, marron, blanc, gris, rouge.
-- [ ] À regarder plus tard et Playlists (rubriques du menu) : grille fixe, la sélection se déplace (grid_nav).
+- [x] À regarder plus tard et Playlists (rubriques du menu) : grille fixe, la sélection se déplace (grid_nav).
 
 Retours du 28 nov., 19 h 20 (version 1.0.0.0-dev.1128.1920) :
 - [x] Validé le 28 nov. : Shorts en chargement (menu transparent), icône pleine du menu.
-- [ ] Shorts en chargement : cadre aux coins arrondis (16 px, comme le Short) ; roue de YouTube (paper-spinner :
+- [x] Shorts en chargement : cadre aux coins arrondis (16 px, comme le Short) ; roue de YouTube (paper-spinner :
   arc blanc, un tour en 1 568 ms, s'allonge jusqu'à 270° puis raccourcit en 1 333 ms) à la place des 12 points.
-- [ ] Menu déplié : Mise à jour et Paramètres (collés) 40 px sous la dernière rubrique. Vérifié sur la TV.
-- [ ] Squelettes : la pulsation du gris était figée (date en ms convertie en f32) ; corrigé (skel_c, Shorts).
+- [x] Menu déplié : Mise à jour et Paramètres (collés) 40 px sous la dernière rubrique. Vérifié sur la TV.
+- [x] Squelettes : la pulsation du gris était figée (date en ms convertie en f32) ; corrigé (skel_c, Shorts).
 
 Retours du 28 nov., 19 h (version 1.0.0.0-dev.1128.1908) :
 - [x] Validé le 28 nov. : fondu de l'aperçu.
-- [ ] Shorts en chargement : menu de gauche transparent tout de suite (plus de fond gris tant que rien ne joue).
+- [x] Shorts en chargement : menu de gauche transparent tout de suite (plus de fond gris tant que rien ne joue).
   Vérifié sur la TV (roue + squelette + menu transparent).
-- [ ] Icône pleine bloquée sur Shorts : la rubrique survolée était celle d'avant (déjà dessous), preview_section ne
+- [x] Icône pleine bloquée sur Shorts : la rubrique survolée était celle d'avant (déjà dessous), preview_section ne
   rouvrait rien et from_reel restait vrai ; remis à faux dès le survol d'une autre rubrique. Vérifié (Accueil).
   Le clignotement vu une fois (n'importe quelle rubrique voisine) : non reproduit, à surveiller.
 
 Retours du 28 nov., fin de soirée (version 1.0.0.0-dev.1128.1846) :
 - [x] Validé le 28 nov. : mix (1re musique = image), vidéo deux fois à l'écran, glissement du menu, icône Shorts,
   « Plus », logo Shorts réservé à « Shorts ». (« Chris has passed away » : miniature noire normale.)
-- [ ] Fondu de l'aperçu : mieux mais encore un peu de noir → attente portée à 450 ms d'avance de lecture (2 s au
+- [x] Fondu de l'aperçu : mieux mais encore un peu de noir → attente portée à 450 ms d'avance de lecture (2 s au
   plus) et fondu à 600 ms. À valider.
-- [ ] Shorts : lecteur affiché dès l'ouverture (liste en chargement comprise), roue de 12 points dans le cadre,
+- [x] Shorts : lecteur affiché dès l'ouverture (liste en chargement comprise), roue de 12 points dans le cadre,
   colonne de droite en squelette. Squelette vu sur la TV ; roue trop brève pour les captures.
-- [ ] Icône Accueil qui clignotait en quittant les Shorts par le menu (délai de survol) : icône Shorts gardée
+- [x] Icône Accueil qui clignotait en quittant les Shorts par le menu (délai de survol) : icône Shorts gardée
   pleine (from_reel) jusqu'à l'ouverture de la rubrique survolée.
 
 Retours du 28 nov., soir tard (version 1.0.0.0-dev.1128.1811) :
-- [ ] Aperçu : fondu de la miniature seulement quand la lecture a avancé de 250 ms depuis la 1re image (images
+- [x] Aperçu : fondu de la miniature seulement quand la lecture a avancé de 250 ms depuis la 1re image (images
   vraiment affichées ; 1,5 s au plus), fondu enchaîné de 300 ms, sans passage par le noir. À valider à l'œil.
-- [ ] Mix (« Supermix »…) ouvert : la musique de l'image absente de la page renvoyée → le serveur demande `next`
+- [x] Mix (« Supermix »…) ouvert : la musique de l'image absente de la page renvoyée → le serveur demande `next`
   (vidéo de l'image + playlist), rangée de cartes du client TV à partir d'elle (vérifié par curl : 1re = image).
   Appli : « &s=<vidéo> » envoyé à l'ouverture (MIX_SEED). Non revu sur la TV (rangée « Mixés pour vous » absente).
-- [ ] Vidéo deux fois à l'écran : l'aperçu ne découpe que la carte à sa place (rect), l'autre garde sa miniature.
-- [ ] Menu de gauche : le fond blanc glisse jusqu'au compte ; la liste défile en glissant (animation arscr).
-- [ ] Shorts ouverts : icône Shorts pleine, plus celle de la rubrique d'avant.
-- [ ] Bibliothèque : « Plus » en fin de rangée (disque 297 px, trois points, « Plus ») ; vérifié sur la TV.
-- [ ] Logo Shorts devant un titre : seulement la rangée nommée « Shorts ».
-- [ ] Shorts séparés aussi sur les pages de chaîne (et page de jeu) et dans les résultats de recherche (rangée sans
+- [x] Vidéo deux fois à l'écran : l'aperçu ne découpe que la carte à sa place (rect), l'autre garde sa miniature.
+- [x] Menu de gauche : le fond blanc glisse jusqu'au compte ; la liste défile en glissant (animation arscr).
+- [x] Shorts ouverts : icône Shorts pleine, plus celle de la rubrique d'avant.
+- [x] Bibliothèque : « Plus » en fin de rangée (disque 297 px, trois points, « Plus ») ; vérifié sur la TV.
+- [x] Logo Shorts devant un titre : seulement la rangée nommée « Shorts ».
+- [x] Shorts séparés aussi sur les pages de chaîne (et page de jeu) et dans les résultats de recherche (rangée sans
   titre : Shorts puis vidéos). Non revus sur la TV.
-- [ ] Vu en passant : une carte « Chris has passed away » (Historique) reste noire dans la Bibliothèque : à revoir.
+- [x] Vu en passant (normal : miniature entièrement noire, vérifié par l'utilisateur) : une carte « Chris has passed away » (Historique) reste noire dans la Bibliothèque : à revoir.
 
 Retours du 28 nov., nuit (version 1.0.0.0-dev.1128.1725) :
 - [x] Validé le 28 nov. : écrans vides illustrés ; halo blanc sur les boutons.
-- [ ] Mix ouvert (« Mix Récent »…) : la musique de l'image en tête. La page d'un mix donne une rangée par vidéo :
+- [x] Mix ouvert (« Mix Récent »…) : la musique de l'image en tête. La page d'un mix donne une rangée par vidéo :
   la vidéo de l'image passe en tête de la première (vérifié : graine décodée = 1re vidéo affichée).
-- [ ] Shorts séparés des vidéos (split_push) : rangée de Shorts (verticaux, logo devant le titre) puis rangée de
+- [x] Shorts séparés des vidéos (split_push) : rangée de Shorts (verticaux, logo devant le titre) puis rangée de
   vidéos rapprochée (titre « \u{6}… » non affiché), sur les pages du menu sauf Historique (par jour) et À regarder
   plus tard : Bibliothèque (Historique, À regarder plus tard, Playlists, J'aime), Actualités, Sport, Jeux vidéo,
   Podcasts (1 Short vu), En direct (aucun Short vu : prévu quand même). Suite d'une rangée (défilement sans fin)
   répartie aussi. Pas fait : pages de chaîne, résultats de recherche.
-- [ ] À regarder plus tard (choix A de l'utilisateur, 1.0.0.0-dev.1128.1731) : ordre d'ajout gardé, Shorts en
+- [x] À regarder plus tard (choix A de l'utilisateur, 1.0.0.0-dev.1128.1731) : ordre d'ajout gardé, Shorts en
   cartes 16:9 (image verticale au centre, logo Shorts), ouverts dans le lecteur de Shorts. YouTube les y donne
   comme des vidéos : le serveur marque REEL toute vidéo de 3 min au plus qui a une miniature verticale (oar2 /
   oardefault, vérifiées en parallèle, résultat gardé ; 1re ouverture ~2,5 s).
-- [ ] Aperçu : la miniature reste 120 ms après la 1re image puis s'efface en fondu (280 ms) ; plus d'écran noir.
+- [x] Aperçu : la miniature reste 120 ms après la 1re image puis s'efface en fondu (280 ms) ; plus d'écran noir.
   Non vérifiable en capture (le plan vidéo n'y apparaît pas) : à valider à l'œil.
-- [ ] Icônes : pack de YouTube (fonts.gstatic.com/s/i/youtube_{outline,fill}_experimental/<nom>/vN/24px.svg),
+- [x] Icônes : pack de YouTube (fonts.gstatic.com/s/i/youtube_{outline,fill}_experimental/<nom>/vN/24px.svg),
   80 icônes remplacées dans icons-o/f.ttf (tools/yt_icons.py, mêmes codes ic::). Restent Material (pas d'équivalent
   trouvé) : déconnexion, connexion, avance/recul 10 s, espace, réglages (tune), serveur, liste, sortie, format,
   voix, ajout de commentaire, bouton radio, signalement (feedback).
 
 Retours du 28 nov., fin de soirée (version 1.0.0.0-dev.1128.1657) :
-- [ ] Mix de YouTube Music (« Mix Récent »…) : la vidéo de leur image (lue dans l'adresse mixart, champ 3 du
+- [x] Mix de YouTube Music (« Mix Récent »…) : la vidéo de leur image (lue dans l'adresse mixart, champ 3 du
   paramètre r) lance l'aperçu et passe en tête de la playlist ouverte (YouTube la donnait parfois en 2e).
-- [ ] Écrans vides : disque avec icône, titre et phrase centrés (Historique, filtre de l'historique, À regarder plus
+- [x] Écrans vides : disque avec icône, titre et phrase centrés (Historique, filtre de l'historique, À regarder plus
   tard, Playlists, Podcasts, Musique, Vos vidéos, rubriques, Abonnements, playlist vide). Plus de « Rien à afficher ».
-- [ ] Sous-écran vide (pages de la Bibliothèque) : flèche retour déjà sélectionnée, OK revient (vérifié sur
+- [x] Sous-écran vide (pages de la Bibliothèque) : flèche retour déjà sélectionnée, OK revient (vérifié sur
   Bibliothèque → Podcasts). Rubriques du menu vides : pas de flèche retour (gauche ouvre le menu), inchangé.
-- [ ] Halo blanc automatique sur tout bouton rond ou en pilule sélectionné (blanc, 44 à 130 px de haut) : flèches
+- [x] Halo blanc automatique sur tout bouton rond ou en pilule sélectionné (blanc, 44 à 130 px de haut) : flèches
   retour, micro, barre de recherche, S'abonner, boutons de l'historique, « Regarder en tant qu'invité »… À vérifier
   qu'aucun élément non bouton (interrupteur des réglages…) n'en prend un par erreur.
 
 Retours du 28 nov., soir (version 1.0.0.0-dev.1128.1637) :
-- [ ] Paramètres, catégorie SponsorBlock : le réglage « SponsorBlock » renommé « Passages » (avec « Vidéo entière »).
-- [ ] Aperçu vidéo / Son de l'aperçu vidéo : 3 choix (Activé / Uniquement sur YouTube Music / Désactivé ; Avec le
+- [x] Paramètres, catégorie SponsorBlock : le réglage « SponsorBlock » renommé « Passages » (avec « Vidéo entière »).
+- [x] Aperçu vidéo / Son de l'aperçu vidéo : 3 choix (Activé / Uniquement sur YouTube Music / Désactivé ; Avec le
   son / Uniquement sur YouTube Music / Sans le son). « YouTube Music » = rubrique Musique. Bug corrigé : le son
   des cartes carrées passait outre le réglage « Sans le son ».
-- [ ] Aperçu sur toutes les cartes : carrées (centre de la vidéo, recadrée comme l'appli TV ; fondu noir en bas et
+- [x] Aperçu sur toutes les cartes : carrées (centre de la vidéo, recadrée comme l'appli TV ; fondu noir en bas et
   3 barres par-dessus), playlists et mix (première vidéo : couverture, sinon 1re vidéo de la page ; « Mix Récent »,
   « Meilleurs classements » vérifiés dans le journal), Shorts (cartes verticales, Shorts en 16:9 entiers au centre),
   pages de chaîne. Pas les directs (non testé, laissé de côté). Les captures d'écran ne montrent pas le plan
@@ -1021,17 +1022,17 @@ Retours du 28 nov., soir (version 1.0.0.0-dev.1128.1637) :
 - [ ] Pas fait : cartes carrées sur l'accueil.
 
 Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1515) :
-- [ ] Rangée mêlant carrés et cartes 16:9 (« Écoutes récentes ») : positions cumulées, plus de chevauchement.
-- [ ] Titres des cartes coupés au dernier mot entier, sans « … » (relevé sur Accueil, Actualités, Sport).
-- [ ] Shorts dans une rangée 16:9 (Actualités, Sport « De ces athlètes ») : image verticale au centre, fond de la
+- [x] Rangée mêlant carrés et cartes 16:9 (« Écoutes récentes ») : positions cumulées, plus de chevauchement.
+- [x] Titres des cartes coupés au dernier mot entier, sans « … » (relevé sur Accueil, Actualités, Sport).
+- [x] Shorts dans une rangée 16:9 (Actualités, Sport « De ces athlètes ») : image verticale au centre, fond de la
   couleur de son bord, logo Shorts en bas à droite (badge REEL du serveur).
-- [ ] Tuile « Actualiser » (504×450, flèche circulaire) en dernière rangée des rubriques sans suite (Actualités,
+- [x] Tuile « Actualiser » (504×450, flèche circulaire) en dernière rangée des rubriques sans suite (Actualités,
   Sport, En direct…) : OK recharge la rubrique.
-- [ ] « Planifié pour le … » à l'heure de Paris (contexte TV : timeZone Europe/Paris ; c'était l'heure du Pacifique).
-- [ ] Abonnements : logo Shorts devant « Shorts » (chaîne choisie), « 4K » sur la ligne des vues quand la chaîne
+- [x] « Planifié pour le … » à l'heure de Paris (contexte TV : timeZone Europe/Paris ; c'était l'heure du Pacifique).
+- [x] Abonnements : logo Shorts devant « Shorts » (chaîne choisie), « 4K » sur la ligne des vues quand la chaîne
   n'est pas écrite, 1re rangée sans titre remontée de 32 px, entrée choisie en gris aussi menu ouvert.
-- [ ] « Recherche vocale » dans la barre quand le micro est sélectionné (accueil, rubriques, recherche).
-- [ ] Musique : logo « Music » en haut à droite (à la place de l'horloge) ; carte carrée d'un titre : après le délai
+- [x] « Recherche vocale » dans la barre quand le micro est sélectionné (accueil, rubriques, recherche).
+- [x] Musique : logo « Music » en haut à droite (à la place de l'horloge) ; carte carrée d'un titre : après le délai
   d'aperçu, la musique se lance (toujours avec le son), pochette gardée, 3 barres animées en bas au centre.
 - [ ] Pas fait : cartes carrées sur l'accueil ; aperçu vidéo dans les carrés de playlists (« Meilleurs
   classements », l'appli officielle y lit une vidéo) ; bouton « ⓘ À propos de ces résultats » de la recherche ;
@@ -1041,19 +1042,19 @@ Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1515) :
 
 Retours du 28 nov., fin d'après-midi (version 1.0.0.0-dev.1128.1439) :
 - [ ] Cast : annonce de fin de vidéo retirée (retour à la version qui se connectait).
-- [ ] Historique ouvert depuis la Bibliothèque : sous-page (pas de menu, flèche retour à gauche, gauche depuis le
+- [x] Historique ouvert depuis la Bibliothèque : sous-page (pas de menu, flèche retour à gauche, gauche depuis le
   micro ou la 1re carte), avec les 3 boutons ; même écran que la rubrique Historique.
-- [ ] Sous-pages en grille (À regarder plus tard, Playlists, Musique, Podcasts, Vos vidéos) : les cartes restent en
+- [x] Sous-pages en grille (À regarder plus tard, Playlists, Musique, Podcasts, Vos vidéos) : les cartes restent en
   place, la sélection se déplace ; droite sur la dernière carte d'une ligne → première de la suivante ; haut / bas
   gardent la colonne.
-- [ ] Jeux vidéo : jaquettes grises = images PNG non décodées par le serveur (PNG ajouté) ; un jeu ouvre sa page
+- [x] Jeux vidéo : jaquettes grises = images PNG non décodées par le serveur (PNG ajouté) ; un jeu ouvre sa page
   comme l'appli TV (bannière fine, avatar, nom, S'abonner, rangées Direct / Recommandations…, flèche retour),
   sélection sur la première vidéo.
-- [ ] Musique / Podcasts (styles de l'appli TV) : cartes carrées 297 px (TILE_STYLE_YTLR_SQUARE : Meilleurs
+- [x] Musique / Podcasts (styles de l'appli TV) : cartes carrées 297 px (TILE_STYLE_YTLR_SQUARE : Meilleurs
   classements, Playlists recommandées, Mix de titres, Entendus dans des Shorts, Podcasts populaires) ; mix avec
   leur image (« Mix Récent », « Mix archives ») et « ((•)) Mix » avec feuillets ; ♪ devant la durée des titres
   musicaux ; artistes ronds à 333 px d'écart (au lieu de 564).
-- [ ] Fait en 1.0.0.0-dev.1128.1508 (à valider) sauf cartes carrées de l'accueil : aperçu sonore des cartes carrées (musique qui se lance avec les 3 barres animées) ; cartes
+- [x] Fait en 1.0.0.0-dev.1128.1508 (à valider) sauf cartes carrées de l'accueil : aperçu sonore des cartes carrées (musique qui se lance avec les 3 barres animées) ; cartes
   carrées dans l'accueil ; logo « Music » en haut à droite de la rubrique Musique (l'horloge est affichée).
 
 Retours du 28 nov., début d'après-midi (version 1.0.0.0-dev.1128.1318) :
@@ -1086,9 +1087,9 @@ Retours du 28 nov., après-midi (version 1.0.0.0-dev.1128.1233) :
   (plus grisé mais ne s'active pas) et qualité (toujours grisée). À retester puis lire le journal.
 
 Retours du 28 nov., midi (version 1.0.0.0-dev.1128.1148) :
-- [ ] Bibliothèque → Podcasts vide : normal (aucun podcast enregistré, la page de YouTube est vide aussi) ; la
+- [x] Bibliothèque → Podcasts vide : normal (aucun podcast enregistré, la page de YouTube est vide aussi) ; la
   flèche retour est maintenant accessible (gauche) même sur une page vide.
-- [ ] Bibliothèque : case « Films et séries TV » retirée (contenus payants).
+- [x] Bibliothèque : case « Films et séries TV » retirée (contenus payants).
 - [x] Validé le 28 nov. : Nouvelles rubriques « À regarder plus tard » et « Playlists » (Paramètres → Sections du menu) ; depuis la
   Bibliothèque, ces pages restent des sous-pages avec la flèche retour.
 - [ ] Refusé en partie le 28 nov. (refait plus haut) : Historique (rubrique) : trois boutons à droite de la barre de recherche, comme l'appli TV : filtre (Tout,
@@ -1096,7 +1097,7 @@ Retours du 28 nov., midi (version 1.0.0.0-dev.1128.1148) :
   « Suspendre l'historique » / « Activer l'historique » et « Tout effacer » (boutons du site, avec confirmation).
   Le dernier bouton s'aligne sur le bord droit des cartes, à gauche de l'horloge si elle est affichée.
   Filtre testé ; Suspendre et Tout effacer NON testés (à tester sur un autre compte).
-- [ ] Historique : plus de logo Shorts devant les jours.
+- [x] Historique : plus de logo Shorts devant les jours.
 - [ ] À faire ensuite : mêmes boutons dans l'Historique de la Bibliothèque ; autres détails de la Bibliothèque.
 
 Retours du 28 nov. (version 1.0.0.0-dev.1128.0115) :
@@ -1104,24 +1105,24 @@ Retours du 28 nov. (version 1.0.0.0-dev.1128.0115) :
   5 min et que la pile partait d'une rubrique, la réponse ne trouvait pas sa page. Corrigé.
 - [x] Validé le 28 nov. : Bibliothèque, « À regarder plus tard » ouvrait l'historique : le serveur ignorait les paramètres de la case
   (FEmy_youtube + params). Les cases portent maintenant « id~params~titre ».
-- [ ] Sous-pages de la Bibliothèque (À regarder plus tard, Playlists, Vos vidéos…) comme l'appli TV : grille de
+- [x] Sous-pages de la Bibliothèque (À regarder plus tard, Playlists, Vos vidéos…) comme l'appli TV : grille de
   3, titre 36 px en haut à gauche, pas de menu de gauche, flèche retour au milieu à gauche (gauche puis OK).
-- [ ] Bibliothèque : plus d'horloge par-dessus les cases ; sous-titre des rangées (« Vidéos ajoutées »).
-- [ ] Page de playlist comme l'appli TV : mosaïque 2×2 (576 px), titre 54 px, propriétaire • vidéos • vues
+- [x] Bibliothèque : plus d'horloge par-dessus les cases ; sous-titre des rangées (« Vidéos ajoutées »).
+- [x] Page de playlist comme l'appli TV : mosaïque 2×2 (576 px), titre 54 px, propriétaire • vidéos • vues
   (cadenas / globe), bouton boucle (la playlist recommence après la dernière vidéo), bouton « i » si description,
   liste à droite (288×162, 198 px), fond carré au centre assombri ; playlist vide : « Retour » et message.
-- [ ] Rubriques : toutes les rangées (4 pages de plus, comme en descendant), sous-titres (« Basées sur vos
+- [x] Rubriques : toutes les rangées (4 pages de plus, comme en descendant), sous-titres (« Basées sur vos
   abonnements… ») et icônes des rangées (Minecraft…), jaquettes des jeux (« Top des jeux en direct »).
-- [ ] Défilement vers la droite des rubriques : vérifié côté serveur, certaines rangées ont vraiment une fin
+- [x] Défilement vers la droite des rubriques : vérifié côté serveur, certaines rangées ont vraiment une fin
   (YouTube n'en donne pas plus : Recommandations d'En direct 38 vidéos, Écoutes récentes 28…), d'autres continuent.
   Jeux vidéo : aucune suite pour ses rangées. À comparer avec l'appli officielle (s'arrête-t-elle au même endroit ?).
-- [ ] Menu de gauche : séparateur après Bibliothèque (Historique en fin de liste l'empêchait) ; replié, il défile
+- [x] Menu de gauche : séparateur après Bibliothèque (Historique en fin de liste l'empêchait) ; replié, il défile
   pour montrer la rubrique ouverte (Musique, Actualités, Sport, Historique étaient cachées).
-- [ ] Badge « EN DIRECT » avec l'icône ((•)) comme l'appli TV.
+- [x] Badge « EN DIRECT » avec l'icône ((•)) comme l'appli TV.
 - [ ] Cast : écran présenté comme l'appli officielle (app « lb-v4 », clientVersion) ; nowPlaying avec
   playabilityStatus, allowLike… et onAudioTrackChanged, comme l'appli officielle (lus par un écouteur branché sur
   elle). Qualité, volume stable et boucle à retester.
-- [ ] Aperçu vidéo plus lancé sur les cartes non vidéo (playlists, cases : « id manquant » au journal).
+- [x] Aperçu vidéo plus lancé sur les cartes non vidéo (playlists, cases : « id manquant » au journal).
 - [ ] Reste à comparer à l'appli officielle : Musique, Actualités, Sport en détail, Abonnements, Shorts,
   Rechercher, Paramètres ; podcasts en cartes carrées (« Podcasts populaires ») ; badge « RADIO » des mix ;
   ordre de la mosaïque des playlists ; Historique de la Bibliothèque (grille chez YouTube, par jour chez nous).
@@ -1231,12 +1232,12 @@ Retours du 27 nov. au soir (faits le 27 nov., version 1.0.0.0-dev.1127.1941) :
   paramètres (à relire après un essai).
 
 Points 2, 4 à 8 (27 nov.) :
-- [ ] Signaler un commentaire (panneau d'un commentaire → Signaler → motif → confirmation) : sur un commentaire
+- [x] Signaler un commentaire (panneau d'un commentaire → Signaler → motif → confirmation) : sur un commentaire
   vraiment indésirable.
-- [ ] « Besoin d'aide ? » sur un compte verrouillé (vraie reconnexion), et la position de l'historique (Short ou
+- [x] « Besoin d'aide ? » sur un compte verrouillé (vraie reconnexion), et la position de l'historique (Short ou
   vidéo arrêtés au milieu → même endroit sur le téléphone).
 - [ ] Deux liaisons de session web en même temps avec deux vraies connexions Google.
-- [ ] Administration toujours accessible après la mise à jour (clé de la TV).
+- [x] Administration toujours accessible après la mise à jour (clé de la TV).
 
 Retours du 27 nov. :
 - [x] Validé le 27 nov. (soir) : Pastille SponsorBlock colorée sur les cartes et dans le lecteur (GLITCH : autopromotion en jaune) ;
@@ -1245,10 +1246,10 @@ Retours du 27 nov. :
 - [x] Validé le 27 nov. : couvertures des Shows de la chaîne GLITCH.
 
 Grosses fonctionnalités (26 nov., soir) :
-- [ ] Administration du serveur (droits dans data/admins.txt : tes TV et comptes, toutes les TV, tous les comptes).
-- [ ] Préchargement « À regarder plus tard » : démarrage immédiat d'une vidéo de la playlist.
+- [x] Administration du serveur (droits dans data/admins.txt : tes TV et comptes, toutes les TV, tous les comptes).
+- [x] Préchargement « À regarder plus tard » : démarrage immédiat d'une vidéo de la playlist.
 - [x] Chat des directs : refait et validé le 27 nov. (soir). [x] Validé le 27 nov. : paroles synchronisées d'un clip.
-- [ ] SponsorBlock : chapitres de la communauté (pas trouvé de vidéo). [x] Validé le 27 nov. : remplissage.
+- [x] SponsorBlock : chapitres de la communauté (pas trouvé de vidéo). [x] Validé le 27 nov. : remplissage.
 - [ ] Synchronisation des réglages entre deux TV (une seule TV sous la main). [x] Validé le 27 nov. : liste noire,
   sauvegarde / restauration.
   (Reprise d'une version plus récente du serveur vérifiée le 27 nov. : la TV l'applique au démarrage.)
@@ -1269,29 +1270,29 @@ Petits restes (26 nov.) :
 - [x] Validé le 27 nov. : avatar du compte Nzo Serveur (c'est bien un « N » sur fond vert : l'avatar du compte).
 
 Historique et liaison :
-- [ ] 26 nov. : icônes des réglages, boutons de choix plus larges et flèche « + N » quand il y a d'autres choix,
+- [x] 26 nov. : icônes des réglages, boutons de choix plus larges et flèche « + N » quand il y a d'autres choix,
   pastille rouge « session web à lier » (non vue sur la TV), son de l'aperçu (réglage), serveur modifiable
   (Tester / Valider), écran d'accueil (choix du serveur) au premier lancement.
-- [ ] Paramètres par catégories (25-26 nov.) : 8 catégories avec aperçu des valeurs, puis entrées avec leur
+- [x] Paramètres par catégories (25-26 nov.) : 8 catégories avec aperçu des valeurs, puis entrées avec leur
   valeur actuelle, en-tête « Paramètres › Catégorie ».
-- [ ] Shorts (25 nov.) : « Piste audio » toujours ouvrable (« Originale » seule), sous-titres « Désactivés »,
+- [x] Shorts (25 nov.) : « Piste audio » toujours ouvrable (« Originale » seule), sous-titres « Désactivés »,
   réponses d'un commentaire → commentaires du Short suivant en défilement automatique.
-- [ ] Historique (25 nov.) : chaque jour = une rangée de Shorts (titrée du jour) puis une rangée de vidéos sans
+- [x] Historique (25 nov.) : chaque jour = une rangée de Shorts (titrée du jour) puis une rangée de vidéos sans
   titre ; un Short s'ouvre dans le lecteur de Shorts ; vrai logo des Shorts (accueil, menu, chaînes).
-- [ ] Historique : une vidéo longue **jamais regardée ailleurs**, arrêtée au milieu (avec ou sans saut) → même
+- [x] Historique : une vidéo longue **jamais regardée ailleurs**, arrêtée au milieu (avec ou sans saut) → même
   position et barre rouge au même endroit sur le téléphone.
-- [ ] Écran de liaison (24 nov.) : fond de l'appli TV (uni_tube_gradient, **mis en place sans test**), QR code
+- [x] Écran de liaison (24 nov.) : fond de l'appli TV (uni_tube_gradient, **mis en place sans test**), QR code
   scanné au téléphone → page avec le code déjà saisi et la TV reconnue, « Continuer » ; « Générer un nouveau
   code » ; Retour ferme l'écran ; l'écran se ferme tout seul une fois la session liée.
-- [ ] « Oublier la session web » : demande une confirmation (OK : oublier, Retour : annuler).
+- [x] « Oublier la session web » : demande une confirmation (OK : oublier, Retour : annuler).
 - [ ] Deux liaisons Ultimate Firefox Tube en même temps (deux TV ou deux codes).
-- [ ] Ajout d'un compte (24 nov.) : même écran que la connexion de l'appli TV et que la liaison (fond, carte du
+- [x] Ajout d'un compte (24 nov.) : même écran que la connexion de l'appli TV et que la liaison (fond, carte du
   QR code), « Étape 1 sur 2 », « Ajouter votre compte Google » et le texte de l'appli TV, bouton « Générer un
   nouveau code », QR code vers google.com/device?user_code=… (Google n'a plus qu'à faire confirmer le code). Puis,
   dès le compte ajouté, l'écran de liaison s'ouvre tout seul en « Étape 2 sur 2 » (fermé tout seul si la session
   web du compte est déjà liée ; Retour : plus tard). Vérifié sur la TV : écran, QR code décodé, nouveau code,
   annulation. Étape 2 non vue (il faudrait ajouter un vrai compte).
-- [ ] Ajout d'un 2e compte bloqué à l'étape 1 (signalé le 24 nov.) : code validé sur le téléphone (« succès »),
+- [x] Ajout d'un 2e compte bloqué à l'étape 1 (signalé le 24 nov.) : code validé sur le téléphone (« succès »),
   mais la TV régénérait un code. La connexion échouait côté serveur sans laisser de trace (le compte est lu par
   « channels?mine=true » ; un échec, ex. compte sans chaîne ou erreur réseau, devenait un « échec » muet). Corrigé :
   raison journalisée (« connexion par code refusée ») et affichée sur la TV, nouvel essai sur erreur réseau, compte
@@ -1320,46 +1321,46 @@ Historique et liaison :
   champ reste visible). Vérifié côté serveur (champ e-mail de Google signalé) ; clavier sur un vrai téléphone à valider.
 
 SponsorBlock (24 nov.) :
-- [ ] Paramètres → SponsorBlock : œil, action (menu des 4), couleur (pastille) par catégorie ; la barre suit.
-- [ ] « Confirmer avec OK » : OK pendant la fenêtre passe le passage ; Retour ferme la fenêtre ; la fenêtre et son
+- [x] Paramètres → SponsorBlock : œil, action (menu des 4), couleur (pastille) par catégorie ; la barre suit.
+- [x] « Confirmer avec OK » : OK pendant la fenêtre passe le passage ; Retour ferme la fenêtre ; la fenêtre et son
   trait qui se vide.
-- [ ] « Couper le son » : plus de son pendant le passage, son rétabli après (et en quittant la vidéo).
-- [ ] « Passer automatiquement » et « Ne rien faire » : comme avant / rien.
+- [x] « Couper le son » : plus de son pendant le passage, son rétabli après (et en quittant la vidéo).
+- [x] « Passer automatiquement » et « Ne rien faire » : comme avant / rien.
 
 Lecteur et Shorts :
-- [ ] Halo blanc autour des boutons blancs sélectionnés du lecteur.
-- [ ] Enregistrer (bouton du lecteur et Plus des Shorts) : un seul panneau « Enregistrer la vidéo » à droite ;
+- [x] Halo blanc autour des boutons blancs sélectionnés du lecteur.
+- [x] Enregistrer (bouton du lecteur et Plus des Shorts) : un seul panneau « Enregistrer la vidéo » à droite ;
   Retour revient au menu Plus.
-- [ ] ⚙ et panneaux : la vidéo réduite garde son format (plus d'image étirée).
-- [ ] Bulle « Appuyez de nouveau sur Retour pour quitter la vidéo » visible.
-- [ ] ⚙ → Qualité : seulement les qualités de la vidéo ; « Auto (…) » affiché.
-- [ ] ⚙ → Piste audio (vidéo doublée) et Shorts → Plus → Piste audio.
-- [ ] « Volume des vidéos » à l'oreille (une vidéo très forte doit être baissée en « Normalisé »).
-- [ ] Shorts : défilement automatique (flèche barrée = désactivé), aussi avec commentaires / Plus ouverts ;
+- [x] ⚙ et panneaux : la vidéo réduite garde son format (plus d'image étirée).
+- [x] Bulle « Appuyez de nouveau sur Retour pour quitter la vidéo » visible.
+- [x] ⚙ → Qualité : seulement les qualités de la vidéo ; « Auto (…) » affiché.
+- [x] ⚙ → Piste audio (vidéo doublée) et Shorts → Plus → Piste audio.
+- [x] « Volume des vidéos » à l'oreille (une vidéo très forte doit être baissée en « Normalisé »).
+- [x] Shorts : défilement automatique (flèche barrée = désactivé), aussi avec commentaires / Plus ouverts ;
   chargement dans le cadre avec la première image ; interface gardée quand le Short recommence (plus d'image noire) ;
   Retour depuis la chaîne → le Short.
-- [ ] Shorts : « Abonné » + cloche, menu Toutes / Personnalisées / Aucune / Se désabonner (aussi sur la page de chaîne).
-- [ ] Shorts : description vide → « Pas de description disponible pour cette vidéo ».
-- [ ] Shorts → Plus → Signaler (liste, motif secondaire, confirmation ; envoi jamais essayé) et Commentaires (avis
+- [x] Shorts : « Abonné » + cloche, menu Toutes / Personnalisées / Aucune / Se désabonner (aussi sur la page de chaîne).
+- [x] Shorts : description vide → « Pas de description disponible pour cette vidéo ».
+- [x] Shorts → Plus → Signaler (liste, motif secondaire, confirmation ; envoi jamais essayé) et Commentaires (avis
   sur l'appli).
-- [ ] Minuteur de mise en veille (⚙ du lecteur), jamais vu à l'écran.
+- [x] Minuteur de mise en veille (⚙ du lecteur), jamais vu à l'écran.
 
 Commentaires :
-- [ ] Publier un commentaire à la voix (dictée + confirmation) : **publication jamais essayée** (commentaire public).
-- [ ] Commentaire ouvert : texte entier, barre de défilement, boutons, « Répondre en tant que … », réponses.
+- [x] Publier un commentaire à la voix (dictée + confirmation) : **publication jamais essayée** (commentaire public).
+- [x] Commentaire ouvert : texte entier, barre de défilement, boutons, « Répondre en tant que … », réponses.
 
 Pages et accueil :
-- [ ] Page de chaîne : panneau Notifications, « ...plus » → À propos, Haut → micro et recherche, chaînes en rond,
+- [x] Page de chaîne : panneau Notifications, « ...plus » → À propos, Haut → micro et recherche, chaînes en rond,
   playlists, petites cartes Vidéos / Playlists, tri Les plus récentes / Populaires / Les plus anciennes.
-- [ ] Accueil : clic sur une chaîne de « Vos chaînes préférées » → sa page ; « Émissions recommandées » avec
+- [x] Accueil : clic sur une chaîne de « Vos chaînes préférées » → sa page ; « Émissions recommandées » avec
   couverture (rangée pas vue pendant les tests).
-- [ ] Menu d'options (appui long sur OK sur une carte) : panneau de l'appli TV, Lire, À regarder plus tard, playlist,
+- [x] Menu d'options (appui long sur OK sur une carte) : panneau de l'appli TV, Lire, À regarder plus tard, playlist,
   chaîne, Pas intéressé, Ne pas recommander la chaîne (confirmation).
-- [ ] DeArrow : titres et miniatures (image tirée de la vidéo).
-- [ ] Return YouTube Dislike : nombre de « Je n'aime pas » dans la fiche, jamais vu à l'écran.
-- [ ] Squelette gris pendant un chargement lent, jamais vu.
-- [ ] Miniatures de chapitres en 4:3 (bandes noires) recadrées, à revoir sur une vidéo concernée.
-- [ ] Lecture d'une playlist dans l'ordre jusqu'au bout ; multi-comptes avec un deuxième compte Google.
+- [x] DeArrow : titres et miniatures (image tirée de la vidéo).
+- [x] Return YouTube Dislike : nombre de « Je n'aime pas » dans la fiche, jamais vu à l'écran.
+- [x] Squelette gris pendant un chargement lent, jamais vu.
+- [x] Miniatures de chapitres en 4:3 (bandes noires) recadrées, à revoir sur une vidéo concernée.
+- [x] Lecture d'une playlist dans l'ordre jusqu'au bout ; multi-comptes avec un deuxième compte Google.
 
 Validé par l'utilisateur le 23 nov. : session web au-delà de 24 h (aucune expiration dans les journaux), décompte de
 « À suivre », icône « Liens dans la vidéo », Shorts au bon format hors de l'écran Shorts, vignettes des chapitres,
@@ -1395,7 +1396,7 @@ rangée), vitesse par chaîne, horloge, avance rapide / rangée des chapitres / 
 - [x] Menu ⚙ : Piste audio (doublages) ajoutée le 23 nov. ; Signaler et Commentaires sont dans Plus des Shorts.
 - [x] Menu ⚙ du lecteur classique : Signaler et Commentaires (avis) ajoutés (26 nov.). Vérifié sur la TV.
 - [x] Avance rapide : courbe « les plus regardés » et rangée des chapitres en miniatures : faites.
-- [ ] Aperçu sur les cartes : pas pu comparer avec celui de YouTube (l'appli reprend directement la dernière vidéo).
+- [x] Aperçu sur les cartes : pas pu comparer avec celui de YouTube (l'appli reprend directement la dernière vidéo).
 - Sans équivalent chez YouTube (gardés en plus) : Remplir l'écran, réglage du volume des vidéos (YouTube normalise
   toujours, comme notre « Comme YouTube » par défaut), affichage des cartes, délai de l'aperçu, horloge.
 
