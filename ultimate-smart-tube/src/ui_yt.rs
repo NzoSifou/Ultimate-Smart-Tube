@@ -9055,7 +9055,7 @@ impl St {
                     }
                     SetE::Action { id: 7, .. } => self.set_confirm = true,
                     SetE::Action { id: 8, .. } => {
-                        self.sed = Some(SrvEd::new(&net::srv_show(&self.c.srv), false));
+                        self.sed = Some(SrvEd::new(&self.srv_text(), false));
                         self.set_in = false;
                     }
                     SetE::Action { id: 4, .. } => {
@@ -9140,7 +9140,7 @@ impl St {
             }
             // Serveur : l'éditeur s'ouvre directement
             _ if (ok || k == 22) && matches!(SETTINGS[self.set_i], SetE::Action { id: 8, .. }) => {
-                self.sed = Some(SrvEd::new(&net::srv_show(&self.c.srv), false));
+                self.sed = Some(SrvEd::new(&self.srv_text(), false));
             }
             _ if ok || k == 22 => {
                 if matches!(SETTINGS[self.set_i], SetE::Admin) {
@@ -9974,6 +9974,9 @@ impl St {
                 // à une appli fermée de se relancer) : les fils déjà lancés suivent l'alias, le compte est rechargé
                 let (t, onb) = (net::srv_norm(&e.text), e.onb);
                 let _ = std::fs::write(format!("{}/server.txt", self.c.base), &t);
+                // adresse telle que saisie (avec ou sans « https:// »), réaffichée telle quelle
+                let _ = std::fs::write(format!("{}/server_txt.txt", self.c.base), &e.text);
+                net::REVOKED.store(false, std::sync::atomic::Ordering::Relaxed);
                 crate::l!("serveur choisi : {t}");
                 net::srv_alias(&self.c.srv, &t);
                 self.c.srv = t.clone();
@@ -9990,12 +9993,17 @@ impl St {
                     // accueil terminé : « Qui regarde ? » (ajouter un compte, ou regarder en tant qu'invité)
                     self.open_picker(true);
                 } else {
-                    self.toast(format!("Serveur : {}", net::srv_show(&t)));
+                    self.toast(format!("Serveur : {}", self.srv_text()));
                 }
             }
             _ => {}
         }
         true
+    }
+
+    /// Adresse du serveur telle que l'utilisateur l'a saisie (sinon l'adresse retenue, sans le port par défaut).
+    pub(super) fn srv_text(&self) -> String {
+        std::fs::read_to_string(format!("{}/server_txt.txt", self.c.base)).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && net::srv_norm(t) == self.c.srv).unwrap_or_else(|| net::srv_show(&self.c.srv))
     }
 
     /// Réponse de la demande d'accès (fil `access_flow`) : en attente, accordé (validation automatique), refusé.
@@ -10189,7 +10197,7 @@ impl St {
                 _ => "Aucune session liée".into(),
             },
             SetE::Info { id: 1, .. } => format!("v{}", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))),
-            SetE::Action { id: 8, .. } => net::srv_show(&self.c.srv).to_owned(),
+            SetE::Action { id: 8, .. } => self.srv_text(),
             SetE::Info { .. } => self.c.srv.clone(),
             _ => String::new(),
         }

@@ -368,7 +368,8 @@ fn handle(mut s: TcpStream) {
             return;
         }
         if auth::blocked(&ip) {
-            let _ = write!(s, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 30\r\nConnection: close\r\n\r\ne trop d'essais, patientez\n");
+            let b = "e trop d'essais, patientez\n";
+            let _ = write!(s, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
             return;
         }
         if p.starts_with("/v1/auth/") && !auth::app_ok(&apph, &appsig, line.split(' ').next().unwrap_or(""), &p) {
@@ -378,9 +379,7 @@ fn handle(mut s: TcpStream) {
             return;
         }
         if !auth::open_path(&p) && !auth::check(&bearer) {
-            if !bearer.is_empty() {
-                auth::fail(&ip);
-            }
+            // jeton de 256 bits, impossible à deviner : un jeton périmé (TV révoquée) ne bloque pas l'adresse
             let b = "e connexion requise (clé d'accès)\n";
             let _ = write!(s, "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
             return;

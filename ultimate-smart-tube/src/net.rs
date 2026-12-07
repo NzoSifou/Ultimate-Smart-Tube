@@ -559,6 +559,8 @@ fn host_hdr(srv: &str) -> String {
 
 /// Dossier de l'appli, clé d'accès (graine, clé publique) et jeton de session du serveur.
 static BASE: OnceLock<String> = OnceLock::new();
+/// Accès au serveur retiré (TV révoquée) : signalé une fois, remis à zéro quand un serveur est de nouveau choisi.
+pub static REVOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static AKEY: std::sync::Mutex<Option<([u8; 32], [u8; 32])>> = std::sync::Mutex::new(None);
 static TOKEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -736,7 +738,13 @@ fn call(srv: &str, method: &str, path: &str, body: Option<&str>) -> io::Result<V
                     crate::l!("serveur : connecté avec la clé « {n} »");
                     return raw(srv, method, path, body, true);
                 }
-                Err(e) => crate::l!("serveur : connexion par clé refusée ({e})"),
+                Err(e) => {
+                    crate::l!("serveur : connexion par clé refusée ({e})");
+                    // accès retiré dans le panneau : retour à l'écran d'accueil (une seule fois)
+                    if (e.contains("révoqué") || e.contains("non autorisée")) && !REVOKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        crate::ui::send(crate::ui::Ev::Revoked);
+                    }
+                }
             }
         }
     }

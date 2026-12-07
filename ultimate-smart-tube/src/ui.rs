@@ -18,6 +18,8 @@ mod yt;
 use crate::ic;
 
 pub enum Ev {
+    /// accès au serveur retiré dans le panneau : retour à l'écran d'accueil
+    Revoked,
     Surf(usize, i32, i32),
     Gone(Sender<()>),
     Key(i32),
@@ -4060,6 +4062,21 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::Remote(l) => {
                     st.remote(&l);
+                    dirty = true;
+                }
+                Ev::Revoked => {
+                    if !st.sed.as_ref().is_some_and(|e| e.onb) {
+                        crate::l!("accès au serveur retiré : retour à l'écran d'accueil");
+                        if st.playing.is_some() {
+                            st.stop_playing();
+                        }
+                        st.saver = None;
+                        let mut e = yt::SrvEd::new(&st.srv_text(), true);
+                        e.st = 3;
+                        e.msg = "Accès retiré par l'administrateur du serveur. Demandez-le de nouveau ou choisissez un autre serveur.".into();
+                        st.sed = Some(e);
+                        st.c.onb = true;
+                    }
                     dirty = true;
                 }
                 Ev::SrvAccess(t, s, m) => {

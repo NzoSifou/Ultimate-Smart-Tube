@@ -239,16 +239,17 @@ pub fn login(body: &str, ip: &str) -> Result<String, String> {
         fail(ip);
         return Err("défi expiré, réessayez".into());
     }
-    let Some((_, name)) = keys().into_iter().find(|(k, _)| *k == pk) else {
-        fail(ip);
-        println!("accès public : clé inconnue depuis {ip}");
-        return Err("clé non autorisée sur ce serveur".into());
-    };
+    // signature d'abord : une clé valable mais retirée (TV révoquée) n'est pas une intrusion, elle ne compte pas
+    // dans le blocage de l'adresse (sinon la TV révoquée bloquait toute la maison)
     let msg = format!("ut-auth\n{c}\n{d}");
     if UnparsedPublicKey::new(&ED25519, &pk).verify(msg.as_bytes(), &sig).is_err() {
         fail(ip);
         return Err("signature refusée".into());
     }
+    let Some((_, name)) = keys().into_iter().find(|(k, _)| *k == pk) else {
+        println!("accès public : clé inconnue depuis {ip}");
+        return Err("révoqué : clé non autorisée sur ce serveur".into());
+    };
     let t = rand_hex(32);
     let mut g = SESS.lock().unwrap();
     let m = g.get_or_insert_default();
