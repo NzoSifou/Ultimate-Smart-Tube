@@ -454,6 +454,12 @@ impl Conn {
 /// défaut) en HTTPS (accès public derrière un proxy comme nginx).
 pub fn srv_norm(s: &str) -> String {
     let s = s.trim();
+    // hors du réseau local, HTTPS obligatoire : « uat.exemple.fr » (ou « http://uat.exemple.fr ») -> https://
+    let bare = s.trim_start_matches("http://").split('/').next().unwrap_or("");
+    let host = bare.rsplit_once(':').filter(|(a, p)| !a.is_empty() && p.parse::<u16>().is_ok()).map_or(bare, |x| x.0);
+    let local = host.ends_with(".local") || host == "localhost" || !host.contains('.') || host.parse::<Ipv4Addr>().is_ok_and(|a| a.is_private() || a.is_loopback() || a.is_link_local() || (a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64));
+    let s = if !s.starts_with("https://") && !local && !host.is_empty() { format!("https://{bare}") } else { s.to_owned() };
+    let s = s.as_str();
     if let Some(h) = s.strip_prefix("https://") {
         let h = h.split('/').next().unwrap_or("");
         return if h.rsplit_once(':').is_some_and(|(a, p)| !a.is_empty() && p.parse::<u16>().is_ok()) { format!("https://{h}") } else { format!("https://{h}:443") };
@@ -668,7 +674,23 @@ pub fn access_status(srv: &str, public: &[u8; 32]) -> Result<String, String> {
 fn body_ok(b: &[u8]) -> Result<String, String> {
     let i = b.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse invalide")?;
     let t = String::from_utf8_lossy(&b[i + 4..]).into_owned();
-    if b.starts_with(b"HTTP/1.1 200") { Ok(t) } else { Err(t.trim().trim_start_matches("e ").to_owned()) }
+    if b.starts_with(b"HTTP/1.1 200") {
+        return Ok(t);
+    }
+    // réponse du serveur (« e message ») ; sinon page d'erreur du proxy (nginx, Cloudflare) : message lisible
+    let code: u16 = String::from_utf8_lossy(b.get(9..12).unwrap_or(b"")).parse().unwrap_or(0);
+    let t = t.trim();
+    Err(if t.starts_with("e ") {
+        t[2..].to_owned()
+    } else {
+        match code {
+            502..=504 | 520..=530 => "Serveur momentanément indisponible (redémarrage ?), réessayez dans un instant".into(),
+            403 => "Accès refusé par le serveur (appli à mettre à jour ?)".into(),
+            429 => "Trop d'essais, patientez quelques minutes".into(),
+            404 => "Adresse introuvable : ce n'est pas un serveur Ultimate Agent Tube".into(),
+            _ => format!("Réponse inattendue du serveur (code {code})"),
+        }
+    })
 }
 
 /// Requête brute au serveur (réponse entière, en-têtes compris).

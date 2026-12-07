@@ -361,6 +361,12 @@ fn handle(mut s: TcpStream) {
     }
     if public {
         let p = line.split(' ').nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_owned();
+        // accès public : HTTPS obligatoire (le proxy indique le protocole d'origine)
+        if fwd.is_some() && proto == "http" {
+            let b = "e HTTPS obligatoire hors du réseau local\n";
+            let _ = write!(s, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
+            return;
+        }
         if auth::blocked(&ip) {
             let _ = write!(s, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 30\r\nConnection: close\r\n\r\ne trop d'essais, patientez\n");
             return;
