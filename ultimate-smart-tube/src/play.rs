@@ -1036,14 +1036,15 @@ fn take_pre(v: &str) -> Option<(Arc<Vec<u8>>, Arc<Vec<u8>>)> {
 
 /// Tuyaux de la génération courante [vidéo, audio] : les décodeurs les reprennent après un saut.
 static PIPES: Mutex<[Option<Arc<Pipe>>; 2]> = Mutex::new([None, None]);
-/// Octets de vidéo d'avance voulus avant de lancer le son (≈ 1,6 s au débit moyen du flux, 6 Mo au plus).
+/// Octets de vidéo d'avance voulus avant de lancer le son (≈ 0,8 s au débit moyen du flux, 3 Mo au plus ; 1,6 s
+/// coûtait 300 ms d'image figée au départ d'une 4K, et le rattrapage du décodeur gère désormais un départ serré).
 static VNEED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Débit d'un flux d'après son adresse (« clen » octets, « dur » secondes) : avance à attendre.
 fn note_rate(url: &str) {
     let q = |k: &str| net::param(url, k).and_then(|v| v.parse::<f64>().ok());
     let need = match (q("clen"), q("dur")) {
-        (Some(n), Some(d)) if d > 0.5 => (n / d * 1.6).min((6 << 20) as f64) as usize,
+        (Some(n), Some(d)) if d > 0.5 => (n / d * 0.8).min((3 << 20) as f64) as usize,
         // durée inconnue : 1,5 Mo (assez pour la 4K la plupart du temps)
         (Some(_), None) => 3 << 19,
         _ => 0,
@@ -1245,7 +1246,10 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                 }
                 // recherche précise : les images avant la cible sont décodées (dépendances) mais pas affichées
                 if info.pts < SKIP_US.load(Relaxed) {
-                    unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
+                    // première image décodée loin avant la cible (image clé du fragment) : affichée tout de suite,
+                    // l'écran suit le saut au lieu de rester figé sur l'ancienne image le temps du décodage
+                    let show = first && skipped == 0 && SKIP_US.load(Relaxed) - info.pts > 400_000;
+                    unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, show) };
                     skipped += 1;
                     continue;
                 }
@@ -1321,7 +1325,7 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                             }
                             let t = now_ns();
                             // réserve : 2 Mo en direct ; sinon ≈ 3 s au débit du flux (entre 1,5 et 8 Mo)
-                            let want = if LIVE.load(Relaxed) { 2 << 20 } else { (VNEED.load(Relaxed) * 2).clamp(3 << 19, 8 << 20) };
+                            let want = if LIVE.load(Relaxed) { 2 << 20 } else { (VNEED.load(Relaxed) * 4).clamp(3 << 19, 8 << 20) };
                             // assez de réserve, ou 1 Mo après 1,2 s (juste après un saut, le débit monte encore) ;
                             // un nouveau saut en sort aussitôt
                             while !STOP.load(Relaxed) && !p.ended() && !p.dead() && p.len() < want && !(p.len() >= 1 << 20 && now_ns() - t > 1_200_000_000) {
@@ -1372,10 +1376,12 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
             last = now;
         }
     }
+    let t = now_ns();
     unsafe {
         AMediaCodec_stop(c);
         AMediaCodec_delete(c);
     }
+    l!("v décodeur fermé en {} ms", (now_ns() - t) / 1_000_000);
     Some(())
 }
 
@@ -1511,9 +1517,15 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
                 let t0 = now_ns();
                 let need = VNEED.load(Relaxed);
                 let vlen = || PIPES.lock().unwrap()[0].as_ref().map_or(usize::MAX, |p| if p.ended() { usize::MAX } else { p.len() });
+                l!("a 1re trame {} ms (image prête {}, avance vidéo {} Ko / {} Ko)", ms(), VREADY.load(Relaxed), vlen().min(1 << 30) >> 10, need >> 10);
+                let mut tv = 0;
                 while (!VREADY.load(Relaxed) || (vlen() < need && now_ns() - t0 < 2_000_000_000)) && !STOP.load(Relaxed) && !s.p.dead() {
+                    if tv == 0 && VREADY.load(Relaxed) {
+                        tv = now_ns();
+                    }
                     sleep(Duration::from_millis(1));
                 }
+                l!("a attente image {} ms, avance {} ms", (if tv > 0 { tv } else { now_ns() } - t0) / 1_000_000, if tv > 0 { (now_ns() - tv) / 1_000_000 } else { 0 });
                 if s.p.dead() {
                     // nouveau saut avant la première image : on repart sur le plus récent
                     AMediaCodec_releaseOutputBuffer(c, o as usize, false);

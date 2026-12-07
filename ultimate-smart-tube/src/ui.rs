@@ -2021,10 +2021,11 @@ impl St {
     fn do_seek(&mut self) {
         let chap = self.chap_nav.take().is_some();
         let Some((t, _)) = self.seek.take() else { return };
-        // avance rapide aux flèches (pas de 10 s) : calée sur l'image clé la plus proche, à 2,5 s au plus ; les
+        // avance rapide aux flèches (pas de 10 s) : calée sur l'image clé la plus proche, à 3 s au plus (fragments
+        // de ~5 s : presque toujours ; sinon jusqu'à 2,5 s d'images à décoder avant d'afficher) ; les
         // chapitres et le moment fort restent précis
         let t = if std::mem::take(&mut self.seek_snap) && t != i64::MAX && !chap && self.playing.as_ref().is_some_and(|p| !p.live) {
-            crate::play::key_near(t * 1000, 2_500_000).map_or(t, |k| k / 1000)
+            crate::play::key_near(t * 1000, 3_000_000).map_or(t, |k| k / 1000)
         } else {
             t
         };

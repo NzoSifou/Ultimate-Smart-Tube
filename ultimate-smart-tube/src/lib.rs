@@ -61,12 +61,19 @@ unsafe fn jstr(env: *mut JNIEnv, s: jstring) -> Option<String> {
 
 fn stop() {
     STOP.store(true, Relaxed);
+    let t0 = now_ns();
+    let mut s = String::new();
     for h in TH.lock().unwrap().drain(..) {
+        let n = h.thread().name().unwrap_or("?").to_owned();
         let _ = h.join();
+        s += &format!(" {n}@{}", (now_ns() - t0) / 1_000_000);
     }
     // un aperçu arrêté en arrière-plan doit être fini avant de relancer (STOP reste levé jusque-là)
     while DYING.load(Relaxed) > 0 {
         std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    if !s.is_empty() || now_ns() - t0 > 5_000_000 {
+        l!("arrêt :{s} total {} ms", (now_ns() - t0) / 1_000_000);
     }
 }
 

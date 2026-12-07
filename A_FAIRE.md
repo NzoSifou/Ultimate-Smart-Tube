@@ -38,14 +38,17 @@ seulement s'il change, listes des TV et des demandes toutes les 15 s, et pas du 
 ## Performance du lecteur (7 déc., demande de l'utilisateur)
 
 Déjà très rapide ; l'objectif est l'image instantanée, sans écran noir.
-- [ ] Lancement d'une vidéo : afficher une image tout de suite (dernière image de l'aperçu, miniature en attendant,
-  début du flux préchargé quand la carte est sélectionnée…), mesurer chaque étape (résolution, premier octet,
-  première image décodée) et réduire la plus longue.
-- [ ] Avance / recul (et OK après une pause) : reprise quasi immédiate (images clés proches gardées en mémoire, tampon
-  réutilisé, requête de plage partant avant la fin de l'animation).
-- [ ] Synchronisation image / son : mise en place il y a longtemps, jamais revue depuis ; vérifier qu'elle ne retarde
-  pas le départ (attente du son avant la première image ?) et comparer avec d'autres méthodes (horloge audio maître,
-  départ de l'image avant le son puis rattrapage).
+Mesuré sur la Xiaomi (invité, AV1 4K, aperçu en cours) : lancement 743 → 495 ms, avance / recul ~1 s → 230-480 ms,
+plus aucun rattrapage du décodeur au départ ni image perdue.
+- [x] Lancement : le son attendait 1,6 s de vidéo d'avance (300 ms d'image figée) -> 0,8 s.
+- [x] Avance / recul : calage sur l'image clé la plus proche jusqu'à 3 s (2,5 s : un saut tombant juste au-delà
+  décodait 64 images, 1 s d'image figée) ; si le saut reste loin d'une image clé, l'image clé s'affiche aussitôt.
+- [x] Synchronisation image / son : pas en cause (le son part 3 ms après la première image).
+- [ ] Lancement : restent la fermeture du décodeur de l'aperçu (133 ms, la surface n'accepte qu'un décodeur) et la
+  création du décodeur AV1 4K (250 ms, matériel). Piste : détacher le décodeur de l'aperçu de la surface
+  (setOutputSurface vers une surface factice) pour le fermer en arrière-plan, si la puce accepte deux décodeurs AV1.
+- [ ] Avance / recul : le premier octet de googlevideo varie de 30 à 200 ms (connexion neuve ?) ; garder une connexion
+  chaude par flux.
 
 ## Nom local du serveur (7 déc.)
 
