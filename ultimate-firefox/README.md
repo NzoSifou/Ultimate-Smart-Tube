@@ -10,7 +10,7 @@ besoin d'exporter elle-même ses cookies.
 ## Fonctionnement
 
 1. Sur la TV : Paramètres › Compte et historique › Lier la session web. Un code et un QR code s'affichent.
-2. Sur un ordinateur ou un téléphone, on ouvre la page du serveur (`http://ultimate-smart-tube.local`), on saisit
+2. Sur un ordinateur ou un téléphone, on ouvre la page du serveur (`http://ultimate-agent-tube.local`), on saisit
    le code et on choisit la connexion avec Firefox.
 3. Le contrôleur (`controller.py`), qui interroge le serveur toutes les 2 s, ouvre pour cette personne :
    - un écran virtuel (TigerVNC) ;

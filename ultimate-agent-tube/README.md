@@ -54,14 +54,14 @@ compile à part.
 | --- | --- |
 | `SERVER_PORT` | Port d'écoute (47820 par défaut). |
 | `ADMIN_PORT` | Port du panneau d'administration (47821 par défaut, réseau local seulement). |
-| `UT_PUBLIC_URL` | Adresse de la page de liaison affichée par les TV (`http://ultimate-smart-tube.local` par défaut). |
+| `UT_PUBLIC_URL` | Adresse de la page de liaison affichée par les TV (`http://ultimate-agent-tube.local` par défaut). |
 | `GIT_ADDRESS`, `ACCESS_TOKEN` | Dépôt et jeton GitHub. Ils servent à récupérer les notes de la release officielle affichées par les TV. |
 
-### Nom local `ultimate-smart-tube.local`
+### Nom local `ultimate-agent-tube.local`
 
-Les TV cherchent le serveur à `ultimate-smart-tube.local`. Le dossier [`deploy/`](../deploy) contient :
+Les TV cherchent le serveur à `ultimate-agent-tube.local`. Le dossier [`deploy/`](../deploy) contient :
 - `ut-mdns.service` : service systemd qui publie ce nom en mDNS avec Avahi ;
-- `ultimate-smart-tube.local.conf` : un site nginx qui redirige le port 80 vers le serveur, limité au réseau local.
+- `ultimate-agent-tube.local.conf` : un site nginx qui redirige le port 80 vers le serveur, limité au réseau local.
 
 À défaut, on peut saisir l'adresse IP et le port du serveur dans l'appli.
 

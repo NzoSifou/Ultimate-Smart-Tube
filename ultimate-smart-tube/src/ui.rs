@@ -333,7 +333,7 @@ pub struct Cfg {
 }
 
 /// Serveur proposé à l'écran d'accueil (nom publié en mDNS par le serveur du home lab).
-pub const SRV_DEFAULT: &str = "ultimate-smart-tube.local";
+pub const SRV_DEFAULT: &str = "ultimate-agent-tube.local";
 
 static TX: OnceLock<Mutex<Sender<Ev>>> = OnceLock::new();
 /// 0 = connexion/chargement, 1 = navigation, 2 = lecture

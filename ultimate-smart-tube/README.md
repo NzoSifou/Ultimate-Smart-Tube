@@ -25,7 +25,7 @@ L'APK est **universel** (ARM 32 et 64 bits, x86, x86_64) et demande **Android 10
 
 ### Premier lancement
 
-1. L'appli propose l'adresse du serveur (`ultimate-smart-tube.local` par défaut). Il suffit de la tester puis de
+1. L'appli propose l'adresse du serveur (`ultimate-agent-tube.local` par défaut). Il suffit de la tester puis de
    continuer, ou de saisir l'adresse de votre serveur Ultimate Agent Tube.
 2. Ajouter un compte YouTube : un code et un QR code s'affichent, à valider sur `google.com/device` depuis un
    téléphone ou un ordinateur. On peut aussi regarder en invité, sans compte.

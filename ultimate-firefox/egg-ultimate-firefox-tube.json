@@ -6,7 +6,7 @@
     },
     "exported_at": "2026-11-22T00:00:00+00:00",
     "name": "Ultimate Firefox Tube",
-    "author": "admin@ultimate-smart-tube.local",
+    "author": "admin@ultimate-agent-tube.local",
     "description": "Connexion Google pour Ultimate Smart Tube. Au repos, seul un petit contrôleur tourne. Quand quelqu'un lie son compte sur la page du serveur, un Firefox privé temporaire s'ouvre pour lui dans une page web (noVNC) ; dès qu'il est connecté, la session est envoyée au serveur et ce Firefox est fermé. Plusieurs connexions en même temps, chacune avec son propre Firefox et son mot de passe.",
     "features": null,
     "docker_images": {

@@ -449,7 +449,7 @@ impl Conn {
     }
 }
 
-/// Adresse du serveur telle que saisie (« 192.168.1.124 », « ultimate-smart-tube.local:47820 », « http://…/ »,
+/// Adresse du serveur telle que saisie (« 192.168.1.124 », « ultimate-agent-tube.local:47820 », « http://…/ »,
 /// « https://tube.exemple.fr ») : « hôte:port » (port 47820 par défaut) en clair, « https://hôte:port » (443 par
 /// défaut) en HTTPS (accès public derrière un proxy comme nginx).
 pub fn srv_norm(s: &str) -> String {

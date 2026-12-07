@@ -332,7 +332,7 @@ pub fn new_code(dev: &str, host: &str, public: &str, tv: &str) -> Result<String,
     m.insert(code.clone(), Code { acct: a.id.clone(), tv_name: dev.to_owned(), tv, at: Instant::now(), done: None, err: None });
     // nom local (mDNS + nginx sur l'hôte), et l'adresse IP en secours
     // TV passée par Internet : l'adresse publique qu'elle utilise (réglée à l'installation de l'appli)
-    let url = if public.is_empty() { std::env::var("UT_PUBLIC_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "http://ultimate-smart-tube.local".into()) } else { public.to_owned() };
+    let url = if public.is_empty() { std::env::var("UT_PUBLIC_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "http://ultimate-agent-tube.local".into()) } else { public.to_owned() };
     println!("liaison web : code {code} pour « {} » ({dev})", a.name);
     // QR code (correction élevée : le centre reste libre pour un logo) : la page avec le code déjà saisi
     let qr = qr_line(&format!("{}/link?code={code}", url.trim_end_matches('/')));

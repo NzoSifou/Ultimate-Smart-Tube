@@ -21,6 +21,33 @@ bloquerait aussi l'appli.
 - [x] Fait le 7 déc. (20 en attente, 5 demandes par IP et par 10 min, IP de CF-Connecting-IP posée par nginx) : Serveur : plafond des demandes en attente (ex. 20) et limite par IP réelle (CF-Connecting-IP, accepté
   seulement derrière le tunnel).
 
+## Panneau d'administration en temps réel (7 déc., demande de l'utilisateur, pas tout de suite)
+
+Aujourd'hui le panneau ne se met pas à jour tout seul : il faut F5 ou un clic (détail d'une TV relu toutes les 2,5 s
+seulement s'il change, listes des TV et des demandes toutes les 15 s, et pas du tout ailleurs). Objectif : 1 s au plus.
+- [ ] Ajout d'un compte : l'encadré (étape 1, puis étape 2, puis disparition) suit la TV dès que le QR code s'affiche.
+- [ ] Profils, réglages, TV en ligne / hors ligne, demandes d'accès : à jour sans rien toucher.
+- [ ] Méthode envisagée : le serveur pousse les changements (requête longue « /api/events » ou flux SSE), le panneau
+  relit seulement ce qui a changé ; à la place d'une relecture toutes les secondes.
+
+## Performance du lecteur (7 déc., demande de l'utilisateur)
+
+Déjà très rapide ; l'objectif est l'image instantanée, sans écran noir.
+- [ ] Lancement d'une vidéo : afficher une image tout de suite (dernière image de l'aperçu, miniature en attendant,
+  début du flux préchargé quand la carte est sélectionnée…), mesurer chaque étape (résolution, premier octet,
+  première image décodée) et réduire la plus longue.
+- [ ] Avance / recul (et OK après une pause) : reprise quasi immédiate (images clés proches gardées en mémoire, tampon
+  réutilisé, requête de plage partant avant la fin de l'animation).
+- [ ] Synchronisation image / son : mise en place il y a longtemps, jamais revue depuis ; vérifier qu'elle ne retarde
+  pas le départ (attente du son avant la première image ?) et comparer avec d'autres méthodes (horloge audio maître,
+  départ de l'image avant le son puis rattrapage).
+
+## Nom local du serveur (7 déc.)
+
+- [x] Nouveau nom par défaut : ultimate-agent-tube.local (appli, serveur, nginx, mDNS, documentation).
+- [ ] Retirer l'ancien nom ultimate-smart-tube.local du serveur (service ut-mdns-old et second server_name nginx) une
+  fois les deux TV passées sur le nouveau nom (à faire à la main sur les TV par l'utilisateur).
+
 ## Panneau d'administration : parties absentes de la maquette Claude Design (6 déc.)
 
 Le panneau suit la maquette « Ultimate Admin Tube ». Ces parties n'y figurent pas et sont restées dans l'ancien style,
