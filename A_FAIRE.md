@@ -32,8 +32,9 @@ seulement s'il change, listes des TV et des demandes toutes les 15 s, et pas du 
 
 ## Économiseur d'écran plus pertinent (7 déc., demande de l'utilisateur)
 
-- [ ] Montrer les vidéos recommandées de l'accueil (celles du compte en cours) au lieu des vidéos actuelles, pour
-  donner envie d'en regarder une en passant devant la TV.
+- [x] Fait le 7 déc. (testé sur la Xiaomi, invité) : Montrer les vidéos recommandées de l'accueil (celles du compte en cours) au lieu des vidéos actuelles, pour
+  donner envie d'en regarder une en passant devant la TV. Rangées de l'accueil entrelacées (variété dès le début),
+  sans doublon, 60 vidéos au plus ; abonnements seulement si l'accueil est vide ; voile en haut pour lire l'horloge.
 
 ## Performance du lecteur (7 déc., demande de l'utilisateur)
 
@@ -51,6 +52,12 @@ plus aucun rattrapage du décodeur au départ ni image perdue.
   l'aperçu.
 - [ ] Avance / recul : le premier octet de googlevideo varie de 30 à 200 ms (connexion neuve ?) ; garder une connexion
   chaude par flux.
+
+## Mode invité (vu le 7 déc. pendant les tests)
+
+- [ ] Le serveur répond 502 pour Abonnements, Historique et Playlists en invité (subspage, FEhistory,
+  FEplaylist_aggregation) et l'appli affiche le message brut « Bibliothèque : error code: 502 ». En invité, ne pas
+  demander ces pages (ou rendre une page vide avec un écran « Connectez-vous ») au lieu d'une erreur.
 
 ## Nom local du serveur (7 déc.)
 
@@ -745,7 +752,7 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   date (les deux, vues seulement, date seulement, masquées). Par défaut comme avant. Pas testé sur la TV.
 - [ ] Qualité des miniatures (plus nettes ou plus légères).
 - [x] Délai de l'aperçu vidéo (22 nov.) : Paramètres → « Délai de l'aperçu vidéo » : 1 s, 1,5 s (défaut), 3 s.
-- [ ] Économiseur d'écran : miniatures des abonnements qui défilent.
+- [x] Économiseur d'écran : miniatures qui défilent (recommandations de l'accueil depuis le 7 déc.).
 
 ## Plus tard (demandé par l'utilisateur le 27 nov., pas maintenant)
 

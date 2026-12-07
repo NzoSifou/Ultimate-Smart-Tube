@@ -1851,7 +1851,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "c_dur", title: "Durée sur les cartes", desc: "Durée de la vidéo en bas à droite de la miniature", icon: ic::SCHEDULE, opts: &[("Affichée", "1"), ("Masquée", "0")] },
     SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
     SetE::Choice { key: "c_meta", title: "Vues et date sur les cartes", desc: "Ligne sous le nom de la chaîne", icon: ic::HISTORY, opts: &[("Vues et date", "all"), ("Vues seulement", "views"), ("Date seulement", "date"), ("Masquées", "none")] },
-    SetE::Choice { key: "saver", title: "Économiseur d'écran", desc: "Sans rien toucher (hors lecture) : les vidéos de vos abonnements défilent en grand ; une touche pour revenir", icon: ic::BEDTIME, opts: &[("Désactivé", "0"), ("Après 2 min", "2"), ("Après 5 min", "5"), ("Après 10 min", "10")] },
+    SetE::Choice { key: "saver", title: "Économiseur d'écran", desc: "Sans rien toucher (hors lecture) : les vidéos recommandées défilent en grand ; une touche pour revenir", icon: ic::BEDTIME, opts: &[("Désactivé", "0"), ("Après 2 min", "2"), ("Après 5 min", "5"), ("Après 10 min", "10")] },
     SetE::Choice { key: "accent", title: "Couleur d'accent", desc: "Cadre de sélection des cartes", icon: ic::PALETTE, opts: &[("Blanc", "0"), ("Rouge", "red"), ("Bleu", "blue"), ("Vert", "green"), ("Violet", "purple"), ("Orange", "orange"), ("Jaune", "yellow")] },
     SetE::Choice { key: "density", title: "Cartes par rangée", desc: "Taille des cartes de l'accueil et des abonnements", icon: ic::VIEW_LIST, opts: &[("Comme YouTube", "0"), ("2 par rangée", "2"), ("3 par rangée", "3"), ("4 par rangée", "4")] },
     SetE::Choice { key: "card_text", title: "Taille du texte des cartes", desc: "Titre, chaîne et vues sous les miniatures", icon: ic::TUNE, opts: &[("Petite", "s"), ("Normale", "0"), ("Grande", "l")] },
@@ -2699,12 +2699,26 @@ impl St {
         self.saver.is_some()
     }
 
-    /// Économiseur : les vidéos des abonnements (sinon de l'accueil) en plein écran, l'une après l'autre (7 s,
+    /// Économiseur : les vidéos recommandées (accueil ; sinon les abonnements) en plein écran, l'une après l'autre (7 s,
     /// fondu enchaîné d'1 s, lent zoom), titre et chaîne en bas à gauche sur un dégradé, horloge en haut à droite.
     pub(super) fn draw_saver(&mut self, gl: &mut Gl) {
         let pool: Vec<Item> = {
-            let src = if self.subs.iter().any(|r| !r.items.is_empty()) { &self.subs } else { &self.home };
-            src.iter().flat_map(|r| r.items.iter()).filter(|x| x.id.len() == 11 && !x.short && !x.live).take(40).cloned().collect()
+            let ok = |x: &&Item| x.id.len() == 11 && !x.short && !x.live;
+            let src = if self.home.iter().any(|r| r.items.iter().any(|x| ok(&x))) { &self.home } else { &self.subs };
+            // rangées de l'accueil entrelacées (1re vidéo de chaque rangée, puis la 2e…) : des recommandations variées
+            // dès le début, pas toute une rangée « Musique » d'affilée ; sans doublon
+            let rows: Vec<Vec<&Item>> = src.iter().map(|r| r.items.iter().filter(ok).collect()).collect();
+            let mut seen = std::collections::HashSet::new();
+            let mut v = Vec::new();
+            for k in 0..rows.iter().map(Vec::len).max().unwrap_or(0) {
+                for r in &rows {
+                    if let Some(x) = r.get(k).filter(|x| seen.insert(x.id.as_str())) {
+                        v.push((*x).clone());
+                    }
+                }
+            }
+            v.truncate(60);
+            v
         };
         let t = self.saver.map_or(0.0, |s| s.elapsed().as_secs_f32());
         gl.rect(0.0, 0.0, 1920.0, 1080.0, BLACK);
@@ -2739,6 +2753,8 @@ impl St {
             gl.text(l, 96.0, 940.0 + 60.0 * k as f32 - 60.0 * (it.title.len() > 60) as u8 as f32, 48, 2, FOC, 1500.0);
         }
         gl.text(&it.ch, 96.0, 1020.0, 30, 0, TXT, 1200.0);
+        // horloge lisible sur une image claire : léger voile en haut
+        gl.grad(0.0, 0.0, 1920.0, 240.0, [0.0, 0.0, 0.0, 0.55], [0.0, 0.0, 0.0, 0.0]);
         self.draw_clock(gl, 1860.0, 118.0, false);
         gl.present(BLACK);
     }
