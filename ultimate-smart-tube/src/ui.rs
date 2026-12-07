@@ -29,6 +29,8 @@ pub enum Ev {
     HomeErr(String),
     Login(String, String),
     Thumb(String, i32, i32, Vec<u8>),
+    /// miniature non reçue (serveur injoignable, 502, image illisible) : redemandée plus tard
+    ThumbFail(String),
     Resolved(String, net::Res, bool),
     /// commande du téléphone (cast) ; code d'association reçu (None : échec)
     Cast(String),
@@ -809,7 +811,10 @@ fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
             None => format!("/v1/thumb?id={id}&w={}", THUMB_W.load(std::sync::atomic::Ordering::Relaxed)),
         };
         let t0 = Instant::now();
-        let Ok(b) = net::http(&srv, &path) else { continue };
+        let Ok(b) = net::http(&srv, &path) else {
+            send(Ev::ThumbFail(id));
+            continue;
+        };
         // débit des miniatures (Ko/s, moyenne glissante) : qualité « Auto »
         let kbs = (b.len() as f64 / 1024.0) / t0.elapsed().as_secs_f64().max(0.005);
         let old = THUMB_KBS.load(std::sync::atomic::Ordering::Relaxed) as f64;
@@ -819,9 +824,12 @@ fn thumbs(srv: String, rx: Arc<Mutex<Receiver<String>>>) {
         // pilote à son premier affichage (trames lentes quand plusieurs miniatures arrivaient)
         let o = zune_jpeg::zune_core::options::DecoderOptions::default().jpeg_set_out_colorspace(zune_jpeg::zune_core::colorspace::ColorSpace::RGBA);
         let mut d = zune_jpeg::JpegDecoder::new_with_options(&b, o);
-        let Ok(px) = d.decode() else { continue };
-        let Some(i) = d.info() else { continue };
+        let (Ok(px), Some(i)) = (d.decode(), d.info()) else {
+            send(Ev::ThumbFail(id));
+            continue;
+        };
         if px.len() < i.width as usize * i.height as usize * 4 {
+            send(Ev::ThumbFail(id));
             continue;
         }
         send(Ev::Thumb(id, i.width as i32, i.height as i32, px));
@@ -994,6 +1002,8 @@ struct St {
     aov: Anim,
     tex: HashMap<String, u32>,
     want: HashSet<String>,
+    /// miniatures en échec : (dernier essai, nombre d'échecs) ; redemandées après 1, 2, 4… 60 s
+    thumb_retry: HashMap<String, (Instant, u32)>,
     res: HashMap<String, (net::Res, Instant)>,
     asked: HashSet<String>,
     focus_at: Instant,
@@ -2545,6 +2555,9 @@ impl St {
             }
         }
         for id in need {
+            if self.thumb_retry.get(&id).is_some_and(|(t, n)| t.elapsed() < Duration::from_secs((1u64 << (*n - 1).min(6)).min(60))) {
+                continue;
+            }
             if !self.tex.contains_key(&id) && self.want.insert(id.clone()) {
                 let _ = tx.send(id);
             }
@@ -3436,6 +3449,7 @@ fn new_st(c: Cfg) -> St {
         aov: Anim::default(),
         tex: HashMap::new(),
         want: HashSet::new(),
+        thumb_retry: HashMap::new(),
         res: HashMap::new(),
         asked: HashSet::new(),
         focus_at: now,
@@ -4568,6 +4582,8 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.want_avatar(&id);
                         st.me = Some((id, name));
                     }
+                    // compte connecté (ajout terminé) : profils à jour dans le panneau d'administration
+                    st.remote_send();
                     dirty = true;
                 }
                 Ev::Info(v) => {
@@ -4742,8 +4758,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                     dirty = true;
                 }
+                Ev::ThumbFail(id) => {
+                    st.want.remove(&id);
+                    let e = st.thumb_retry.entry(id).or_insert((Instant::now(), 0));
+                    *e = (Instant::now(), e.1 + 1);
+                    if st.thumb_retry.len() > 2000 {
+                        st.thumb_retry.clear();
+                    }
+                }
                 Ev::Thumb(id, w, h, px) => {
                     st.want.remove(&id);
+                    st.thumb_retry.remove(&id);
                     if id.starts_with("s/") && px.len() >= 4 {
                         let n = (px.len() / 4).max(1);
                         let step = (n / 400).max(1);

@@ -768,6 +768,20 @@ pub fn http_post(srv: &str, path: &str, body: &str) -> Result<String, String> {
     body_ok(&r)
 }
 
+/// Image (miniature, avatar) : jusqu'à 4 essais (1, 3 puis 8 s d'attente) si le serveur est injoignable ou
+/// répond une erreur passagère (redémarrage, 502) ; « introuvable » n'est pas réessayé.
+pub fn http_img(srv: &str, path: &str) -> Result<Vec<u8>, String> {
+    let mut r = http(srv, path);
+    for w in [1, 3, 8] {
+        match &r {
+            Err(e) if !e.contains("introuvable") => std::thread::sleep(std::time::Duration::from_secs(w)),
+            _ => break,
+        }
+        r = http(srv, path);
+    }
+    r
+}
+
 pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
     let srv = srv_real(srv);
     let srv = srv.as_str();

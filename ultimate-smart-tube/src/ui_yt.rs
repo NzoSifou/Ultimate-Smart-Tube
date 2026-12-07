@@ -226,7 +226,7 @@ pub fn fetch_info(c: &super::Cfg, id: &str) {
 pub fn fetch_avatar(c: &super::Cfg, ch: &str) {
     let (c, ch) = (c.clone(), ch.to_owned());
     thread::spawn(move || {
-        let Ok(b) = net::http(&c.srv, &format!("/v1/avatar?ch={ch}&dev={}", c.dev)) else { return };
+        let Ok(b) = net::http_img(&c.srv, &format!("/v1/avatar?ch={ch}&dev={}", c.dev)) else { return };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { return };
         let Some(i) = d.info() else { return };
@@ -238,7 +238,7 @@ pub fn fetch_avatar(c: &super::Cfg, ch: &str) {
 pub fn fetch_img(c: &super::Cfg, u: &str) {
     let (c, u) = (c.clone(), u.to_owned());
     thread::spawn(move || {
-        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={u}")) else { return };
+        let Ok(b) = net::http_img(&c.srv, &format!("/v1/img?u={u}")) else { return };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { return };
         let Some(i) = d.info() else { return };
@@ -642,7 +642,7 @@ pub fn fetch_subtab(c: &super::Cfg, tok: &str) {
 pub fn fetch_pl_thumb(c: &super::Cfg, u: &str) {
     let (c, u) = (c.clone(), u.to_owned());
     thread::spawn(move || {
-        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={}&w=142&h=80", enc(&u))) else { return };
+        let Ok(b) = net::http_img(&c.srv, &format!("/v1/img?u={}&w=142&h=80", enc(&u))) else { return };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { return };
         let Some(i) = d.info() else { return };
@@ -653,7 +653,7 @@ pub fn fetch_pl_thumb(c: &super::Cfg, u: &str) {
 pub fn fetch_small_img(c: &super::Cfg, u: &str) {
     let (c, u) = (c.clone(), u.to_owned());
     thread::spawn(move || {
-        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={u}&w=88&h=88")) else { return };
+        let Ok(b) = net::http_img(&c.srv, &format!("/v1/img?u={u}&w=88&h=88")) else { return };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { return };
         let Some(i) = d.info() else { return };
@@ -861,7 +861,7 @@ pub fn fetch_sb(c: &super::Cfg, id: &str) {
 fn fetch_sheet(c: &super::Cfg, key: &str, url: &str) {
     let (c, key, url) = (c.clone(), key.to_owned(), url.to_owned());
     thread::spawn(move || {
-        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={}", enc(&url))) else { return };
+        let Ok(b) = net::http_img(&c.srv, &format!("/v1/img?u={}", enc(&url))) else { return };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { return };
         let Some(i) = d.info() else { return };
@@ -2064,7 +2064,7 @@ pub fn fetch_channel(c: &super::Cfg, ch: &str) {
 pub fn fetch_img_sized(c: &super::Cfg, u: &str, w: u32, h: u32) {
     let (c, u) = (c.clone(), u.to_owned());
     thread::spawn(move || {
-        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={}&w={w}&h={h}", enc(&u))) else { return };
+        let Ok(b) = net::http_img(&c.srv, &format!("/v1/img?u={}&w={w}&h={h}", enc(&u))) else { return };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { return };
         let Some(i) = d.info() else { return };
@@ -2075,7 +2075,7 @@ pub fn fetch_img_sized(c: &super::Cfg, u: &str, w: u32, h: u32) {
 pub fn fetch_banner(c: &super::Cfg, u: &str) {
     let (c, u) = (c.clone(), u.to_owned());
     thread::spawn(move || {
-        let Ok(b) = net::http(&c.srv, &format!("/v1/img?u={u}&w=1280&h=720")) else { return };
+        let Ok(b) = net::http_img(&c.srv, &format!("/v1/img?u={u}&w=1280&h=720")) else { return };
         let mut d = zune_jpeg::JpegDecoder::new(&b);
         let Ok(px) = d.decode() else { return };
         let Some(i) = d.info() else { return };
@@ -12342,11 +12342,30 @@ impl St {
             ));
         }
         o.push_str("]}");
-        let srv = self.c.srv.clone();
-        thread::spawn(move || {
-            if let Err(e) = net::http_post(&srv, "/v1/tv/state?x=1", &o) {
-                crate::l!("pilotage : état non envoyé ({e})");
-            }
+        // un seul fil d'envoi, qui n'envoie que le dernier état : des envois rapprochés (étape 1, 2, fin de l'ajout)
+        // ne peuvent plus arriver dans le désordre (l'étape 1 restait affichée dans le panneau)
+        type Slot = (std::sync::Mutex<Option<(String, String)>>, std::sync::Condvar);
+        static RS: std::sync::OnceLock<std::sync::Arc<Slot>> = std::sync::OnceLock::new();
+        let slot = RS.get_or_init(|| {
+            let a: std::sync::Arc<Slot> = Default::default();
+            let b = a.clone();
+            thread::spawn(move || loop {
+                let (srv, body) = {
+                    let mut g = b.0.lock().unwrap();
+                    loop {
+                        if let Some(x) = g.take() {
+                            break x;
+                        }
+                        g = b.1.wait(g).unwrap();
+                    }
+                };
+                if let Err(e) = net::http_post(&srv, "/v1/tv/state?x=1", &body) {
+                    crate::l!("pilotage : état non envoyé ({e})");
+                }
+            });
+            a
         });
+        *slot.0.lock().unwrap() = Some((self.c.srv.clone(), o));
+        slot.1.notify_one();
     }
 }
