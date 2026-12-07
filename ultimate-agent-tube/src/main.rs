@@ -789,7 +789,8 @@ fn handle(mut s: TcpStream) {
         Ok(b) => ("200 OK", b),
         Err(e) => {
             println!("erreur {path}: {e}");
-            ("502 Bad Gateway", format!("e {e}\n"))
+            // connexion refusée (clé révoquée…) : 403, pas 502 dont Cloudflare remplace le texte par sa propre page
+            (if path.starts_with("/v1/auth/") { "403 Forbidden" } else { "502 Bad Gateway" }, format!("e {e}\n"))
         }
     };
     let _ = write!(s, "HTTP/1.1 {code}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());

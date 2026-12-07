@@ -442,11 +442,29 @@ fn decide(id: &str, what: &str) -> Result<Value, String> {
 
 /// Révocation de l'accès d'une TV (sa clé retirée de authorized_keys).
 fn revoke(tv: &str) -> Result<Value, String> {
-    let k = with_db(|v| v["tvkeys"][tv].as_str().map(str::to_owned)).ok_or("cette TV n'a pas de clé (réseau local)")?;
-    auth::revoke(&k)?;
+    // toutes les clés de la TV : celle de sa dernière connexion et celles de toutes ses demandes acceptées (une
+    // demande refaite crée une nouvelle clé ; avant, les anciennes restaient autorisées)
+    let mut ks: Vec<String> = with_db(|v| {
+        let mut ks: Vec<String> = v["requests"].as_array().into_iter().flatten().filter(|r| r["tv"] == tv && r["state"] == "accepted").filter_map(|r| r["key"].as_str().map(str::to_owned)).collect();
+        ks.extend(v["tvkeys"][tv].as_str().map(str::to_owned));
+        ks
+    });
+    ks.sort();
+    ks.dedup();
+    if ks.is_empty() {
+        return Err("cette TV n'a pas de clé (réseau local)".into());
+    }
+    for k in &ks {
+        auth::revoke(k)?;
+    }
     with_db(|v| {
         if let Some(o) = v["tvkeys"].as_object_mut() {
             o.remove(tv);
+        }
+        for r in v["requests"].as_array_mut().into_iter().flatten() {
+            if r["tv"] == tv && r["state"] == "accepted" {
+                r["state"] = json!("revoked");
+            }
         }
     });
     println!("panneau : accès de la TV {} révoqué", admin::code(tv));
