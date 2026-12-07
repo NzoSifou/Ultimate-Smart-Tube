@@ -247,7 +247,8 @@ pub fn ff_relay(mut s: std::net::TcpStream, line: &str, raw: &[String], rest: &[
 /// Pour la page : « v adresse » si le contrôleur Firefox s'est signalé il y a moins d'une minute, sinon « v ».
 pub fn ff_info() -> String {
     match FF_VIEW.lock().unwrap().as_ref().filter(|v| v.1.elapsed() < Duration::from_secs(60)) {
-        Some((u, _)) => format!("v {u}\n"),
+        // disponible ou non seulement : l'adresse interne du navigateur n'a pas à sortir (route ouverte au public)
+        Some(_) => "v 1\n".into(),
         None => "v\n".into(),
     }
 }
