@@ -61,12 +61,27 @@ unsafe fn jstr(env: *mut JNIEnv, s: jstring) -> Option<String> {
 
 fn stop() {
     STOP.store(true, Relaxed);
+    // tuyaux de cette lecture morts pour de bon (même une fois STOP baissé) : ses téléchargements s'arrêtent seuls,
+    // sans qu'on les attende (un téléchargement en fin de bloc retardait la lecture suivante de ~80 ms)
+    GEN.fetch_add(1, Relaxed);
     let t0 = now_ns();
     let mut s = String::new();
+    let mut dl = Vec::new();
     for h in TH.lock().unwrap().drain(..) {
         let n = h.thread().name().unwrap_or("?").to_owned();
+        if n.starts_with("dl-") {
+            dl.push(h);
+            continue;
+        }
         let _ = h.join();
         s += &format!(" {n}@{}", (now_ns() - t0) / 1_000_000);
+    }
+    if !dl.is_empty() {
+        std::thread::spawn(move || {
+            for h in dl {
+                let _ = h.join();
+            }
+        });
     }
     // un aperçu arrêté en arrière-plan doit être fini avant de relancer (STOP reste levé jusque-là)
     while DYING.load(Relaxed) > 0 {

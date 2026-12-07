@@ -1176,7 +1176,17 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                     break;
                 }
                 if k > 0 {
-                    sleep(Duration::from_millis(400));
+                    // un décodeur se ferme encore en arrière-plan (la puce n'en accepte peut-être qu'un) : on attend
+                    // juste sa fin ; sinon, la mémoire 4K du précédent : 400 ms
+                    if CLOSING.load(Relaxed) > 0 {
+                        let t = now_ns();
+                        while CLOSING.load(Relaxed) > 0 && now_ns() - t < 1_500_000_000 && !STOP.load(Relaxed) {
+                            sleep(Duration::from_millis(2));
+                        }
+                        l!("v attente de la fermeture du décodeur précédent {} ms", (now_ns() - t) / 1_000_000);
+                    } else {
+                        sleep(Duration::from_millis(400));
+                    }
                 }
                 got = unsafe { codec(mime, w, h, &cs, (0, 0), win as *mut ANativeWindow, 0, VCOLOR.load(Relaxed)) };
                 if got.is_some() {
@@ -1376,13 +1386,61 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
             last = now;
         }
     }
-    let t = now_ns();
-    unsafe {
-        AMediaCodec_stop(c);
-        AMediaCodec_delete(c);
-    }
-    l!("v décodeur fermé en {} ms", (now_ns() - t) / 1_000_000);
+    close_vcodec(c);
     Some(())
+}
+
+/// Décodeurs vidéo en cours de fermeture en arrière-plan.
+static CLOSING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Surface factice (lecteur d'images jamais lu) : un décodeur qu'on ferme y est branché, ce qui libère aussitôt la
+/// surface vidéo pour le suivant.
+fn dummy_win() -> Option<*mut ANativeWindow> {
+    static W: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let w = *W.get_or_init(|| unsafe {
+        let mut r = null_mut();
+        // AIMAGE_FORMAT_PRIVATE (format interne du décodeur, sans conversion), usage GPU_SAMPLED_IMAGE (exigé avec PRIVATE) ;
+        // une seule image : le décodeur refuse une surface qui en retient plus qu’il n’en a prévu (2 avec 2 images)
+        let e = AImageReader_newWithUsage(16, 16, 0x22, 0x100, 1, &mut r);
+        if e != 0 || r.is_null() {
+            l!("surface factice : AImageReader_newWithUsage {e}");
+            return 0;
+        }
+        let mut w = null_mut();
+        if AImageReader_getWindow(r, &mut w) != 0 { 0 } else { w as usize }
+    });
+    (w != 0).then_some(w as *mut ANativeWindow)
+}
+
+/// Fermeture d'un décodeur vidéo : arrêter un décodeur AV1 prend ~130 ms (l'aperçu retardait d'autant le lancement
+/// de la vidéo) ; détaché de la surface vidéo, il se ferme en arrière-plan pendant que le suivant démarre.
+fn close_vcodec(c: *mut AMediaCodec) {
+    let t = now_ns();
+    let r = dummy_win().map_or(i32::MIN, |w| unsafe { AMediaCodec_setOutputSurface(c, w) });
+    let det = r == 0;
+    if !det {
+        l!("v détachement impossible ({})", if r == i32::MIN { "pas de surface factice".to_owned() } else { r.to_string() });
+    }
+    let close = move |c: usize| {
+        let c = c as *mut AMediaCodec;
+        unsafe {
+            AMediaCodec_stop(c);
+            AMediaCodec_delete(c);
+        }
+    };
+    if det {
+        CLOSING.fetch_add(1, Relaxed);
+        let cu = c as usize;
+        std::thread::spawn(move || {
+            close(cu);
+            l!("v décodeur fermé en arrière-plan en {} ms", (now_ns() - t) / 1_000_000);
+            CLOSING.fetch_sub(1, Relaxed);
+        });
+        l!("v décodeur détaché en {} ms", (now_ns() - t) / 1_000_000);
+    } else {
+        close(c as usize);
+        l!("v décodeur fermé en {} ms", (now_ns() - t) / 1_000_000);
+    }
 }
 
 /// Son (AAudio, mode économie d'énergie) : horloge maître de la lecture.
@@ -1576,14 +1634,18 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
         }
     }
     ASTREAM.store(null_mut(), Relaxed);
-    unsafe {
+    // sortie son et décodeur fermés en arrière-plan (~100 ms sur la TV : l'arrêt de l'aperçu retardait d'autant la
+    // vidéo lancée)
+    let (su, cu) = (st as usize, c as usize);
+    std::thread::spawn(move || unsafe {
+        let (st, c) = (su as *mut AAudioStream, cu as *mut AMediaCodec);
         if !st.is_null() {
             AAudioStream_requestStop(st);
             AAudioStream_close(st);
         }
         AMediaCodec_stop(c);
         AMediaCodec_delete(c);
-    }
+    });
     Some(())
 }
 

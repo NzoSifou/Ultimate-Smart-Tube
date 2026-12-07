@@ -5,6 +5,7 @@ pub enum AMediaCodec {}
 pub enum AMediaFormat {}
 pub enum ANativeWindow {}
 pub enum AAudioStream {}
+pub enum AImageReader {}
 pub enum AAudioStreamBuilder {}
 
 #[repr(C)]
@@ -34,6 +35,9 @@ unsafe extern "C" {
     pub fn AMediaCodec_getOutputFormat(c: *mut AMediaCodec) -> *mut AMediaFormat;
     pub fn AMediaCodec_releaseOutputBuffer(c: *mut AMediaCodec, i: usize, render: bool) -> c_int;
     pub fn AMediaCodec_releaseOutputBufferAtTime(c: *mut AMediaCodec, i: usize, ns: i64) -> c_int;
+    pub fn AMediaCodec_setOutputSurface(c: *mut AMediaCodec, w: *mut ANativeWindow) -> c_int;
+    pub fn AImageReader_newWithUsage(w: i32, h: i32, fmt: i32, usage: u64, max: i32, r: *mut *mut AImageReader) -> c_int;
+    pub fn AImageReader_getWindow(r: *mut AImageReader, w: *mut *mut ANativeWindow) -> c_int;
     pub fn AMediaFormat_new() -> *mut AMediaFormat;
     pub fn AMediaFormat_delete(f: *mut AMediaFormat) -> c_int;
     pub fn AMediaFormat_toString(f: *mut AMediaFormat) -> *const c_char;
