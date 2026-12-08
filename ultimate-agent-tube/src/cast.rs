@@ -932,7 +932,7 @@ pub fn ha_tvs(since: u64) -> String {
         let title = if v.is_empty() { String::new() } else { ha_title(&v).unwrap_or_default() };
         let acct = crate::acct::account_of(&dev).map(|a| a.name).unwrap_or_default();
         tvs.push(serde_json::json!({
-            "id": tele_key(&dev), "name": crate::link::tv_label(&dev), "account": acct, "state": state,
+            "id": tele_key(&dev), "name": if acct.is_empty() { crate::link::tv_label(&dev) } else { format!("{} · {acct}", crate::link::tv_label(&dev)) }, "account": acct, "state": state,
             "video": v, "title": title, "position": t, "duration": d, "volume": vol, "cc": cc,
         }));
     }

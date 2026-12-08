@@ -1,17 +1,17 @@
-# Graph Report - ultimate-tube  (2026-12-07)
+# Graph Report - ultimate-tube  (2026-12-08)
 
 ## Corpus Check
-- 79 files · ~228,393 words
+- 90 files · ~234,175 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 17 file(s) not represented in the graph (top: (none) 5, .conf 4, .xml 3)
 
 ## Summary
-- 2361 nodes · 5702 edges · 102 communities (65 shown, 37 thin omitted)
-- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 265 edges (avg confidence: 0.73)
+- 2485 nodes · 5957 edges · 116 communities (78 shown, 38 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 270 edges (avg confidence: 0.73)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `32418744`
+- Built from commit: `37d4dcef`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -21,75 +21,82 @@
 - Démarrage et événements TV
 - Pont JNI Android
 - ui_yt.rs
-- Gl
+- Tv
 - Lecteur : horloge et pause
 - UI : miniatures et abonnements
-- Firefox Tube et outils Python
+- controller.py
 - api.rs
-- chat.rs
-- http
-- yt.rs
+- gl.rs
+- auth.rs
+- Player
 - Appels Java (jv.rs)
 - St
-- .draw_set_right
-- .key_play
+- .key_lib
+- .pref
 - admin.rs
 - Src
-- auth.rs
+- access.rs
 - preload.rs
-- ultimate-smart-tube/src/cast.rs
+- St
 - Cast côté serveur (Lounge)
 - Liaison de session web
-- AMediaCodec_delete
-- .key_sheet
+- Row
+- St
 - A_FAIRE : fonctions et décisions
-- Pipe
-- gl.rs
-- duration
+- .get
+- ultimate-smart-tube/src/cast.rs
+- run
 - dearrow.rs
-- net.rs
+- .glyph
 - Config Serena
 - feed.rs
 - acct.rs
 - home.rs
-- prefs.rs
+- Ipv4Addr
 - CI image Firefox
-- sponsor.rs
+- keeper
 - video
-- c_int
+- c_uint
 - A
-- chat_start
-- Conn
+- Res
+- lyrics.rs
 - Runnable
 - android.content.Intent
 - .vo
 - hashmap
-- .push
+- .load
 - .onCreate()
-- Rgba
+- Value
 - ffi.rs
-- AMediaCodec
+- __init__.py
 - android.view.SurfaceHolder
-- SrvEd
-- .glyph
-- Res
-- St
-- Fx
+- Conn
+- .push
+- report
+- net.rs
+- main.rs
 - manifest.json
-- query_a
-- access.rs
-- .key_lib
-- raw
+- cc_translated
+- innertube
+- audio
+- SetE
+- .draw_panel
+- yt.rs
+- .key_sheet
 - Override
-- Cfg
-- http
+- prefs.rs
+- start
+- ANativeWindow
 - Release v1.0.0.0 (29 nov.)
 - android.text.TextWatcher
+- sponsor.rs
+- Mémoire ut-agent (modules)
+- duration
 - Stretch
-- Acct
+- chat.rs
 - Ultimate Smart Tube logo (gradient U with play button)
 - build.sh
-- lyrics.rs
+- endscreen.rs
 - graphify skill trigger
 - entrypoint.sh
 - start.sh
@@ -98,18 +105,24 @@
 - ut-agent
 - D-pad remote icon (TV navigation hint)
 - YouTube Music logo
-- fetch_info
+- Hub
 - .vr
-- start
-- c_uint
-- Dm
-- .draw_lib_page
+- Fx
+- Gl
+- link
+- media_player.py
+- Pipe
+- ultimate_smart_tube/manifest.json
+- page
+- Ultimate Agent Tube : le serveur
+- http
+- OnceLock
 
 ## God Nodes (most connected - your core abstractions)
-1. `St` - 265 edges
+1. `St` - 266 edges
 2. `Gl` - 127 edges
-3. `Ev` - 92 edges
-4. `Cfg` - 80 edges
+3. `Ev` - 94 edges
+4. `Cfg` - 82 edges
 5. `St` - 70 edges
 6. `A_FAIRE : ce qui est prévu` - 59 edges
 7. `A` - 57 edges
@@ -118,16 +131,16 @@
 10. `Acct` - 43 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Prompt jetons PO (bgutil)` --references--> `report()`  [EXTRACTED]
-  PROMPT_PO_TOKEN.md → ultimate-agent-tube/src/history.rs
-- `Prompt jetons PO (bgutil)` --references--> `report()`  [EXTRACTED]
-  PROMPT_PO_TOKEN_CODEX.md → ultimate-agent-tube/src/history.rs
-- `Prompt jetons PO (bgutil)` --references--> `web_cfg()`  [EXTRACTED]
-  PROMPT_PO_TOKEN.md → ultimate-agent-tube/src/history.rs
-- `Prompt jetons PO (bgutil)` --references--> `web_cfg()`  [EXTRACTED]
-  PROMPT_PO_TOKEN_CODEX.md → ultimate-agent-tube/src/history.rs
 - `Prompt jetons PO (bgutil)` --references--> `get()`  [EXTRACTED]
   PROMPT_PO_TOKEN.md → ultimate-agent-tube/src/admin.rs
+- `Prompt jetons PO (bgutil)` --references--> `get()`  [EXTRACTED]
+  PROMPT_PO_TOKEN_CODEX.md → ultimate-agent-tube/src/admin.rs
+- `Prompt jetons PO (bgutil)` --references--> `Player`  [EXTRACTED]
+  PROMPT_PO_TOKEN.md → ultimate-agent-tube/src/yt.rs
+- `Prompt jetons PO (bgutil)` --references--> `Player`  [EXTRACTED]
+  PROMPT_PO_TOKEN_CODEX.md → ultimate-agent-tube/src/yt.rs
+- `Page noVNC Connexion Google` --shares_data_with--> `PAGE`  [INFERRED]
+  ultimate-firefox/ut.html → ultimate-agent-tube/src/link.rs
 
 ## Import Cycles
 - None detected.
@@ -136,127 +149,127 @@
 - **Problèmes bloqués par le jeton PO** — a_faire_erreurs_403, a_faire_historique_youtube, a_faire_jeton_po, a_faire_problemes_connus [EXTRACTED 1.00]
 - **API externes communautaires** — a_faire_sponsorblock, a_faire_dearrow, a_faire_ryd, a_faire_paroles [INFERRED 0.85]
 
-## Communities (102 total, 37 thin omitted)
+## Communities (116 total, 38 thin omitted)
 
 ### Community 0 - "Icônes Material"
 Cohesion: 0.02
 Nodes (95): ACCOUNT_CIRCLE, ADD, ADD_COMMENT, ALBUM, ARROW_BACK, ARROW_UPWARD, ASPECT_RATIO, BACKSPACE (+87 more)
 
 ### Community 1 - "history.rs"
-Cohesion: 0.07
-Nodes (72): alive(), auth(), check(), civil_from_days(), clean(), cm_tokens(), CmTok, CMTOK (+64 more)
+Cohesion: 0.13
+Nodes (20): auth(), CmTok, CMTOK, cookie_val(), EVERY, HIST_FILTERS, Jar, JARS (+12 more)
 
 ### Community 2 - "Démarrage et événements TV"
 Cohesion: 0.03
-Nodes (83): boot(), bsend(), check_update(), Ev, Admin, Avatar, Cast, CastCode (+75 more)
+Nodes (82): boot(), bsend(), check_update(), Ev, Admin, Avatar, Cast, CastCode (+74 more)
 
 ### Community 3 - "Pont JNI Android"
 Cohesion: 0.06
-Nodes (44): LB, W, CUR, DYING, GEN, Java_fr_nzosifou_ultimatesmarttube_A_i(), Java_fr_nzosifou_ultimatesmarttube_A_k(), Java_fr_nzosifou_ultimatesmarttube_A_kd() (+36 more)
+Nodes (42): LB, W, CUR, DYING, GEN, Java_fr_nzosifou_ultimatesmarttube_A_i(), Java_fr_nzosifou_ultimatesmarttube_A_k(), Java_fr_nzosifou_ultimatesmarttube_A_kd() (+34 more)
 
 ### Community 4 - "ui_yt.rs"
 Cohesion: 0.03
-Nodes (78): ACCESS_GEN, B_AUDIO, B_CC, B_CHAN, B_COMM, B_DESC, B_DISLIKE, B_LIKE (+70 more)
-
-### Community 5 - "Gl"
-Cohesion: 0.07
-Nodes (10): Gl, Item, count(), fetch_sheet(), local_hm(), LPage, png_tex(), skel_c() (+2 more)
+Nodes (117): Cfg, ACCESS_GEN, act(), admin_req(), B_AUDIO, B_CC, B_CHAN, B_COMM (+109 more)
 
 ### Community 6 - "Lecteur : horloge et pause"
-Cohesion: 0.08
-Nodes (34): ALAT, APTS0, ARATE, ASTREAM, CLOCK, CLOSING, DL_BYTES, END_MS (+26 more)
+Cohesion: 0.06
+Nodes (39): THUMB_W, ALAT, APTS0, ARATE, ASTREAM, CLOCK, CLOSING, DL_BYTES (+31 more)
 
 ### Community 7 - "UI : miniatures et abonnements"
 Cohesion: 0.04
-Nodes (57): DA, DNS, GAIN, SPEED, age(), BACK_EXITS, BOOT_GEN, CH (+49 more)
+Nodes (46): MT_OFF, WARM_TX, DA, DNS, BACK_EXITS, BOOT_GEN, CH, CW (+38 more)
 
-### Community 8 - "Firefox Tube et outils Python"
-Cohesion: 0.08
-Nodes (14): cookies(), ff_major(), http(), kb_server(), KbHandler, notify(), main(), start() (+6 more)
+### Community 8 - "controller.py"
+Cohesion: 0.06
+Nodes (19): fetch(), H, model(), records(), run(), cookies(), ff_major(), http() (+11 more)
 
 ### Community 9 - "api.rs"
 Cohesion: 0.15
 Nodes (31): api_get(), token(), abuse_reasons(), API, AVATARS, channel(), channel_info(), clean() (+23 more)
 
-### Community 10 - "chat.rs"
-Cohesion: 0.42
-Nodes (8): clean(), ctx(), CV, find(), get(), photo(), post(), runs()
-
-### Community 11 - "http"
-Cohesion: 0.18
-Nodes (11): fetch_sbfull(), SetE, Action, Block, Cat, Choice, Info, SbFull (+3 more)
-
-### Community 12 - "yt.rs"
+### Community 10 - "gl.rs"
 Cohesion: 0.08
-Nodes (46): Prompt jetons PO (bgutil), Prompt jetons PO (bgutil), bgutil-ytdlp-pot-provider, Jeton PO (Proof of Origin), Jeton PO (Proof of Origin), state(), token(), local() (+38 more)
+Nodes (31): AT, CAT, eglChooseConfig(), eglCreateContext(), eglCreateWindowSurface(), eglDestroySurface(), eglGetDisplay(), eglInitialize() (+23 more)
+
+### Community 11 - "auth.rs"
+Cohesion: 0.13
+Nodes (25): request(), authorize(), b64(), b64_enc(), CHAL, challenge(), check(), fail() (+17 more)
+
+### Community 12 - "Player"
+Cohesion: 0.39
+Nodes (8): local(), Caps, fam(), fits(), Fmt, pick(), qual(), quals()
 
 ### Community 13 - "Appels Java (jv.rs)"
-Cohesion: 0.13
+Cohesion: 0.14
 Nodes (29): ao(), ap(), apos(), ar(), aw(), channels(), CLS, env() (+21 more)
 
 ### Community 14 - "St"
 Cohesion: 0.09
-Nodes (6): Anim, new_st(), profiles(), run(), sec_browse(), St
+Nodes (6): Resolved, hms(), read_unlock(), St, Cmt, Es
 
-### Community 15 - ".draw_set_right"
-Cohesion: 0.05
-Nodes (6): bar_rgba(), cat_range(), fold(), sb_label(), skip_label(), St
+### Community 15 - ".key_lib"
+Cohesion: 0.13
+Nodes (4): fetch_notif(), fetch_page(), note_mix_seed(), parse_row_toks()
 
-### Community 16 - ".key_play"
-Cohesion: 0.11
-Nodes (4): act(), fetch_cc(), fetch_cc_list(), fetch_comments()
+### Community 16 - ".pref"
+Cohesion: 0.06
+Nodes (5): bar_rgba(), fetch_cc(), mix_seed(), sb_label(), skip_label()
 
 ### Community 17 - "admin.rs"
-Cohesion: 0.14
+Cohesion: 0.15
 Nodes (28): act(), ago(), CFG, CFG_C, code(), devs_of(), email_of(), hdr_parts() (+20 more)
 
 ### Community 18 - "Src"
 Cohesion: 0.14
 Nodes (15): Src, Bx, Bx<'a>, esds_asc(), hdr(), Mp4, u32be(), u64be() (+7 more)
 
-### Community 19 - "auth.rs"
-Cohesion: 0.10
-Nodes (25): authorize(), b64(), b64_enc(), blocked(), CHAL, challenge(), check(), fail() (+17 more)
+### Community 19 - "access.rs"
+Cohesion: 0.11
+Nodes (31): admin_conn(), check_pass(), configured(), DB, DBM, decide(), DEFAULT_PASS, fail() (+23 more)
 
 ### Community 20 - "preload.rs"
-Cohesion: 0.15
+Cohesion: 0.16
 Nodes (14): background(), CAPS, DIR, fetch(), have(), MAX_VIDEOS, note_caps(), one() (+6 more)
 
-### Community 21 - "ultimate-smart-tube/src/cast.rs"
+### Community 21 - "St"
+Cohesion: 0.06
+Nodes (7): Gl, fetch_sheet(), png_tex(), skel_c(), St, tab_label(), wrap()
+
+### Community 22 - "Cast côté serveur (Lounge)"
+Cohesion: 0.07
+Nodes (64): agent(), APP, BASE, bind_url(), CAPS, cc_msg(), code(), DEVINFO (+56 more)
+
+### Community 23 - "Liaison de session web"
+Cohesion: 0.10
+Nodes (27): ALPHA, auth(), Code, CODES, complete_ff(), FAILS, FF, FF_CANCELLED (+19 more)
+
+### Community 24 - "Row"
+Cohesion: 0.17
+Nodes (16): age(), hist_push(), Item, now_unix(), parse_subs(), refresh_row(), regroup(), Row (+8 more)
+
+### Community 25 - "St"
+Cohesion: 0.13
+Nodes (11): ff_relay(), cfg(), CFG, connect_srv(), mdns(), open_srv(), Rw, St (+3 more)
+
+### Community 27 - ".get"
+Cohesion: 0.19
+Nodes (14): access_request(), access_status(), app_sig(), body_ok(), hex(), host_hdr(), login_saved(), login_with() (+6 more)
+
+### Community 28 - "ultimate-smart-tube/src/cast.rs"
 Cohesion: 0.10
 Nodes (17): cast_name(), CFG, code(), DIAL, dial_conn(), dial_http(), enc(), local_ip() (+9 more)
 
-### Community 22 - "Cast côté serveur (Lounge)"
-Cohesion: 0.12
-Nodes (41): agent(), APP, BASE, bind_url(), CAPS, cc_msg(), code(), DEVINFO (+33 more)
-
-### Community 23 - "Liaison de session web"
-Cohesion: 0.05
-Nodes (50): Mémoire ut-agent (modules), Conventions de code, Carte du dépôt (mem:core), Maintenance des mémoires Serena, Mémoire smart-tube (modules), Cache avatars sans limite (gel mémoire), Commandes suggérées (build.sh, cargo check), Ne pas pousser Cargo.lock racine (+42 more)
-
-### Community 24 - "AMediaCodec_delete"
-Cohesion: 0.19
-Nodes (17): AImageReader, AImageReader_delete(), AImageReader_getWindow(), AImageReader_newWithUsage(), AMediaCodec_delete(), AMediaCodec_setOutputSurface(), AMediaCodec_stop(), ANativeWindow (+9 more)
-
-### Community 27 - "Pipe"
-Cohesion: 0.11
-Nodes (19): Pipe, split(), Blk, dl(), dl_from(), dl_pre(), dl_seg(), first_seq() (+11 more)
-
-### Community 28 - "gl.rs"
-Cohesion: 0.10
-Nodes (24): AT, CAT, eglChooseConfig(), eglCreateContext(), eglCreateWindowSurface(), eglDestroySurface(), eglGetDisplay(), eglInitialize() (+16 more)
-
-### Community 29 - "duration"
-Cohesion: 0.16
-Nodes (9): cfg_all(), get(), set_raw(), push_cmd(), cmd(), init(), base(), CACHE (+1 more)
+### Community 29 - "run"
+Cohesion: 0.13
+Nodes (14): Anim, current_profile(), img_budget(), new_st(), previous_profile(), profiles(), rail_y(), run() (+6 more)
 
 ### Community 30 - "dearrow.rs"
 Cohesion: 0.16
 Nodes (16): apply(), Brand, brand(), CACHE, fetch(), fetch_limited(), FLIGHT, lookup() (+8 more)
 
-### Community 31 - "net.rs"
-Cohesion: 0.10
-Nodes (16): AKEY, ALIAS, BASE, CFG, DCACHE, MDNS, ORIGIN, POOL (+8 more)
+### Community 31 - ".glyph"
+Cohesion: 0.31
+Nodes (4): glBindTexture(), glGenerateMipmap(), glTexSubImage2D(), Glyph
 
 ### Community 32 - "Config Serena"
 Cohesion: 0.08
@@ -264,43 +277,43 @@ Nodes (25): activation_command, activation_command_timeout, added_modes, agent_i
 
 ### Community 33 - "feed.rs"
 Cohesion: 0.13
-Nodes (21): get_u64(), background(), every(), Feed, FEEDS, get(), is_short(), KEEP (+13 more)
+Nodes (21): accounts(), background(), every(), Feed, FEEDS, get(), is_short(), KEEP (+13 more)
 
 ### Community 34 - "acct.rs"
 Cohesion: 0.14
 Nodes (21): account_of(), client(), Db, DB, DB_PATH, GUEST, login_start(), login_status() (+13 more)
 
 ### Community 35 - "home.rs"
-Cohesion: 0.12
-Nodes (50): any_cont(), browse(), CACHE, channel(), clean(), ctx(), fetch(), fetch_guest() (+42 more)
+Cohesion: 0.11
+Nodes (42): Acct, avatar(), account_ids(), CACHE, call(), channel(), clean(), ctx() (+34 more)
 
-### Community 36 - "prefs.rs"
-Cohesion: 0.42
-Nodes (11): unix(), acc_file(), backup(), backups(), clean(), DIR, get(), put() (+3 more)
+### Community 36 - "Ipv4Addr"
+Cohesion: 0.43
+Nodes (6): addr4(), dns_a(), dns_q(), MDNS, query_a(), query_tls()
 
 ### Community 37 - "CI image Firefox"
-Cohesion: 0.11
-Nodes (17): runs-on, steps, jobs, build, name, permissions, contents, packages (+9 more)
+Cohesion: 0.09
+Nodes (22): runs-on, steps, jobs, build, name, on, push, workflow_dispatch (+14 more)
 
-### Community 38 - "sponsor.rs"
-Cohesion: 0.35
-Nodes (9): ACTS, CACHE, cached(), CATS, chapters(), full_many(), Info, info() (+1 more)
+### Community 38 - "keeper"
+Cohesion: 0.21
+Nodes (13): alive(), forget(), forget_account(), is_ff(), jar_get(), jar_path(), keeper(), key() (+5 more)
 
 ### Community 39 - "video"
-Cohesion: 0.20
-Nodes (16): AMediaCodec_releaseOutputBufferAtTime(), ms(), now_ns(), play_pause(), play_pos_ms(), clock_running(), clock_set(), freeze_clock() (+8 more)
+Cohesion: 0.23
+Nodes (15): now_ns(), play_pause(), play_pos_ms(), clock_running(), clock_set(), close_vcodec(), freeze_clock(), media_now() (+7 more)
 
-### Community 40 - "c_int"
-Cohesion: 0.16
-Nodes (13): glCompileShader(), glCreateShader(), glGenBuffers(), glGetShaderInfoLog(), glGetShaderiv(), glGetUniformLocation(), glShaderSource(), glTexSubImage2D() (+5 more)
+### Community 40 - "c_uint"
+Cohesion: 0.19
+Nodes (16): glBufferData(), glCompileShader(), glCreateShader(), glDeleteTextures(), glDrawArrays(), glGenBuffers(), glGenTextures(), glGetShaderInfoLog() (+8 more)
 
-### Community 42 - "chat_start"
-Cohesion: 0.29
-Nodes (7): on, push, workflow_dispatch, branches, paths, argb(), chat_start()
+### Community 42 - "Res"
+Cohesion: 0.40
+Nodes (6): prefetch_only(), prepare(), Res, resolve(), prefetch(), Prev
 
-### Community 43 - "Conn"
-Cohesion: 0.24
-Nodes (6): Conn, pool_fresh(), pool_put(), pool_take(), get_range(), keep_conns()
+### Community 43 - "lyrics.rs"
+Cohesion: 0.43
+Nodes (6): CACHE, find(), LYRICS, musical(), query(), warm()
 
 ### Community 44 - "Runnable"
 Cohesion: 0.12
@@ -308,63 +321,99 @@ Nodes (6): Runnable, Runnable, Runnable, Runnable, Runnable, Runnable
 
 ### Community 47 - "hashmap"
 Cohesion: 0.16
-Nodes (9): CACHE, fetch(), get(), CACHE, clean(), get(), text(), UA (+1 more)
+Nodes (5): CACHE, fetch(), get(), CACHE, CACHE
 
-### Community 48 - ".push"
-Cohesion: 0.08
-Nodes (10): access_flow(), grouped(), js(), Pin, prefs_of(), sb_cfg_in(), sbv_in(), set_cats() (+2 more)
-
-### Community 50 - "Rgba"
+### Community 48 - ".load"
 Cohesion: 0.09
-Nodes (18): pm(), Rgba, BG, BLACK, CARD, DIM, FOC, RED (+10 more)
+Nodes (11): access_flow(), Adm, ARow, Act, Choice, Info, date_str(), empty_text() (+3 more)
+
+### Community 50 - "Value"
+Cohesion: 0.29
+Nodes (19): any_cont(), browse(), find(), list_more(), lockup(), menu(), next_cont(), note_menu() (+11 more)
 
 ### Community 51 - "ffi.rs"
-Cohesion: 0.17
-Nodes (32): AAudio_createStreamBuilder(), AAudioStream, AAudioStream_close(), AAudioStream_getBufferCapacityInFrames(), AAudioStream_getFramesRead(), AAudioStream_getFramesWritten(), AAudioStream_getTimestamp(), AAudioStream_getXRunCount() (+24 more)
+Cohesion: 0.12
+Nodes (42): AAudio_createStreamBuilder(), AAudioStream, AAudioStream_close(), AAudioStream_getBufferCapacityInFrames(), AAudioStream_getFramesRead(), AAudioStream_getFramesWritten(), AAudioStream_getTimestamp(), AAudioStream_getXRunCount() (+34 more)
 
-### Community 52 - "AMediaCodec"
-Cohesion: 0.17
-Nodes (22): AMediaCodec, AMediaCodec_configure(), AMediaCodec_createDecoderByType(), AMediaCodec_dequeueInputBuffer(), AMediaCodec_getInputBuffer(), AMediaCodec_getName(), AMediaCodec_getOutputFormat(), AMediaCodec_queueInputBuffer() (+14 more)
+### Community 54 - "Conn"
+Cohesion: 0.22
+Nodes (7): Conn, POOL, pool_fresh(), pool_put(), pool_take(), get_range(), keep_conns()
 
-### Community 55 - ".glyph"
-Cohesion: 0.19
-Nodes (3): glGenerateMipmap(), glPixelStorei(), Glyph
+### Community 55 - ".push"
+Cohesion: 0.05
+Nodes (19): cat_range(), fetch_skip(), fold(), js(), load_prefs(), parse_prefs(), parse_subs_page(), Pin (+11 more)
 
-### Community 56 - "Res"
-Cohesion: 0.40
-Nodes (6): prefetch_only(), prepare(), Res, resolve(), prefetch(), Prev
+### Community 56 - "report"
+Cohesion: 0.20
+Nodes (14): Prompt jetons PO (bgutil), Prompt jetons PO (bgutil), bgutil-ytdlp-pot-provider, Jeton PO (Proof of Origin), Jeton PO (Proof of Origin), common(), cpn(), report() (+6 more)
 
-### Community 57 - "St"
-Cohesion: 0.17
-Nodes (9): cfg(), connect_srv(), mdns(), open_srv(), Rw, St, P, T (+1 more)
+### Community 57 - "net.rs"
+Cohesion: 0.11
+Nodes (12): AKEY, ALIAS, DCACHE, ORIGIN, POOL_AGE, REVOKED, set_base(), set_tv() (+4 more)
+
+### Community 59 - "main.rs"
+Cohesion: 0.24
+Nodes (17): init(), blocked(), open_path(), acct_of(), chan(), changelog(), clean(), dev() (+9 more)
 
 ### Community 60 - "manifest.json"
 Cohesion: 0.17
 Nodes (11): background, scripts, browser_specific_settings, gecko, content_scripts, description, id, manifest_version (+3 more)
 
-### Community 63 - "access.rs"
-Cohesion: 0.06
-Nodes (61): admin_conn(), check_pass(), configured(), DB, DBM, decide(), DEFAULT_PASS, fail() (+53 more)
+### Community 61 - "cc_translated"
+Cohesion: 0.32
+Nodes (13): cc_translated(), mt_chunks(), mt_deepl(), mt_google(), mt_key(), mt_local(), mt_post(), mt_refresh() (+5 more)
 
-### Community 64 - ".key_lib"
-Cohesion: 0.08
-Nodes (4): fetch_notif(), fetch_page(), mix_seed(), note_mix_seed()
+### Community 63 - "innertube"
+Cohesion: 0.31
+Nodes (14): cm_tokens(), comment_act(), comment_post(), comment_report(), comment_report_reasons(), dbg_player(), find_key(), innertube() (+6 more)
 
-### Community 66 - "raw"
-Cohesion: 0.19
-Nodes (14): access_request(), access_status(), app_sig(), body_ok(), hex(), host_hdr(), login_saved(), login_with() (+6 more)
+### Community 64 - "audio"
+Cohesion: 0.20
+Nodes (23): AMediaCodec, AMediaCodec_delete(), AMediaCodec_dequeueInputBuffer(), AMediaCodec_dequeueOutputBuffer(), AMediaCodec_getInputBuffer(), AMediaCodec_getOutputBuffer(), AMediaCodec_getOutputFormat(), AMediaCodec_queueInputBuffer() (+15 more)
 
-### Community 71 - "Cfg"
-Cohesion: 0.06
-Nodes (59): Cfg, current_profile(), pin_hash(), pin_ok(), previous_profile(), prof_cfg(), prof_info(), prof_locked() (+51 more)
+### Community 65 - "SetE"
+Cohesion: 0.18
+Nodes (11): fetch_sbfull(), SetE, Action, Block, Cat, Choice, Info, SbFull (+3 more)
 
-### Community 72 - "http"
-Cohesion: 0.25
-Nodes (9): call(), ensure_key(), http(), http_img(), http_post(), param(), refresh_url(), srv_hello() (+1 more)
+### Community 66 - ".draw_panel"
+Cohesion: 0.10
+Nodes (6): count(), day_month(), fetch_img(), grouped(), spinner(), views()
 
-### Community 81 - "Acct"
-Cohesion: 0.30
-Nodes (12): accounts(), Acct, avatar(), account_ids(), call(), get(), history_tv(), menu_do() (+4 more)
+### Community 67 - "yt.rs"
+Cohesion: 0.11
+Nodes (33): agent(), atracks(), cc_list(), cc_text(), is_short(), lang_fr(), MT_DIR, mt_file() (+25 more)
+
+### Community 68 - ".key_sheet"
+Cohesion: 0.18
+Nodes (4): cc_list_req(), fetch_cc_list(), fetch_reasons(), refresh_cc_list()
+
+### Community 71 - "prefs.rs"
+Cohesion: 0.42
+Nodes (11): unix(), acc_file(), backup(), backups(), clean(), DIR, get(), put() (+3 more)
+
+### Community 72 - "start"
+Cohesion: 0.20
+Nodes (14): ANativeWindow_acquire(), play_preview(), param(), refresh_url(), audio_t(), dl(), dl_from(), dl_pre() (+6 more)
+
+### Community 74 - "ANativeWindow"
+Cohesion: 0.22
+Nodes (14): AImageReader, AImageReader_delete(), AImageReader_getWindow(), AImageReader_newWithUsage(), AMediaCodec_setOutputSurface(), ANativeWindow, ANativeWindow_fromSurface(), ANativeWindow_release() (+6 more)
+
+### Community 77 - "sponsor.rs"
+Cohesion: 0.35
+Nodes (9): ACTS, CACHE, cached(), CATS, chapters(), full_many(), Info, info() (+1 more)
+
+### Community 78 - "Mémoire ut-agent (modules)"
+Cohesion: 0.22
+Nodes (10): Mémoire ut-agent (modules), Conventions de code, Carte du dépôt (mem:core), Maintenance des mémoires Serena, Mémoire smart-tube (modules), Cache avatars sans limite (gel mémoire), Commandes suggérées (build.sh, cargo check), Ne pas pousser Cargo.lock racine (+2 more)
+
+### Community 79 - "duration"
+Cohesion: 0.24
+Nodes (9): cfg_all(), get(), get_u64(), set_raw(), app_ok(), cmd(), init(), key_ok() (+1 more)
+
+### Community 81 - "chat.rs"
+Cohesion: 0.42
+Nodes (8): clean(), ctx(), CV, find(), get(), photo(), post(), runs()
 
 ### Community 83 - "Ultimate Smart Tube logo (gradient U with play button)"
 Cohesion: 0.67
@@ -374,49 +423,65 @@ Nodes (4): Ultimate Smart Tube logo (gradient U with play button), Ultimate Smar
 Cohesion: 0.50
 Nodes (3): PATH, build.sh script, UT_VN
 
-### Community 85 - "lyrics.rs"
-Cohesion: 0.43
-Nodes (6): CACHE, find(), LYRICS, musical(), query(), warm()
-
-### Community 103 - "fetch_info"
+### Community 85 - "endscreen.rs"
 Cohesion: 0.29
-Nodes (6): Adm, ARow, Act, Choice, Info, fetch_info()
+Nodes (6): CACHE, clean(), get(), text(), UA, ms()
 
-### Community 105 - "start"
-Cohesion: 0.29
-Nodes (8): ANativeWindow_acquire(), play_preview(), note_rate(), seek_inplace(), seek_live(), spawn(), start(), take_pre()
+### Community 103 - "Hub"
+Cohesion: 0.26
+Nodes (3): async_setup_entry(), async_unload_entry(), Hub
 
-### Community 106 - "c_uint"
-Cohesion: 0.25
-Nodes (11): glActiveTexture(), glBindBuffer(), glBindTexture(), glBlendFunc(), glBufferData(), glClear(), glDeleteTextures(), glDrawArrays() (+3 more)
+### Community 106 - "Gl"
+Cohesion: 0.07
+Nodes (20): pm(), Rgba, BG, BLACK, CARD, DIM, FOC, mix() (+12 more)
 
-### Community 107 - "Dm"
-Cohesion: 0.36
-Nodes (9): ademux(), aopen(), apply_gain(), audio_t(), audio_t2(), Dm, M, W (+1 more)
+### Community 107 - "link"
+Cohesion: 0.23
+Nodes (11): check(), clean(), ctl(), find_text(), hist_buttons(), Ids, ids_of(), link() (+3 more)
 
-### Community 108 - ".draw_lib_page"
+### Community 109 - "Pipe"
 Cohesion: 0.12
-Nodes (7): Chan, empty_text(), fetch_channel(), remote_dirty(), row_icon(), sub_dy(), tab_label()
+Nodes (16): Pipe, split(), Blk, dl_seg(), first_seq(), next_pipe(), note_head(), range() (+8 more)
+
+### Community 110 - "ultimate_smart_tube/manifest.json"
+Cohesion: 0.22
+Nodes (8): codeowners, config_flow, documentation, domain, iot_class, name, requirements, version
+
+### Community 111 - "page"
+Cohesion: 0.57
+Nodes (7): civil_from_days(), day_label(), days_from_civil(), header_day(), libelles(), page(), paris_offset()
+
+### Community 112 - "Ultimate Agent Tube : le serveur"
+Cohesion: 0.20
+Nodes (11): bgutil-ytdlp-pot-provider, Ultimate Tube (README racine), Ultimate Agent Tube : le serveur, API /v1 texte (play, home, login, cast, app…), data/server.txt réglages (pot_url, ha_url…), PAGE, Page télécommande (/v1/tele/*), Ultimate Firefox Tube (+3 more)
+
+### Community 113 - "http"
+Cohesion: 0.33
+Nodes (7): call(), ensure_key(), http(), http_img(), http_post(), srv_hello(), srv_real()
+
+### Community 114 - "OnceLock"
+Cohesion: 0.33
+Nodes (5): CACHE, THUMBS, WARM_SEEN, BASE, TVID
 
 ## Knowledge Gaps
-- **98 isolated node(s):** `T`, `Ok`, `Missing`, `Act`, `Choice` (+93 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 560 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **37 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **100 isolated node(s):** `Act`, `Choice`, `Bx<'a>`, `Admin`, `Avatar` (+95 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 606 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **38 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Ev` connect `Démarrage et événements TV` to `ui_yt.rs`, `Gl`, `UI : miniatures et abonnements`, `.draw_lib_page`, `St`, `Rgba`, `ultimate-smart-tube/src/cast.rs`, `Res`?**
-  _High betweenness centrality (0.101) - this node is a cross-community bridge._
+- **Why does `St` connect `St` to `.draw_panel`, `ui_yt.rs`, `.key_sheet`, `.key_lib`, `.pref`, `.load`, `.push`?**
+  _High betweenness centrality (0.084) - this node is a cross-community bridge._
 - **Are the 8 inferred relationships involving `Ev` (e.g. with `Res` and `Chan`) actually correct?**
   _`Ev` has 8 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `T`, `Ok`, `Missing` to the rest of the system?**
-  _98 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **What connects `Act`, `Choice`, `Bx<'a>` to the rest of the system?**
+  _100 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Icônes Material` be split into smaller, more focused modules?**
   _Cohesion score 0.020833333333333332 - nodes in this community are weakly interconnected._
-- **Why does `Gl` connect `Gl` to `.key_lib`, `ui_yt.rs`, `UI : miniatures et abonnements`, `c_int`, `c_uint`, `.draw_lib_page`, `St`, `.draw_set_right`, `.push`, `Rgba`, `SrvEd`, `.glyph`, `.key_sheet`, `gl.rs`?**
-  _High betweenness centrality (0.093) - this node is a cross-community bridge._
-- **Are the 59 inferred relationships involving `Cfg` (e.g. with `act()` and `admin_req()`) actually correct?**
-  _`Cfg` has 59 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `Gl` connect `St` to `.draw_panel`, `ui_yt.rs`, `.key_sheet`, `UI : miniatures et abonnements`, `c_uint`, `gl.rs`, `Gl`, `St`, `.pref`, `.load`, `.push`, `run`, `.glyph`?**
+  _High betweenness centrality (0.080) - this node is a cross-community bridge._
+- **Are the 61 inferred relationships involving `Cfg` (e.g. with `act()` and `admin_req()`) actually correct?**
+  _`Cfg` has 61 INFERRED edges - model-reasoned connections that need verification._
 - **Should `history.rs` be split into smaller, more focused modules?**
-  _Cohesion score 0.06523855890944498 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.13043478260869565 - nodes in this community are weakly interconnected._
