@@ -526,9 +526,10 @@ pub fn cc_list(id: &str) -> Result<String, String> {
     // cc_text sait la demander pour une piste 1000 + n si un jour elle redevient possible)
     // traduction locale (Ultimate Translate Tube, mt_url) : piste 2000 + n traduite en français, quand la vidéo n'a
     // pas de sous-titres français ; source : piste manuelle avant automatique, anglais d'abord, puis les langues
-    // voisines (de, es, it, nl, ca, pt : le service passe par l'anglais)
+    // voisines et le japonais (de, es, it, nl, ca, pt, ja : le service passe par l'anglais) ; seulement si le
+    // service répond (MT_OK)
     let has_fr = p.cc.iter().any(|(l, ..)| l.split('-').next() == Some("fr"));
-    if !has_fr && !crate::admin::get("mt_url").is_empty() {
+    if !has_fr && MT_OK.load(std::sync::atomic::Ordering::Relaxed) {
         let pick = |auto: bool| MT_SRC.iter().find_map(|s| p.cc.iter().position(|(l, _, _, a)| l.split('-').next() == Some(*s) && *a == auto));
         if let Some(i) = pick(false).or_else(|| pick(true)) {
             o.push_str(&format!("t {}\tfr\tFrançais (traduit)\t0\n", 2000 + i));
@@ -538,7 +539,25 @@ pub fn cc_list(id: &str) -> Result<String, String> {
 }
 
 /// Langues que Ultimate Translate Tube sait traduire en français (modèles Firefox tiny, via l'anglais sauf pour en).
-const MT_SRC: [&str; 7] = ["en", "de", "es", "it", "nl", "ca", "pt"];
+const MT_SRC: [&str; 8] = ["en", "de", "es", "it", "nl", "ca", "pt", "ja"];
+
+/// Ultimate Translate Tube joignable (vérifié toutes les 10 s par mt_watch) : sinon « Français (traduit) » n'est plus
+/// proposé, la lecture continue sans.
+static MT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Surveille le service de traduction (GET /health, 3 s au plus) et note les changements dans le journal.
+pub fn mt_watch() {
+    let a: Agent = Agent::config_builder().timeout_global(Some(Duration::from_secs(3))).http_status_as_error(false).build().into();
+    loop {
+        let base = crate::admin::get("mt_url");
+        let ok = !base.is_empty()
+            && a.get(&format!("{}/health", base.trim_end_matches('/'))).call().is_ok_and(|r| r.status() == 200);
+        if MT_OK.swap(ok, std::sync::atomic::Ordering::Relaxed) != ok && !base.is_empty() {
+            println!("traduction des sous-titres : service {}", if ok { "joignable, piste « Français (traduit) » proposée" } else { "injoignable, piste « Français (traduit) » retirée" });
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    }
+}
 
 /// Piste n traduite en français par Ultimate Translate Tube (mt_url) : mêmes temps, texte traduit ligne à ligne.
 /// Gardée en mémoire (200 pistes au plus) : rouvrir la vidéo ou rechanger de piste est immédiat.
@@ -564,7 +583,10 @@ fn cc_translated(id: &str, i: usize) -> Result<String, String> {
     // une ligne par sous-titre (les retours à la ligne « ⏎ » d'un même sous-titre sont joints)
     let body: String = cues.iter().map(|c| c.2.replace(" ⏎ ", " ").replace('\n', " ")).collect::<Vec<_>>().join("\n");
     let t = std::time::Instant::now();
-    let mut r = agent().post(&format!("{}/translate?from={lang}&to=fr", base.trim_end_matches('/'))).header("Content-Type", "text/plain; charset=utf-8").send(body).map_err(|e| format!("traduction : {e}"))?;
+    let mut r = agent().post(&format!("{}/translate?from={lang}&to=fr", base.trim_end_matches('/'))).header("Content-Type", "text/plain; charset=utf-8").send(body).map_err(|e| {
+        MT_OK.store(false, std::sync::atomic::Ordering::Relaxed); // retirée jusqu'au prochain /health réussi
+        format!("traduction : {e}")
+    })?;
     let tr = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
     let tr: Vec<&str> = tr.split('\n').collect();
     if tr.len() != cues.len() {

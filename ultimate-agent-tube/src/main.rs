@@ -803,6 +803,7 @@ fn main() {
     admin::init();
     ha::init();
     thread::spawn(yt::warm);
+    thread::spawn(yt::mt_watch);
     thread::spawn(preload::background);
     thread::spawn(feed::background);
     thread::spawn(history::keeper);
