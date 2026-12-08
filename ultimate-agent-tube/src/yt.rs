@@ -545,31 +545,127 @@ const MT_SRC: [&str; 8] = ["en", "de", "es", "it", "nl", "ca", "pt", "ja"];
 /// proposé, la lecture continue sans.
 static MT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Surveille le service de traduction (GET /health, 3 s au plus) et note les changements dans le journal.
+/// Serveur local joignable (GET /health toutes les 10 s).
+static MT_LOCAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// MT_OK = au moins un moteur utilisable (clé DeepL ou Google pas mise de côté, ou serveur local joignable).
+fn mt_refresh() {
+    let ok = mt_key(0).is_some() || mt_key(1).is_some() || (!crate::admin::get("mt_url").is_empty() && MT_LOCAL.load(std::sync::atomic::Ordering::Relaxed));
+    if MT_OK.swap(ok, std::sync::atomic::Ordering::Relaxed) != ok {
+        println!("traduction des sous-titres : {}", if ok { "un moteur est disponible, piste « Français (traduit) » proposée" } else { "aucun moteur disponible, piste « Français (traduit) » retirée" });
+    }
+}
+
+/// Surveille le serveur local (GET /health, 3 s au plus) et la disponibilité des moteurs.
 pub fn mt_watch() {
     let a: Agent = Agent::config_builder().timeout_global(Some(Duration::from_secs(3))).http_status_as_error(false).build().into();
     loop {
         let base = crate::admin::get("mt_url");
-        let ok = !base.is_empty()
-            && a.get(&format!("{}/health", base.trim_end_matches('/'))).call().is_ok_and(|r| r.status() == 200);
-        if MT_OK.swap(ok, std::sync::atomic::Ordering::Relaxed) != ok && !base.is_empty() {
-            println!("traduction des sous-titres : service {}", if ok { "joignable, piste « Français (traduit) » proposée" } else { "injoignable, piste « Français (traduit) » retirée" });
+        let ok = !base.is_empty() && a.get(&format!("{}/health", base.trim_end_matches('/'))).call().is_ok_and(|r| r.status() == 200);
+        if MT_LOCAL.swap(ok, std::sync::atomic::Ordering::Relaxed) != ok && !base.is_empty() {
+            println!("traduction des sous-titres : serveur local {}", if ok { "joignable" } else { "injoignable" });
         }
+        mt_refresh();
         std::thread::sleep(Duration::from_secs(10));
     }
 }
 
-/// Piste n traduite en français par Ultimate Translate Tube (mt_url) : mêmes temps, texte traduit ligne à ligne.
-/// Gardée en mémoire (200 pistes au plus) : rouvrir la vidéo ou rechanger de piste est immédiat.
+/// Moteur de traduction épuisé (quota ou clé refusée) : instant (s depuis l'époque) avant lequel il n'est pas
+/// réessayé (24 h après le refus ; DeepL 0, Google 1).
+static MT_OFF: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+
+fn now_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Clé du moteur n (0 DeepL, 1 Google) si réglée et pas mise de côté.
+fn mt_key(n: usize) -> Option<String> {
+    let k = crate::admin::get(["mt_deepl", "mt_google"][n]);
+    (!k.is_empty() && MT_OFF[n].load(std::sync::atomic::Ordering::Relaxed) <= now_s()).then_some(k)
+}
+
+enum MtErr {
+    /// quota épuisé ou clé refusée : moteur mis de côté 24 h
+    Off(String),
+    Other(String),
+}
+
+/// Lignes par paquets de 20 000 caractères au plus (DeepL refuse plus de 128 Kio par requête, Google conseille 30 000).
+fn mt_chunks(lines: &[String]) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = vec![vec![]];
+    let mut n = 0;
+    for l in lines {
+        if n + l.len() > 20_000 && !out.last().unwrap().is_empty() {
+            out.push(vec![]);
+            n = 0;
+        }
+        n += l.len() + 1;
+        out.last_mut().unwrap().push(l.clone());
+    }
+    out
+}
+
+/// Réponse JSON d'un moteur en ligne ; 456 (DeepL : quota), 403 (clé ou crédit), 429 (trop de requêtes) : moteur de côté.
+fn mt_post(name: &str, url: &str, auth: Option<String>, body: Value) -> Result<Value, MtErr> {
+    let mut rq = agent().post(url).header("Content-Type", "application/json");
+    if let Some(a) = &auth {
+        rq = rq.header("Authorization", a);
+    }
+    let mut r = rq.send(body.to_string()).map_err(|e| MtErr::Other(format!("{name} : {e}")))?;
+    let st = r.status().as_u16();
+    let txt = r.body_mut().with_config().limit(8 << 20).read_to_string().unwrap_or_default();
+    match st {
+        200 => serde_json::from_str(&txt).map_err(|e| MtErr::Other(format!("{name} : {e}"))),
+        403 | 429 | 456 => Err(MtErr::Off(format!("{name} : {st} {}", txt.chars().take(200).collect::<String>()))),
+        _ => Err(MtErr::Other(format!("{name} : {st} {}", txt.chars().take(200).collect::<String>()))),
+    }
+}
+
+/// DeepL : texte d'un bloc (un sous-titre par ligne, lignes gardées), et le même texte en « contexte » (non
+/// facturé) pour que les phrases coupées entre deux sous-titres soient comprises.
+fn mt_deepl(key: &str, lang: &str, lines: &[String]) -> Result<Vec<String>, MtErr> {
+    let host = if key.ends_with(":fx") { "api-free.deepl.com" } else { "api.deepl.com" };
+    let mut out = Vec::with_capacity(lines.len());
+    for c in mt_chunks(lines) {
+        let body = json!({"text": [c.join("\n")], "source_lang": lang.to_uppercase(), "target_lang": "FR", "context": c.join(" "), "preserve_formatting": true});
+        let v = mt_post("DeepL", &format!("https://{host}/v2/translate"), Some(format!("DeepL-Auth-Key {key}")), body)?;
+        let t = v["translations"][0]["text"].as_str().ok_or_else(|| MtErr::Other("DeepL : réponse vide".into()))?;
+        out.extend(t.split('\n').map(str::to_owned));
+    }
+    Ok(out)
+}
+
+/// Google Cloud Translation (v2) : texte d'un bloc, un sous-titre par ligne.
+fn mt_google(key: &str, lang: &str, lines: &[String]) -> Result<Vec<String>, MtErr> {
+    let mut out = Vec::with_capacity(lines.len());
+    for c in mt_chunks(lines) {
+        let body = json!({"q": [c.join("\n")], "source": lang, "target": "fr", "format": "text"});
+        let v = mt_post("Google", &format!("https://translation.googleapis.com/language/translate/v2?key={key}"), None, body)?;
+        let t = v["data"]["translations"][0]["translatedText"].as_str().ok_or_else(|| MtErr::Other("Google : réponse vide".into()))?;
+        out.extend(t.split('\n').map(str::to_owned));
+    }
+    Ok(out)
+}
+
+/// Ultimate Translate Tube (serveur local, mt_url).
+fn mt_local(lang: &str, lines: &[String]) -> Result<Vec<String>, MtErr> {
+    let base = crate::admin::get("mt_url");
+    let mut r = agent().post(&format!("{}/translate?from={lang}&to=fr", base.trim_end_matches('/'))).header("Content-Type", "text/plain; charset=utf-8").send(lines.join("\n")).map_err(|e| {
+        MT_LOCAL.store(false, std::sync::atomic::Ordering::Relaxed); // jusqu'au prochain /health réussi
+        mt_refresh();
+        MtErr::Other(format!("serveur local : {e}"))
+    })?;
+    let tr = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| MtErr::Other(e.to_string()))?;
+    Ok(tr.split('\n').map(str::to_owned).collect())
+}
+
+/// Piste n traduite en français : DeepL, sinon Google, sinon le serveur local (mt_url) ; mêmes temps, texte
+/// traduit ligne à ligne. Gardée en mémoire (200 pistes au plus) : rouvrir la vidéo ou rechanger de piste est immédiat.
 fn cc_translated(id: &str, i: usize) -> Result<String, String> {
     static CACHE: std::sync::Mutex<Option<HashMap<String, String>>> = std::sync::Mutex::new(None);
     let key = format!("{id}/{i}");
     if let Some(t) = CACHE.lock().unwrap().get_or_insert_default().get(&key) {
         return Ok(t.clone());
-    }
-    let base = crate::admin::get("mt_url");
-    if base.is_empty() {
-        return Err("traduction des sous-titres non configurée (mt_url)".into());
     }
     let lang = player(id)?.0.cc.get(i).map(|c| c.0.split('-').next().unwrap_or("en").to_string()).unwrap_or_else(|| "en".into());
     if !MT_SRC.contains(&lang.as_str()) {
@@ -581,18 +677,37 @@ fn cc_translated(id: &str, i: usize) -> Result<String, String> {
         Some((f.next()?, f.next()?, f.next()?))
     }).collect();
     // une ligne par sous-titre (les retours à la ligne « ⏎ » d'un même sous-titre sont joints)
-    let body: String = cues.iter().map(|c| c.2.replace(" ⏎ ", " ").replace('\n', " ")).collect::<Vec<_>>().join("\n");
-    let t = std::time::Instant::now();
-    let mut r = agent().post(&format!("{}/translate?from={lang}&to=fr", base.trim_end_matches('/'))).header("Content-Type", "text/plain; charset=utf-8").send(body).map_err(|e| {
-        MT_OK.store(false, std::sync::atomic::Ordering::Relaxed); // retirée jusqu'au prochain /health réussi
-        format!("traduction : {e}")
-    })?;
-    let tr = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
-    let tr: Vec<&str> = tr.split('\n').collect();
-    if tr.len() != cues.len() {
-        return Err(format!("traduction : {} lignes reçues pour {}", tr.len(), cues.len()));
+    let lines: Vec<String> = cues.iter().map(|c| c.2.replace(" ⏎ ", " ").replace('\n', " ")).collect();
+    let mut errs = vec![];
+    let mut done = None;
+    for n in 0..3 {
+        let t = std::time::Instant::now();
+        let (name, r) = match n {
+            0 => match mt_key(0) { Some(k) => ("DeepL", mt_deepl(&k, &lang, &lines)), None => continue },
+            1 => match mt_key(1) { Some(k) => ("Google", mt_google(&k, &lang, &lines)), None => continue },
+            _ if !crate::admin::get("mt_url").is_empty() && MT_LOCAL.load(std::sync::atomic::Ordering::Relaxed) => ("serveur local", mt_local(&lang, &lines)),
+            _ => continue,
+        };
+        match r {
+            Ok(tr) if tr.len() == cues.len() => {
+                println!("sous-titres {id} traduits par {name} ({lang} → fr) : {} lignes en {} ms", cues.len(), t.elapsed().as_millis());
+                done = Some(tr);
+                break;
+            }
+            Ok(tr) => errs.push(format!("{name} : {} lignes reçues pour {}", tr.len(), cues.len())),
+            Err(MtErr::Off(e)) => {
+                MT_OFF[n].store(now_s() + 86_400, std::sync::atomic::Ordering::Relaxed);
+                println!("traduction : {e} ; {name} mis de côté 24 h");
+                mt_refresh();
+                errs.push(e);
+            }
+            Err(MtErr::Other(e)) => errs.push(e),
+        }
     }
-    println!("sous-titres {id} traduits ({lang} → fr) : {} lignes en {} ms", cues.len(), t.elapsed().as_millis());
+    let Some(tr) = done else {
+        println!("sous-titres {id} non traduits : {}", errs.join(" ; "));
+        return Err(format!("traduction impossible ({})", errs.join(" ; ")));
+    };
     let out: String = cues.iter().zip(tr).map(|((s, d, _), t)| format!("c {s}\t{d}\t{}\n", t.replace('\t', " "))).collect();
     let mut g = CACHE.lock().unwrap();
     let m = g.get_or_insert_default();
