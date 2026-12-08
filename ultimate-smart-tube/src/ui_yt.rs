@@ -698,6 +698,16 @@ fn enc(s: &str) -> String {
 }
 
 pub fn fetch_cc_list(c: &super::Cfg, id: &str) {
+    cc_list_req(c, id, false);
+}
+
+/// Liste des sous-titres redemandée à l'ouverture du menu (sans choix automatique de piste) : la piste « Français
+/// (traduit) » apparaît ou disparaît selon que le serveur joint ou non son service de traduction.
+pub fn refresh_cc_list(c: &super::Cfg, id: &str) {
+    cc_list_req(c, id, true);
+}
+
+fn cc_list_req(c: &super::Cfg, id: &str, refresh: bool) {
     let (c, id) = (c.clone(), id.to_owned());
     thread::spawn(move || {
         let Ok(s) = net::http(&c.srv, &format!("/v1/cc?id={id}")).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return };
@@ -709,7 +719,7 @@ pub fn fetch_cc_list(c: &super::Cfg, id: &str) {
                 Some((f.first()?.parse().ok()?, f.get(1)?.to_string(), f.get(2)?.to_string(), f.get(3) == Some(&"1")))
             })
             .collect();
-        send(Ev::CcList(id, tr));
+        send(if refresh { Ev::CcRefresh(id, tr) } else { Ev::CcList(id, tr) });
     });
 }
 
@@ -2988,6 +2998,9 @@ impl St {
                 B_CC => {
                     self.sheet = 1;
                     self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
+                    if let Some(id) = self.playing_id.clone() {
+                        refresh_cc_list(&self.c, &id);
+                    }
                 }
                 B_SET => {
                     // menu Paramètres du lecteur : vitesse, minuteur
@@ -4749,6 +4762,9 @@ impl St {
                             self.sheet_back = Some(1);
                             self.sheet = 1;
                             self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
+                            if let Some(id) = self.playing_id.clone() {
+                                refresh_cc_list(&self.c, &id);
+                            }
                         }
                         2 => {
                             self.sheet_back = Some(2);
@@ -10646,6 +10662,9 @@ impl St {
                             self.sheet_back = Some(1);
                             self.sheet = 1;
                             self.sheet_i = self.cc_sel.and_then(|s| self.cc_tracks.iter().position(|t| t.0 == s)).map_or(0, |p| p + 1);
+                            if let Some(id) = self.playing_id.clone() {
+                                refresh_cc_list(&self.c, &id);
+                            }
                         }
                         2 => {
                             let cur = self.cur_track();

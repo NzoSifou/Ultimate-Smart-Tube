@@ -82,6 +82,8 @@ pub enum Ev {
     Sb(String, yt::Sb),
     /// pistes de sous-titres d'une vidéo (indice, langue, nom, automatiques), texte d'une piste
     CcList(String, Vec<(usize, String, String, bool)>),
+    /// liste des sous-titres rafraîchie à l'ouverture du menu : seulement la liste, sans choix automatique
+    CcRefresh(String, Vec<(usize, String, String, bool)>),
     CcText(String, usize, Vec<(i64, i64, String)>),
     /// segments SponsorBlock d'une vidéo : (début ms, fin ms, catégorie)
     Skip(String, Vec<(i64, i64, String)>),
@@ -4186,6 +4188,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.reel = reel;
                         st.fresh_surface();
                         st.replay = Some((id, at));
+                        dirty = true;
+                    }
+                }
+                Ev::CcRefresh(id, tr) => {
+                    if st.cc_for.as_deref() == Some(id.as_str()) && st.cc_tracks != tr {
+                        // ligne sélectionnée du menu gardée sur la même piste (ou « Désactivés »)
+                        if st.sheet == 1 {
+                            let cur = st.sheet_i.checked_sub(1).and_then(|p| st.cc_tracks.get(p)).map(|t| t.0);
+                            st.sheet_i = cur.and_then(|c| tr.iter().position(|t| t.0 == c)).map_or(0, |p| p + 1);
+                        }
+                        st.cc_tracks = tr;
                         dirty = true;
                     }
                 }
