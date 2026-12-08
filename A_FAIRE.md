@@ -104,8 +104,12 @@ sections.
 
 - [x] Fait le 7 déc. (Paramètres › DNS : « Google chiffré » et « Cloudflare chiffré », DNS sur TLS avec connexion gardée ; mesuré sur la Xiaomi : système 21-23 ms à froid puis 1-4 ms grâce au cache d'Android, chiffré ~100 ms la 1re fois puis 8-30 ms → le DNS du système reste le défaut) : **DNS chiffré** (28 nov.) : réglage « DNS normal / DNS chiffré » ; mesurer les deux, le plus rapide par défaut,
   l'autre en secours dans les Paramètres.
-- [ ] **Home Assistant** (28 nov.) : voulu dans l'appli, mais pas sous la forme actuelle (webhook / commandes) ; à
-  repenser avec l'utilisateur ; pas pour la v1 (releases suivantes).
+- [ ] **Home Assistant : intégration « Ultimate Smart Tube » (8 déc.) — À VALIDER** : dossier custom_components/ultimate_smart_tube
+  + hacs.json à la racine du dépôt ; un lecteur multimédia par TV (état en direct : lecture, pause, titre, miniature, position,
+  volume ; commandes : lecture, pause, arrêt, suivante, précédente, saut, volume, ouvrir une vidéo par lien ou identifiant).
+  Serveur : /v1/ha/tvs (attente longue) et /v1/ha/cmd, clé ha_key (panneau : « Home Assistant : clé »). Webhook retiré.
+  À faire par l'utilisateur : Marketplace → dépôt personnalisé (intégration) → installer → ajouter l'intégration (adresse
+  http://192.168.1.124:47820 + clé) ; dire si les lecteurs et les commandes marchent.
 
 ## Important
 
@@ -654,7 +658,7 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
   automatisation). HA → TV : /v1/ha?key=<ha_key>&do=pause|play|stop|next|prev|open&tv=<nom de code, nom, all>
   [&id=vidéo] (ha_key créée au démarrage, affichée dans l'administration) : sonnette → pause. Vérifié : clé
   refusée si fausse, « pause » reçue par la TV du salon. Webhook pas essayé (HA pas encore configuré).
-- [ ] Home Assistant : configurer ha_url / ha_webhook et les automatisations côté HA (à faire par l'utilisateur).
+- [x] Home Assistant : webhook remplacé par l'intégration (8 déc.).
 - [x] **Page web de télécommande** (22 nov.) : http://192.168.1.124:47820/tele (ou ultimate-smart-tube.local/tele) :
   liste des TV à l'écoute (appli ouverte, cast activé), recherche avec miniatures, clic = lecture sur la TV,
   boutons lecture / pause / précédente / suivante / arrêter (par le canal du cast). La page ne voit jamais
@@ -1242,7 +1246,7 @@ Grosses fonctionnalités (26 nov., soir) :
   (Reprise d'une version plus récente du serveur vérifiée le 27 nov. : la TV l'applique au démarrage.)
 - [x] Validé le 27 nov. : notifications des nouvelles vidéos, « Continuer à regarder » (Projectivy : rangée
   « Ma sélection » ; chaînes nommées ajoutées, voir plus haut).
-- [ ] Home Assistant : webhook (lumières) et commandes (sonnette → pause). Reporté par l'utilisateur le 27 nov. : il n'est pas sûr que ce soit ce qu'il veut ; à revoir avec lui.
+- [x] Home Assistant : remplacé par l'intégration « Ultimate Smart Tube » (8 déc.). Reporté par l'utilisateur le 27 nov. : il n'est pas sûr que ce soit ce qu'il veut ; à revoir avec lui.
 
 Petits restes (26 nov.) :
 - [x] Validé le 27 nov. : mode invité, puis retour au compte.
