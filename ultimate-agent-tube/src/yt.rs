@@ -642,7 +642,18 @@ fn mt_google(key: &str, lang: &str, lines: &[String]) -> Result<Vec<String>, MtE
         let body = json!({"q": [c.join("\n")], "source": lang, "target": "fr", "format": "text"});
         let v = mt_post("Google", &format!("https://translation.googleapis.com/language/translate/v2?key={key}"), None, body)?;
         let t = v["data"]["translations"][0]["translatedText"].as_str().ok_or_else(|| MtErr::Other("Google : réponse vide".into()))?;
-        out.extend(t.split('\n').map(str::to_owned));
+        let got: Vec<String> = t.split('\n').map(str::to_owned).collect();
+        if got.len() == c.len() {
+            out.extend(got);
+            continue;
+        }
+        // Google fusionne parfois deux lignes : paquet retraduit en liste, une entrée par sous-titre (128 au plus par
+        // requête), correspondance garantie mais moins de contexte
+        for b in c.chunks(128) {
+            let v = mt_post("Google", &format!("https://translation.googleapis.com/language/translate/v2?key={key}"), None, json!({"q": b, "source": lang, "target": "fr", "format": "text"}))?;
+            let a = v["data"]["translations"].as_array().ok_or_else(|| MtErr::Other("Google : réponse vide".into()))?;
+            out.extend(a.iter().map(|x| x["translatedText"].as_str().unwrap_or("").replace('\n', " ")));
+        }
     }
     Ok(out)
 }
