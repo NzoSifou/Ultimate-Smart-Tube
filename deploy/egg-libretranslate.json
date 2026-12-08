@@ -13,7 +13,7 @@
         "Python 3.11": "ghcr.io/parkervcp/yolks:python_3.11"
     },
     "file_denylist": [],
-    "startup": "if [ ! -x venv/bin/libretranslate ]; then python -m venv venv && venv/bin/pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && venv/bin/pip install --no-cache-dir {{LT_PIP}}; fi; exec ./venv/bin/libretranslate --host 0.0.0.0 --port {{SERVER_PORT}} --load-only {{LT_LOAD_ONLY}} --threads {{LT_THREADS}} --char-limit {{LT_CHAR_LIMIT}}",
+    "startup": "mkdir -p tmp; export TMPDIR=/home/container/tmp; if [ ! -x venv/bin/libretranslate ]; then rm -rf venv; python -m venv venv && venv/bin/pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && venv/bin/pip install --no-cache-dir {{LT_PIP}}; fi; exec ./venv/bin/libretranslate --host 0.0.0.0 --port {{SERVER_PORT}} --load-only {{LT_LOAD_ONLY}} --threads {{LT_THREADS}} --char-limit {{LT_CHAR_LIMIT}}",
     "config": {
         "files": "{}",
         "startup": "{\r\n    \"done\": \"Running on\"\r\n}",
