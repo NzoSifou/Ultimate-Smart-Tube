@@ -289,6 +289,6 @@ pub fn check(tok: &str) -> bool {
 pub fn open_path(p: &str) -> bool {
     matches!(
         p,
-        "/health" | "/v1/hello" | "/v1/auth/challenge" | "/v1/auth/login" | "/v1/auth/request" | "/v1/auth/status" | "/v1/app/version" | "/v1/app/apk" | "/v1/app/changelog" | "/" | "/link" | "/lier" | "/lier/ff" | "/link/ff" | "/v1/web/info" | "/v1/web/ff" | "/v1/web/status" | "/v1/web/push" | "/v1/web/ff/poll" | "/v1/web/ff/cancel" | "/v1/ha"
+        "/health" | "/v1/hello" | "/v1/auth/challenge" | "/v1/auth/login" | "/v1/auth/request" | "/v1/auth/status" | "/v1/app/version" | "/v1/app/apk" | "/v1/app/changelog" | "/" | "/link" | "/lier" | "/lier/ff" | "/link/ff" | "/v1/web/info" | "/v1/web/ff" | "/v1/web/status" | "/v1/web/push" | "/v1/web/ff/poll" | "/v1/web/ff/cancel" | "/v1/ha" | "/v1/ha/tvs" | "/v1/ha/cmd"
     )
 }

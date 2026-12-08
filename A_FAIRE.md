@@ -1273,6 +1273,7 @@ Historique et liaison :
   code » ; Retour ferme l'écran ; l'écran se ferme tout seul une fois la session liée.
 - [x] « Oublier la session web » : demande une confirmation (OK : oublier, Retour : annuler).
 - [ ] Deux liaisons Ultimate Firefox Tube en même temps (deux TV ou deux codes).
+- [ ] **Sous-titres traduits (8 déc.)** : chaîne DeepL (clé mt_deepl, contexte envoyé) → Google (mt_google, quota limité à 16 000 caractères/jour dans la console pour rester gratuit) → serveur local ; moteur épuisé mis de côté 24 h ; traductions enregistrées dans data/mt/<id>.gz, gardées 5 ans. Clés testées depuis le serveur (DeepL : lignes gardées, limite 1 000 000/mois) ; à valider par l'utilisateur sur la TV (journal : « traduits par DeepL », « enregistrée »).
 - [x] Ajout d'un compte (24 nov.) : même écran que la connexion de l'appli TV et que la liaison (fond, carte du
   QR code), « Étape 1 sur 2 », « Ajouter votre compte Google » et le texte de l'appli TV, bouton « Générer un
   nouveau code », QR code vers google.com/device?user_code=… (Google n'a plus qu'à faire confirmer le code). Puis,

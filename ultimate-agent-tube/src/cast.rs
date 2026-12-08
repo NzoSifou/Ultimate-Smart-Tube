@@ -688,6 +688,11 @@ pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u3
     let (np, sc, extra) = {
         let mut g = s.st.lock().unwrap();
         let changed = g.now.0 != v;
+        // Home Assistant : vidéo, état ou volume changé, ou saut dans la vidéo
+        let jump = (t - g.now.1).abs() > 12.0;
+        if changed || g.now.3 != st || vol.is_some_and(|x| x != g.vol) || jump || g.last_poll.is_none_or(|x| x.elapsed() > Duration::from_secs(40)) {
+            ha_bump();
+        }
         g.now = (v.to_owned(), t, d, st, i);
         // volume et sous-titres de la TV : les téléphones suivent (changés sur la TV elle-même aussi)
         let mut extra = Vec::new();
@@ -862,5 +867,97 @@ pub fn tele_send(key: &str, c: &str, id: &str) -> Result<String, String> {
     g.cmds.push_back(cmd);
     s.cv.notify_all();
     println!("télécommande web : « {c} » {id} pour la TV {dev}");
+    Ok("ok\n".into())
+}
+
+// ---- Home Assistant : état de toutes les TV en direct (attente longue) et commandes par TV ----
+
+/// version de l'état des TV vue par Home Assistant, augmentée à chaque changement (vidéo, état, volume, saut)
+static HA_V: Mutex<u64> = Mutex::new(1);
+static HA_CV: Condvar = Condvar::new();
+/// titres des vidéos jouées (lus une fois)
+static HA_TITLES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+pub fn ha_bump() {
+    *HA_V.lock().unwrap() += 1;
+    HA_CV.notify_all();
+}
+
+fn ha_title(v: &str) -> Option<String> {
+    let mut m = HA_TITLES.lock().unwrap();
+    let m = m.get_or_insert_default();
+    if let Some(t) = m.get(v) {
+        return Some(t.clone());
+    }
+    if m.len() > 500 {
+        m.clear();
+    }
+    m.insert(v.to_owned(), String::new());
+    let v = v.to_owned();
+    std::thread::spawn(move || {
+        if let Ok((p, _)) = crate::yt::player(&v) {
+            HA_TITLES.lock().unwrap().get_or_insert_default().insert(v, p.title);
+            ha_bump();
+        }
+    });
+    None
+}
+
+/// État de toutes les TV vues par le cast (JSON) ; attend jusqu'à 25 s un changement si `since` est la version en cours.
+pub fn ha_tvs(since: u64) -> String {
+    {
+        let t0 = Instant::now();
+        let mut g = HA_V.lock().unwrap();
+        while *g == since && t0.elapsed() < Duration::from_secs(25) {
+            g = HA_CV.wait_timeout(g, Duration::from_secs(25)).unwrap().0;
+        }
+    }
+    let ver = *HA_V.lock().unwrap();
+    let screens: Vec<(String, Arc<Screen>)> = SCREENS.lock().unwrap().get_or_insert_default().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut tvs = Vec::new();
+    for (dev, s) in screens {
+        let (online, v, t, d, st, vol, cc) = {
+            let g = s.st.lock().unwrap();
+            let on = g.last_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(40));
+            (on, g.now.0.clone(), g.now.1, g.now.2, g.now.3, g.vol, g.cc.clone())
+        };
+        let state = match (online, st) {
+            (false, _) => "off",
+            (_, _) if v.is_empty() => "idle",
+            (_, 1) => "playing",
+            (_, 2) => "paused",
+            (_, 3) => "buffering",
+            _ => "idle",
+        };
+        let title = if v.is_empty() { String::new() } else { ha_title(&v).unwrap_or_default() };
+        let acct = crate::acct::account_of(&dev).map(|a| a.name).unwrap_or_default();
+        tvs.push(serde_json::json!({
+            "id": tele_key(&dev), "name": crate::link::tv_label(&dev), "account": acct, "state": state,
+            "video": v, "title": title, "position": t, "duration": d, "volume": vol, "cc": cc,
+        }));
+    }
+    serde_json::json!({"v": ver, "tvs": tvs}).to_string()
+}
+
+/// Commande de Home Assistant pour une TV (clé de ha_tvs) : play, pause, stop, next, prev, open (id),
+/// seek (secondes), vol (0-100).
+pub fn ha_cmd(tv: &str, c: &str, arg: &str) -> Result<String, String> {
+    let dev = tele_dev(tv)?;
+    let num = || arg.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| "valeur invalide".to_owned());
+    let cmd = match c {
+        "open" if arg.len() == 11 && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => format!("p\t{arg}\t0\t\t{arg}"),
+        "play" | "pause" | "next" | "prev" | "stop" => c.to_owned(),
+        "seek" => format!("seek\t{}", num()?),
+        "vol" => format!("vol\t{}", num()?.min(100.0).round()),
+        _ => return Err("commande inconnue (play, pause, stop, next, prev, open, seek, vol)".into()),
+    };
+    push_cmd(&dev, &cmd).map_err(|e| format!("TV injoignable : {e}"))?;
+    if c == "vol" {
+        if let Ok(x) = num() {
+            screen(&dev)?.st.lock().unwrap().vol = x.min(100.0).round() as u32;
+            ha_bump();
+        }
+    }
+    println!("Home Assistant : « {c} » pour la TV {}", crate::link::tv_label(&dev));
     Ok("ok\n".into())
 }

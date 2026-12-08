@@ -1,0 +1,10 @@
+{
+  "domain": "ultimate_smart_tube",
+  "name": "Ultimate Smart Tube",
+  "codeowners": ["@NzoSifou"],
+  "config_flow": true,
+  "documentation": "https://github.com/NzoSifou/Ultimate-Smart-Tube",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "1.0.0"
+}

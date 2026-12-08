@@ -496,10 +496,11 @@ fn handle(mut s: TcpStream) {
         // administration du serveur (droits : data/admins.txt, sur le serveur seulement)
         // Home Assistant : commandes pour les TV (clé ha_key), et changements de lecture des TV vers Home Assistant
         "/v1/ha" => ha::cmd(q.get("key").copied().unwrap_or(""), q.get("do").copied().unwrap_or(""), &pct(q.get("tv").copied().unwrap_or("all")), q.get("id").copied().unwrap_or("")),
-        "/v1/ha/state" => dev(&q).map(|d| {
-            ha::state(&tvh, d, q.get("v").copied().unwrap_or(""), q.get("st").and_then(|s| s.parse().ok()).unwrap_or(-1));
-            String::new()
-        }),
+        // intégration Home Assistant « Ultimate Smart Tube » : état de toutes les TV (attente longue), commande d'une TV
+        "/v1/ha/tvs" => ha::key_ok(q.get("key").copied().unwrap_or("")).map(|_| cast::ha_tvs(q.get("v").and_then(|v| v.parse().ok()).unwrap_or(0))),
+        "/v1/ha/cmd" => ha::key_ok(q.get("key").copied().unwrap_or("")).and_then(|_| cast::ha_cmd(q.get("tv").copied().unwrap_or(""), q.get("do").copied().unwrap_or(""), q.get("arg").copied().unwrap_or(""))),
+        // anciennes versions de l'appli (webhook retiré)
+        "/v1/ha/state" => Ok(String::new()),
         // nouvelles vidéos à annoncer sur la TV (réglage du serveur « notify ») : « n id TAB texte »
         "/v1/new" => acct_of(&q).and_then(|a| {
             let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);

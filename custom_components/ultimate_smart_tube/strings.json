@@ -1,0 +1,7 @@
+{
+  "config": {
+    "step": {"user": {"title": "Ultimate Smart Tube", "description": "Ultimate Agent Tube server address and its Home Assistant key (server admin panel: \"Home Assistant: clé\").", "data": {"host": "Server address", "api_key": "Home Assistant key"}}},
+    "error": {"cannot_connect": "Server unreachable", "invalid_auth": "Invalid key"},
+    "abort": {"already_configured": "This server is already configured"}
+  }
+}

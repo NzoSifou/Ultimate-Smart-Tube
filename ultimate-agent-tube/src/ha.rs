@@ -1,16 +1,13 @@
-//! Home Assistant, dans les deux sens.
+//! Home Assistant.
 //!
-//! TV → Home Assistant : chaque changement de lecture d'une TV (lecture, pause, arrêt) est envoyé au webhook
-//! de Home Assistant (data/server.txt : ha_url = http://homeassistant.local:8123, ha_webhook = identifiant du
-//! webhook) : {"tv", "tv_name", "state": playing|paused|stopped, "video", "title"}. Exemple d'automatisation :
-//! lumières tamisées sur « playing », rallumées sur « paused » / « stopped ».
+//! Intégration « Ultimate Smart Tube » (custom_components/ultimate_smart_tube, installée par HACS) : un lecteur
+//! multimédia par TV. Elle lit l'état de toutes les TV (/v1/ha/tvs?key=<ha_key>&v=<version>, attente longue) et
+//! les commande (/v1/ha/cmd?key=…&tv=<id>&do=play|pause|stop|next|prev|open|seek|vol&arg=…).
 //!
-//! Home Assistant → TV : GET ou POST /v1/ha?key=<ha_key>&do=pause|play|stop|next|prev|open&tv=<nom de code,
-//! nom défini dans admins.txt, ou all>[&id=<vidéo>] (ha_key : data/server.txt, créée au premier démarrage).
-//! Exemple : la sonnette met en pause toutes les TV (rest_command vers …/v1/ha?key=…&do=pause&tv=all).
+//! Commandes simples (automatisations, rest_command) : GET ou POST /v1/ha?key=<ha_key>&do=pause|play|stop|next|prev|open
+//! &tv=<nom de code, nom défini dans admins.txt, ou all>[&id=<vidéo>] (ha_key : data/server.txt, créée au premier
+//! démarrage). Exemple : la sonnette met en pause toutes les TV (…/v1/ha?key=…&do=pause&tv=all).
 use crate::admin;
-use serde_json::json;
-use std::time::Duration;
 
 /// Clé des commandes de Home Assistant (créée au premier démarrage).
 pub fn init() {
@@ -29,43 +26,15 @@ pub fn init() {
     }
 }
 
-/// Changement de lecture d'une TV : transmis au webhook de Home Assistant s'il est configuré.
-pub fn state(tvh: &str, dev: &str, v: &str, st: i32) {
-    let (url, hook) = (admin::get("ha_url"), admin::get("ha_webhook"));
-    if url.is_empty() || hook.is_empty() {
-        return;
-    }
-    let tv: String = tvh.split(' ').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    let name = crate::link::tv_label(dev);
-    let state = match st {
-        1 => "playing",
-        2 => "paused",
-        3 => "buffering",
-        _ => "stopped",
-    };
-    let v = v.to_owned();
-    std::thread::spawn(move || {
-        let title = if v.len() == 11 { crate::yt::player(&v).map(|p| p.0.title).unwrap_or_default() } else { String::new() };
-        let body = json!({"tv": admin::code(&tv), "tv_name": name, "state": state, "video": v, "title": title});
-        let r = crate::yt::agent()
-            .post(&format!("{}/api/webhook/{hook}", url.trim_end_matches('/')))
-            .config()
-            .timeout_global(Some(Duration::from_secs(5)))
-            .build()
-            .header("Content-Type", "application/json")
-            .send(body.to_string());
-        if let Err(e) = r {
-            println!("Home Assistant : webhook injoignable ({e})");
-        }
-    });
+/// Clé de Home Assistant vérifiée.
+pub fn key_ok(key: &str) -> Result<(), String> {
+    let k = admin::get("ha_key");
+    if k.is_empty() || key != k { Err("clé Home Assistant invalide".into()) } else { Ok(()) }
 }
 
 /// Commande de Home Assistant pour une ou plusieurs TV.
 pub fn cmd(key: &str, act: &str, tv: &str, id: &str) -> Result<String, String> {
-    let k = admin::get("ha_key");
-    if k.is_empty() || key != k {
-        return Err("clé Home Assistant invalide".into());
-    }
+    key_ok(key)?;
     let c = match act {
         "open" if id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => format!("p\t{id}\t0\t\t{id}"),
         "play" | "pause" | "next" | "prev" | "stop" => act.to_owned(),

@@ -386,8 +386,8 @@ pub fn page(hdr: &str, dev: &str) -> Result<String, String> {
         o.push_str(&format!("c\t{k}\t{t}\t{d}\t{cur}\t{}\n", opts.iter().map(|(l, v)| format!("{l}={v}")).collect::<Vec<_>>().join("|")));
     }
     // informations
-    let ha = if get("ha_url").is_empty() || get("ha_webhook").is_empty() { "Non configuré (ha_url et ha_webhook dans data/server.txt)".to_owned() } else { format!("Webhook {} sur {}", get("ha_webhook"), get("ha_url")) };
-    o.push_str(&format!("i\tHome Assistant\t{ha}\n"));
+    o.push_str("i	Home Assistant	Intégration « Ultimate Smart Tube » (HACS) : adresse du serveur et clé ci-dessous
+");
     let pot = get("pot_url");
     let pot = if pot.is_empty() { "Non configuré (pot_url dans data/server.txt)".to_owned() } else { format!("{pot} ({} jeton(s) en cache)", crate::pot::count()) };
     o.push_str(&format!("i\tJetons PO\t{pot}\n"));

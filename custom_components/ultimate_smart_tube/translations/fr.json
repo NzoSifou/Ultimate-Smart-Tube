@@ -1,0 +1,7 @@
+{
+  "config": {
+    "step": {"user": {"title": "Ultimate Smart Tube", "description": "Adresse du serveur Ultimate Agent Tube et sa clé Home Assistant (panneau d'administration du serveur : « Home Assistant : clé »).", "data": {"host": "Adresse du serveur", "api_key": "Clé Home Assistant"}}},
+    "error": {"cannot_connect": "Serveur injoignable", "invalid_auth": "Clé invalide"},
+    "abort": {"already_configured": "Ce serveur est déjà configuré"}
+  }
+}
