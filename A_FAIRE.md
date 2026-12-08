@@ -646,7 +646,7 @@ Toutes validées par l'utilisateur ; poser les questions au moment de les faire.
 - [x] **Paroles synchronisées** (26 nov.) : LRCLIB, piste de sous-titres « Paroles synchronisées » pour les clips
   musicaux (titre « Artiste - Titre » nettoyé ; gardées seulement si la durée du morceau colle à 6 s près, sinon
   elles seraient décalées). Vérifié côté serveur (Rick Astley : paroles calées) ; pas vu sur la TV.
-- [ ] Abandonné pour le moment (7 déc., egg prêt dans deploy/egg-libretranslate.json) : **Traduction des sous-titres en local** : un LibreTranslate sur le home lab (Proxmox) au lieu de Google.
+- [x] Fait le 8 déc. (Ultimate Translate Tube : Firefox Translations « tiny » / bergamot, deploy/egg-ut-translate.json ; piste « Français (traduit) » quand mt_url est réglé ; LibreTranslate abandonné, trop lourd) : **Traduction des sous-titres en local** : un LibreTranslate sur le home lab (Proxmox) au lieu de Google.
   Plus tard (décision de l'utilisateur, 26 nov. : il faut installer un service).
 - [ ] **Sous-titres générés** quand une vidéo n'en a aucun : whisper.cpp sur le home lab (lent sur le CPU, à mesurer).
 - [x] **Home Assistant** (26 nov.) : TV → HA : chaque lecture / pause / arrêt est envoyé au webhook de HA

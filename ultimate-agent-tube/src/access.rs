@@ -357,7 +357,7 @@ fn admin_conn(mut s: TcpStream) {
         ("GET", "/api/state") => Ok(state()),
         ("POST", "/api/config") => {
             let (k, v) = (body["k"].as_str().unwrap_or(""), body["v"].as_str().unwrap_or(""));
-            if admin::OPTS.iter().any(|o| o.0 == k) || matches!(k, "pot_url" | "ha_url" | "ha_webhook" | "auth_all") {
+            if admin::OPTS.iter().any(|o| o.0 == k) || matches!(k, "pot_url" | "mt_url" | "ha_url" | "ha_webhook" | "auth_all") {
                 admin::set_raw(k, v.trim()).map(|_| json!({"ok": true}))
             } else {
                 Err("réglage inconnu".into())
@@ -384,7 +384,7 @@ fn admin_conn(mut s: TcpStream) {
 /// Réglages, TV, demandes et blocages pour le panneau.
 fn state() -> Value {
     let opts: Vec<Value> = admin::OPTS.iter().map(|o| json!({"k": o.0, "label": o.1, "desc": o.2, "choices": o.3.iter().map(|c| json!([c.0, c.1])).collect::<Vec<_>>(), "v": admin::get(o.0)})).collect();
-    let text: Vec<Value> = [("pot_url", "Générateur de jetons PO", "Adresse du générateur bgutil (vide : désactivé)"), ("ha_url", "Home Assistant", "Adresse de Home Assistant"), ("ha_webhook", "Webhook Home Assistant", "Identifiant du webhook")]
+    let text: Vec<Value> = [("pot_url", "Générateur de jetons PO", "Adresse du générateur bgutil (vide : désactivé)"), ("mt_url", "Traduction des sous-titres", "Adresse d'Ultimate Translate Tube, ex. http://192.168.1.124:5000 (vide : désactivé)"), ("ha_url", "Home Assistant", "Adresse de Home Assistant"), ("ha_webhook", "Webhook Home Assistant", "Identifiant du webhook")]
         .iter()
         .map(|(k, l, d)| json!({"k": k, "label": l, "desc": d, "v": admin::get(k)}))
         .collect();

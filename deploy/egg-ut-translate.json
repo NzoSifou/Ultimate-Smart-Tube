@@ -1,0 +1,62 @@
+{
+    "_comment": "Egg Pelican : Ultimate Translate Tube (traduction des sous-titres anglais -> français pour Ultimate Agent Tube, Firefox Translations / bergamot)",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-08T21:00:00+01:00",
+    "name": "Ultimate Translate Tube",
+    "author": "ultimate-agent-tube@local",
+    "description": "Traduction des sous-titres pour Ultimate Agent Tube avec les modèles « tiny » de Firefox Translations (bergamot) : ~40 Mo par paire de langues, ~0,4 Go de RAM, processeur seul. Mesuré sur 2 cœurs : 12 ms par ligne, une conférence de 20 min en 3,5 s. Le paquet bergamot n'existe que jusqu'à Python 3.10. Pour mettre à jour server.py : Réinstaller le serveur.",
+    "features": null,
+    "docker_images": {
+        "Python 3.10": "ghcr.io/parkervcp/yolks:python_3.10"
+    },
+    "file_denylist": [],
+    "startup": "mkdir -p tmp; export TMPDIR=/home/container/tmp; [ -x venv/bin/bergamot ] || { rm -rf venv; python -m venv venv && venv/bin/pip install --no-cache-dir -U pip bergamot; }; [ \"{{MT_UPDATE}}\" = \"1\" ] && venv/bin/pip install -q --no-cache-dir -U bergamot; exec venv/bin/python server.py",
+    "config": {
+        "files": "{}",
+        "startup": "{\r\n    \"done\": \"Running on\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Installe (ou met à jour) server.py ; l'environnement Python est créé au démarrage, à son emplacement définitif.\nmkdir -p /mnt/server\ncat > /mnt/server/server.py <<'UT_EOF'\n\"\"\"Ultimate Translate Tube : traduction des sous-titres pour Ultimate Agent Tube.\n\nMoteur : Firefox Translations (bergamot, modèles « tiny » de Mozilla, ~40 Mo par paire de langues, processeur seul).\nAPI (réseau local) :\n  GET  /health                         -> « ok »\n  POST /translate?from=en&to=fr        corps : une phrase par ligne (UTF-8) -> autant de lignes traduites\nLes modèles sont téléchargés au premier besoin (« bergamot download »), dans ~/.local/share/bergamot.\n\"\"\"\nimport glob, os, subprocess, sys, threading, time\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom urllib.parse import parse_qs, urlparse\n\nimport bergamot\n\nPORT = int(os.environ.get(\"SERVER_PORT\", \"5000\"))\nTHREADS = max(1, int(os.environ.get(\"MT_THREADS\", \"2\")))\nPAIRS = [p.strip() for p in os.environ.get(\"MT_PAIRS\", \"en-fr\").split(\",\") if p.strip()]\nROOT = os.path.expanduser(\"~/.local/share/bergamot/models/browsermt\")\n# réglages que « bergamot download » devrait ajouter (son extraction va dans un autre dossier que celui qu'il lit ensuite)\nEXTRA = {\"max-length-break\": \"128\", \"mini-batch-words\": \"1024\", \"workspace\": \"128\", \"skip-cost\": \"true\", \"cpu-threads\": \"0\",\n         \"quiet\": \"true\", \"quiet-translation\": \"true\", \"gemm-precision\": \"int8shiftAlphaAll\", \"alignment\": \"soft\"}\n\nsvc = bergamot.Service(bergamot.ServiceConfig(numWorkers=THREADS, cacheSize=0, logLevel=\"off\"))\nopt = bergamot.ResponseOptions(alignment=False, qualityScores=False, HTML=False)\nmodels, lock = {}, threading.Lock()\n\n\ndef config_of(src, tgt):\n    found = sorted(glob.glob(f\"{ROOT}/{src}{tgt}.student.tiny*/config.intgemm8bitalpha.yml\"))\n    return found[-1] if found else None\n\n\ndef load(pair):\n    src, tgt = pair.split(\"-\")\n    cfg = config_of(src, tgt)\n    if not cfg:\n        print(f\"téléchargement du modèle {pair}…\", flush=True)\n        subprocess.run([os.path.join(os.path.dirname(sys.executable), \"bergamot\"), \"download\", \"-m\", f\"{pair}-tiny\"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n        cfg = config_of(src, tgt)\n        if not cfg:\n            raise RuntimeError(f\"modèle {pair}-tiny introuvable\")\n    lines = [l for l in open(cfg, encoding=\"utf-8\").read().splitlines() if l.split(\":\")[0].strip() not in EXTRA]\n    out = cfg.replace(\".yml\", \".ut.yml\")\n    with open(out, \"w\", encoding=\"utf-8\") as f:\n        f.write(\"\\n\".join(lines + [f\"{k}: {v}\" for k, v in EXTRA.items()]) + \"\\n\")\n    models[pair] = svc.modelFromConfigPath(out)\n    print(f\"modèle {pair} prêt\", flush=True)\n\n\nclass H(BaseHTTPRequestHandler):\n    def reply(self, code, text):\n        b = text.encode(\"utf-8\")\n        self.send_response(code)\n        self.send_header(\"Content-Type\", \"text/plain; charset=utf-8\")\n        self.send_header(\"Content-Length\", str(len(b)))\n        self.end_headers()\n        self.wfile.write(b)\n\n    def do_GET(self):\n        self.reply(200, \"ok\\n\") if self.path.startswith(\"/health\") else self.reply(404, \"introuvable\\n\")\n\n    def do_POST(self):\n        u = urlparse(self.path)\n        if u.path != \"/translate\":\n            return self.reply(404, \"introuvable\\n\")\n        q = parse_qs(u.query)\n        pair = f\"{q.get('from', ['en'])[0]}-{q.get('to', ['fr'])[0]}\"\n        n = int(self.headers.get(\"Content-Length\", \"0\"))\n        if n > 4 << 20:\n            return self.reply(413, \"trop long\\n\")\n        lines = self.rfile.read(n).decode(\"utf-8\", \"replace\").split(\"\\n\")\n        try:\n            with lock:\n                if pair not in models:\n                    load(pair)\n                t = time.time()\n                res = [r.target.text for r in svc.translate(models[pair], bergamot.VectorString(lines), opt)]\n            print(f\"{pair} : {len(lines)} lignes en {(time.time() - t) * 1000:.0f} ms\", flush=True)\n            self.reply(200, \"\\n\".join(x.replace(\"\\n\", \" \") for x in res))\n        except Exception as e:  # paire inconnue, modèle absent…\n            self.reply(500, f\"{e}\\n\")\n\n    def log_message(self, *a):\n        pass\n\n\nfor p in PAIRS:\n    load(p)\nprint(f\"Running on http://0.0.0.0:{PORT} ({THREADS} fil(s), paires : {', '.join(PAIRS)})\", flush=True)\nThreadingHTTPServer((\"0.0.0.0\", PORT), H).serve_forever()\nUT_EOF\necho \"server.py installé\"\n",
+            "container": "python:3.10-slim",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Fils de traduction",
+            "description": "Cœurs utilisés pour traduire (2 suffisent : 20 min de sous-titres en ~3,5 s).",
+            "env_variable": "MT_THREADS",
+            "default_value": "2",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,16",
+            "field_type": "text"
+        },
+        {
+            "name": "Paires de langues",
+            "description": "Paires chargées au démarrage, séparées par des virgules (ex. en-fr ou en-fr,es-en). D'autres paires sont chargées au premier besoin.",
+            "env_variable": "MT_PAIRS",
+            "default_value": "en-fr",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:100",
+            "field_type": "text"
+        },
+        {
+            "name": "Mise à jour au démarrage",
+            "description": "1 : bergamot passe à sa dernière version à chaque démarrage. 0 : version figée.",
+            "env_variable": "MT_UPDATE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|in:0,1",
+            "field_type": "text"
+        }
+    ]
+}

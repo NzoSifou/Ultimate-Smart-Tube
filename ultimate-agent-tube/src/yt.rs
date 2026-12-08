@@ -524,11 +524,60 @@ pub fn cc_list(id: &str) -> Result<String, String> {
     }
     // (traduction automatique de YouTube, « &tlang=fr » : refusée depuis le serveur, page anti-robot « Sorry… » ;
     // cc_text sait la demander pour une piste 1000 + n si un jour elle redevient possible)
+    // traduction locale (Ultimate Translate Tube, mt_url) : piste 2000 + n, la meilleure piste anglaise traduite en
+    // français, quand la vidéo n'a pas de sous-titres français
+    let has_fr = p.cc.iter().any(|(l, ..)| l.split('-').next() == Some("fr"));
+    if !has_fr && !crate::admin::get("mt_url").is_empty() {
+        let en = |auto: bool| p.cc.iter().position(|(l, _, _, a)| l.split('-').next() == Some("en") && *a == auto);
+        if let Some(i) = en(false).or_else(|| en(true)) {
+            o.push_str(&format!("t {}\tfr\tFrançais (traduit)\t0\n", 2000 + i));
+        }
+    }
     Ok(o)
+}
+
+/// Piste n traduite en français par Ultimate Translate Tube (mt_url) : mêmes temps, texte traduit ligne à ligne.
+/// Gardée en mémoire (200 pistes au plus) : rouvrir la vidéo ou rechanger de piste est immédiat.
+fn cc_translated(id: &str, i: usize) -> Result<String, String> {
+    static CACHE: std::sync::Mutex<Option<HashMap<String, String>>> = std::sync::Mutex::new(None);
+    let key = format!("{id}/{i}");
+    if let Some(t) = CACHE.lock().unwrap().get_or_insert_default().get(&key) {
+        return Ok(t.clone());
+    }
+    let base = crate::admin::get("mt_url");
+    if base.is_empty() {
+        return Err("traduction des sous-titres non configurée (mt_url)".into());
+    }
+    let src = cc_text(id, i)?;
+    let cues: Vec<(&str, &str, &str)> = src.lines().filter_map(|l| {
+        let mut f = l.strip_prefix("c ")?.splitn(3, '\t');
+        Some((f.next()?, f.next()?, f.next()?))
+    }).collect();
+    // une ligne par sous-titre (les retours à la ligne « ⏎ » d'un même sous-titre sont joints)
+    let body: String = cues.iter().map(|c| c.2.replace(" ⏎ ", " ").replace('\n', " ")).collect::<Vec<_>>().join("\n");
+    let t = std::time::Instant::now();
+    let mut r = agent().post(&format!("{}/translate?from=en&to=fr", base.trim_end_matches('/'))).header("Content-Type", "text/plain; charset=utf-8").send(body).map_err(|e| format!("traduction : {e}"))?;
+    let tr = r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
+    let tr: Vec<&str> = tr.split('\n').collect();
+    if tr.len() != cues.len() {
+        return Err(format!("traduction : {} lignes reçues pour {}", tr.len(), cues.len()));
+    }
+    println!("sous-titres {id} traduits : {} lignes en {} ms", cues.len(), t.elapsed().as_millis());
+    let out: String = cues.iter().zip(tr).map(|((s, d, _), t)| format!("c {s}\t{d}\t{}\n", t.replace('\t', " "))).collect();
+    let mut g = CACHE.lock().unwrap();
+    let m = g.get_or_insert_default();
+    if m.len() >= 200 {
+        m.clear();
+    }
+    m.insert(key, out.clone());
+    Ok(out)
 }
 
 /// Texte d'une piste : « c début_ms TAB durée_ms TAB texte » (⏎ = retour à la ligne).
 pub fn cc_text(id: &str, i: usize) -> Result<String, String> {
+    if i >= 2000 {
+        return cc_translated(id, i - 2000);
+    }
     let (p, _) = player(id)?;
     // piste 1000 + n : la piste n traduite en français par YouTube
     let (src, tl) = if i >= 1000 { (i - 1000, "&tlang=fr") } else { (i, "") };
