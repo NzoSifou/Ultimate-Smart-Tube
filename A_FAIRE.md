@@ -110,6 +110,34 @@ sections.
   Serveur : /v1/ha/tvs (attente longue) et /v1/ha/cmd, clé ha_key (panneau : « Home Assistant : clé »). Webhook retiré.
   À faire par l'utilisateur : Marketplace → dépôt personnalisé (intégration) → installer → ajouter l'intégration (adresse
   http://192.168.1.124:47820 + clé) ; dire si les lecteurs et les commandes marchent.
+- [ ] **Home Assistant : correctifs et lecteur complet (retour du 8 déc., à faire)**. L'intégration s'installe et
+  « Lecture » marche, mais le reste non.
+  - CAUSE TROUVÉE : l'appli n'envoie son état (/v1/cast/state : vidéo, position, durée, état, volume) que si un
+    téléphone est connecté en cast (`cast_active` dans `cast_tick`, ui_yt.rs ~7054). Sans téléphone, le serveur ne
+    sait rien : la TV reste « inactive » (d'où seulement ▶, pas de ⏸ ni ⏮ ⏭, que Home Assistant n'affiche
+    qu'en lecture ou en pause) et le volume reste à sa valeur par défaut (50 %, `St.vol`). Correctif : envoyer
+    l'état dès que l'intégration est configurée (ou toujours, c'est léger : à chaque changement + toutes les 5 s
+    en lecture), et envoyer le vrai volume de la TV dès l'ouverture de l'appli. Revérifier ensuite le volume affiché.
+  - Icône / logo : ajouter le logo Ultimate Smart Tube (dossier `brand/` de l'intégration : icon.png 256×256,
+    icon@2x.png, logo.png ; vérifier ce que la version de HA en place lit pour les intégrations personnalisées).
+  - Tout remplir de ce que propose le lecteur multimédia de Home Assistant :
+    - Infos : titre (déjà), chaîne (`media_artist` + `media_channel`), miniature (déjà), durée et position
+      (barre de lecture déplaçable : déjà prévue, à revérifier une fois l'état envoyé), type « vidéo », nom de
+      l'appli (`app_name` = YouTube / Shorts / Direct), playlist en cours (`media_playlist`), numéro dans la file
+      (`media_track`). Attributs en plus : date de mise en ligne, nombre de vues, j'aime, direct ou non, qualité,
+      vitesse, sous-titres affichés, compte YouTube de la TV, lien youtu.be.
+      Le serveur doit donc renvoyer chaîne, date, vues… (les lire une fois par vidéo, comme le titre).
+    - Boutons : lecture, pause (bascule ▶/⏸ selon l'état), arrêt, suivante, précédente, saut (barre),
+      volume (réglage, +/−) et muet (`VOLUME_MUTE`, nouveau : commande à ajouter dans l'appli), allumer / éteindre
+      (`TURN_ON` / `TURN_OFF` : fermer l'appli, ou la mettre en veille ; allumer seulement si possible par le réseau),
+      répétition (`REPEAT_SET` : lecture en boucle de l'appli), aléatoire (`SHUFFLE_SET`, si la file le permet),
+      sources (`SELECT_SOURCE` : Accueil, Abonnements, Historique, À regarder plus tard… pour lancer une page),
+      modes sonores non (pas de sens ici).
+    - Ouvrir une vidéo (`PLAY_MEDIA`, déjà) + mise en file (`MEDIA_ENQUEUE` : jouer ensuite / ajouter à la file),
+      parcourir (`BROWSE_MEDIA` : abonnements, historique, playlists du compte de la TV, avec miniatures, depuis
+      l'interface de HA) et recherche (`SEARCH_MEDIA` : recherche YouTube depuis HA / assistant vocal).
+    - Hors périmètre : annonces vocales (`MEDIA_ANNOUNCE`), groupes de lecteurs (`GROUPING`), égaliseur.
+  - Ensuite : nouvelle version de l'intégration (release) et revalidation par l'utilisateur.
 
 ## Important
 
