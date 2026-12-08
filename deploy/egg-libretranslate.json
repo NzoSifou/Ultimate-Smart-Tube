@@ -4,16 +4,17 @@
         "version": "PTDL_v2",
         "update_url": null
     },
-    "exported_at": "2026-12-07T21:30:00+01:00",
+    "exported_at": "2026-12-08T10:00:00+01:00",
     "name": "LibreTranslate",
     "author": "ultimate-agent-tube@local",
-    "description": "LibreTranslate : API de traduction libre et locale (Python, modèles Argos Translate). Le premier démarrage installe LibreTranslate (PyTorch CPU) dans /home/container/venv puis télécharge les modèles des langues choisies : plusieurs minutes et ~2 à 3 Go de disque. Prévoir 2 à 4 Go de RAM.",
+    "description": "LibreTranslate : API de traduction libre et locale (Python, modèles Argos Translate). Le premier démarrage installe LibreTranslate (PyTorch CPU) dans /home/container/venv puis télécharge les modèles des langues choisies : plusieurs minutes et ~2 à 3 Go de disque. Prévoir 2 à 4 Go de RAM. Changer de version de Python (image Docker) réinstalle tout au démarrage suivant.",
     "features": null,
     "docker_images": {
-        "Python 3.11": "ghcr.io/parkervcp/yolks:python_3.11"
+        "Python 3.13 (recommandé)": "ghcr.io/parkervcp/yolks:python_3.13",
+        "Python 3.14 (non officiel)": "ghcr.io/parkervcp/yolks:python_3.14"
     },
     "file_denylist": [],
-    "startup": "mkdir -p tmp; export TMPDIR=/home/container/tmp; if [ ! -x venv/bin/libretranslate ]; then rm -rf venv; python -m venv venv && venv/bin/pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && venv/bin/pip install --no-cache-dir {{LT_PIP}}; fi; exec ./venv/bin/libretranslate --host 0.0.0.0 --port {{SERVER_PORT}} --load-only {{LT_LOAD_ONLY}} --threads {{LT_THREADS}} --char-limit {{LT_CHAR_LIMIT}}",
+    "startup": "mkdir -p tmp; export TMPDIR=/home/container/tmp; PYV=\"$(python -V)\"; [ \"$(cat venv/.python 2>/dev/null)\" = \"$PYV\" ] || rm -rf venv; if [ ! -x venv/bin/libretranslate ]; then python -m venv venv && venv/bin/pip install --no-cache-dir -U pip && venv/bin/pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && venv/bin/pip install --no-cache-dir {{LT_PIP}} && venv/bin/pip install --no-cache-dir -U requests && echo \"$PYV\" > venv/.python; elif [ \"{{LT_UPDATE}}\" = \"1\" ]; then echo \"Mise à jour de LibreTranslate…\"; venv/bin/pip install -q --no-cache-dir -U pip; venv/bin/pip install -q --no-cache-dir -U torch --index-url https://download.pytorch.org/whl/cpu; venv/bin/pip install -q --no-cache-dir -U {{LT_PIP}}; venv/bin/pip install -q --no-cache-dir -U requests; fi; exec ./venv/bin/libretranslate --host 0.0.0.0 --port {{SERVER_PORT}} --load-only {{LT_LOAD_ONLY}} --threads {{LT_THREADS}} --char-limit {{LT_CHAR_LIMIT}}",
     "config": {
         "files": "{}",
         "startup": "{\r\n    \"done\": \"Running on\"\r\n}",
@@ -60,12 +61,22 @@
         },
         {
             "name": "Paquet pip",
-            "description": "Paquet installé au premier démarrage : libretranslate (dernière version) ou une version fixe, par exemple libretranslate==1.6.4. Pour changer de version : supprimer le dossier venv puis redémarrer.",
+            "description": "Paquet installé : libretranslate (dernière version) ou une version fixe, par exemple libretranslate==1.10.0 (mettre alors « Mise à jour au démarrage » à 0).",
             "env_variable": "LT_PIP",
             "default_value": "libretranslate",
             "user_viewable": true,
             "user_editable": true,
             "rules": "required|string|max:80",
+            "field_type": "text"
+        },
+        {
+            "name": "Mise à jour au démarrage",
+            "description": "1 : LibreTranslate, PyTorch et leurs dépendances passent à leur dernière version à chaque démarrage (quelques secondes de plus si rien n'a changé). 0 : versions figées.",
+            "env_variable": "LT_UPDATE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|in:0,1",
             "field_type": "text"
         }
     ]
