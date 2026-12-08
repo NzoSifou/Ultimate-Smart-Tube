@@ -529,7 +529,7 @@ pub fn cc_list(id: &str) -> Result<String, String> {
     // voisines et le japonais (de, es, it, nl, ca, pt, ja : le service passe par l'anglais) ; seulement si le
     // service répond (MT_OK)
     let has_fr = p.cc.iter().any(|(l, ..)| l.split('-').next() == Some("fr"));
-    if !has_fr && MT_OK.load(std::sync::atomic::Ordering::Relaxed) {
+    if !has_fr && (MT_OK.load(std::sync::atomic::Ordering::Relaxed) || mt_file(id).is_some_and(|p| std::path::Path::new(&p).exists())) {
         let pick = |auto: bool| MT_SRC.iter().find_map(|s| p.cc.iter().position(|(l, _, _, a)| l.split('-').next() == Some(*s) && *a == auto));
         if let Some(i) = pick(false).or_else(|| pick(true)) {
             o.push_str(&format!("t {}\tfr\tFrançais (traduit)\t0\n", 2000 + i));
@@ -659,6 +659,58 @@ fn mt_local(lang: &str, lines: &[String]) -> Result<Vec<String>, MtErr> {
     Ok(tr.split('\n').map(str::to_owned).collect())
 }
 
+/// Traductions enregistrées : data/mt/<id vidéo>.gz (piste française, « c début TAB durée TAB texte » par ligne,
+/// gzip), gardées 5 ans ; servies à toutes les TV sans rien redemander aux moteurs.
+const MT_DIR: &str = "data/mt";
+const MT_KEEP_S: u64 = 5 * 365 * 86_400;
+
+fn mt_file(id: &str) -> Option<String> {
+    (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| format!("{MT_DIR}/{id}.gz"))
+}
+
+fn mt_load(id: &str) -> Option<String> {
+    use std::io::Read;
+    let f = std::fs::File::open(mt_file(id)?).ok()?;
+    let mut s = String::new();
+    flate2::read::GzDecoder::new(f).read_to_string(&mut s).ok()?;
+    (!s.is_empty()).then_some(s)
+}
+
+fn mt_save(id: &str, text: &str) {
+    use std::io::Write;
+    let Some(p) = mt_file(id) else { return };
+    let _ = std::fs::create_dir_all(MT_DIR);
+    let tmp = format!("{p}.part");
+    let r = std::fs::File::create(&tmp).and_then(|f| {
+        let mut e = flate2::write::GzEncoder::new(f, flate2::Compression::best());
+        e.write_all(text.as_bytes())?;
+        e.finish().map(|_| ())
+    });
+    match r.and_then(|_| std::fs::rename(&tmp, &p)) {
+        Ok(()) => println!("traduction {id} enregistrée ({} octets compressés)", std::fs::metadata(&p).map_or(0, |m| m.len())),
+        Err(e) => println!("traduction {id} non enregistrée : {e}"),
+    }
+}
+
+/// Une fois par jour : supprime les traductions enregistrées il y a plus de 5 ans.
+pub fn mt_clean() {
+    loop {
+        let (mut n, mut kept) = (0, 0);
+        if let Ok(rd) = std::fs::read_dir(MT_DIR) {
+            for e in rd.flatten() {
+                let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > MT_KEEP_S);
+                if old && std::fs::remove_file(e.path()).is_ok() {
+                    n += 1;
+                } else {
+                    kept += 1;
+                }
+            }
+        }
+        println!("traductions enregistrées : {kept} gardées, {n} de plus de 5 ans supprimées");
+        std::thread::sleep(Duration::from_secs(86_400));
+    }
+}
+
 /// Piste n traduite en français : DeepL, sinon Google, sinon le serveur local (mt_url) ; mêmes temps, texte
 /// traduit ligne à ligne. Gardée en mémoire (200 pistes au plus) : rouvrir la vidéo ou rechanger de piste est immédiat.
 fn cc_translated(id: &str, i: usize) -> Result<String, String> {
@@ -666,6 +718,9 @@ fn cc_translated(id: &str, i: usize) -> Result<String, String> {
     let key = format!("{id}/{i}");
     if let Some(t) = CACHE.lock().unwrap().get_or_insert_default().get(&key) {
         return Ok(t.clone());
+    }
+    if let Some(t) = mt_load(id) {
+        return Ok(t);
     }
     let lang = player(id)?.0.cc.get(i).map(|c| c.0.split('-').next().unwrap_or("en").to_string()).unwrap_or_else(|| "en".into());
     if !MT_SRC.contains(&lang.as_str()) {
@@ -715,6 +770,8 @@ fn cc_translated(id: &str, i: usize) -> Result<String, String> {
         m.clear();
     }
     m.insert(key, out.clone());
+    drop(g);
+    mt_save(id, &out);
     Ok(out)
 }
 
