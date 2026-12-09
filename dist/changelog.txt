@@ -1,13 +1,11 @@
 Nouveautés
-- Sous-titres « Français (traduit) » : vidéos en anglais, allemand, espagnol, italien,
-  néerlandais, catalan, portugais ou japonais traduites en français (DeepL, puis
-  Google, puis le serveur de traduction local) ; traductions gardées sur le serveur.
-- Home Assistant : intégration « Ultimate Smart Tube » (Marketplace / HACS), un
-  lecteur multimédia par TV (état en direct, lecture, pause, volume, saut…).
+- Home Assistant : lecteur complet pour chaque TV (titre, chaîne, miniature, date,
+  vues, barre de lecture, pause, suivante, précédente, volume, sourdine, lecture en
+  boucle, mise en file, parcourir Accueil / Abonnements, recherche YouTube) et logo.
 
 Corrections
-- Menu des sous-titres : la liste est relue à chaque ouverture ; « Français
-  (traduit) » apparaît ou disparaît selon que la traduction est disponible.
+- Home Assistant : l'état de la TV (pause, position, volume réel) est envoyé même
+  sans téléphone connecté.
 
 Problèmes connus
 - Cast depuis le téléphone : encore incomplet.
