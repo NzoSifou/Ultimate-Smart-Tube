@@ -875,32 +875,57 @@ pub fn tele_send(key: &str, c: &str, id: &str) -> Result<String, String> {
 /// version de l'état des TV vue par Home Assistant, augmentée à chaque changement (vidéo, état, volume, saut)
 static HA_V: Mutex<u64> = Mutex::new(1);
 static HA_CV: Condvar = Condvar::new();
-/// titres des vidéos jouées (lus une fois)
-static HA_TITLES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+/// fiche des vidéos jouées (titre, chaîne, date, vues…), lue une fois
+static HA_INFO: Mutex<Option<HashMap<String, Value>>> = Mutex::new(None);
+/// volume d'avant la sourdine, par TV
+static HA_MUTE: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 
 pub fn ha_bump() {
     *HA_V.lock().unwrap() += 1;
     HA_CV.notify_all();
 }
 
-fn ha_title(v: &str) -> Option<String> {
-    let mut m = HA_TITLES.lock().unwrap();
+fn ha_info(dev: &str, v: &str) -> Value {
+    let mut m = HA_INFO.lock().unwrap();
     let m = m.get_or_insert_default();
     if let Some(t) = m.get(v) {
-        return Some(t.clone());
+        return t.clone();
     }
     if m.len() > 500 {
         m.clear();
     }
-    m.insert(v.to_owned(), String::new());
-    let v = v.to_owned();
+    m.insert(v.to_owned(), Value::Null);
+    let (v, dev) = (v.to_owned(), dev.to_owned());
     std::thread::spawn(move || {
-        if let Ok((p, _)) = crate::yt::player(&v) {
-            HA_TITLES.lock().unwrap().get_or_insert_default().insert(v, p.title);
-            ha_bump();
+        let mut o = serde_json::Map::new();
+        // fiche de l'API YouTube (compte de la TV) : chaîne, date, vues, j'aime ; sinon le titre du lecteur
+        if let Some(Ok(s)) = crate::acct::account_of(&dev).map(|a| crate::api::video(&a, &v)) {
+            for l in s.lines() {
+                let (k, x) = l.split_at(l.len().min(2));
+                let k = k.trim();
+                let num = || x.trim().parse::<i64>().map(Value::from).unwrap_or(Value::Null);
+                match k {
+                    "t" => drop(o.insert("title".into(), x.into())),
+                    "n" => drop(o.insert("channel".into(), x.into())),
+                    "c" => drop(o.insert("channel_id".into(), x.into())),
+                    "h" => drop(o.insert("channel_handle".into(), x.into())),
+                    "s" => drop(o.insert("subscribers".into(), num())),
+                    "v" => drop(o.insert("views".into(), num())),
+                    "l" => drop(o.insert("likes".into(), num())),
+                    "m" => drop(o.insert("comments".into(), num())),
+                    "p" => drop(o.insert("published".into(), num())),
+                    _ => {}
+                }
+            }
         }
+        if let Ok((p, _)) = crate::yt::player(&v) {
+            o.entry("title").or_insert(p.title.into());
+            o.insert("live".into(), p.live.into());
+        }
+        HA_INFO.lock().unwrap().get_or_insert_default().insert(v, Value::Object(o));
+        ha_bump();
     });
-    None
+    Value::Null
 }
 
 /// État de toutes les TV vues par le cast (JSON) ; attend jusqu'à 25 s un changement si `since` est la version en cours.
@@ -916,10 +941,10 @@ pub fn ha_tvs(since: u64) -> String {
     let screens: Vec<(String, Arc<Screen>)> = SCREENS.lock().unwrap().get_or_insert_default().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let mut tvs = Vec::new();
     for (dev, s) in screens {
-        let (online, v, t, d, st, vol, cc) = {
+        let (online, v, t, d, st, vol, cc, lp, qual, qi) = {
             let g = s.st.lock().unwrap();
             let on = g.last_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(40));
-            (on, g.now.0.clone(), g.now.1, g.now.2, g.now.3, g.vol, g.cc.clone())
+            (on, g.now.0.clone(), g.now.1, g.now.2, g.now.3, g.vol, g.cc.clone(), g.looping, g.qual, g.now.4)
         };
         let state = match (online, st) {
             (false, _) => "off",
@@ -929,11 +954,13 @@ pub fn ha_tvs(since: u64) -> String {
             (_, 3) => "buffering",
             _ => "idle",
         };
-        let title = if v.is_empty() { String::new() } else { ha_title(&v).unwrap_or_default() };
+        let info = if v.is_empty() { Value::Null } else { ha_info(&dev, &v) };
+        let muted = HA_MUTE.lock().unwrap().get_or_insert_default().contains_key(&dev) && vol == 0;
         let acct = crate::acct::account_of(&dev).map(|a| a.name).unwrap_or_default();
         tvs.push(serde_json::json!({
             "id": tele_key(&dev), "name": if acct.is_empty() { crate::link::tv_label(&dev) } else { format!("{} · {acct}", crate::link::tv_label(&dev)) }, "account": acct, "state": state,
-            "video": v, "title": title, "position": t, "duration": d, "volume": vol, "cc": cc,
+            "video": v, "info": info, "position": t, "duration": d, "volume": vol, "muted": muted, "cc": cc,
+            "loop": lp, "quality": qual, "index": qi,
         }));
     }
     serde_json::json!({"v": ver, "tvs": tvs}).to_string()
@@ -949,10 +976,35 @@ pub fn ha_cmd(tv: &str, c: &str, arg: &str) -> Result<String, String> {
         "play" | "pause" | "next" | "prev" | "stop" => c.to_owned(),
         "seek" => format!("seek\t{}", num()?),
         "vol" => format!("vol\t{}", num()?.min(100.0).round()),
-        _ => return Err("commande inconnue (play, pause, stop, next, prev, open, seek, vol)".into()),
+        "loop" => format!("loop\t{}", (arg == "1") as u8),
+        "qnext" | "qadd" if arg.len() == 11 && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => format!("qa\t{arg}\t{}", if c == "qnext" { "next" } else { "add" }),
+        // sourdine : volume à 0, puis celui d'avant
+        "mute" => {
+            let s = screen(&dev)?;
+            let cur = s.st.lock().unwrap().vol;
+            let mut m = HA_MUTE.lock().unwrap();
+            let m = m.get_or_insert_default();
+            let to = if arg == "1" {
+                if cur > 0 {
+                    m.insert(dev.clone(), cur);
+                }
+                0
+            } else {
+                m.remove(&dev).unwrap_or(cur.max(20))
+            };
+            s.st.lock().unwrap().vol = to;
+            ha_bump();
+            format!("vol\t{to}")
+        }
+        _ => return Err("commande inconnue (play, pause, stop, next, prev, open, seek, vol, mute, loop, qnext, qadd)".into()),
     };
     push_cmd(&dev, &cmd).map_err(|e| format!("TV injoignable : {e}"))?;
+    if c == "loop" {
+        screen(&dev)?.st.lock().unwrap().looping = arg == "1";
+        ha_bump();
+    }
     if c == "vol" {
+        HA_MUTE.lock().unwrap().get_or_insert_default().remove(&dev);
         if let Ok(x) = num() {
             screen(&dev)?.st.lock().unwrap().vol = x.min(100.0).round() as u32;
             ha_bump();
@@ -960,4 +1012,38 @@ pub fn ha_cmd(tv: &str, c: &str, arg: &str) -> Result<String, String> {
     }
     println!("Home Assistant : « {c} » pour la TV {}", crate::link::tv_label(&dev));
     Ok("ok\n".into())
+}
+
+/// Contenus pour « Parcourir » de Home Assistant (compte de la TV) : home, subs, search (q).
+pub fn ha_browse(tv: &str, what: &str, q: &str) -> Result<String, String> {
+    let dev = tele_dev(tv)?;
+    let a = crate::acct::account_of(&dev).ok_or("TV non connectée à un compte")?;
+    let item = |id: &str, title: &str, ch: &str| serde_json::json!({"id": id, "title": title, "channel": ch});
+    let mut v = Vec::new();
+    match what {
+        "subs" => {
+            for x in crate::feed::get(&a)?.iter().filter(|x| !x.short).take(60) {
+                v.push(item(&x.id, &x.title, &x.ch));
+            }
+        }
+        "home" => {
+            for sh in crate::home::get(&a, false)?.iter() {
+                for x in sh.items.iter().filter(|x| x.id.len() == 11 && !x.short) {
+                    v.push(item(&x.id, &x.title, &x.ch));
+                }
+            }
+            v.truncate(60);
+        }
+        "search" if !q.trim().is_empty() && q.len() <= 200 => {
+            for l in crate::home::search(&a, q.trim())?.lines() {
+                let f: Vec<&str> = l.split('\t').collect();
+                if f.len() > 6 && f[0] == "h" && f[1].len() == 11 && f[7] != "1" {
+                    v.push(item(f[1], f[6], f[4]));
+                }
+            }
+            v.truncate(60);
+        }
+        _ => return Err("liste inconnue (home, subs, search)".into()),
+    }
+    Ok(serde_json::json!({"items": v}).to_string())
 }

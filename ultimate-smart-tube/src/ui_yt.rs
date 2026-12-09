@@ -6927,11 +6927,45 @@ impl St {
                 self.show_ov();
             }
             "next" | "prev" => {
-                let n = self.qpos as isize + if arg(0) == "next" { 1 } else { -1 };
-                if let Some(id) = (n >= 0).then(|| self.queue.get(n as usize).cloned()).flatten() {
+                let next = arg(0) == "next";
+                let at_q = self.playing_id.as_deref() == self.queue.get(self.qpos).map(|s| s.as_str());
+                let n = self.qpos as isize + if next { 1 } else { -1 };
+                if let Some(id) = (at_q && n >= 0).then(|| self.queue.get(n as usize).cloned()).flatten() {
                     self.qpos = n as usize;
                     self.play_next(id);
+                } else if self.playing.is_some() {
+                    // hors file (Home Assistant) : comme les boutons ⏮ ⏭ du lecteur
+                    if next {
+                        match self.sugg_auto.clone().or_else(|| self.sugg.first().map(|x| x.id.clone())) {
+                            Some(id) => self.play_next(id),
+                            None => self.adjacent(1),
+                        }
+                    } else {
+                        match self.phist.pop() {
+                            Some(id) => self.play(id, None),
+                            None => self.adjacent(-1),
+                        }
+                    }
                 }
+            }
+            // ajout à la file (Home Assistant) : « qa id next » (jouée ensuite) ou « qa id add » (à la fin)
+            "qa" if arg(1).len() == 11 => {
+                let id = arg(1).to_owned();
+                let at_q = self.playing_id.as_deref() == self.queue.get(self.qpos).map(|s| s.as_str());
+                if !at_q {
+                    self.queue = self.playing_id.clone().into_iter().collect();
+                    self.qpos = 0;
+                }
+                if self.playing.is_none() {
+                    self.queue = vec![id.clone()];
+                    self.qpos = 0;
+                    self.play_next(id);
+                } else if arg(2) == "next" {
+                    self.queue.insert((self.qpos + 1).min(self.queue.len()), id);
+                } else {
+                    self.queue.push(id);
+                }
+                self.toast("Ajoutée à la file d'attente");
             }
             "stop" if self.playing.is_some() => self.stop_playing(),
             // qualité choisie sur le téléphone : relue à la même position avec la nouvelle limite
@@ -7051,7 +7085,8 @@ impl St {
 
     /// État de la lecture renvoyé aux téléphones : à chaque changement, et toutes les 5 s pendant la lecture.
     pub(super) fn cast_tick(&mut self) {
-        if !self.cast_active || !crate::cast::enabled() {
+        // envoyé même sans téléphone : Home Assistant suit l'état des TV
+        if !crate::cast::enabled() {
             return;
         }
         let (id, st) = match (&self.playing_id, &self.playing) {

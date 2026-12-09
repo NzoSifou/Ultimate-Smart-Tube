@@ -499,6 +499,7 @@ fn handle(mut s: TcpStream) {
         // intégration Home Assistant « Ultimate Smart Tube » : état de toutes les TV (attente longue), commande d'une TV
         "/v1/ha/tvs" => ha::key_ok(q.get("key").copied().unwrap_or("")).map(|_| cast::ha_tvs(q.get("v").and_then(|v| v.parse().ok()).unwrap_or(0))),
         "/v1/ha/cmd" => ha::key_ok(q.get("key").copied().unwrap_or("")).and_then(|_| cast::ha_cmd(q.get("tv").copied().unwrap_or(""), q.get("do").copied().unwrap_or(""), q.get("arg").copied().unwrap_or(""))),
+        "/v1/ha/browse" => ha::key_ok(q.get("key").copied().unwrap_or("")).and_then(|_| cast::ha_browse(q.get("tv").copied().unwrap_or(""), q.get("what").copied().unwrap_or(""), &pct(q.get("q").copied().unwrap_or("")))),
         // anciennes versions de l'appli (webhook retiré)
         "/v1/ha/state" => Ok(String::new()),
         // nouvelles vidéos à annoncer sur la TV (réglage du serveur « notify ») : « n id TAB texte »

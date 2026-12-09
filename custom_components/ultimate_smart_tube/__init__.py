@@ -38,6 +38,12 @@ class Hub:
             if r.status != 200:
                 _LOG.warning("commande %s refusée : %s", do, (await r.text()).strip())
 
+    async def browse(self, tv: str, what: str, q: str = "") -> list[dict]:
+        async with self.session.get(f"{self.url}/v1/ha/browse", params={"key": self.key, "tv": tv, "what": what, "q": q}, timeout=aiohttp.ClientTimeout(total=30)) as r:
+            if r.status != 200:
+                raise ValueError((await r.text()).strip())
+            return (await r.json(content_type=None)).get("items", [])
+
     @callback
     def publish(self) -> None:
         for f in list(self.listeners):
