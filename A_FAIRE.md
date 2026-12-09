@@ -110,6 +110,11 @@ sections.
   Serveur : /v1/ha/tvs (attente longue) et /v1/ha/cmd, clé ha_key (panneau : « Home Assistant : clé »). Webhook retiré.
   À faire par l'utilisateur : Marketplace → dépôt personnalisé (intégration) → installer → ajouter l'intégration (adresse
   http://192.168.1.124:47820 + clé) ; dire si les lecteurs et les commandes marchent.
+- [ ] **Artefacts noir et blanc en haut de l'image (signalés le 9 déc., 2-3 vidéos) — À VALIDER** : soupçon : le
+  décodeur préparé d'avance pendant l'aperçu (lecteur factice 16×16 puis setOutputSurface, commit b191662). Désactivé
+  (WARM_OFF dans play.rs, lancement ~260 -> ~400 ms). Si les artefacts ne reviennent plus : chercher à le garder sans
+  bug (lecteur factice à la taille de la vidéo, usage différent) ; s'ils reviennent : le réactiver et chercher ailleurs.
+- [ ] **Home Assistant : saut en pause (9 déc.) — À VALIDER** : depuis HA, une vidéo en pause reste en pause après un saut.
 - [ ] **Home Assistant : correctifs et lecteur complet (retour du 8 déc., à faire)**. L'intégration s'installe et
   « Lecture » marche, mais le reste non.
   - CAUSE TROUVÉE : l'appli n'envoie son état (/v1/cast/state : vidéo, position, durée, état, volume) que si un
