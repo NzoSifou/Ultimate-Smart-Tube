@@ -171,6 +171,16 @@ fn bind_url(g: &mut St, kind: u8) -> String {
 
 /// Envoie des messages aux téléphones : (nom, [(clé, valeur)]).
 fn send(s: &Screen, msgs: &[(&str, Vec<(&str, String)>)]) {
+    // comme l'appli officielle : le mode de boucle accompagne toujours le mode de la liste
+    // (onLoopModeChanged, LOOP_MODE_ONE / ALL / OFF : la boucle du téléphone s'appuie dessus)
+    let extra;
+    let msgs = if msgs.iter().any(|m| m.0 == "onPlaylistModeChanged") && !msgs.iter().any(|m| m.0 == "onLoopModeChanged") {
+        let lm = loop_msg(&s.st.lock().unwrap());
+        extra = msgs.iter().cloned().chain(std::iter::once(lm)).collect::<Vec<_>>();
+        &extra[..]
+    } else {
+        msgs
+    };
     let (url, form) = {
         let mut g = s.st.lock().unwrap();
         if g.sid.is_empty() {
@@ -257,7 +267,7 @@ fn field(p: &Value, k: &str) -> String {
 }
 
 fn vol_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
-    ("onVolumeChanged", vec![("volume", g.vol.to_string()), ("muted", "false".into())])
+    ("onVolumeChanged", vec![("volume", g.vol.to_string()), ("muted", (g.vol == 0).to_string())])
 }
 
 /// Sous-titres affichés, au format de l'appli TV (comme SmartTube : vss_id et langue obligatoires, sinon le
@@ -283,15 +293,19 @@ fn cc_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
 
 /// Lecture en boucle (capacité « mlm » de l'écran : le téléphone envoie « loopMode » avec la liste et attend
 /// « onLoopModeChanged », comme dans la télécommande web de YouTube).
-fn mode_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
+/// Mode de boucle, valeurs de l'appli officielle : LOOP_MODE_ONE (vidéo), LOOP_MODE_ALL (liste), LOOP_MODE_OFF.
+fn loop_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
     let m = if !g.looping {
-        "LOOP_MODE_OFF".to_owned()
-    } else if g.loop_mode.is_empty() || g.loop_mode == "LOOP_MODE_OFF" {
-        "LOOP_MODE_SINGLE".to_owned()
+        "LOOP_MODE_OFF"
+    } else if g.loop_mode == "LOOP_MODE_ALL" {
+        "LOOP_MODE_ALL"
     } else {
-        g.loop_mode.clone()
+        "LOOP_MODE_ONE"
     };
-    let _ = m;
+    ("onLoopModeChanged", vec![("loopMode", m.to_owned())])
+}
+
+fn mode_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
     // comme l'appli officielle : mode de la liste (boucle, lecture aléatoire)
     ("onPlaylistModeChanged", vec![("shuffleEnabled", "false".into()), ("loopEnabled", g.looping.to_string())])
 }
@@ -473,7 +487,12 @@ fn handle(s: &Screen, name: &str, p: &Value) {
                 _ => println!("cast : voiceCommand {}", p.to_string().chars().take(300).collect::<String>()),
             }
         }
-        "onUserActivity" | "getDiscoveryDeviceId" | "getPartyGamesMode" | "getReceiverStatus" => {}
+        "onUserActivity" | "getDiscoveryDeviceId" | "getPartyGamesMode" => {}
+        "getReceiverStatus" => send(s, &[("receiverStatus", vec![])]),
+        "getLoopMode" => {
+            let m = loop_msg(&s.st.lock().unwrap());
+            send(s, &[m]);
+        }
         "setAutoplayMode" => {
             println!("cast : setAutoplayMode {p}");
             send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]);

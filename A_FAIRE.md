@@ -21,6 +21,29 @@ bloquerait aussi l'appli.
 - [x] Fait le 7 déc. (20 en attente, 5 demandes par IP et par 10 min, IP de CF-Connecting-IP posée par nginx) : Serveur : plafond des demandes en attente (ex. 20) et limite par IP réelle (CF-Connecting-IP, accepté
   seulement derrière le tunnel).
 
+## Cast : compatibilité complète, d'après l'appli YouTube officielle de la TV (9 déc., en cours)
+
+L'appli officielle (com.google.android.youtube.tv 5.30.340, prise sur la Xiaomi) n'est qu'une coquille Cobalt :
+tout le cast est dans le JavaScript de youtube.com/tv (module chargé à la demande, cherché parmi les 2 331 modules).
+Ce qu'il fait comme écran (« LOUNGE_SCREEN ») :
+- Capacités de base : dsp, dpa, mic, ntb (sans Cast V2), vsp ; selon des réglages : ads, dcw, asw, apw, wrc, pas, dcn,
+  dcp, drq, svq, sads, stcp, dloc, ipv, bpq, gsrm. (Nous : dsp dpa mic ntb vsp ads asw apw pas dcn dcp drq svq sads que mus.)
+- Envoie : nowPlaying, onStateChange, onHasPreviousNextChanged, onAutoplayModeChanged, onPlaylistModeChanged
+  (loopEnabled, shuffleEnabled) **et onLoopModeChanged (LOOP_MODE_ONE / ALL / OFF)**, onVolumeChanged (volume, muted),
+  onPlaybackSpeedChanged, onVideoQualityChanged (qualité en nombre, qualités en tableau JSON, auto = 0 en tête),
+  onAudioTrackChanged, onAudioTrackListChanged, receiverStatus, nowAutoplaying, autoplayDismissed.
+- Reçoit : setPlaylist, updatePlaylist, play, pause, seekTo, next, previous, stopVideo, setVolume, getVolume,
+  **setLoopMode, getLoopMode**, setPlaylistMode, setAutoplayMode, setPlaybackSpeed, getPlaybackSpeed,
+  setVideoQuality (qualityLevel en nombre), setSubtitlesTrack, setAudioTrack, dpadCommand, voiceCommand,
+  dismissAutoplay, getNowPlaying, getReceiverStatus, navigate, resolveCommand, skipAd.
+- « Volume stable » : réglage local de l'appli TV (TOGGLE_STABLE_VOLUME), aucun message du cast ne le porte ; il
+  est probablement grisé par le téléphone pour tout écran. À vérifier avec l'APK du téléphone si besoin.
+- [x] Fait le 9 déc., **à tester** : boucle comme l'appli officielle (onLoopModeChanged avec LOOP_MODE_ONE au lieu de
+  LOOP_MODE_SINGLE, getLoopMode, setLoopMode), receiverStatus, sourdine annoncée (muted).
+- [ ] Ensuite, selon le test : qualité (setVideoQuality, et pourquoi le téléphone la grise), piste audio
+  (onAudioTrackListChanged), nowAutoplaying / dismissAutoplay (fin de vidéo), APK du téléphone si des options
+  restent grisées (ce que le téléphone attend pour les activer).
+
 ## Panneau d'administration en temps réel (7 déc., demande de l'utilisateur, pas tout de suite)
 
 Aujourd'hui le panneau ne se met pas à jour tout seul : il faut F5 ou un clic (détail d'une TV relu toutes les 2,5 s
