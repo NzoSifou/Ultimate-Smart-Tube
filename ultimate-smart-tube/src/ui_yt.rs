@@ -6915,6 +6915,13 @@ impl St {
             }
             "seek" if self.playing.is_some() => {
                 let t = (arg(1).parse::<f64>().unwrap_or(0.0) * 1000.0) as i64;
+                // Home Assistant (« keep ») : une vidéo en pause y reste, l'image se cale sur la nouvelle position ;
+                // téléphone : la lecture reprend, comme avec la télécommande
+                if self.paused && arg(2) == "keep" {
+                    self.seek_hold = Some(Instant::now());
+                } else if self.paused {
+                    self.paused = false;
+                }
                 if self.ended {
                     self.ended = false;
                     self.upnext = None;
@@ -7085,6 +7092,19 @@ impl St {
 
     /// État de la lecture renvoyé aux téléphones : à chaque changement, et toutes les 5 s pendant la lecture.
     pub(super) fn cast_tick(&mut self) {
+        // saut en pause demandé par Home Assistant : pause remise dès la première image à la nouvelle position
+        if let Some(at) = self.seek_hold {
+            let e = at.elapsed();
+            if self.playing.is_none() {
+                self.seek_hold = None;
+            } else if (e >= Duration::from_millis(250) && crate::video_ready()) || e >= Duration::from_secs(3) {
+                self.seek_hold = None;
+                if !crate::play_pause() {
+                    crate::play_pause();
+                }
+                self.paused = true;
+            }
+        }
         // envoyé même sans téléphone : Home Assistant suit l'état des TV
         if !crate::cast::enabled() {
             return;

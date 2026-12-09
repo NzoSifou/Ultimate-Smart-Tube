@@ -974,7 +974,7 @@ pub fn ha_cmd(tv: &str, c: &str, arg: &str) -> Result<String, String> {
     let cmd = match c {
         "open" if arg.len() == 11 && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => format!("p\t{arg}\t0\t\t{arg}"),
         "play" | "pause" | "next" | "prev" | "stop" => c.to_owned(),
-        "seek" => format!("seek\t{}", num()?),
+        "seek" => format!("seek\t{}\tkeep", num()?),
         "vol" => format!("vol\t{}", num()?.min(100.0).round()),
         "loop" => format!("loop\t{}", (arg == "1") as u8),
         "qnext" | "qadd" if arg.len() == 11 && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => format!("qa\t{arg}\t{}", if c == "qnext" { "next" } else { "add" }),

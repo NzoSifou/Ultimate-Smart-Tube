@@ -1101,6 +1101,7 @@ struct St {
     foc_card: std::cell::RefCell<Option<(String, f32, f32, f32, f32)>>,
     /// cast : un téléphone pilote la TV ; position de départ demandée ; dernier état envoyé ; code affiché
     cast_active: bool,
+    seek_hold: Option<Instant>,
     /// vidéo reçue d'un téléphone pendant que l'appli était fermée ou en arrière-plan : lancée une fois l'écran prêt
     cast_wait: Option<String>,
     cast_at: Option<(String, i64)>,
@@ -3518,6 +3519,7 @@ fn new_st(c: Cfg) -> St {
         av_for: None,
         foc_card: std::cell::RefCell::new(None),
         cast_active: false,
+        seek_hold: None,
         cast_wait: None,
         cast_at: None,
         cast_sig: (String::new(), -9),
