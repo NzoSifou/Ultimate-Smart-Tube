@@ -161,6 +161,9 @@ sections.
   décodeur préparé d'avance pendant l'aperçu (lecteur factice 16×16 puis setOutputSurface, commit b191662). Désactivé
   (WARM_OFF dans play.rs, lancement ~260 -> ~400 ms). Si les artefacts ne reviennent plus : chercher à le garder sans
   bug (lecteur factice à la taille de la vidéo, usage différent) ; s'ils reviennent : le réactiver et chercher ailleurs.
+- [ ] **Compte par défaut (11 déc.) — À VALIDER** : Paramètres > Compte et historique > Compte par défaut
+  (« Désactivé », puis chaque compte avec avatar et pseudo) ; au lancement, ce compte s'ouvre sans « Qui regarde ? »
+  (ignoré si le compte est verrouillé par un code, supprimé ou déconnecté). Choix propre à la TV (fichier default.txt).
 - [ ] **Menu de l'appui long (11 déc.) — À VALIDER** : Short : miniature verticale centrée 234×342, titre et chaîne
   centrés (capture de l'appli officielle) ; dans les Paramètres, la mise à jour et l'écran de liaison : plus de menu.
 - [ ] **Home Assistant : saut en pause (9 déc.) — À VALIDER** : depuis HA, une vidéo en pause reste en pause après un saut.

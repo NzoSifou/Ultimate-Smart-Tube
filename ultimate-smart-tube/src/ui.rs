@@ -382,6 +382,19 @@ pub fn set_current(c: &Cfg, dev: &str) {
     let _ = std::fs::write(format!("{}/current.txt", c.base), dev);
 }
 
+/// Compte par défaut (Paramètres > Compte et historique) : ouvert directement au démarrage, sans « Qui regarde ? ».
+/// Ignoré s'il n'est plus sur la TV, n'est pas connecté ou est verrouillé (code demandé).
+pub fn default_profile(c: &Cfg) -> Option<String> {
+    let d = std::fs::read_to_string(format!("{}/default.txt", c.base)).ok()?.trim().to_owned();
+    (!d.is_empty() && profiles(c).contains(&d) && prof_me(c, &d).is_some() && !prof_locked(c, &d)).then_some(d)
+}
+
+/// Choix du compte par défaut (vide : désactivé, « Qui regarde ? » comme avant).
+pub fn set_default_profile(c: &Cfg, dev: &str) {
+    let f = format!("{}/default.txt", c.base);
+    let _ = if dev.is_empty() { std::fs::remove_file(f) } else { std::fs::write(f, dev) };
+}
+
 /// Compte courant avant le dernier changement.
 pub fn previous_profile(c: &Cfg) -> Option<String> {
     let v = profiles(c);
@@ -478,7 +491,14 @@ pub fn start(c: Cfg) {
         save_profiles(&c, &v);
         set_current(&c, &cur);
     }
-    let cur = current_profile(&c);
+    // compte par défaut choisi dans les Paramètres : il est ouvert directement
+    let cur = match default_profile(&c) {
+        Some(d) => {
+            set_current(&c, &d);
+            d
+        }
+        None => current_profile(&c),
+    };
     let c = Cfg { auto: c.auto.clone(), ..prof_cfg(&c, &cur) };
     let (tx, rx) = channel();
     let _ = TX.set(Mutex::new(tx));
@@ -3800,7 +3820,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
     // « Qui regarde ? » au démarrage
     if c.onb {
         st.sed = Some(yt::SrvEd::new(SRV_DEFAULT, true));
-    } else if profiles(&c).len() > 1 || prof_locked(&c, &c.dev) {
+    } else if default_profile(&c).is_none() && (profiles(&c).len() > 1 || prof_locked(&c, &c.dev)) {
         st.open_picker(true);
     }
     let mut auto = c.auto.clone();

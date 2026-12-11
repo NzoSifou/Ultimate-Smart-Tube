@@ -1891,6 +1891,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Action { id: 9, title: "Sauvegarder les réglages", desc: "Une copie des réglages de cette TV est gardée sur le serveur (les 5 dernières)", icon: ic::ADD, button: "Sauvegarder" },
     SetE::Action { id: 10, title: "Restaurer la sauvegarde", desc: "Les réglages de la dernière sauvegarde remplacent ceux de cette TV", icon: ic::REPLAY, button: "Restaurer" },
     SetE::Action { id: 2, title: "Effacer les positions de reprise", desc: "Les vidéos commencées sur cette TV repartiront du début", icon: ic::REPLAY, button: "Effacer" },
+    SetE::Action { id: 11, title: "Compte par défaut", desc: "Ouvert directement au lancement de l'application, sans passer par « Qui regarde ? » (sauf compte verrouillé par un code)", icon: ic::ACCOUNT_CIRCLE, button: "" },
     SetE::Action { id: 3, title: "Changer de compte", desc: "Choisir un autre compte de cette TV ou en ajouter un", icon: ic::ACCOUNT_CIRCLE, button: "Choisir un compte" },
     SetE::Action { id: 1, title: "Se déconnecter", desc: "Cette TV oublie le compte. Vous pourrez vous reconnecter avec un code", icon: ic::LOGOUT, button: "Se déconnecter" },
     SetE::Cat { name: "Cast", icon: ic::LIVE_TV, desc: "Envoyer et piloter des vidéos depuis un téléphone" },
@@ -8940,6 +8941,7 @@ impl St {
     fn set_opts(&self) -> usize {
         match &SETTINGS[self.set_i] {
             SetE::Choice { opts, .. } => opts.len(),
+            SetE::Action { id: 11, .. } => 1 + self.def_accs().len(),
             SetE::Action { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull => 1,
             _ => 0,
         }
@@ -9136,6 +9138,10 @@ impl St {
                         self.set_pref(key, v);
                     }
                     SetE::Action { id: 1, .. } => self.set_confirm = true,
+                    SetE::Action { id: 11, .. } => {
+                        let d = if self.set_o == 0 { String::new() } else { self.def_accs().get(self.set_o - 1).map_or(String::new(), |a| a.0.clone()) };
+                        super::set_default_profile(&self.c, &d);
+                    }
                     SetE::Action { id: 6, .. } => {
                         self.web_link = None;
                         self.web_qr = None;
@@ -9245,6 +9251,7 @@ impl St {
                     // focus sur la valeur actuelle
                     self.set_o = match &SETTINGS[self.set_i] {
                         SetE::Choice { key, opts, .. } => opts.iter().position(|o| o.1 == self.pref(key)).unwrap_or(0),
+                        SetE::Action { id: 11, .. } => self.def_sel(),
                         _ => 0,
                     };
                 }
@@ -9323,6 +9330,17 @@ impl St {
             self.switch_profile(&prev);
             self.open_picker(true);
         }
+    }
+
+    /// Comptes connectés de la TV (sans l'invité) : (profil, chaîne, nom), pour « Compte par défaut ».
+    fn def_accs(&self) -> Vec<(String, String, String)> {
+        super::profiles(&self.c).into_iter().filter(|d| !d.starts_with('g')).filter_map(|d| super::prof_me(&self.c, &d).map(|(ch, n)| (d, ch, n))).collect()
+    }
+
+    /// Ligne cochée de « Compte par défaut » : 0 désactivé, sinon 1 + rang du compte.
+    fn def_sel(&self) -> usize {
+        let d = std::fs::read_to_string(format!("{}/default.txt", self.c.base)).unwrap_or_default();
+        self.def_accs().iter().position(|a| a.0 == d.trim()).map_or(0, |i| i + 1)
     }
 
     /// Écran « Qui regarde ? » : comptes connectés de la TV, le dernier utilisé sélectionné.
@@ -10288,6 +10306,10 @@ impl St {
             },
             SetE::Info { id: 1, .. } => format!("v{}", option_env!("UT_VN").unwrap_or(env!("CARGO_PKG_VERSION"))),
             SetE::Action { id: 8, .. } => self.srv_text(),
+            SetE::Action { id: 11, .. } => match self.def_accs().get(self.def_sel().wrapping_sub(1)) {
+                Some(a) => a.2.clone(),
+                None => "Désactivé".into(),
+            },
             SetE::Info { .. } => self.c.srv.clone(),
             _ => String::new(),
         }
@@ -10543,6 +10565,30 @@ impl St {
                     chev(gl, px + pw + 44.0, yl, false);
                     let more = format!("+{}", opts.len() - first - vis);
                     gl.text(&more, px + pw + 26.0, yl + 50.0, 22, 1, TXT, 80.0);
+                }
+            }
+            SetE::Action { id: 11, .. } => {
+                // « Désactivé » puis chaque compte de la TV : avatar + pseudo (comme le bouton de la session web)
+                let accs = self.def_accs();
+                let cur = self.def_sel();
+                let vis = (((1075.0 - oy) / pp) as usize).max(1);
+                let at = if self.set_in { self.set_o } else { cur };
+                let first = if accs.len() + 1 > vis { (at + 1).saturating_sub(vis) } else { 0 };
+                for i in (first..accs.len() + 1).take(vis) {
+                    let foc = self.set_in && self.set_o == i;
+                    if i == 0 {
+                        pill(gl, 0, "Désactivé", cur == 0, foc, None);
+                        continue;
+                    }
+                    let a = &accs[i - 1];
+                    let y = oy + pp * (i - first) as f32;
+                    gl.rrect(px, y, pw, ph, ph / 2.0, if foc { FOC } else { OPT });
+                    let c = if foc { BLACK } else { FOC };
+                    self.avatar(gl, &a.1, &a.2, px + 40.0, y + ph / 2.0 - 26.0, 52.0);
+                    gl.text(&a.2, px + 110.0, y + ph / 2.0 + 10.0, 30, 1, c, pw - 220.0);
+                    if cur == i {
+                        gl.icon(ic::CHECK, px + pw - 66.0, y + ph / 2.0, 40, false, c);
+                    }
                 }
             }
             SetE::Action { id: 8, button, .. } => match &self.sed {
