@@ -173,8 +173,16 @@ sections.
   12 déc. : un seul glissement sur toute la rangée du lecteur (d'un groupe à l'autre aussi) ; glissement ajouté aux
   choix des Paramètres de l'appli (défilement amorti et fondu des choix cachés, compte par défaut compris) et à la
   page Recherche (micro, barre, historique et suggestions, clavier, bouton retour).
-- [ ] Glissement, autres endroits possibles (à proposer) : menu de l'appui long, colonne de droite du lecteur
-  (chaîne / description / commentaires), écran de fin (cartes), « Qui regarde ? », fenêtres de confirmation.
+- [ ] **Glissement, suite (12 déc.) — À VALIDER** : menu de l'appui long (cartes, défilement amorti, Confirmer /
+  Retour), colonne de droite du lecteur (chaîne / description / commentaires), compte à rebours de fin (cadre qui
+  glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
+  suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
+  rien à faire glisser.
+- [ ] **Squelette des commentaires (12 déc.) — À VALIDER** : cartes de chargement sous la carte « Commenter », à la
+  place des vrais commentaires (avant : une carte entière à la place de la carte « Commenter ») ; « Aucun
+  commentaire » sous cette carte.
+- [ ] **Historique et horloge (12 déc.) — À VALIDER** : menu ouvert (page décalée), les boutons de l'historique
+  s'effacent en fondu juste avant l'horloge au lieu de passer dessous ; sans horloge, rien ne change.
 - [ ] **Touches 0 à 9 pendant la lecture (11 déc.) — À VALIDER** : comme youtube.com, 0 début, 1 à 9 : 10 % à 90 %
   de la vidéo (rien sur un direct) ; en pause, la vidéo reste en pause.
 - [ ] **Menu de l'appui long (11 déc.) — À VALIDER** : Short : miniature verticale centrée 234×342, titre et chaîne

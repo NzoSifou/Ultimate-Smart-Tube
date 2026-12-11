@@ -1184,6 +1184,15 @@ struct St {
     gsrad: Glide,
     gsetp: Glide,
     gsets: Glide,
+    /// menu de l'appui long (sélection, défilement), colonne de droite du lecteur, écran de fin,
+    /// « Qui regarde ? » (rectangle, rayon), fenêtres de confirmation
+    gmenu: Glide,
+    gmscr: Glide,
+    gpan: Glide,
+    gend: Glide,
+    gpick: Glide,
+    gpkr: Glide,
+    gconf: Glide,
     chk: std::cell::RefCell<HashMap<String, (bool, Instant)>>,
     chk_at: std::cell::Cell<Option<Instant>>,
     /// compte par défaut choisi (Paramètres) : Retour sur le menu ferme l'appli au lieu d'ouvrir « Qui regarde ? »
@@ -1613,6 +1622,10 @@ impl St {
         BACK_EXITS.store(exits, Relaxed);
         SCREEN.store(if self.playing.is_some() { 2 } else if self.rows().is_empty() { 0 } else { 1 }, Relaxed);
     }
+    /// Un glissement (fond de sélection) est en cours : trames enchaînées.
+    fn glides_busy(&self) -> bool {
+        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf].iter().any(|g| g.busy())
+    }
     fn ov_visible(&self) -> bool {
         self.sheet != 0 || self.seek.is_some() || self.ov_until > Instant::now() || (self.paused && !self.ov_hide)
     }
@@ -1704,7 +1717,7 @@ impl St {
             any |= a.step(dt, 0.002);
         }
         any |= self.acct_anim.is_some_and(|t| t.elapsed() < Duration::from_millis(900));
-        any |= self.gbtn.busy() | self.gsheet.busy() | self.gsscr.busy() | self.gsrch.busy() | self.gsrad.busy() | self.gsetp.busy() | self.gsets.busy() | self.chk_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(yt::CHK_MS + 40));
+        any |= self.glides_busy() | self.chk_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(yt::CHK_MS + 40));
         // Shorts : contour qui passe au gris après 3 s ; menu ouvert : pause dès la première image
         if self.reel && self.playing.is_some() {
             let t = self.rfoc_at.elapsed();
@@ -3617,6 +3630,13 @@ fn new_st(c: Cfg) -> St {
         gsrad: Glide::default(),
         gsetp: Glide::default(),
         gsets: Glide::default(),
+        gmenu: Glide::default(),
+        gmscr: Glide::default(),
+        gpan: Glide::default(),
+        gend: Glide::default(),
+        gpick: Glide::default(),
+        gpkr: Glide::default(),
+        gconf: Glide::default(),
         chk: Default::default(),
         chk_at: Default::default(),
         def_on: default_profile(&c).is_some(),
@@ -5251,7 +5271,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 animating |= st.apan.v != st.apan.to || st.alist.v != st.alist.to;
                 // glissements et coches lancés pendant ce dessin : trames suivantes enchaînées tout de suite
                 // (sinon la boucle se rendort entre deux trames : ~10 images/s pendant la lecture)
-                animating |= st.gbtn.busy() | st.gsheet.busy() | st.gsscr.busy() | st.gsrch.busy() | st.gsrad.busy() | st.gsetp.busy() | st.gsets.busy() | st.chk_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(yt::CHK_MS + 40));
+                animating |= st.glides_busy() | st.chk_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(yt::CHK_MS + 40));
                 dirty = false;
                 if !st.drawn_once && !st.rows().is_empty() {
                     st.drawn_once = true;

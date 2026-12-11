@@ -3383,15 +3383,36 @@ impl St {
                     gl.alpha = 1.0;
                     return;
                 }
+                // cartes chaîne / description / commentaires : fonds, puis la sélection qui glisse de l'une à l'autre
+                // (hauteur comprise), encres fondues au passage
+                let cards = [(cy, 102.0), (cy + 114.0, 192.0), (cy + 318.0, 156.0)];
+                for &(y, h) in &cards {
+                    gl.rrect(PX0, y, PW, h, 13.0, PCARD);
+                }
+                let hl = match cards.get(self.pfocus) {
+                    Some(&(y, h)) => {
+                        let g = self.gpan.get(1, [PX0, y, PW, h]);
+                        gl.rrect(PX0, g[1], PW, g[3], 13.0, FOC);
+                        Some(g)
+                    }
+                    None => {
+                        self.gpan.reset();
+                        None
+                    }
+                };
+                let ink = |n: usize| {
+                    let k = cover_k(hl, [PX0, cards[n].0, PW, cards[n].1]);
+                    (super::mix(FOC, INK, k), super::mix(TXT, INK2, k))
+                };
                 // chaîne
-                let (a, _) = Self::pcard(gl, cy, 102.0, self.pfocus == 0);
+                let (a, _) = ink(0);
                 self.want_avatar(&i.ch);
                 self.avatar(gl, &i.ch, &i.ch_name, PTX, cy + 25.0, 52.0);
                 gl.text(&i.ch_name, 1350.0, cy + 60.0, 26, 1, a, 440.0);
                 gl.icon(ic::CHEVRON_RIGHT, 1826.0, cy + 51.0, 36, false, a);
                 cy += 114.0;
                 // description (3 premières lignes)
-                let (a, _) = Self::pcard(gl, cy, 192.0, self.pfocus == 1);
+                let (a, _) = ink(1);
                 gl.text("Description", PTX, cy + 48.0, 24, 2, a, PTW);
                 let flat = i.desc.iter().filter(|l| !l.trim().is_empty()).cloned().collect::<Vec<_>>().join(" ");
                 for (k, l) in wrap(gl, &flat, 23, 0, PTW, 3).iter().enumerate() {
@@ -3399,7 +3420,7 @@ impl St {
                 }
                 cy += 204.0;
                 // commentaires : nombre + premier commentaire
-                let (a, a2) = Self::pcard(gl, cy, 156.0, self.pfocus == 2);
+                let (a, a2) = ink(2);
                 let cw = gl.text("Commentaires", PTX, cy + 48.0, 24, 2, a, PTW);
                 if i.comments > 0 {
                     gl.text(&count(i.comments), PTX + cw + 12.0, cy + 48.0, 24, 0, a, 200.0);
@@ -3426,19 +3447,21 @@ impl St {
                 if self.cwrap.len() != self.comments.len() {
                     self.cwrap = self.comments.clone().iter().map(|c| wrap(gl, &c.text, 23, 0, PTW, 6)).collect();
                 }
-                if self.comments.is_empty() {
-                    if self.cload {
-                        let c = skel_c();
-                        for k in 0..4 {
-                            let y = 130.0 + 220.0 * k as f32;
-                            gl.rrect(PX0, y, PW, 196.0, 20.0, c);
-                        }
-                    } else {
-                        gl.text("Aucun commentaire", PX0, 160.0, 26, 0, TXT, PW);
-                    }
-                }
                 // hauteur d'une carte : auteur +58, texte +114 (33 px/ligne), actions +52, bas +27
                 let hgt = |n: usize| 193.0 + 33.0 * (n.max(1) - 1) as f32;
+                if self.comments.is_empty() {
+                    if self.cload {
+                        // chargement : cartes de commentaires (2 lignes) sous la carte « Commenter », à leur place
+                        // (la carte « Commenter », plus basse, est dessinée tout de suite, en haut)
+                        let c = skel_c();
+                        for k in 0..4 {
+                            let y = 228.0 + (hgt(2) + 14.0) * k as f32;
+                            gl.rrect(PX0, y, PW, hgt(2), 13.0, c);
+                        }
+                    } else {
+                        gl.text("Aucun commentaire", PX0, 280.0, 26, 0, TXT, PW);
+                    }
+                }
                 let off = 1;
                 let first = 228.0;
                 let mut top = first;
@@ -6727,6 +6750,15 @@ impl St {
             gl.text(l, x + 73.0, 112.0, 28, 1, c, ws[i]);
             x += ws[i] + 24.0;
         }
+        // horloge affichée et page décalée par le menu ouvert : les boutons s'arrêtent avant l'horloge
+        // (fondu vers le fond sur 48 px, puis plus rien jusqu'au bord de l'écran)
+        if sx > 0.5 && matches!(self.pref("clock"), "1" | "2" | "3") {
+            let (h, m) = local_hm();
+            let lim = 1860.0 - gl.measure(&format!("{h:02}:{m:02}"), 44, 1) - 32.0;
+            let bg = super::BG;
+            gl.hgrad(lim - 48.0, 60.0, 48.0, 84.0, [bg[0], bg[1], bg[2], 0.0], bg);
+            gl.rect(lim, 60.0, gl.w - lim, 84.0, bg);
+        }
         // menu du filtre : sous le bouton, coche sur le filtre actuel
         if let Some(sel) = self.hfdrop {
             let (w, ih) = (360.0, 72.0);
@@ -8504,16 +8536,28 @@ impl St {
             gl.rrect(x + w - bw - 12.0, y + h - 40.0, bw, 28.0, 4.0, [0.0, 0.0, 0.0, 0.8]);
             gl.text(&it.dur, x + w - bw - 5.0, y + h - 19.0, 20, 1, WHITE, bw);
         }
-        if self.es_foc == ES_CARD {
-            gl.ring(x - 8.0, y - 8.0, w + 16.0, h + 16.0, 22.0, 8.0, FOC);
-        }
         gl.text(&it.title, x + 6.0, y + h + 52.0, 24, 2, WHITE, w - 12.0);
         let chw = gl.measure(&it.ch, 22, 0).min(w);
         gl.text(&it.ch, cx - chw / 2.0, y + h + 88.0, 22, 0, [0.75, 0.75, 0.75, 1.0], w);
-        // ✕ : annule le compte à rebours
-        let xf = self.es_foc == ES_X;
-        gl.circle(cx, y + h + 145.0, 34.0, if xf { FOC } else { [0.2, 0.2, 0.2, 0.9] });
-        gl.icon(ic::CLOSE, cx, y + h + 145.0, 32, false, if xf { BLACK } else { WHITE });
+        // cadre de sélection qui glisse de la carte au ✕ (taille et arrondi suivent) ; le ✕ se remplit en blanc
+        let xr = [cx - 34.0, y + h + 111.0, 68.0, 68.0];
+        let cr = [x - 8.0, y - 8.0, w + 16.0, h + 16.0];
+        let to = match self.es_foc {
+            ES_CARD => Some(cr),
+            ES_X => Some(xr),
+            _ => None,
+        };
+        let g = to.map(|t| self.gend.get(1, t));
+        if to.is_none() {
+            self.gend.reset();
+        }
+        let k = cover_k(g, xr);
+        gl.circle(cx, y + h + 145.0, 34.0, super::mix([0.2, 0.2, 0.2, 0.9], FOC, k));
+        gl.icon(ic::CLOSE, cx, y + h + 145.0, 32, false, super::mix(WHITE, BLACK, k));
+        if let Some(g) = g {
+            let t = ((cr[3] - g[3]) / (cr[3] - xr[3])).clamp(0.0, 1.0);
+            gl.ring(g[0], g[1], g[2], g[3], 22.0 + 12.0 * t, 8.0, FOC);
+        }
         gl.alpha = a;
     }
 
@@ -9596,6 +9640,21 @@ impl St {
         gl.text(t, 960.0 + sx * 0.5 - tw / 2.0, 226.0, 56, 0, FOC, 1200.0);
         gl.alpha = 1.0;
         let d = 296.0;
+        // cadre de sélection (posé pendant l'arrivée des pièces, qui bougent)
+        let sslot: f32 = (1..=sel).map(step_k).sum();
+        let scx = 336.0 + sx - (1.0 - s0) * 300.0 + 360.0 * sslot - 360.0 * sel.saturating_sub(3) as f32;
+        let gr = Self::guest_rect(gl, 960.0 + sx * 0.5, 924.0);
+        let to = if !active {
+            None
+        } else {
+            match self.pk_row {
+                0 => Some([scx - d / 2.0 - 10.0, 460.0 - d / 2.0 - 10.0, d + 20.0, d + 20.0]),
+                1 if sel < acc.len() => Some([scx - 36.0, 755.0, 72.0, 72.0]),
+                2 => Some(gr),
+                _ => None,
+            }
+        };
+        let hl = self.pick_glide(2, to, e < P0 + P * n as f32 || sx.abs() > 0.5);
         // dessin de la dernière pièce à la première : la pièce du dessus (premier compte) reste devant
         for i in (0..n).rev() {
             let slot: f32 = (1..=i).map(step_k).sum();
@@ -9635,9 +9694,9 @@ impl St {
                     gl.text(&handle, cx - hw / 2.0, 710.0, 24, 0, [0.67, 0.67, 0.67, 1.0], 330.0);
                 }
                 if active && i == sel && self.pk_row != 2 {
-                    let g = self.pk_row == 1;
-                    gl.circle(cx, 791.0, 36.0, if g { FOC } else { [0.2, 0.2, 0.2, 1.0] });
-                    gl.icon(ic::SETTINGS, cx, 791.0, 38, false, if g { BLACK } else { FOC });
+                    let g = cover_k(hl, [cx - 36.0, 755.0, 72.0, 72.0]);
+                    gl.circle(cx, 791.0, 36.0, super::mix([0.2, 0.2, 0.2, 1.0], FOC, g));
+                    gl.icon(ic::SETTINGS, cx, 791.0, 38, false, super::mix(FOC, BLACK, g));
                 }
                 gl.alpha = 1.0;
             } else {
@@ -9650,12 +9709,12 @@ impl St {
                 gl.text(l, cx - nw / 2.0, 668.0, 36, 0, if foc { FOC } else { [0.8, 0.8, 0.8, 1.0] }, 330.0);
                 gl.alpha = 1.0;
             }
-            if foc && self.pk_row == 0 {
-                gl.ring(cx - d / 2.0 - 10.0, cy - d / 2.0 - 10.0, d + 20.0, d + 20.0, d / 2.0 + 10.0, 9.0, FOC);
-            }
         }
         if active {
-            self.draw_guest_btn(gl, 960.0 + sx * 0.5, 924.0);
+            self.draw_guest_btn(gl, 960.0 + sx * 0.5, 924.0, cover_k(hl, gr));
+        }
+        if let Some(h) = hl {
+            gl.ring(h[0], h[1], h[2], h[3], h[3].min(h[2]) / 2.0, 9.0, FOC);
         }
         self.draw_rail(gl);
         self.draw_acct_panel(gl);
@@ -9679,6 +9738,15 @@ impl St {
         let step = 351.0;
         let first = 250.0 - step * sel.saturating_sub(4) as f32;
         let cy = 503.0;
+        let scx = first + step * sel as f32;
+        let gr = Self::guest_rect(gl, 960.0, 948.0);
+        let to = match self.pk_row {
+            0 => Some([scx - 172.0, cy - 172.0, 344.0, 344.0]),
+            1 if sel < acc.len() => Some([scx - 36.0, 809.0, 72.0, 72.0]),
+            2 => Some(gr),
+            _ => None,
+        };
+        let hl = self.pick_glide(1, to, false);
         for i in 0..n {
             let cx = first + step * i as f32;
             let foc = i == sel;
@@ -9703,9 +9771,9 @@ impl St {
                         let hw = gl.measure(&handle, 24, 0).min(330.0);
                         gl.text(&handle, cx - hw / 2.0, 752.0, 24, 0, [0.75, 0.75, 0.75, 1.0], 330.0);
                     }
-                    let g = self.pk_row == 1;
-                    gl.circle(cx, 845.0, 36.0, if g { FOC } else { [1.0, 1.0, 1.0, 0.12] });
-                    gl.icon(ic::SETTINGS, cx, 845.0, 38, false, if g { BLACK } else { FOC });
+                    let g = cover_k(hl, [cx - 36.0, 809.0, 72.0, 72.0]);
+                    gl.circle(cx, 845.0, 36.0, super::mix([1.0, 1.0, 1.0, 0.12], FOC, g));
+                    gl.icon(ic::SETTINGS, cx, 845.0, 38, false, super::mix(FOC, BLACK, g));
                 }
             } else {
                 gl.alpha = if foc { 1.0 } else { 0.8 };
@@ -9716,23 +9784,45 @@ impl St {
                 gl.text(l, cx - nw / 2.0, 710.0, 34, 2, FOC, 320.0);
                 gl.alpha = 1.0;
             }
-            if foc && self.pk_row == 0 {
-                gl.ring(cx - d / 2.0 - 12.0, cy - d / 2.0 - 12.0, d + 24.0, d + 24.0, d / 2.0 + 12.0, 9.0, FOC);
-            }
         }
-        self.draw_guest_btn(gl, 960.0, 948.0);
+        self.draw_guest_btn(gl, 960.0, 948.0, cover_k(hl, gr));
+        if let Some(h) = hl {
+            gl.ring(h[0], h[1], h[2], h[3], h[3].min(h[2]) / 2.0, 9.0, FOC);
+        }
         self.draw_acct_panel(gl);
         self.draw_toast(gl, 1010.0);
         gl.present([0.059, 0.059, 0.059, 1.0]);
     }
 
     /// « Regarder en tant qu'invité » (pastille en bas au centre).
-    fn draw_guest_btn(&self, gl: &mut Gl, cx: f32, cy: f32) {
+    fn draw_guest_btn(&self, gl: &mut Gl, cx: f32, cy: f32, k: f32) {
         let l = "Regarder en tant qu'invité";
         let w = gl.measure(l, 26, 1) + 68.0;
-        let f = self.pk_row == 2;
-        gl.rrect(cx - w / 2.0, cy - 36.0, w, 72.0, 36.0, if f { FOC } else { [1.0, 1.0, 1.0, 0.1] });
-        gl.text(l, cx - w / 2.0 + 34.0, cy + 9.0, 26, 1, if f { BLACK } else { FOC }, w);
+        gl.rrect(cx - w / 2.0, cy - 36.0, w, 72.0, 36.0, super::mix([1.0, 1.0, 1.0, 0.1], FOC, k));
+        gl.text(l, cx - w / 2.0 + 34.0, cy + 9.0, 26, 1, super::mix(FOC, BLACK, k), w);
+    }
+
+    /// Bouton « Regarder en tant qu'invité » centré sur (cx, cy) : rectangle.
+    fn guest_rect(gl: &mut Gl, cx: f32, cy: f32) -> [f32; 4] {
+        let w = gl.measure("Regarder en tant qu'invité", 26, 1) + 68.0;
+        [cx - w / 2.0, cy - 36.0, w, 72.0]
+    }
+
+    /// « Qui regarde ? » : cadre de sélection qui glisse entre les comptes (anneau), la roue et le bouton invité
+    /// (remplis en blanc à son passage). Renvoie le cadre affiché.
+    fn pick_glide(&self, key: u64, to: Option<[f32; 4]>, snap: bool) -> Option<[f32; 4]> {
+        match to {
+            Some(t) => {
+                if snap {
+                    self.gpick.reset();
+                }
+                Some(self.gpick.get(key, t))
+            }
+            None => {
+                self.gpick.reset();
+                None
+            }
+        }
     }
 
     /// Paramètres d'un compte (roue) : panneau à droite comme l'appli TV : avatar, nom, e-mail, « Verrouillage du
@@ -9757,11 +9847,17 @@ impl St {
             (ic::LOCK_OPEN, "Verrouillage du compte", if locked { "Activé" } else { "Désactivé" }),
             (ic::LOGIN, if armed.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { "OK de nouveau : supprimer" } else { "Supprimer le compte" }, ""),
         ];
+        // sélection qui glisse entre les deux lignes
+        for k in 0..items.len() {
+            gl.rrect(1236.0, 576.0 + 109.0 * k as f32, 611.0, 96.0, 16.0, [0.2, 0.2, 0.2, 1.0]);
+        }
+        let hy = self.gconf.get(2, [0.0, 576.0 + 109.0 * sel.min(items.len() - 1) as f32, 0.0, 0.0])[1];
+        gl.rrect(1236.0, hy, 611.0, 96.0, 16.0, FOC);
         for (k, (icon, t, sub)) in items.iter().enumerate() {
             let y = 576.0 + 109.0 * k as f32;
-            let f = k == sel;
-            gl.rrect(1236.0, y, 611.0, 96.0, 16.0, if f { FOC } else { [0.2, 0.2, 0.2, 1.0] });
-            let c = if f { BLACK } else { FOC };
+            let kk = (1.0 - (y - hy).abs() / 109.0).clamp(0.0, 1.0);
+            let f = kk > 0.5;
+            let c = super::mix(FOC, BLACK, kk);
             gl.icon(if k == 0 && locked { ic::LOCK } else { *icon }, 1286.0, y + 48.0, 34, false, c);
             if sub.is_empty() {
                 gl.text(t, 1331.0, y + 59.0, 30, 1, c, 480.0);
@@ -10253,19 +10349,27 @@ impl St {
                 gl.text(l, gl.w / 2.0 - lw / 2.0, py + 126.0 + 36.0 * k as f32, 26, 0, TXT, w);
             }
             let (fx, fy, fw2) = (px + 60.0, py + 200.0, w - 120.0);
-            let f0 = e.foc == 0;
-            gl.rrect(fx, fy, fw2, 80.0, 18.0, if f0 { FOC } else { OPT });
-            let c = if f0 { BLACK } else { FOC };
+            let (bw, by) = ((fw2 - 24.0) / 2.0, py + 310.0);
+            // sélection qui glisse du champ aux boutons (taille et arrondi suivent)
+            let send_ok = !e.name.trim().is_empty();
+            let rects = [([fx, fy, fw2, 80.0], 18.0), ([fx, by, bw, 76.0], 38.0), ([fx + bw + 24.0, by, bw, 76.0], 38.0)];
+            gl.rrect(fx, fy, fw2, 80.0, 18.0, OPT);
+            for r in &rects[1..] {
+                gl.rrect(r.0[0], r.0[1], r.0[2], r.0[3], r.1, OPT);
+            }
+            let (to, rad) = rects[(e.foc as usize).min(2)];
+            let g = self.gconf.get(1, to);
+            let gr = self.gpkr.get(1, [rad, 0.0, 0.0, 0.0])[0];
+            gl.rrect(g[0], g[1], g[2], g[3], gr.min(g[3] / 2.0), if e.foc == 2 && !send_ok { [0.45, 0.45, 0.45, 1.0] } else { FOC });
+            let ink = |q: [f32; 4], on: bool| if on { super::mix(FOC, BLACK, cover_k(Some(g), q)) } else { [0.5, 0.5, 0.5, 1.0] };
+            let c = ink(rects[0].0, true);
             let (tx, empty) = if e.name.is_empty() { ("Prénom ou pseudo", true) } else { (e.name.as_str(), false) };
             gl.text(tx, fx + 30.0, fy + 51.0, 28, 1, if empty { TXT } else { c }, fw2 - 100.0);
             gl.icon(ic::KEYBOARD, fx + fw2 - 50.0, fy + 40.0, 34, false, c);
-            let (bw, by) = ((fw2 - 24.0) / 2.0, py + 310.0);
             for (i, label) in [(1u8, "Annuler"), (2u8, "Envoyer")] {
                 let bx = fx + (bw + 24.0) * (i - 1) as f32;
-                let on = i == 1 || !e.name.trim().is_empty();
-                let foc = e.foc == i;
-                gl.rrect(bx, by, bw, 76.0, 38.0, if foc && on { FOC } else if foc { [0.45, 0.45, 0.45, 1.0] } else { OPT });
-                let col = if foc && on { BLACK } else if on { FOC } else { [0.5, 0.5, 0.5, 1.0] };
+                let on = i == 1 || send_ok;
+                let col = ink(rects[i as usize].0, on);
                 let lw = gl.measure(label, 28, 1);
                 gl.text(label, bx + (bw - lw) / 2.0, by + 49.0, 28, 1, col, bw);
             }
@@ -11451,11 +11555,15 @@ impl St {
             for (i, l) in wrap(gl, &txt, 28, 0, w, 3).iter().enumerate() {
                 gl.text(l, x, 162.0 + 42.0 * i as f32, 28, 0, TXT, w);
             }
+            for k in 0..2 {
+                gl.rrect(x, 252.0 + 108.0 * k as f32, w, 94.0, 16.0, CARD);
+            }
+            let hy = self.gmenu.get(3, [0.0, 252.0 + 108.0 * m.sel.min(1) as f32, 0.0, 0.0])[1];
+            gl.rrect(x, hy, w, 94.0, 16.0, FOC);
             for (k, l) in ["Confirmer", "Retour"].iter().enumerate() {
                 let y = 252.0 + 108.0 * k as f32;
-                let foc = m.sel == k;
-                gl.rrect(x, y, w, 94.0, 16.0, if foc { FOC } else { CARD });
-                gl.text(l, x + 24.0, y + 58.0, 30, 1, if foc { INK } else { FOC }, w - 48.0);
+                let kk = (1.0 - (y - hy).abs() / 108.0).clamp(0.0, 1.0);
+                gl.text(l, x + 24.0, y + 58.0, 30, 1, super::mix(FOC, INK, kk), w - 48.0);
             }
             gl.alpha = a;
             return;
@@ -11465,24 +11573,38 @@ impl St {
         let top = 672.0;
         let step = 108.0;
         let sel = m.sel.min(labels.len().saturating_sub(1));
-        let scroll = (top + step * sel as f32 + 95.0 - 1007.0).max(0.0);
+        // sélection qui glisse d'une carte à l'autre, défilement amorti (posés à l'ouverture et au changement de liste)
+        let key = 1 + m.mode as u64 + 4 * m.id.bytes().fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64));
+        let scroll = self.gmscr.get(key, [(top + step * sel as f32 + 95.0 - 1007.0).max(0.0), 0.0, 0.0, 0.0])[0];
         if m.loading && labels.is_empty() {
             let c = skel_c();
             for k in 0..3 {
                 gl.rrect(x, top + step * k as f32, w, step - 12.0, 16.0, c);
             }
         }
+        // partie visible d'une carte entre l'en-tête et le bas du panneau
+        let clip = |y: f32| (y.max(top - 10.0), (y + 95.0).min(1043.0));
+        for k in 0..labels.len() {
+            let (y0, y1) = clip(top + step * k as f32 - scroll);
+            if y1 > y0 {
+                gl.rrect(x, y0, w, y1 - y0, 16.0, CARD);
+            }
+        }
+        let hy = if labels.is_empty() {
+            self.gmenu.reset();
+            f32::MAX
+        } else {
+            let hy = self.gmenu.get(key, [0.0, top + step * sel as f32, 0.0, 0.0])[1] - scroll;
+            let (y0, y1) = clip(hy);
+            if y1 > y0 {
+                gl.rrect(x, y0, w, y1 - y0, 16.0, FOC);
+            }
+            hy
+        };
         for (k, (l, chk)) in labels.iter().enumerate() {
             let y = top + step * k as f32 - scroll;
-            // partie visible entre l'en-tête et le bas du panneau
-            let (y0, y1) = (y.max(top - 10.0), (y + 95.0).min(1043.0));
-            if y1 <= y0 {
-                continue;
-            }
-            let foc = k == sel;
-            gl.rrect(x, y0, w, y1 - y0, 16.0, if foc { FOC } else { CARD });
             if y >= top - 10.0 && y + 70.0 <= 1043.0 {
-                let c = if foc { INK } else { FOC };
+                let c = super::mix(FOC, INK, (1.0 - (y - hy).abs() / step).clamp(0.0, 1.0));
                 // libellé entier comme l'appli TV (« Enregistrer dans "À regarder plus tard" » tient sur la carte)
                 gl.text(l, x + 24.0, y + 58.0, 28, 1, c, if chk.is_some() { w - 100.0 } else { w - 40.0 });
                 if let Some(on) = chk {
