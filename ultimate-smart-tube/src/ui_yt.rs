@@ -2784,6 +2784,26 @@ impl St {
         //     }
         //     return true;
         // }
+        // touches 0 à 9 (comme le clavier sur youtube.com) : 0 début, 1 à 9 : 10 % à 90 % de la vidéo ;
+        // en pause, la vidéo y reste (image calée sur la nouvelle position)
+        if let (7..=16 | 144..=153, Some(p)) = (k, self.playing.as_ref()) {
+            if p.live || p.dur <= 0 || self.sheet != 0 {
+                return true;
+            }
+            let n = if k >= 144 { k - 144 } else { k - 7 } as i64;
+            let t = p.dur as i64 * n / 10;
+            if self.ended {
+                self.ended = false;
+                self.upnext = None;
+            }
+            if self.paused {
+                self.seek_hold = Some(Instant::now());
+            }
+            crate::play_seek(t);
+            self.seek_last = Some((t, Instant::now()));
+            self.show_ov();
+            return true;
+        }
         // écran de fin : navigation (Haut sur « Liens dans la vidéo », ou vidéo terminée), carte « À suivre », ✕
         if self.es_nav || self.upnext.is_some() {
             if let Some(r) = self.key_end(k) {
@@ -9141,6 +9161,7 @@ impl St {
                     SetE::Action { id: 11, .. } => {
                         let d = if self.set_o == 0 { String::new() } else { self.def_accs().get(self.set_o - 1).map_or(String::new(), |a| a.0.clone()) };
                         super::set_default_profile(&self.c, &d);
+                        self.def_on = super::default_profile(&self.c).is_some();
                     }
                     SetE::Action { id: 6, .. } => {
                         self.web_link = None;

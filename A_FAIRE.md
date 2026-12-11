@@ -164,6 +164,10 @@ sections.
 - [ ] **Compte par défaut (11 déc.) — À VALIDER** : Paramètres > Compte et historique > Compte par défaut
   (« Désactivé », puis chaque compte avec avatar et pseudo) ; au lancement, ce compte s'ouvre sans « Qui regarde ? »
   (ignoré si le compte est verrouillé par un code, supprimé ou déconnecté). Choix propre à la TV (fichier default.txt).
+  Avec un compte par défaut, Retour sur le menu (et sur le compte en haut du menu) ferme l'appli au lieu d'ouvrir
+  « Qui regarde ? » en plein écran (on change de compte par le compte en haut du menu).
+- [ ] **Touches 0 à 9 pendant la lecture (11 déc.) — À VALIDER** : comme youtube.com, 0 début, 1 à 9 : 10 % à 90 %
+  de la vidéo (rien sur un direct) ; en pause, la vidéo reste en pause.
 - [ ] **Menu de l'appui long (11 déc.) — À VALIDER** : Short : miniature verticale centrée 234×342, titre et chaîne
   centrés (capture de l'appli officielle) ; dans les Paramètres, la mise à jour et l'écran de liaison : plus de menu.
 - [ ] **Home Assistant : saut en pause (9 déc.) — À VALIDER** : depuis HA, une vidéo en pause reste en pause après un saut.

@@ -1127,6 +1127,8 @@ struct St {
     cast_at: Option<(String, i64)>,
     cast_sig: (String, i32),
     cast_up: String,
+    /// compte par défaut choisi (Paramètres) : Retour sur le menu ferme l'appli au lieu d'ouvrir « Qui regarde ? »
+    def_on: bool,
     /// dernier état de lecture envoyé au serveur pour Home Assistant (vidéo, état)
     ha_sig: (String, i32),
     cast_sent: Instant,
@@ -2258,7 +2260,7 @@ impl St {
     fn at_root(&self) -> bool {
         let adding = self.login.is_some() && profiles(&self.c).len() > 1;
         // écran de liaison (étape 2 ou Paramètres) : Retour le ferme, l'appli reste ouverte
-        !adding && !self.link_scr && self.playing.is_none() && self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)
+        !adding && !self.link_scr && self.playing.is_none() && ((self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)) || (self.rail && self.def_on))
     }
 
     /// Premier appui sur Retour fait il y a moins de 3 s (durée du message) (réglages « deux appuis »).
@@ -2407,6 +2409,8 @@ impl St {
                 match k {
                     20 => self.rail_acct = false,
                     22 | 23 | 66 | 96 => self.open_picker(false),
+                    // compte par défaut : Retour ferme l'appli (côté Android), sans « Qui regarde ? »
+                    4 | 111 if self.def_on => {}
                     4 | 111 => {
                         self.rail_acct = false;
                         self.open_picker(true);
@@ -2429,6 +2433,7 @@ impl St {
                 }
                 22 => self.rail = false,
                 // Retour sur le menu : « Qui regarde ? » en plein écran (comme l'appli TV) ; Retour y ferme l'appli
+                4 | 111 if self.def_on => {}
                 4 | 111 => self.open_picker(true),
                 // section déjà affichée par le survol : OK replie le menu et passe au contenu
                 23 | 66 | 96 if self.rail_here() == self.ri && self.tab != 3 && self.ri != 2 => {
@@ -3545,6 +3550,7 @@ fn new_st(c: Cfg) -> St {
         cast_at: None,
         cast_sig: (String::new(), -9),
         cast_up: String::new(),
+        def_on: default_profile(&c).is_some(),
         ha_sig: (String::new(), -1),
         cast_sent: now,
         cast_code: None,
