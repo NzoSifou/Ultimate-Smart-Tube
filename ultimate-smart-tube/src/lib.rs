@@ -305,6 +305,15 @@ pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_nm(env: *mut 
     }
 }
 
+/// Capacités détectées par l'appli Java (meilleur format décodé en matériel, définition, cadence, écran HDR).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_hw(env: *mut JNIEnv, _c: jclass, s: jstring) {
+    if let Some(s) = unsafe { jstr(env, s) } {
+        l!("capacités détectées : {s}");
+        ui::set_hw(&s);
+    }
+}
+
 /// fr.nzosifou.ultimatesmarttube.A.i(filesDir, serveur, idAppareil, idVidéoAuto)
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_fr_nzosifou_ultimatesmarttube_A_i(env: *mut JNIEnv, c: jclass, files: jstring, srv: jstring, dev: jstring, auto: jstring, caps: jstring) {

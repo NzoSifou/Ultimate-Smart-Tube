@@ -134,6 +134,11 @@ sections.
 
 ## Plus tard (idées validées par l'utilisateur, pas prioritaires)
 
+- [ ] **Fire TV (Fire OS 7 = Android 9) (12 déc.)** : passer la version minimale de 29 à 28 (build.sh :
+  --min-sdk-version, d8 --min-api, javac sur android-28 ; .cargo/config.toml : compilateurs …28-clang). Rien d'autre à
+  changer (vérifié : Java compile avec Android 9, fonctions natives toutes ≤ 28). Plus bas que 9 : voir l'analyse du
+  12 déc. (getName et AAudio setUsage/setContentType en 28, AAudio et AImageReader en 26).
+
 - [x] Fait le 3 déc., **à tester sur la Xiaomi** : **Panneau d'administration, phase 2** (3 déc.) : la roue ⚙ de chaque TV (onglet TV, grisée « bientôt ») doit
   piloter la TV à distance : tous ses réglages, sauvegarde / restauration, profils (ajout, suppression, codes de
   verrouillage) — « tout l'existant actuellement, mais à distance ». Prévu : canal d'attente longue TV → serveur
@@ -178,6 +183,11 @@ sections.
   glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
   suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
   rien à faire glisser.
+- [ ] **« (recommandé) » d'après l'appareil (12 déc.) — À VALIDER** : au premier lancement (puis à chaque mise à
+  jour du système), l'appli cherche le meilleur format décodé en matériel (AV1, sinon VP9, sinon H.264), sa
+  définition maximale et si l'écran gère le HDR (hw.txt). Paramètres : « (recommandé) » sur ces choix (rien n'est
+  bloqué) ; format et qualité par défaut d'une nouvelle installation = les recommandés. Xiaomi : AV1, 4K 60, HDR
+  annoncé par l'écran. « Automatique (jusqu'à 4K) » devient « Automatique, 4K max » (place pour « recommandé »).
 - [ ] **Glissement, 4e passe (12 déc.) — À VALIDER** : barre du haut de l'accueil (micro, recherche) et de
   l'historique (micro, recherche, filtre, suspendre, tout effacer), avec glissement jusqu'à la vidéo sélectionnée (le
   bloc devient un anneau) et retour ; page Recherche : de la liste / du clavier vers la vidéo du bas. Paramètres : de

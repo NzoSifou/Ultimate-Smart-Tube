@@ -28,6 +28,8 @@ public final class A extends Activity {
     static native void i(String files, String srv, String dev, String auto, String caps);
     /** nom de la TV (réglages Android) et marque + modèle, « nom|Marque Modèle » : montré sur la page de liaison */
     static native void nm(String n);
+    /** Capacités détectées (« codec=av01;h=2160;fps=60;hdr=0 ») : choix recommandés des Paramètres. */
+    static native void hw(String caps);
     static native void us(Surface s, int w, int h);
     static native void ug();
     static native void vs(Surface s);
@@ -106,6 +108,7 @@ public final class A extends Activity {
         String tn = null;
         try { tn = android.provider.Settings.Global.getString(getContentResolver(), "device_name"); } catch (Exception e) {}
         nm((tn == null ? "" : tn) + "|" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+        hw(hwCaps(getFilesDir().getPath()));
         i(getFilesDir().getPath(), srv, dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
         open(it);
         // cast à l'écoute même appli fermée ou en arrière-plan
@@ -136,6 +139,60 @@ public final class A extends Activity {
     }
 
     static native void op(String id);
+
+    /** Meilleur format vidéo décodé en matériel (AV1, sinon VP9, sinon H.264), sa définition et sa cadence
+     *  maximales, et l'écran HDR ou non. Résultat gardé par version du système (hw.txt : la liste des décodeurs
+     *  ne change qu'avec une mise à jour) : la recherche ne se fait qu'au premier lancement. */
+    String hwCaps(String files) {
+        java.io.File f = new java.io.File(files, "hw.txt");
+        String fp = android.os.Build.FINGERPRINT;
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+            String a = r.readLine(), b = r.readLine();
+            r.close();
+            if (fp.equals(a) && b != null) return b;
+        } catch (Exception e) {}
+        String codec = "avc1";
+        int h = 1080, fps = 30;
+        boolean hdr = false;
+        try {
+            android.media.MediaCodecInfo[] all = new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos();
+            String[][] ms = {{"video/av01", "av01"}, {"video/x-vnd.on2.vp9", "vp9"}, {"video/avc", "avc1"}};
+            int[][] sz = {{3840, 2160}, {2560, 1440}, {1920, 1080}, {1280, 720}};
+            search:
+            for (String[] m : ms) {
+                int bh = 0, bf = 0;
+                for (android.media.MediaCodecInfo ci : all) {
+                    if (ci.isEncoder()) continue;
+                    // décodeurs logiciels (Google / Android) : trop lents pour la 4K, pas recommandés
+                    String n = ci.getName().toLowerCase(java.util.Locale.ROOT);
+                    if (n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.contains(".sw.") || n.endsWith(".sw")) continue;
+                    for (String t : ci.getSupportedTypes()) {
+                        if (!t.equalsIgnoreCase(m[0])) continue;
+                        android.media.MediaCodecInfo.VideoCapabilities v = ci.getCapabilitiesForType(t).getVideoCapabilities();
+                        if (v == null) continue;
+                        for (int[] z : sz) {
+                            if (!v.isSizeSupported(z[0], z[1])) continue;
+                            int fr = v.areSizeAndRateSupported(z[0], z[1], 60) ? 60 : v.areSizeAndRateSupported(z[0], z[1], 30) ? 30 : 0;
+                            if (fr > 0 && (z[1] > bh || (z[1] == bh && fr > bf))) { bh = z[1]; bf = fr; }
+                            if (fr > 0) break;
+                        }
+                    }
+                }
+                if (bh > 0) { codec = m[1]; h = bh; fps = bf; break search; }
+            }
+            android.view.Display d = getWindowManager().getDefaultDisplay();
+            android.view.Display.HdrCapabilities hc = d.getHdrCapabilities();
+            hdr = hc != null && hc.getSupportedHdrTypes().length > 0;
+        } catch (Throwable e) {}
+        String res = "codec=" + codec + ";h=" + h + ";fps=" + fps + ";hdr=" + (hdr ? 1 : 0);
+        try {
+            java.io.FileWriter w = new java.io.FileWriter(f);
+            w.write(fp + "\n" + res + "\n");
+            w.close();
+        } catch (Exception e) {}
+        return res;
+    }
 
     /** Vidéo demandée par Android TV (« Continuer à regarder », notification) : extra « wn ». */
     static void open(Intent i) {

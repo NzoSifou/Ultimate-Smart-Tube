@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "ui_yt.rs"]
 mod yt;
+pub use yt::set_hw;
 use crate::ic;
 
 pub enum Ev {

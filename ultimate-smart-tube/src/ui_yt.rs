@@ -1680,8 +1680,55 @@ fn bar_rgba(v: &str) -> Rgba {
     }
 }
 
-pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
+/// Choix recommandés d'après l'appareil (détectés au démarrage) : (format, définition maximale, HDR). Rien de
+/// détecté : ceux de la TV de référence (AV1, 4K).
+static HW: std::sync::Mutex<Option<(String, String, String)>> = std::sync::Mutex::new(None);
+
+/// « codec=av01;h=2160;fps=60;hdr=0 » (appli Java).
+pub fn set_hw(s: &str) {
+    let g = |k: &str| s.split(';').find_map(|p| p.strip_prefix(k).and_then(|v| v.strip_prefix('='))).unwrap_or("").to_owned();
+    let h = match g("h").parse::<u32>().unwrap_or(2160) {
+        h if h >= 2160 => "2160",
+        h if h >= 1440 => "1440",
+        h if h >= 1080 => "1080",
+        _ => "720",
+    };
+    *HW.lock().unwrap() = Some((g("codec"), h.to_owned(), g("hdr")));
+}
+
+/// Valeur recommandée d'un réglage (format vidéo, qualité maximale, HDR), si l'appareil a été examiné.
+pub(super) fn rec_of(key: &str) -> Option<String> {
+    let hw = HW.lock().unwrap();
+    let (c, h, d) = hw.as_ref()?;
+    match key {
+        "codec" => Some(c.clone()),
+        "quality" => Some(h.clone()),
+        "hdr" => Some(d.clone()),
+        _ => None,
+    }
+}
+
+/// Libellé d'un choix des Paramètres, « (recommandé) » ajouté au choix conseillé pour cet appareil.
+pub(super) fn opt_label(key: &str, l: &str, v: &str) -> std::borrow::Cow<'static, str> {
+    match rec_of(key) {
+        Some(r) if r == v => format!("{l} (recommandé)").into(),
+        _ => l.to_owned().into(),
+    }
+}
+
+/// Réglages par défaut : ceux du tableau, format et qualité d'après l'appareil (un réglage choisi l'emporte).
+fn pref_defaults() -> std::collections::HashMap<String, String> {
     let mut m: std::collections::HashMap<String, String> = PREF_DEF.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    for k in ["codec", "quality"] {
+        if let Some(v) = rec_of(k).filter(|v| !v.is_empty()) {
+            m.insert(k.to_owned(), v);
+        }
+    }
+    m
+}
+
+pub fn load_prefs(files: &str) -> std::collections::HashMap<String, String> {
+    let mut m = pref_defaults();
     if let Ok(s) = std::fs::read_to_string(format!("{files}/settings.txt")) {
         for l in s.lines() {
             if let Some((k, v)) = l.split_once('=') {
@@ -1958,9 +2005,9 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "next_cd", title: "Compte à rebours de la vidéo suivante", desc: "La carte « À suivre » apparaît autant de secondes avant la fin ; à zéro, la vidéo suivante démarre", icon: ic::SKIP_NEXT, opts: &[("3 secondes", "3"), ("5 secondes", "5"), ("8 secondes", "8"), ("10 secondes", "10"), ("15 secondes", "15"), ("20 secondes", "20")] },
     SetE::Choice { key: "end_exit", title: "Fin de la vidéo sans vidéo suivante", desc: "Lecture automatique désactivée ou vidéo suivante refusée (✕, Retour) : revenir à l'écran précédent, ou rester sur la dernière image", icon: ic::EXIT_TO_APP, opts: &[("Revenir à l'écran précédent", "1"), ("Rester sur la dernière image", "0")] },
     SetE::Choice { key: "resume", title: "Reprise de la lecture", desc: "Reprendre une vidéo là où elle s'était arrêtée", icon: ic::HISTORY, opts: &[("Activée", "1"), ("Désactivée", "0")] },
-    SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique (jusqu'à 4K)", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
+    SetE::Choice { key: "quality", title: "Qualité maximale", desc: "La meilleure qualité disponible jusqu'à cette limite", icon: ic::HD, opts: &[("Automatique, 4K max", "2160"), ("1440p", "1440"), ("1080p", "1080"), ("720p", "720")] },
     SetE::Choice { key: "hdr", title: "HDR", desc: "Vidéos HDR en HDR (HDR10, HLG) : couleurs et luminosité étendues sur cette TV", icon: ic::HD, opts: &[("Activé", "1"), ("Désactivé", "0")] },
-    SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1 (recommandé)", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
+    SetE::Choice { key: "codec", title: "Format vidéo préféré", desc: "AV1 : meilleure image à débit égal. VP9 et H.264 : pour comparer ou dépanner", icon: ic::TUNE, opts: &[("AV1", "av01"), ("VP9", "vp9"), ("H.264", "avc1")] },
     SetE::Choice { key: "drc", title: "Volume des vidéos", desc: "Normalisé (comme YouTube) : les vidéos trop fortes sont baissées. Volume stable : les vidéos trop faibles sont aussi remontées (jusqu'à +4 dB). Sans normalisation : le son tel quel", icon: ic::TUNE, opts: &[("Normalisé", "yt"), ("Volume stable", "1"), ("Sans normalisation", "0")] },
     SetE::Choice { key: "chat", title: "Chat des directs", desc: "Chat affiché au départ d'un direct, à droite de la vidéo (commandes masquées) ; le bouton « Chat en direct » du lecteur l'affiche ou le masque", icon: ic::LIVE_TV, opts: &[("Affiché", "1"), ("Masqué", "0")] },
     SetE::Choice { key: "chat_w", title: "Taille du chat", desc: "Largeur de la colonne du chat et taille du texte", icon: ic::TUNE, opts: &[("Petite", "s"), ("Moyenne", "m"), ("Grande", "l")] },
@@ -10714,7 +10761,7 @@ impl St {
         match e {
             SetE::Choice { key, opts, .. } => {
                 let cur = self.pref(key);
-                opts.iter().find(|o| o.1 == cur).map_or(String::new(), |o| o.0.to_owned())
+                opts.iter().find(|o| o.1 == cur).map_or(String::new(), |o| opt_label(key, o.0, o.1).into_owned())
             }
             SetE::Sections => "Ordre et sections affichées".into(),
             SetE::Sponsor => "Par catégorie".into(),
@@ -11070,7 +11117,7 @@ impl St {
                         gl.circle(lx + 14.0, y + ph / 2.0, 15.0, sw);
                         lx += 48.0;
                     }
-                    gl.text(l, lx, y + ph / 2.0 + 10.0, 30, 1, c, px + pw - 110.0 - lx);
+                    gl.text(&opt_label(key, l, v), lx, y + ph / 2.0 + 10.0, 30, 1, c, px + pw - 110.0 - lx);
                     if i == ci {
                         gl.icon(ic::CHECK, px + pw - 66.0, y + ph / 2.0, 40, false, c);
                     }
@@ -12861,7 +12908,7 @@ fn js(s: &str) -> String {
 
 /// Réglages d'un profil sans rien appliquer (valeurs par défaut, puis son fichier).
 fn prefs_of(files: &str) -> HashMap<String, String> {
-    let mut m: HashMap<String, String> = PREF_DEF.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let mut m: HashMap<String, String> = pref_defaults();
     for l in std::fs::read_to_string(format!("{files}/settings.txt")).unwrap_or_default().lines() {
         if let Some((k, v)) = l.split_once('=') {
             m.insert(k.trim().to_owned(), v.trim().to_owned());
@@ -13081,7 +13128,7 @@ impl St {
                     js(title),
                     js(desc),
                     PREF_LOCAL.contains(key),
-                    opts.iter().map(|(l, v)| format!("[{},{}]", js(l), js(v))).collect::<Vec<_>>().join(",")
+                    opts.iter().map(|(l, v)| format!("[{},{}]", js(&opt_label(key, l, v)), js(v))).collect::<Vec<_>>().join(",")
                 ),
                 SetE::Action { id, title, desc, button, .. } if REMOTE_ACTS.contains(id) => format!("{{\"t\":\"a\",\"id\":{id},\"title\":{},\"desc\":{},\"button\":{}}}", js(title), js(desc), js(button)),
                 SetE::Sections => "{\"t\":\"sections\",\"title\":\"Sections du menu\"}".to_owned(),
