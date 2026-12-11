@@ -1660,6 +1660,30 @@ impl St {
     fn glides_busy(&self) -> bool {
         [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan, &self.gtop, &self.gtopr, &self.ged, &self.gedr, &self.gpop, &self.gpopr].iter().any(|g| g.busy())
     }
+    /// Diagnostic : ce qui entretient l'animation (glissements en cours, coches, fondus du lecteur).
+    fn anim_why(&self) -> String {
+        let n = ["btn", "sheet", "sscr", "srch", "srad", "setp", "sets", "menu", "mscr", "pan", "end", "pick", "pkr", "conf", "prad", "chan", "top", "topr", "ed", "edr", "pop", "popr"];
+        let g = [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan, &self.gtop, &self.gtopr, &self.ged, &self.gedr, &self.gpop, &self.gpopr];
+        let mut w: Vec<String> = n.iter().zip(g).filter(|(_, g)| g.busy()).map(|(n, g)| format!("g{n}{:?}", g.r.get().map(|v| v.round() as i32))).collect();
+        if self.chk_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(yt::CHK_MS + 40)) {
+            w.push("coche".into());
+        }
+        for (n, a) in [("bar", &self.abar), ("cur", &self.acur), ("ov", &self.aov), ("vlvl", &self.vlvl), ("pan", &self.apan), ("list", &self.alist)] {
+            if a.v != a.to {
+                w.push(format!("a{n}"));
+            }
+        }
+        if self.vb.0 != self.vb.1 {
+            w.push("vb".into());
+        }
+        if self.toast.is_some() {
+            w.push("bulle".into());
+        }
+        if self.sb_prompt.is_some() {
+            w.push("sb".into());
+        }
+        w.join(",")
+    }
     fn ov_visible(&self) -> bool {
         self.sheet != 0 || self.seek.is_some() || self.ov_until > Instant::now() || (self.paused && !self.ov_hide)
     }
@@ -5310,7 +5334,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if p.5.elapsed() > Duration::from_secs(2) {
                         if p.0 > 10 {
                             let rss = std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<usize>().ok()).unwrap_or(0) * 4 / 1024;
-                            crate::l!("perf : {} trames, préparation moy {} µs (pire {} µs), envoi moy {} µs, miniatures moy {} µs, mémoire {} Mo, images {} Mo", p.0, p.1 / p.0, p.2, p.3 / p.0, p.4 / p.0, rss, st.av_bytes >> 20);
+                            crate::l!("perf : {} trames en {} ms, préparation moy {} µs (pire {} µs), envoi moy {} µs, miniatures moy {} µs, mémoire {} Mo, images {} Mo{}", p.0, p.5.elapsed().as_millis(), p.1 / p.0, p.2, p.3 / p.0, p.4 / p.0, rss, st.av_bytes >> 20, if st.playing.is_some() { format!(" ; lecture, commandes {} ; actif : {}", st.ov_visible(), st.anim_why()) } else { String::new() });
                         }
                         *p = (0, 0, 0, 0, 0, Instant::now());
                     }

@@ -165,6 +165,16 @@ sections.
   bug (lecteur factice à la taille de la vidéo, autre usage, flush avant setOutputSurface…). NE PAS en parler dans le
   changelog : à la prochaine release, écrire NOTES.md à la main sans les commits 4ca4557 et 4955d87 (ils parlent de
   ces artefacts et seraient repris dans le changelog automatique).
+  REDÉSACTIVÉ le 11 déc. au soir (WARM_OFF dans play.rs) : c'était la cause des vidéos qui saccadent puis restent
+  figées sur une image avec le son qui continue (AV1 4K60, Xiaomi) : rebranché sur la vraie surface, le décodeur
+  préparé ralentit (39 → 4 img/s) puis ne sort plus d'image ; la même vidéo lancée directement tient 60 img/s.
+  Essayé sans succès : lecteur factice avec l'usage affichage (0x900), 4 images au lieu de 2. Pistes : préparer
+  seulement le flux et l'en-tête, ou créer le décodeur (sans le configurer) pendant l'aperçu. NOTES.md : toujours
+  sans en parler.
+- [ ] **Lecture robuste (11 déc.) — À VALIDER** : décodeur en retard en cours de lecture (6 images de suite à plus
+  de 150 ms) : rattrapage (horloge gelée le temps qu'il revienne) au lieu de jeter toutes les images ; pendant une
+  pause, le fil du son ne tourne plus à vide (un cœur entier occupé avant). Journal « perf » : durée de la fenêtre et,
+  pendant une lecture, ce qui entretient l'animation.
 - [ ] **Compte par défaut (11 déc.) — À VALIDER** : Paramètres > Compte et historique > Compte par défaut
   (« Désactivé », puis chaque compte avec avatar et pseudo) ; au lancement, ce compte s'ouvre sans « Qui regarde ? »
   (ignoré si le compte est verrouillé par un code, supprimé ou déconnecté). Choix propre à la TV (fichier default.txt).

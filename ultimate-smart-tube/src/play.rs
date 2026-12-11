@@ -1008,10 +1008,13 @@ fn free_warm(c: usize, r: usize) {
 
 /// Prépare le décodeur vidéo (créé, configuré sur une surface factice, démarré) pour la vidéo sélectionnée.
 /// H.264 exclu : sa configuration (SPS/PPS) n'existe que dans le fichier.
+const WARM_OFF: bool = true;
+
 pub fn warm(mime: &str, w: i32, h: i32, col: i32, _win: usize) {
-    // réactivé le 12 déc. (lancement plus rapide) ; soupçonné de rares artefacts en haut de l'image (lecteur factice
-    // 16×16 puis setOutputSurface) : piste à creuser sans perdre le gain (A_FAIRE)
-    if mime == "video/avc" || w <= 0 {
+    // désactivé : sur la Xiaomi (AV1 4K60), un décodeur démarré sur la surface factice puis rebranché sur la vraie
+    // surface ralentit puis cesse de sortir des images (image figée, le son continue) ; lancé directement, le même
+    // flux tient 60 img/s. Piste à reprendre sans ce défaut (A_FAIRE)
+    if WARM_OFF || mime == "video/avc" || w <= 0 {
         return;
     }
     let key = format!("{mime}#{col}");
@@ -1399,8 +1402,15 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                     let d = ((pts - mn) as f64 * 1000.0 / speed()) as i64;
                     if d < -40_000_000 {
                         late += 1;
-                        if d < -150_000_000 && d > -3_000_000_000 && late >= 2 && now - first_at < 4_000_000_000 && p.len() >= 256 << 10 && !UPAUSE.load(Relaxed) {
-                            // décodeur en retard juste après le départ : on gèle l'horloge le temps qu'il rattrape
+                        // décodeur en retard : juste après le départ (2 images), ou en cours de lecture (6 images de
+                        // suite : sinon chaque image arrivait en retard et était jetée, image figée et son qui
+                        // continue tant que le décodeur ne va pas plus vite que la vidéo)
+                        let early = now - first_at < 4_000_000_000 && d > -3_000_000_000 && late >= 2;
+                        if d < -150_000_000 && (early || late >= 6) && p.len() >= 256 << 10 && !UPAUSE.load(Relaxed) {
+                            if !early {
+                                l!("v retard {} ms en cours de lecture : rattrapage", -d / 1_000_000);
+                            }
+                            // on gèle l'horloge le temps que le décodeur rattrape
                             freeze_clock();
                             PAUSE.store(true, Relaxed);
                             let st = ASTREAM.load(Relaxed);
@@ -1689,6 +1699,11 @@ fn audio(p: Arc<Pipe>, mp4: bool) -> Option<()> {
                 if k < 0 {
                     l!("aaudio write {k}");
                     break;
+                }
+                if k == 0 {
+                    // flux en pause : l'écriture rend la main sans attendre sur cette TV (le fil tournait à vide,
+                    // un cœur entier pendant toute la pause)
+                    sleep(Duration::from_millis(10));
                 }
                 done += k;
             }
