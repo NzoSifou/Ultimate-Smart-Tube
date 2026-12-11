@@ -10,6 +10,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Index des boutons du lecteur (0 = barre de progression).
+/// Part (0 à 1) de l'élément `q` sous la sélection qui glisse `h` (rectangles x, y, l, h) : encre fondue.
+fn cover_k(h: Option<[f32; 4]>, q: [f32; 4]) -> f32 {
+    let Some(h) = h else { return 0.0 };
+    let ix = (h[0] + h[2]).min(q[0] + q[2]) - h[0].max(q[0]);
+    let iy = (h[1] + h[3]).min(q[1] + q[3]) - h[1].max(q[1]);
+    if ix <= 0.0 || iy <= 0.0 {
+        return 0.0;
+    }
+    (ix * iy / (q[2] * q[3]).min(h[2] * h[3])).clamp(0.0, 1.0)
+}
+
 /// Durée de l'animation des coches (ms).
 pub const CHK_MS: u64 = 320;
 pub const B_CHAN: usize = 1;
@@ -3189,9 +3200,10 @@ impl St {
         for q in &glass_r {
             Self::glass(gl, q[0], q[1], q[2], q[3], 36.0);
         }
-        // sélection blanche qui glisse d'un bouton à l'autre dans un même groupe (taille et forme suivent)
+        // sélection blanche qui glisse d'un bouton à l'autre sur toute la rangée (taille et forme suivent)
         let hl = match slots.iter().find(|s| s.0 == f) {
-            Some(&(_, g, q)) => Some(self.gbtn.get(g + 1, q)),
+            // un seul glissement pour toute la rangée (d'un groupe à l'autre aussi)
+            Some(&(_, _, q)) => Some(self.gbtn.get(1, q)),
             None => {
                 self.gbtn.reset();
                 None
@@ -5039,35 +5051,79 @@ impl St {
                 self.draw_row_items(gl, r, 156.0, ty, foc_row);
             }
             gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
+        }
+        // sélection qui glisse sur toute la page (micro, barre, historique et suggestions, clavier, retour),
+        // taille et arrondi compris
+        let kb = &KB[self.skm as usize];
+        let show_kb = self.kbd_mode() < 2;
+        let key_r = |i: usize| -> [f32; 4] {
+            let (r, c) = (i / 8, i % 8);
+            let (x, y) = (if c == 7 { 1230.0 } else { 746.0 + 66.0 * c as f32 }, 200.0 + 66.0 * r as f32);
+            let w = if kb[i].chars().count() > 1 && !matches!(kb[i], "⌫" | "🌐") { 76.0 } else { 54.0 };
+            [x - w / 2.0, y - 25.0, w, 50.0]
+        };
+        const KBB: [(f32, f32); 3] = [(720.0, 130.0), (864.0, 130.0), (1008.0, 174.0)];
+        let bar_w = if results { 630.0 } else { 982.0 };
+        let to: Option<([f32; 4], f32)> = if self.rail || self.vlisten {
+            None
         } else {
+            match self.sfoc {
+                0 if !results && self.sli2 < self.slist().len() => Some(([166.0, 177.0 + 66.0 * self.sli2 as f32, 526.0, 50.0], 12.0)),
+                1 if !results && show_kb && self.skey >= 32 => KBB.get(self.skey - 32).map(|b| ([b.0, 440.0, b.1, 50.0], 8.0)),
+                1 if !results && show_kb && self.skey < kb.len() => Some((key_r(self.skey), 6.0)),
+                3 => Some(([156.0, 66.0, 72.0, 72.0], 36.0)),
+                4 if self.search_back.is_some() => Some(([42.0, 502.0, 72.0, 72.0], 36.0)),
+                5 => Some(([246.0, 66.0, bar_w, 72.0], 36.0)),
+                _ => None,
+            }
+        };
+        let hl = match to {
+            Some((q, rad)) => {
+                let h = self.gsrch.get(1, q);
+                Some((h, self.gsrad.get(1, [rad, 0.0, 0.0, 0.0])[0]))
+            }
+            None => {
+                self.gsrch.reset();
+                self.gsrad.reset();
+                None
+            }
+        };
+        let hr = hl.map(|h| h.0);
+        let ink = |a: Rgba, q: [f32; 4]| super::mix(a, BLACK, cover_k(hr, q));
+        // fonds : micro, barre, boutons du clavier, retour ; puis la sélection par-dessus
+        if !self.vlisten {
+            gl.circle(192.0, 102.0, 36.0, SB);
+        }
+        gl.rrect(246.0, 66.0, bar_w, 72.0, 36.0, SB);
+        if !results && show_kb {
+            for b in KBB {
+                gl.rrect(b.0, 440.0, b.1, 50.0, 8.0, SB);
+            }
+        }
+        if self.search_back.is_some() {
+            Self::glass(gl, 42.0, 502.0, 72.0, 72.0, 36.0);
+        }
+        if let Some((h, rad)) = hl {
+            gl.rrect(h[0], h[1], h[2], h[3], rad.min(h[3] / 2.0), FOC);
+        }
+        if !results {
             // historique / suggestions
             let list = self.slist();
             for (i, (s, hist)) in list.iter().enumerate() {
                 let hist = *hist;
                 let y = 202.0 + 66.0 * i as f32;
-                let foc = self.sfoc == 0 && i == self.sli2 && !self.rail;
-                if foc {
-                    gl.rrect(166.0, y - 25.0, 526.0, 50.0, 12.0, FOC);
-                }
-                let c = if foc { BLACK } else { FOC };
+                let c = ink(FOC, [166.0, y - 25.0, 526.0, 50.0]);
                 gl.icon(if hist { ic::HISTORY } else { ic::SEARCH }, 194.0, y, 36, false, c);
                 gl.text(s, 232.0, y + 10.0, 30, 1, c, 440.0);
             }
             // clavier (masqué avec « clavier TV uniquement »)
-            let kb = &KB[self.skm as usize];
-            let show_kb = self.kbd_mode() < 2;
             for (i, key) in kb.iter().enumerate().filter(|_| show_kb) {
                 if key.is_empty() {
                     continue;
                 }
                 let (r, c) = (i / 8, i % 8);
                 let (x, y) = (if c == 7 { 1230.0 } else { 746.0 + 66.0 * c as f32 }, 200.0 + 66.0 * r as f32);
-                let foc = self.sfoc == 1 && self.skey == i && !self.rail;
-                if foc {
-                    let w = if key.chars().count() > 1 && !matches!(*key, "⌫" | "🌐") { 76.0 } else { 54.0 };
-                    gl.rrect(x - w / 2.0, y - 25.0, w, 50.0, 6.0, FOC);
-                }
-                let col = if foc { BLACK } else { [0.85, 0.85, 0.85, 1.0] };
+                let col = ink([0.85, 0.85, 0.85, 1.0], key_r(i));
                 match *key {
                     "⌫" => gl.icon(ic::BACKSPACE, x, y, 36, false, col),
                     "🌐" => gl.icon(ic::LANGUAGE, x, y, 32, false, col),
@@ -5079,11 +5135,10 @@ impl St {
                     }
                 }
             }
-            for (i, (label, x, w)) in [(KB_BTN[0], 720.0, 130.0), (KB_BTN[1], 864.0, 130.0), (KB_BTN[2], 1008.0, 174.0)].iter().enumerate().filter(|_| show_kb) {
-                let foc = self.sfoc == 1 && self.skey == 32 + i;
-                gl.rrect(*x, 440.0, *w, 50.0, 8.0, if foc { FOC } else { SB });
+            for (i, (x, w)) in KBB.iter().enumerate().filter(|_| show_kb) {
+                let label = KB_BTN[i];
                 let tw = gl.measure(label, 23, 0);
-                gl.text(label, x + w / 2.0 - tw / 2.0, 473.0, 23, 0, if foc { BLACK } else { TXT }, *w);
+                gl.text(label, x + w / 2.0 - tw / 2.0, 473.0, 23, 0, ink(TXT, [*x, 440.0, *w, 50.0]), *w);
             }
             // rangée du dessous : recommandations, ou résultats si on en a
             if !self.rows().is_empty() {
@@ -5098,37 +5153,27 @@ impl St {
         }
         // retour (recherche ouverte depuis l'accueil), micro, barre de saisie
         if self.search_back.is_some() {
-            if self.sfoc == 4 {
-                gl.circle(78.0, 538.0, 36.0, FOC);
-                gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, BLACK);
-            } else {
-                Self::glass(gl, 42.0, 502.0, 72.0, 72.0, 36.0);
-                gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, FOC);
-            }
+            gl.icon(ic::ARROW_BACK, 78.0, 538.0, 36, false, ink(FOC, [42.0, 502.0, 72.0, 72.0]));
         }
         if self.vlisten {
             let pulse = (self.vlvl.v.clamp(0.0, 10.0) / 10.0) * 16.0;
             gl.circle(192.0, 102.0, 36.0 + pulse, [1.0, 0.0, 0.2, 0.35]);
             gl.circle(192.0, 102.0, 36.0, [1.0, 0.0, 0.2, 1.0]);
             gl.icon(ic::MIC, 192.0, 101.0, 42, true, WHITE);
-        } else if self.sfoc == 3 && !self.rail {
-            gl.circle(192.0, 102.0, 36.0, FOC);
-            gl.icon(ic::MIC, 192.0, 101.0, 42, false, BLACK);
         } else {
-            gl.circle(192.0, 102.0, 36.0, SB);
-            gl.icon(ic::MIC, 192.0, 101.0, 42, false, FOC);
+            gl.icon(ic::MIC, 192.0, 101.0, 42, false, ink(FOC, [156.0, 66.0, 72.0, 72.0]));
         }
         // barre : blanche quand elle est sélectionnée (clavier TV : OK l'ouvre)
         let bar_f = self.sfoc == 5 && !self.rail && !self.vlisten;
-        gl.rrect(246.0, 66.0, if results { 630.0 } else { 982.0 }, 72.0, 36.0, if bar_f { FOC } else { SB });
-        let tc = if bar_f { BLACK } else { FOC };
+        let bk = cover_k(hr, [246.0, 66.0, bar_w, 72.0]);
+        let tc = super::mix(FOC, BLACK, bk);
         if self.vlisten {
             let t = if self.vtext.is_empty() { "Parlez maintenant" } else { self.vtext.as_str() };
             gl.text(t, 278.0, 114.0, 36, 2, FOC, 900.0);
         } else if self.sq.is_empty() {
             // micro sélectionné : « Recherche vocale » (appli TV)
             let ph = if self.sfoc == 3 && !self.rail { "Recherche vocale" } else if self.hsearch { "Rechercher dans l'historique" } else { "Rechercher" };
-            gl.text(ph, 278.0, 114.0, 36, 2, if bar_f { [0.4, 0.4, 0.4, 1.0] } else { [0.35, 0.35, 0.35, 1.0] }, 900.0);
+            gl.text(ph, 278.0, 114.0, 36, 2, super::mix([0.35, 0.35, 0.35, 1.0], [0.4, 0.4, 0.4, 1.0], bk), 900.0);
             if bar_f && self.ime_open {
                 gl.rect(280.0, 82.0, 3.0, 42.0, BLACK);
             }
@@ -10486,6 +10531,51 @@ impl St {
         self.aseth.v
     }
 
+    /// Choix d'un réglage (colonne de droite) : boutons, sélection blanche qui glisse d'un choix à l'autre et
+    /// défilement amorti (listes plus longues que l'écran : les choix entrent et sortent en fondu).
+    /// `row(gl, i, y, encre)` dessine le contenu du choix i.
+    fn set_pills(&self, gl: &mut Gl, px: f32, oy: f32, pp: f32, ph: f32, n: usize, vis: usize, first: usize, mut row: impl FnMut(&mut Gl, usize, f32, Rgba)) {
+        let pw = PILL_W;
+        const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
+        let key = self.set_i as u64 + 1;
+        let scroll = self.gsets.get(key, [first as f32 * pp, 0.0, 0.0, 0.0])[0];
+        let a0 = gl.alpha;
+        // fondu des choix qui sortent de la fenêtre visible (défilement)
+        let fade = |y: f32| {
+            let l = y - oy;
+            let out = (-l).max(l - pp * (vis - 1) as f32).max(0.0);
+            (1.0 - out / (pp * 0.7)).clamp(0.0, 1.0)
+        };
+        for i in 0..n {
+            let y = oy + pp * i as f32 - scroll;
+            let f = fade(y);
+            if f > 0.0 {
+                gl.alpha = a0 * f;
+                gl.rrect(px, y, pw, ph, ph / 2.0, OPT);
+            }
+        }
+        let hy = if self.set_in {
+            let y = self.gsetp.get(key, [0.0, oy + pp * self.set_o as f32, 0.0, 0.0])[1] - scroll;
+            gl.alpha = a0 * fade(y);
+            gl.rrect(px, y, pw, ph, ph / 2.0, FOC);
+            Some(y)
+        } else {
+            self.gsetp.reset();
+            None
+        };
+        for i in 0..n {
+            let y = oy + pp * i as f32 - scroll;
+            let f = fade(y);
+            if f <= 0.0 {
+                continue;
+            }
+            gl.alpha = a0 * f;
+            let k = hy.map_or(0.0, |h| (1.0 - (y - h).abs() / pp).clamp(0.0, 1.0));
+            row(gl, i, y, super::mix(FOC, BLACK, k));
+        }
+        gl.alpha = a0;
+    }
+
     /// Colonne de droite des Paramètres : aperçu de la catégorie, ou détail du réglage sélectionné.
     fn draw_set_right(&self, gl: &mut Gl, cx: f32) {
         const OPT: Rgba = [0.2, 0.2, 0.2, 1.0];
@@ -10576,14 +10666,26 @@ impl St {
             SetE::Choice { key, opts, .. } => {
                 let cur = self.pref(key).to_owned();
                 // longues listes (couleurs) : défilement pour garder le choix visé à l'écran, flèches haut / bas
-                // quand des choix sont cachés au-dessus ou au-dessous
+                // quand des choix sont cachés au-dessus ou au-dessous ; sélection qui glisse, défilement amorti
                 let vis = (((1075.0 - oy) / pp) as usize).max(1);
-                let at = if self.set_in { self.set_o } else { opts.iter().position(|o| o.1 == cur).unwrap_or(0) };
+                let ci = opts.iter().position(|o| o.1 == cur).unwrap_or(usize::MAX);
+                let at = if self.set_in { self.set_o } else { ci.min(opts.len().saturating_sub(1)) };
                 let first = if opts.len() > vis { (at + 1).saturating_sub(vis) } else { 0 };
-                for (i, (l, v)) in opts.iter().enumerate().skip(first).take(vis) {
-                    let sw = (*key == "barcolor").then(|| if *v == "yt" { [1.0, 0.0, 0.2, 1.0] } else { bar_rgba(v) });
-                    pill(gl, i - first, l, *v == cur, self.set_in && self.set_o == i, sw);
-                }
+                let key = *key;
+                self.set_pills(gl, px, oy, pp, ph, opts.len(), vis, first, |gl, i, y, c| {
+                    let (l, v) = opts[i];
+                    let mut lx = px + 58.0;
+                    if key == "barcolor" {
+                        let sw = if v == "yt" { [1.0, 0.0, 0.2, 1.0] } else { bar_rgba(v) };
+                        gl.circle(lx + 14.0, y + ph / 2.0, 17.0, [0.0, 0.0, 0.0, 0.5]);
+                        gl.circle(lx + 14.0, y + ph / 2.0, 15.0, sw);
+                        lx += 48.0;
+                    }
+                    gl.text(l, lx, y + ph / 2.0 + 10.0, 30, 1, c, px + pw - 110.0 - lx);
+                    if i == ci {
+                        gl.icon(ic::CHECK, px + pw - 66.0, y + ph / 2.0, 40, false, c);
+                    }
+                });
                 // chevron (haut ou bas) à droite des boutons
                 let chev = |gl: &mut Gl, x: f32, y: f32, up: bool| {
                     let d = if up { -9.0 } else { 9.0 };
@@ -10604,25 +10706,23 @@ impl St {
                 // « Désactivé » puis chaque compte de la TV : avatar + pseudo (comme le bouton de la session web)
                 let accs = self.def_accs();
                 let cur = self.def_sel();
+                let n = accs.len() + 1;
                 let vis = (((1075.0 - oy) / pp) as usize).max(1);
                 let at = if self.set_in { self.set_o } else { cur };
-                let first = if accs.len() + 1 > vis { (at + 1).saturating_sub(vis) } else { 0 };
-                for i in (first..accs.len() + 1).take(vis) {
-                    let foc = self.set_in && self.set_o == i;
-                    if i == 0 {
-                        pill(gl, 0, "Désactivé", cur == 0, foc, None);
-                        continue;
+                let first = if n > vis { (at + 1).saturating_sub(vis) } else { 0 };
+                self.set_pills(gl, px, oy, pp, ph, n, vis, first, |gl, i, y, c| {
+                    let mut lx = px + 58.0;
+                    let name = if i == 0 { "Désactivé" } else { accs[i - 1].2.as_str() };
+                    if i > 0 {
+                        let a = &accs[i - 1];
+                        self.avatar(gl, &a.1, &a.2, px + 40.0, y + ph / 2.0 - 26.0, 52.0);
+                        lx = px + 110.0;
                     }
-                    let a = &accs[i - 1];
-                    let y = oy + pp * (i - first) as f32;
-                    gl.rrect(px, y, pw, ph, ph / 2.0, if foc { FOC } else { OPT });
-                    let c = if foc { BLACK } else { FOC };
-                    self.avatar(gl, &a.1, &a.2, px + 40.0, y + ph / 2.0 - 26.0, 52.0);
-                    gl.text(&a.2, px + 110.0, y + ph / 2.0 + 10.0, 30, 1, c, pw - 220.0);
-                    if cur == i {
+                    gl.text(name, lx, y + ph / 2.0 + 10.0, 30, 1, c, px + pw - 110.0 - lx);
+                    if i == cur {
                         gl.icon(ic::CHECK, px + pw - 66.0, y + ph / 2.0, 40, false, c);
                     }
-                }
+                });
             }
             SetE::Action { id: 8, button, .. } => match &self.sed {
                 Some(e) => self.draw_sed(gl, e, cx, oy),

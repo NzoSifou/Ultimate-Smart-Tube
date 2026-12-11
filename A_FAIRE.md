@@ -170,6 +170,11 @@ sections.
   vidéo et leurs sous-listes (défilement amorti aussi), et entre les boutons du lecteur, par groupe (chaîne /
   description / abonnement, précédente / lecture / suivante, j'aime… enregistrer, sous-titres / paramètres) ; cases
   à cocher animées (la case se remplit, la coche se trace ; décochée : la case se vide).
+  12 déc. : un seul glissement sur toute la rangée du lecteur (d'un groupe à l'autre aussi) ; glissement ajouté aux
+  choix des Paramètres de l'appli (défilement amorti et fondu des choix cachés, compte par défaut compris) et à la
+  page Recherche (micro, barre, historique et suggestions, clavier, bouton retour).
+- [ ] Glissement, autres endroits possibles (à proposer) : menu de l'appui long, colonne de droite du lecteur
+  (chaîne / description / commentaires), écran de fin (cartes), « Qui regarde ? », fenêtres de confirmation.
 - [ ] **Touches 0 à 9 pendant la lecture (11 déc.) — À VALIDER** : comme youtube.com, 0 début, 1 à 9 : 10 % à 90 %
   de la vidéo (rien sur un direct) ; en pause, la vidéo reste en pause.
 - [ ] **Menu de l'appui long (11 déc.) — À VALIDER** : Short : miniature verticale centrée 234×342, titre et chaîne
