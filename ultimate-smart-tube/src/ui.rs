@@ -1004,6 +1004,52 @@ impl Anim {
     }
 }
 
+/// Fond de sélection qui glisse d'un élément à l'autre (comme celui du menu), animé pendant le dessin :
+/// rectangle (x, y, l, h) qui rejoint sa cible ; posé sans glisser quand `key` change (autre groupe, autre liste)
+/// ou après un moment sans être dessiné (commandes réaffichées).
+#[derive(Default)]
+pub(crate) struct Glide {
+    r: std::cell::Cell<[f32; 4]>,
+    key: std::cell::Cell<u64>,
+    at: std::cell::Cell<Option<Instant>>,
+    moving: std::cell::Cell<bool>,
+}
+
+impl Glide {
+    pub(crate) fn get(&self, key: u64, to: [f32; 4]) -> [f32; 4] {
+        let now = Instant::now();
+        let dt = self.at.get().map(|t| now.duration_since(t).as_secs_f32());
+        self.at.set(Some(now));
+        if self.key.get() != key || dt.is_none_or(|d| d > 0.15) {
+            self.key.set(key);
+            self.r.set(to);
+            self.moving.set(false);
+            return to;
+        }
+        let k = 1.0 - (-dt.unwrap_or(0.0) / TAU).exp();
+        let mut r = self.r.get();
+        let mut far = false;
+        for i in 0..4 {
+            r[i] += (to[i] - r[i]) * k;
+            far |= (to[i] - r[i]).abs() > 0.4;
+        }
+        if !far {
+            r = to;
+        }
+        self.r.set(r);
+        self.moving.set(far);
+        r
+    }
+    /// Plus de sélection : la prochaine se pose sans glisser.
+    pub(crate) fn reset(&self) {
+        self.key.set(u64::MAX);
+    }
+    /// Glissement en cours (et dessiné il y a peu : rien ne tourne à vide quand l'élément est masqué).
+    fn busy(&self) -> bool {
+        self.moving.get() && self.at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(200))
+    }
+}
+
 struct Playing {
     title: String,
     meta: String,
@@ -1127,6 +1173,12 @@ struct St {
     cast_at: Option<(String, i64)>,
     cast_sig: (String, i32),
     cast_up: String,
+    /// glissements : boutons du lecteur, sélection et défilement des réglages de la vidéo ; coches animées
+    gbtn: Glide,
+    gsheet: Glide,
+    gsscr: Glide,
+    chk: std::cell::RefCell<HashMap<String, (bool, Instant)>>,
+    chk_at: std::cell::Cell<Option<Instant>>,
     /// compte par défaut choisi (Paramètres) : Retour sur le menu ferme l'appli au lieu d'ouvrir « Qui regarde ? »
     def_on: bool,
     /// dernier état de lecture envoyé au serveur pour Home Assistant (vidéo, état)
@@ -1645,6 +1697,7 @@ impl St {
             any |= a.step(dt, 0.002);
         }
         any |= self.acct_anim.is_some_and(|t| t.elapsed() < Duration::from_millis(900));
+        any |= self.gbtn.busy() | self.gsheet.busy() | self.gsscr.busy() | self.chk_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(yt::CHK_MS + 40));
         // Shorts : contour qui passe au gris après 3 s ; menu ouvert : pause dès la première image
         if self.reel && self.playing.is_some() {
             let t = self.rfoc_at.elapsed();
@@ -3550,6 +3603,11 @@ fn new_st(c: Cfg) -> St {
         cast_at: None,
         cast_sig: (String::new(), -9),
         cast_up: String::new(),
+        gbtn: Glide::default(),
+        gsheet: Glide::default(),
+        gsscr: Glide::default(),
+        chk: Default::default(),
+        chk_at: Default::default(),
         def_on: default_profile(&c).is_some(),
         ha_sig: (String::new(), -1),
         cast_sent: now,

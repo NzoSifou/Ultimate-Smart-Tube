@@ -10,6 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Index des boutons du lecteur (0 = barre de progression).
+/// Durée de l'animation des coches (ms).
+pub const CHK_MS: u64 = 320;
 pub const B_CHAN: usize = 1;
 pub const B_DESC: usize = 2;
 pub const B_SUB: usize = 3;
@@ -3134,34 +3136,6 @@ impl St {
         gl.rect(x + r * 0.6, y, w - r * 1.2, 1.0, [1.0, 1.0, 1.0, 0.10]);
     }
 
-    /// Bouton rond : verre, ou blanc avec icône noire quand il est sélectionné. Renvoie la couleur de l'icône.
-    fn round_btn(gl: &mut Gl, x: f32, y: f32, r: f32, foc: bool) -> Rgba {
-        if foc {
-            gl.circle(x, y, r, WHITE);
-            BLACK
-        } else {
-            Self::glass(gl, x - r, y - r, 2.0 * r, 2.0 * r, r);
-            WHITE
-        }
-    }
-
-    /// Pastille texte (Description, S'abonner…), icône facultative à gauche. Renvoie sa largeur.
-    fn pill(gl: &mut Gl, x: f32, y: f32, s: &str, icon: Option<u32>, foc: bool) -> f32 {
-        let iw = if icon.is_some() { 40.0 } else { 0.0 };
-        let w = gl.measure(s, 26, 1) + 72.0 + iw;
-        if foc {
-            gl.rrect(x, y - 36.0, w, 72.0, 36.0, WHITE);
-        } else {
-            Self::glass(gl, x, y - 36.0, w, 72.0, 36.0);
-        }
-        let c = if foc { BLACK } else { WHITE };
-        if let Some(ic) = icon {
-            gl.icon(ic, x + 36.0 + 15.0, y, 30, false, c);
-        }
-        gl.text(s, x + 36.0 + iw, y + 9.0, 26, 1, c, w);
-        w
-    }
-
     /// Rangée de boutons du lecteur, mesurée sur l'appli YouTube TV (1920×1080) :
     /// avatar 54 px dans un cercle de 72, pastilles de 72 px de haut, lecture r=48 au centre,
     /// actions groupées dans des pastilles de verre (cases de 72 px) alignées à droite sur 1824.
@@ -3169,37 +3143,6 @@ impl St {
         use crate::ic;
         let (cy, f) = (789.0, self.ov_focus);
         let info = self.info.as_ref();
-        // chaîne (avatar)
-        let x = 132.0;
-        if f == B_CHAN {
-            gl.circle(x, cy, 36.0, WHITE);
-        } else {
-            Self::glass(gl, x - 36.0, cy - 36.0, 72.0, 72.0, 36.0);
-        }
-        match info.and_then(|i| self.avatars.get(&i.ch)) {
-            Some(&t) => gl.rimage(t, x - 27.0, cy - 27.0, 54.0, 54.0, 27.0, 1.0),
-            None => {
-                gl.circle(x, cy, 27.0, [0.3, 0.3, 0.3, 1.0]);
-            }
-        }
-        // description, abonnement
-        let w = Self::pill(gl, 180.0, cy, "Description", None, f == B_DESC);
-        let subbed = info.is_some_and(|i| i.subbed);
-        if info.is_some_and(|i| i.own) {
-        } else if subbed {
-            Self::pill(gl, 180.0 + w + 12.0, cy, "Abonné", Some(ic::NOTIFICATIONS), f == B_SUB);
-        } else {
-            Self::pill(gl, 180.0 + w + 12.0, cy, "S’abonner", None, f == B_SUB);
-        }
-        // précédente, lecture/pause, suivante
-        let cx = 960.0;
-        let c = Self::round_btn(gl, cx - 102.0, cy, 36.0, f == B_PREV);
-        gl.icon(ic::SKIP_PREVIOUS, cx - 102.0, cy, 52, true, c);
-        let c = Self::round_btn(gl, cx + 102.0, cy, 36.0, f == B_NEXT);
-        gl.icon(ic::SKIP_NEXT, cx + 102.0, cy, 52, true, c);
-        let c = Self::round_btn(gl, cx, cy, 48.0, f == PLAY);
-        gl.icon(if self.paused { ic::PLAY_ARROW } else { ic::PAUSE }, cx, cy, 50, true, c);
-        // actions : j'aime, je n'aime pas, commentaires, enregistrer | sous-titres, paramètres
         let r = info.map_or("", |i| i.rating.as_str());
         // direct : « Chat en direct » (bulle pleine quand le chat est affiché) à la place des commentaires
         let live = self.playing.as_ref().is_some_and(|p| p.live);
@@ -3212,22 +3155,91 @@ impl St {
         let audio_ok = self.av_kind().0 || self.av_kind().1;
         let g1: &[(usize, u32, bool)] = if audio_ok { groups[1] } else { &groups[1][..2] };
         let groups = [groups[0], g1];
+        // emplacements : (bouton, groupe, rectangle) ; groupes : 0 chaîne / description / abonnement,
+        // 1 précédente / lecture / suivante, 2 et 3 les actions à droite
+        let subbed = info.is_some_and(|i| i.subbed);
+        let own = info.is_some_and(|i| i.own);
+        let (sl, sic) = if subbed { ("Abonné", Some(ic::NOTIFICATIONS)) } else { ("S’abonner", None) };
+        let wd = gl.measure("Description", 26, 1) + 72.0;
+        let ws = gl.measure(sl, 26, 1) + 72.0 + if sic.is_some() { 40.0 } else { 0.0 };
+        let mut slots: Vec<(usize, u64, [f32; 4])> = vec![(B_CHAN, 0, [96.0, cy - 36.0, 72.0, 72.0]), (B_DESC, 0, [180.0, cy - 36.0, wd, 72.0])];
+        if !own {
+            slots.push((B_SUB, 0, [192.0 + wd, cy - 36.0, ws, 72.0]));
+        }
+        slots.push((B_PREV, 1, [822.0, cy - 36.0, 72.0, 72.0]));
+        slots.push((PLAY, 1, [912.0, cy - 48.0, 96.0, 96.0]));
+        slots.push((B_NEXT, 1, [1026.0, cy - 36.0, 72.0, 72.0]));
+        let mut glass_r: Vec<[f32; 4]> = Vec::new();
         let mut right = 1824.0;
-        for g in groups.iter().rev() {
+        for (gi, g) in groups.iter().enumerate().rev() {
             let gw = 72.0 * g.len() as f32;
             let x0 = right - gw;
-            Self::glass(gl, x0, cy - 36.0, gw, 72.0, 36.0);
-            for (k, &(b, icon, on)) in g.iter().enumerate() {
-                let bx = x0 + 36.0 + 72.0 * k as f32;
-                let c = if f == b {
-                    gl.circle(bx, cy, 36.0, WHITE);
-                    BLACK
-                } else {
-                    WHITE
-                };
-                gl.icon(icon, bx, cy, 36, on, c);
+            glass_r.push([x0, cy - 36.0, gw, 72.0]);
+            for (k, &(b, ..)) in g.iter().enumerate() {
+                slots.push((b, 2 + gi as u64, [x0 + 72.0 * k as f32, cy - 36.0, 72.0, 72.0]));
             }
             right = x0 - 12.0;
+        }
+        // fond de verre : boutons seuls (gauche, milieu) ou pastille par groupe (droite)
+        for &(_, g, q) in &slots {
+            if g < 2 {
+                Self::glass(gl, q[0], q[1], q[2], q[3], q[3] / 2.0);
+            }
+        }
+        for q in &glass_r {
+            Self::glass(gl, q[0], q[1], q[2], q[3], 36.0);
+        }
+        // sélection blanche qui glisse d'un bouton à l'autre dans un même groupe (taille et forme suivent)
+        let hl = match slots.iter().find(|s| s.0 == f) {
+            Some(&(_, g, q)) => Some(self.gbtn.get(g + 1, q)),
+            None => {
+                self.gbtn.reset();
+                None
+            }
+        };
+        if let Some(h) = hl {
+            gl.rrect(h[0], h[1], h[2], h[3], h[3] / 2.0, WHITE);
+        }
+        // part du bouton sous la sélection : encre blanche → noire
+        let ink = |q: [f32; 4]| -> Rgba {
+            let Some(h) = hl else { return WHITE };
+            let ix = (h[0] + h[2]).min(q[0] + q[2]) - h[0].max(q[0]);
+            let iy = (h[1] + h[3]).min(q[1] + q[3]) - h[1].max(q[1]);
+            let k = if iy <= 0.0 { 0.0 } else { (ix / q[2].min(h[2])).clamp(0.0, 1.0) };
+            super::mix(WHITE, BLACK, k)
+        };
+        let at = |b: usize| slots.iter().find(|s| s.0 == b).map(|s| s.2);
+        // chaîne (avatar)
+        match info.and_then(|i| self.avatars.get(&i.ch)) {
+            Some(&t) => gl.rimage(t, 132.0 - 27.0, cy - 27.0, 54.0, 54.0, 27.0, 1.0),
+            None => gl.circle(132.0, cy, 27.0, [0.3, 0.3, 0.3, 1.0]),
+        }
+        // description, abonnement
+        if let Some(q) = at(B_DESC) {
+            gl.text("Description", q[0] + 36.0, cy + 9.0, 26, 1, ink(q), q[2]);
+        }
+        if let Some(q) = at(B_SUB) {
+            let c = ink(q);
+            let mut tx = q[0] + 36.0;
+            if let Some(i) = sic {
+                gl.icon(i, q[0] + 51.0, cy, 30, false, c);
+                tx += 40.0;
+            }
+            gl.text(sl, tx, cy + 9.0, 26, 1, c, q[2]);
+        }
+        // précédente, lecture/pause, suivante
+        for (b, icon, px) in [(B_PREV, ic::SKIP_PREVIOUS, 52), (B_NEXT, ic::SKIP_NEXT, 52), (PLAY, if self.paused { ic::PLAY_ARROW } else { ic::PAUSE }, 50)] {
+            if let Some(q) = at(b) {
+                gl.icon(icon, q[0] + q[2] / 2.0, cy, px, true, ink(q));
+            }
+        }
+        // actions : j'aime, je n'aime pas, commentaires, enregistrer | sous-titres, paramètres
+        for g in groups.iter() {
+            for &(b, icon, on) in g.iter() {
+                if let Some(q) = at(b) {
+                    gl.icon(icon, q[0] + 36.0, cy, 36, on, ink(q));
+                }
+            }
         }
         // libellé du bouton sélectionné (infobulle)
         let label = match f {
@@ -11115,15 +11127,28 @@ impl St {
         const DARK: Rgba = [0.059, 0.059, 0.059, 1.0];
         let (cx, cw, ch, step) = (1254.0, 612.0, 96.0, 108.0);
         let sel = self.sheet_i.min(items.len().saturating_sub(1));
-        let scroll = (120.0 + step * sel as f32 + ch - 1043.0).max(0.0);
+        // sélection qui glisse d'une ligne à l'autre (comme le menu) et défilement amorti ; posés à l'ouverture
+        // de chaque liste (Paramètres, Sous-titres, Audio…)
+        let key = self.sheet as u64 + 1;
+        let scroll = self.gsscr.get(key, [(120.0 + step * sel as f32 + ch - 1043.0).max(0.0), 0.0, 0.0, 0.0])[0];
+        let hy = self.gsheet.get(key, [cx, 120.0 + step * sel as f32, cw, ch])[1] - scroll;
+        // part de la ligne sous la sélection (0 à 1) : couleurs fondues pendant le glissement
+        let cover = |y: f32| (1.0 - (y - hy).abs() / step).clamp(0.0, 1.0);
+        for (i, (_, _, _, _)) in items.iter().enumerate() {
+            let y = 120.0 + step * i as f32 - scroll;
+            if y + ch < 120.0 || y > 1080.0 {
+                continue;
+            }
+            gl.rrect(cx, y, cw, ch, 16.0, CARD);
+        }
+        gl.rrect(cx, hy, cw, ch, 16.0, SEL);
         for (i, (icon, t, v, right)) in items.iter().enumerate() {
             let y = 120.0 + step * i as f32 - scroll;
             if y + ch < 120.0 || y > 1080.0 {
                 continue;
             }
-            let foc = i == sel;
-            gl.rrect(cx, y, cw, ch, 16.0, if foc { SEL } else { CARD });
-            let fg = if foc { DARK } else { FOC };
+            let k = cover(y);
+            let fg = super::mix(FOC, DARK, k);
             // « Enregistrer la vidéo » : vignette 71×40 de la playlist devant le nom (mesuré)
             let th = if self.sheet == 12 { self.spls_th.get(i).filter(|u| !u.is_empty()) } else { None };
             let tx = if icon.is_some() { 1350.0 } else if self.sheet == 12 && !self.spls.is_empty() { 1354.0 } else { 1290.0 };
@@ -11137,16 +11162,28 @@ impl St {
                 gl.text(t, tx, y + 58.0, 30, 1, fg, 1780.0 - tx);
             } else {
                 gl.text(t, tx, y + 43.0, 30, 1, fg, 1780.0 - tx);
-                gl.text(v, tx, y + 76.0, 22, 0, if foc { [0.38, 0.38, 0.38, 1.0] } else { [0.745, 0.745, 0.745, 1.0] }, 1780.0 - tx);
+                gl.text(v, tx, y + 76.0, 22, 0, super::mix([0.745, 0.745, 0.745, 1.0], [0.38, 0.38, 0.38, 1.0], k), 1780.0 - tx);
             }
             match right {
                 1 => gl.icon(ic::CHEVRON_RIGHT, 1825.0, y + 48.0, 36, false, fg),
                 2 | 3 => {
-                    gl.rrect(1810.0, y + 33.0, 28.0, 29.0, 3.0, fg);
-                    if *right == 2 {
-                        gl.rrect(1813.0, y + 36.0, 22.0, 23.0, 1.0, if foc { SEL } else { super::mix(bgc, [1.0, 1.0, 1.0, 1.0], 0.1) });
-                    } else {
-                        gl.icon(ic::CHECK, 1824.0, y + 47.5, 26, false, if foc { SEL } else { super::mix(bgc, [1.0, 1.0, 1.0, 1.0], 0.1) });
+                    // case : se remplit puis la coche se trace (décochée : l'inverse)
+                    let on = *right == 3;
+                    let p = self.chk_anim(&format!("{}:{t}", self.sheet), on);
+                    let hole = super::mix(super::mix(bgc, [1.0, 1.0, 1.0, 1.0], 0.1), SEL, k);
+                    let e = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3);
+                    // remplissage (0 vide, 1 plein) et tracé de la coche (0 à 1)
+                    let (fill, draw) = if on { (e(p / 0.45), e((p - 0.3) / 0.7)) } else { (1.0 - e(p / 0.6), 0.0) };
+                    let pop = 1.0 + 0.12 * (std::f32::consts::PI * p).sin() * (p < 1.0) as u8 as f32;
+                    let (bx, by, bw, bh) = (1824.0 - 14.0 * pop, y + 47.5 - 14.5 * pop, 28.0 * pop, 29.0 * pop);
+                    gl.rrect(bx, by, bw, bh, 3.0, fg);
+                    let iw = (bw - 6.0) * (1.0 - fill);
+                    let ih = (bh - 6.0) * (1.0 - fill);
+                    if iw > 0.5 {
+                        gl.rrect(1824.0 - iw / 2.0, y + 47.5 - ih / 2.0, iw, ih, 1.0, hole);
+                    }
+                    if draw > 0.0 {
+                        Self::check_stroke(gl, 1824.0, y + 47.5, pop, draw, hole);
                     }
                 }
                 4 => gl.icon(ic::CHECK, 1824.0, y + 48.0, 36, false, fg),
@@ -11159,6 +11196,41 @@ impl St {
         gl.rect(1240.0, 0.0, 680.0, 120.0, bgc);
         gl.text(title, 1255.0, 71.0, 36, 2, FOC, 620.0);
         gl.alpha = a;
+    }
+
+    /// Coche animée : avancement (0 à 1) depuis le dernier changement de la case `key` (1 : posée).
+    fn chk_anim(&self, key: &str, on: bool) -> f32 {
+        let mut m = self.chk.borrow_mut();
+        let now = Instant::now();
+        let e = m.entry(key.to_owned()).or_insert((on, now - Duration::from_secs(5)));
+        if e.0 != on {
+            *e = (on, now);
+            self.chk_at.set(Some(now));
+        }
+        (e.1.elapsed().as_millis() as f32 / CHK_MS as f32).min(1.0)
+    }
+
+    /// Coche tracée (deux traits, le court puis le long) dans une case centrée sur (x, y) ; `t` : part tracée.
+    fn check_stroke(gl: &mut Gl, x: f32, y: f32, s: f32, t: f32, c: Rgba) {
+        let a = (x - 8.0 * s, y + 0.5 * s);
+        let b = (x - 2.5 * s, y + 6.0 * s);
+        let d = (x + 8.5 * s, y - 6.5 * s);
+        let (l1, l2) = (((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt(), ((d.0 - b.0).powi(2) + (d.1 - b.1).powi(2)).sqrt());
+        let mut rest = t * (l1 + l2);
+        let w = 3.6 * s;
+        let lerp = |p: (f32, f32), q: (f32, f32), k: f32| (p.0 + (q.0 - p.0) * k, p.1 + (q.1 - p.1) * k);
+        let e1 = lerp(a, b, (rest / l1).min(1.0));
+        gl.line(a, e1, w, c);
+        gl.circle(a.0, a.1, w / 2.0, c);
+        rest -= l1;
+        if rest > 0.0 {
+            gl.circle(b.0, b.1, w / 2.0, c);
+            let e2 = lerp(b, d, (rest / l2).min(1.0));
+            gl.line(b, e2, w, c);
+            gl.circle(e2.0, e2.1, w / 2.0, c);
+        } else {
+            gl.circle(e1.0, e1.1, w / 2.0, c);
+        }
     }
 
     pub(super) fn open_menu(&mut self, id: &str, title: &str, sub: &str, short: bool) {
