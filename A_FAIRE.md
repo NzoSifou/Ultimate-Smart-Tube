@@ -40,6 +40,18 @@ Ce qu'il fait comme écran (« LOUNGE_SCREEN ») :
   est probablement grisé par le téléphone pour tout écran. À vérifier avec l'APK du téléphone si besoin.
 - [x] Fait le 9 déc., **à tester** : boucle comme l'appli officielle (onLoopModeChanged avec LOOP_MODE_ONE au lieu de
   LOOP_MODE_SINGLE, getLoopMode, setLoopMode), receiverStatus, sourdine annoncée (muted).
+- [x] 11 déc. : retour de l'utilisateur : boucle, qualité et volume stable toujours grisés (sous-titres OK).
+- **Analyse de l'APK YouTube du téléphone (21.49.127, désassemblé avec dexdump du SDK) : ces options ne dépendent
+  pas de l'écran.**
+  - Boucle : le téléphone ne traite onPlaylistModeChanged (loopEnabled) que si un indicateur de sa configuration
+    est vrai ; cet indicateur vient d'une configuration envoyée par les serveurs de YouTube (protobuf, réglage
+    d'expérience du compte / de l'appli), pas de l'écran. onLoopModeChanged est lu puis ignoré.
+  - Qualité : le téléphone ne connaît aucun message de qualité pour ce cast (ni onVideoQualityChanged ni
+    setVideoQuality dans sa liste de messages) : jamais proposée pour un écran « Lounge ».
+  - Volume stable : réglage local du lecteur du téléphone, aucun message du cast.
+  - Capacités de l'écran vérifiées par le téléphone : seulement dpa, mic, ntb, vsp, ads.
+- [ ] **Test décisif par l'utilisateur** : caster sur l'appli YouTube officielle de la Xiaomi et regarder si boucle,
+  qualité et volume stable sont aussi grisés. Si oui : rien à faire de notre côté (limite de YouTube).
 - [ ] Ensuite, selon le test : qualité (setVideoQuality, et pourquoi le téléphone la grise), piste audio
   (onAudioTrackListChanged), nowAutoplaying / dismissAutoplay (fin de vidéo), APK du téléphone si des options
   restent grisées (ce que le téléphone attend pour les activer).
