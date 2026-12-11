@@ -158,7 +158,9 @@ pub fn play_urls(v: String, a: String) {
 
 /// Avance / recule : reprise au fragment indexé le plus proche avant `t_ms`. false si la vidéo n'est pas indexée (direct).
 pub fn play_seek(t_ms: i64) -> bool {
-    let Some(j) = play::jumps(t_ms.max(0) * 1000) else { return false };
+    // + 999 µs : la position arrive en ms, arrondie vers le bas ; une image clé à 77,6776 s demandée à 77 677 ms
+    // tombait avant la clé : saut au fragment précédent, 3 à 4 s décodées pour rien à chaque reprise
+    let Some(j) = play::jumps(t_ms.max(0) * 1000 + 999) else { return false };
     let Some((v, a)) = CUR.lock().unwrap().clone() else { return false };
     l!("recherche à {:.1} s", t_ms as f64 / 1000.0);
     play::SKIP_US.store(t_ms.max(0) * 1000, Relaxed);

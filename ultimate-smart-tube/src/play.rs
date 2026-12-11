@@ -825,7 +825,11 @@ impl Dm {
 unsafe fn codec(mime: &str, w: i32, h: i32, csd: &[&[u8]], audio: (i32, i32), win: *mut ANativeWindow, sid: i32, col: i32) -> Option<*mut AMediaCodec> {
     unsafe {
         let mc = CString::new(mime).unwrap();
-        let c = AMediaCodec_createDecoderByType(mc.as_ptr());
+        let t0 = now_ns();
+        // décodeur vidéo créé d'avance pendant l'aperçu (seulement créé : configuré ici, sur la vraie surface)
+        let pre = if w > 0 && !win.is_null() { take_created(mime, w, h) } else { None };
+        let was_pre = pre.is_some();
+        let c = pre.unwrap_or_else(|| AMediaCodec_createDecoderByType(mc.as_ptr()));
         if c.is_null() {
             l!("pas de décodeur pour {mime}");
             return None;
@@ -863,9 +867,15 @@ unsafe fn codec(mime: &str, w: i32, h: i32, csd: &[&[u8]], audio: (i32, i32), wi
             let k = CString::new(format!("csd-{i}")).unwrap();
             AMediaFormat_setBuffer(f, k.as_ptr(), d.as_ptr() as _, d.len());
         }
+        let t1 = now_ns();
         let r = AMediaCodec_configure(c, f, win, null_mut(), 0);
         AMediaFormat_delete(f);
-        if r != 0 || AMediaCodec_start(c) != 0 {
+        let t2 = now_ns();
+        let st = if r == 0 { AMediaCodec_start(c) } else { 0 };
+        if w > 0 {
+            l!("décodeur {mime} {w}x{h} : création {} ms{}, configuration {} ms, démarrage {} ms", (t1 - t0) / 1_000_000, if was_pre { " (créé d'avance)" } else { "" }, (t2 - t1) / 1_000_000, (now_ns() - t2) / 1_000_000);
+        }
+        if r != 0 || st != 0 {
             l!("configure/start {mime} échoue {r}");
             AMediaCodec_delete(c);
             return None;
@@ -967,6 +977,38 @@ fn vopen(p: &Arc<Pipe>, mp4: bool) -> Option<(Src, Dm, &'static str, i32, i32, V
 /// Décodeur vidéo préparé d'avance (focus sur une miniature) : (mime, largeur, hauteur, décodeur, lecteur d'images
 /// factice sur lequel il est branché). Il ne prend pas la surface vidéo : l'aperçu (qui l'occupe) ne le détruit plus,
 /// et au clic il y est rebranché (setOutputSurface) au lieu d'être créé (~200 ms en AV1 4K).
+/// Décodeur vidéo seulement créé (ni configuré ni démarré) pendant l'aperçu : (type, décodeur).
+/// Gardé pour la vidéo prévue (taille) : l'aperçu, plus petit, ne le prend pas.
+static CREATED: Mutex<Option<(String, i32, i32, usize)>> = Mutex::new(None);
+
+fn take_created(mime: &str, w: i32, h: i32) -> Option<*mut AMediaCodec> {
+    let mut g = CREATED.lock().unwrap();
+    if g.as_ref().is_some_and(|x| x.0 == mime && x.1 == w && x.2 == h) {
+        return g.take().map(|x| x.3 as *mut AMediaCodec);
+    }
+    None
+}
+
+/// Crée d'avance le décodeur du type `mime` (la création du composant ne touche pas à la surface ni aux tampons :
+/// sans le défaut du décodeur démarré sur une surface factice puis rebranché).
+fn pre_create(mime: &str, w: i32, h: i32) {
+    let mut g = CREATED.lock().unwrap();
+    if let Some(x) = g.as_mut().filter(|x| x.0 == mime) {
+        (x.1, x.2) = (w, h);
+        return;
+    }
+    if let Some((.., c)) = g.take() {
+        std::thread::spawn(move || unsafe { AMediaCodec_delete(c as _) });
+    }
+    let mc = CString::new(mime).unwrap();
+    let t = now_ns();
+    let c = unsafe { AMediaCodec_createDecoderByType(mc.as_ptr()) };
+    if !c.is_null() {
+        l!("décodeur {mime} créé d'avance en {} ms", (now_ns() - t) / 1_000_000);
+        *g = Some((mime.to_owned(), w, h, c as usize));
+    }
+}
+
 static WARM: Mutex<Option<(String, i32, i32, usize, usize)>> = Mutex::new(None);
 /// HDR de la vidéo à lire (0 SDR, 1 PQ, 2 HLG) : transmis au décodeur, qui bascule l'écran en HDR.
 pub static VCOLOR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
@@ -1014,6 +1056,9 @@ pub fn warm(mime: &str, w: i32, h: i32, col: i32, _win: usize) {
     // désactivé : sur la Xiaomi (AV1 4K60), un décodeur démarré sur la surface factice puis rebranché sur la vraie
     // surface ralentit puis cesse de sortir des images (image figée, le son continue) ; lancé directement, le même
     // flux tient 60 img/s. Piste à reprendre sans ce défaut (A_FAIRE)
+    if w > 0 {
+        pre_create(mime, w, h);
+    }
     if WARM_OFF || mime == "video/avc" || w <= 0 {
         return;
     }

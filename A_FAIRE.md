@@ -171,6 +171,10 @@ sections.
   Essayé sans succès : lecteur factice avec l'usage affichage (0x900), 4 images au lieu de 2. Pistes : préparer
   seulement le flux et l'en-tête, ou créer le décodeur (sans le configurer) pendant l'aperçu. NOTES.md : toujours
   sans en parler.
+- [ ] **Démarrage plus rapide sans gel (11 déc.) — À VALIDER** : pendant l'aperçu, le décodeur de la vidéo est
+  seulement créé d'avance (~130 ms gagnés), puis configuré directement sur le vrai écran (pas de surface factice :
+  pas de gel). Reprise : l'image clé était manquée d'une fraction de ms (position arrondie à la ms), d'où 3 à 4 s
+  décodées pour rien à chaque reprise ou avance (1,7 à 3,7 s de démarrage) : maintenant 0 image sautée, ~0,45 s.
 - [ ] **Lecture robuste (11 déc.) — À VALIDER** : décodeur en retard en cours de lecture (6 images de suite à plus
   de 150 ms) : rattrapage (horloge gelée le temps qu'il revienne) au lieu de jeter toutes les images ; pendant une
   pause, le fil du son ne tourne plus à vide (un cœur entier occupé avant). Journal « perf » : durée de la fenêtre et,
