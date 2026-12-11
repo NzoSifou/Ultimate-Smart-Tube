@@ -158,10 +158,13 @@ sections.
   Serveur : /v1/ha/tvs (attente longue) et /v1/ha/cmd, clé ha_key (panneau : « Home Assistant : clé »). Webhook retiré.
   À faire par l'utilisateur : Marketplace → dépôt personnalisé (intégration) → installer → ajouter l'intégration (adresse
   http://192.168.1.124:47820 + clé) ; dire si les lecteurs et les commandes marchent.
-- [ ] **Artefacts noir et blanc en haut de l'image (signalés le 9 déc., 2-3 vidéos) — À VALIDER** : soupçon : le
-  décodeur préparé d'avance pendant l'aperçu (lecteur factice 16×16 puis setOutputSurface, commit b191662). Désactivé
-  (WARM_OFF dans play.rs, lancement ~260 -> ~400 ms). Si les artefacts ne reviennent plus : chercher à le garder sans
-  bug (lecteur factice à la taille de la vidéo, usage différent) ; s'ils reviennent : le réactiver et chercher ailleurs.
+- [ ] **Artefacts noir et blanc en haut de l'image (signalés le 9 déc., rares)** : confirmé par l'utilisateur (12 déc.) :
+  plus vus après la désactivation du décodeur préparé d'avance pendant l'aperçu (lecteur factice 16×16 puis
+  setOutputSurface, commit b191662). RÉACTIVÉ le 12 déc. à sa demande (lancement ~260 ms au lieu de ~400 : le gain
+  compte plus que ce bug rare, limité au haut de l'image, corrigé en ressortant de la vidéo). À faire : le garder sans
+  bug (lecteur factice à la taille de la vidéo, autre usage, flush avant setOutputSurface…). NE PAS en parler dans le
+  changelog : à la prochaine release, écrire NOTES.md à la main sans les commits 4ca4557 et 4955d87 (ils parlent de
+  ces artefacts et seraient repris dans le changelog automatique).
 - [ ] **Compte par défaut (11 déc.) — À VALIDER** : Paramètres > Compte et historique > Compte par défaut
   (« Désactivé », puis chaque compte avec avatar et pseudo) ; au lancement, ce compte s'ouvre sans « Qui regarde ? »
   (ignoré si le compte est verrouillé par un code, supprimé ou déconnecté). Choix propre à la TV (fichier default.txt).
@@ -179,6 +182,9 @@ sections.
   glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
   suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
   rien à faire glisser.
+- [ ] **Menus déroulants (12 déc.) — À VALIDER** : à l'ouverture, la sélection se pose sur le choix (plus de
+  glissement depuis le bouton) ; glissement gardé d'un choix à l'autre (passages, couleurs, administration, filtre de
+  l'historique).
 - [ ] **Glissements retirés (12 déc.) — À VALIDER** : « Qui regarde ? » : plus de glissement entre la rangée des
   comptes et les boutons (roue, invité) ; gardé d'un compte à l'autre (et « Ajouter un compte ») et de la roue à
   l'invité. Plus de glissement entre les boutons du haut et les vidéos (accueil, catégories, historique, recherche) ;

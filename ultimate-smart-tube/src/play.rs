@@ -1006,14 +1006,12 @@ fn free_warm(c: usize, r: usize) {
     });
 }
 
-const WARM_OFF: bool = true;
-
 /// Prépare le décodeur vidéo (créé, configuré sur une surface factice, démarré) pour la vidéo sélectionnée.
 /// H.264 exclu : sa configuration (SPS/PPS) n'existe que dans le fichier.
 pub fn warm(mime: &str, w: i32, h: i32, col: i32, _win: usize) {
-    // DÉSACTIVÉ (9 déc.) : artefacts noir et blanc mouvants en haut de l'image signalés depuis ce rebranchement
-    // (décodeur configuré sur un lecteur factice 16×16 GPU puis setOutputSurface) ; à réactiver si ce n'était pas lui
-    if WARM_OFF || mime == "video/avc" || w <= 0 {
+    // réactivé le 12 déc. (lancement plus rapide) ; soupçonné de rares artefacts en haut de l'image (lecteur factice
+    // 16×16 puis setOutputSurface) : piste à creuser sans perdre le gain (A_FAIRE)
+    if mime == "video/avc" || w <= 0 {
         return;
     }
     let key = format!("{mime}#{col}");

@@ -6941,9 +6941,8 @@ impl St {
             let (w, ih) = (360.0, 72.0);
             let y = 154.0;
             gl.rrect(fx, y, w, ih * HIST_FNAMES.len() as f32 + 16.0, 18.0, [0.13, 0.13, 0.13, 0.98]);
-            // sélection qui part du bouton du filtre, puis glisse d'un choix à l'autre
-            let from = self.hist_btn_rects(gl, 0.0).first().map(|q| ([fx, q[1], q[2], q[3]], 36.0));
-            let hl = self.blk(gl, &self.gpop, &self.gpopr, 4, from, Some(([fx + 8.0, y + 8.0 + ih * sel as f32, w - 16.0, ih], 12.0, 1.0)));
+            // sélection posée à l'ouverture, puis glisse d'un choix à l'autre
+            let hl = self.blk(gl, &self.gpop, &self.gpopr, 4, None, Some(([fx + 8.0, y + 8.0 + ih * sel as f32, w - 16.0, ih], 12.0, 1.0)));
             for (k, name) in HIST_FNAMES.iter().enumerate() {
                 let iy = y + 8.0 + ih * k as f32;
                 let c = ink(hl, FOC, [fx + 8.0, iy, w - 16.0, ih]);
@@ -7759,8 +7758,8 @@ impl St {
             let my = if y + 62.0 + mh > 1060.0 { y - 6.0 - mh } else { y + 62.0 };
             gl.rrect(px - 4.0, my, pw + 8.0, mh, 24.0, POP);
             let cur = self.sb_cfg(SB_CATS[r].0).1 as usize;
-            // sélection qui part du bouton de l'action, puis glisse d'un choix à l'autre
-            let hl = self.blk(gl, &self.gpop, &self.gpopr, 1, Some(([px, y, pw, 56.0], 28.0)), Some(([px + 4.0, my + 8.0 + 60.0 * ps as f32, pw - 8.0, 56.0], 28.0, 1.0)));
+            // sélection posée sur le choix actuel à l'ouverture, puis glisse d'un choix à l'autre
+            let hl = self.blk(gl, &self.gpop, &self.gpopr, 1, None, Some(([px + 4.0, my + 8.0 + 60.0 * ps as f32, pw - 8.0, 56.0], 28.0, 1.0)));
             for (k, a) in SB_ACTS.iter().enumerate() {
                 let iy = my + 8.0 + 60.0 * k as f32;
                 let tc = ink(hl, FOC, [px + 4.0, iy, pw - 8.0, 56.0]);
@@ -7774,10 +7773,10 @@ impl St {
             let (bw, bh) = (7.0 * 64.0 + 24.0, 2.0 * 64.0 + 24.0);
             let by = if y + 62.0 + bh > 1060.0 { y - 6.0 - bh } else { y + 62.0 };
             gl.rrect(rx, by, bw, bh, 24.0, POP);
-            // anneau qui glisse d'une couleur à l'autre (part de la pastille de la catégorie)
+            // anneau qui glisse d'une couleur à l'autre
             let at = |k: usize| (rx + 12.0 + 32.0 + 64.0 * (k % 7) as f32, by + 12.0 + 32.0 + 64.0 * (k / 7) as f32);
             let (fx, fy) = at(ps);
-            let g = self.gpop.get_from(2, Some([rx + 42.0 - 15.0, y + 13.0, 30.0, 30.0]), [fx - 29.0, fy - 29.0, 58.0, 58.0]);
+            let g = self.gpop.get(2, [fx - 29.0, fy - 29.0, 58.0, 58.0]);
             gl.ring(g[0], g[1], g[2], g[3], g[3] / 2.0, 4.0, FOC);
             for (k, col) in SB_PALETTE.iter().enumerate() {
                 let (sx, sy) = at(k);
@@ -8267,7 +8266,7 @@ impl St {
                 let mh = 16.0 + 60.0 * opts.len() as f32;
                 let my = if y + 62.0 + mh > 1070.0 { y - 6.0 - mh } else { y + 62.0 };
                 gl.rrect(px - 4.0, my, pw + 8.0, mh, 24.0, POP);
-                let hl = self.blk(gl, &self.gpop, &self.gpopr, 3, Some(([px, y + 4.0, pw, 48.0], 24.0)), Some(([px + 4.0, my + 8.0 + 60.0 * a.ps as f32, pw - 8.0, 56.0], 28.0, 1.0)));
+                let hl = self.blk(gl, &self.gpop, &self.gpopr, 3, None, Some(([px + 4.0, my + 8.0 + 60.0 * a.ps as f32, pw - 8.0, 56.0], 28.0, 1.0)));
                 for (k, (l, v)) in opts.iter().enumerate() {
                     let iy = my + 8.0 + 60.0 * k as f32;
                     let tc = ink(hl, FOC, [px + 4.0, iy, pw - 8.0, 56.0]);
