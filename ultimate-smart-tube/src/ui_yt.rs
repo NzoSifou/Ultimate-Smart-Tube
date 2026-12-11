@@ -3289,6 +3289,37 @@ impl St {
         }
     }
 
+    /// Encres d'une carte de la colonne de droite sous la sélection qui glisse (fondues au passage).
+    fn pink(hl: Option<[f32; 4]>, q: [f32; 4]) -> (Rgba, Rgba) {
+        let k = cover_k(hl, q);
+        (super::mix(FOC, INK, k), super::mix(TXT, INK2, k))
+    }
+
+    /// Colonne de droite : fonds des éléments (rectangle en coordonnées de contenu, arrondi, couleur), puis la
+    /// sélection qui glisse (élément `foc`, défilement `sh` ajouté). Renvoie la sélection à l'écran.
+    fn pan_glide(&self, gl: &mut Gl, key: u64, els: &[([f32; 4], f32, Rgba)], foc: usize, sh: f32) -> Option<[f32; 4]> {
+        for (q, r, c) in els {
+            let y = q[1] + sh;
+            if y < 1080.0 && y + q[3] > 0.0 {
+                gl.rrect(q[0], y, q[2], q[3], *r, *c);
+            }
+        }
+        match els.get(foc) {
+            Some(&(q, r, _)) => {
+                let g = self.gpan.get(key, q);
+                let rad = self.gprad.get(key, [r, 0.0, 0.0, 0.0])[0];
+                let g = [g[0], g[1] + sh, g[2], g[3]];
+                gl.rrect(g[0], g[1], g[2], g[3], rad.min(g[3] / 2.0), FOC);
+                Some(g)
+            }
+            None => {
+                self.gpan.reset();
+                self.gprad.reset();
+                None
+            }
+        }
+    }
+
     /// Carte de la colonne de droite ; renvoie (encre principale, encre secondaire).
     fn pcard(gl: &mut Gl, y: f32, h: f32, foc: bool) -> (Rgba, Rgba) {
         gl.rrect(PX0, y, PW, h, 13.0, if foc { FOC } else { PCARD });
@@ -3476,8 +3507,16 @@ impl St {
                 let cur = self.apan.to;
                 let to = if fbot - cur > 1060.0 { fbot - 1060.0 } else if ftop - cur < 120.0 { (ftop - 120.0).max(0.0) } else { cur };
                 self.apan.set(to);
+                // fonds des cartes (« Commenter » puis les commentaires), sélection qui glisse, puis contenus
+                let mut els = vec![([PX0, 120.0, PW, 95.0], 13.0, PCARD)];
+                let mut t = first;
+                for l in &self.cwrap {
+                    els.push(([PX0, t, PW, hgt(l.len())], 13.0, PCARD));
+                    t += hgt(l.len()) + 14.0;
+                }
+                let hl = self.pan_glide(gl, 20, &els, self.pfocus, sh);
                 {
-                    let (a, _) = Self::pcard(gl, 120.0 + sh, 95.0, self.pfocus == 0);
+                    let (a, _) = Self::pink(hl, [PX0, 120.0 + sh, PW, 95.0]);
                     if let Some(me) = self.me.clone() {
                         self.want_avatar(&me.0);
                         self.avatar(gl, &me.0, &me.1, PTX, 120.0 + sh + 20.0, 54.0);
@@ -3501,8 +3540,7 @@ impl St {
                         break;
                     }
                     if top + hh > 0.0 {
-                        let foc = k + off == self.pfocus;
-                        let (a, a2) = Self::pcard(gl, top, hh, foc);
+                        let (a, a2) = Self::pink(hl, [PX0, top, PW, hh]);
                         self.want_img(&c.img);
                         self.avatar(gl, &c.img, &c.author, PTX, top + 24.0, 52.0);
                         gl.text(&format!("{} • {}", c.author, super::age(c.ts)), 1356.0, top + 58.0, 24, 1, a2, 486.0);
@@ -3579,16 +3617,35 @@ impl St {
                     let ky = ty + (th - kh) * self.pscroll as f32 / (total - 12) as f32;
                     gl.rrect(1825.0, ky, 13.0, kh, 6.5, if self.pfocus == 0 { FOC } else { [0.75, 0.75, 0.75, 1.0] });
                 }
+                // fonds : J'aime, Je n'aime pas, Signaler (ronds), « Répondre », réponses ; sélection qui glisse
+                // de l'un à l'autre (taille et arrondi suivent)
+                const BTN: [(f32, u32); 3] = [(1296.0, ic::THUMB_UP), (1380.0, ic::THUMB_DOWN), (1464.0, ic::FLAG)];
+                let mut els = vec![([0.0, -999.0, 0.0, 0.0], 0.0, [0.0; 4])];
+                for (x, _) in BTN {
+                    els.push(([x - 36.0, 630.0, 72.0, 72.0], 36.0, [1.0, 1.0, 1.0, 0.1]));
+                }
+                els.push(([PX0, 738.0, PW, 95.0], 13.0, PCARD));
+                let mut t = 846.0;
+                for (j, _) in self.creplies.iter().enumerate() {
+                    let h = hgt(self.crwrap.get(j).map_or(1, |l| l.len()));
+                    els.push(([PX0, t, PW, h], 13.0, PCARD));
+                    t += h + 14.0;
+                }
+                let hl = if self.pfocus == 0 {
+                    self.gpan.reset();
+                    self.gprad.reset();
+                    self.pan_glide(gl, 70, &els[1..], usize::MAX, sh)
+                } else {
+                    self.pan_glide(gl, 70 + self.copen as u64 * 8, &els, self.pfocus, sh)
+                };
                 // J'aime, Je n'aime pas, Signaler
                 let vote = self.cm_vote.get(&c.id).copied().unwrap_or(0);
-                for (b, (x, icon)) in [(1296.0, ic::THUMB_UP), (1380.0, ic::THUMB_DOWN), (1464.0, ic::FLAG)].iter().enumerate() {
-                    let foc = self.pfocus == b + 1;
+                for (b, (x, icon)) in BTN.iter().enumerate() {
                     let on = (b == 0 && vote == 1) || (b == 1 && vote == -1);
-                    gl.circle(*x, 666.0 + sh, 36.0, if foc { FOC } else { [1.0, 1.0, 1.0, 0.1] });
-                    gl.icon(*icon, *x, 666.0 + sh, 36, on, if foc { BLACK } else { FOC });
+                    gl.icon(*icon, *x, 666.0 + sh, 36, on, super::mix(FOC, BLACK, cover_k(hl, [x - 36.0, 630.0 + sh, 72.0, 72.0])));
                 }
                 // Répondre en tant que …
-                let (a, _) = Self::pcard(gl, 738.0 + sh, 95.0, self.pfocus == 4);
+                let (a, _) = Self::pink(hl, [PX0, 738.0 + sh, PW, 95.0]);
                 if let Some(me) = self.me.clone() {
                     self.want_avatar(&me.0);
                     self.avatar(gl, &me.0, &me.1, PTX, 738.0 + sh + 20.0, 54.0);
@@ -3610,8 +3667,7 @@ impl St {
                         break;
                     }
                     if top + hh > 0.0 {
-                        let foc = self.pfocus == 5 + j;
-                        let (a, a2) = Self::pcard(gl, top, hh, foc);
+                        let (a, a2) = Self::pink(hl, [PX0, top, PW, hh]);
                         self.want_img(&x.img);
                         self.avatar(gl, &x.img, &x.author, PTX, top + 24.0, 52.0);
                         gl.text(&format!("{} • {}", x.author, super::age(x.ts)), 1356.0, top + 58.0, 24, 1, a2, 486.0);
@@ -3674,12 +3730,14 @@ impl St {
                 let line = [i.handle.clone(), format!("{} d'abonnés", count(i.subs))].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
                 let lw = gl.measure(&line, 27, 0).min(PW);
                 gl.text(&line, 1560.0 - lw / 2.0, 492.0, 27, 0, TXT, PW);
-                let (a, _) = Self::pcard(gl, 540.0, 96.0, self.pfocus == 0);
+                let els = [([PX0, 540.0, PW, 96.0], 13.0, PCARD), ([PX0, 648.0, PW, 96.0], 13.0, PCARD)];
+                let hl = self.pan_glide(gl, 30, &els, self.pfocus, 0.0);
+                let (a, _) = Self::pink(hl, els[0].0);
                 gl.text(if i.subbed { "Abonné" } else { "S'abonner" }, PTX, 598.0, 26, 1, a, PTW);
                 if i.subbed {
                     gl.icon(ic::NOTIFICATIONS, 1826.0, 588.0, 36, false, a);
                 }
-                let (a, _) = Self::pcard(gl, 648.0, 96.0, self.pfocus == 1);
+                let (a, _) = Self::pink(hl, els[1].0);
                 gl.text("Accéder à la chaîne", PTX, 706.0, 26, 1, a, PTW);
             }
         }
@@ -6752,12 +6810,20 @@ impl St {
         }
         // horloge affichée et page décalée par le menu ouvert : les boutons s'arrêtent avant l'horloge
         // (fondu vers le fond sur 48 px, puis plus rien jusqu'au bord de l'écran)
+        // opaque même pendant l'apparition de la page (fondu, glissement) : rien ne transparaît dessous ; le fondu
+        // grandit avec le décalage (rien quand le menu est fermé : les boutons s'arrêtent déjà avant l'horloge)
         if sx > 0.5 && matches!(self.pref("clock"), "1" | "2" | "3") {
             let (h, m) = local_hm();
             let lim = 1860.0 - gl.measure(&format!("{h:02}:{m:02}"), 44, 1) - 32.0;
             let bg = super::BG;
-            gl.hgrad(lim - 48.0, 60.0, 48.0, 84.0, [bg[0], bg[1], bg[2], 0.0], bg);
-            gl.rect(lim, 60.0, gl.w - lim, 84.0, bg);
+            let (a, ox) = (gl.alpha, gl.ox);
+            gl.alpha = 1.0;
+            gl.ox = 0.0;
+            let fw = sx.min(48.0);
+            gl.hgrad(lim - fw, 56.0, fw, 92.0, [bg[0], bg[1], bg[2], 0.0], bg);
+            gl.rect(lim, 56.0, gl.w - lim, 92.0, bg);
+            gl.alpha = a;
+            gl.ox = ox;
         }
         // menu du filtre : sous le bouton, coche sur le filtre actuel
         if let Some(sel) = self.hfdrop {
@@ -9713,9 +9779,8 @@ impl St {
         if active {
             self.draw_guest_btn(gl, 960.0 + sx * 0.5, 924.0, cover_k(hl, gr));
         }
-        if let Some(h) = hl {
-            gl.ring(h[0], h[1], h[2], h[3], h[3].min(h[2]) / 2.0, 9.0, FOC);
-        }
+        let gear = (active && sel < acc.len() && self.pk_row != 2).then_some((scx, 791.0));
+        self.pick_frame(gl, 2, hl, gear, active.then_some((960.0 + sx * 0.5, 924.0, gr)));
         self.draw_rail(gl);
         self.draw_acct_panel(gl);
         self.draw_toast(gl, 980.0);
@@ -9786,9 +9851,8 @@ impl St {
             }
         }
         self.draw_guest_btn(gl, 960.0, 948.0, cover_k(hl, gr));
-        if let Some(h) = hl {
-            gl.ring(h[0], h[1], h[2], h[3], h[3].min(h[2]) / 2.0, 9.0, FOC);
-        }
+        let gear = (sel < acc.len() && self.pk_row != 2).then_some((scx, 845.0));
+        self.pick_frame(gl, 1, hl, gear, Some((960.0, 948.0, gr)));
         self.draw_acct_panel(gl);
         self.draw_toast(gl, 1010.0);
         gl.present([0.059, 0.059, 0.059, 1.0]);
@@ -9815,14 +9879,38 @@ impl St {
             Some(t) => {
                 if snap {
                     self.gpick.reset();
+                    self.gpkr.reset();
                 }
                 Some(self.gpick.get(key, t))
             }
             None => {
                 self.gpick.reset();
+                self.gpkr.reset();
                 None
             }
         }
+    }
+
+    /// « Qui regarde ? » : cadre par-dessus tout. Anneau autour d'un compte ; bloc plein (qui se remplit en
+    /// glissant) vers la roue et le bouton invité, dont l'icône et le texte sont redessinés par-dessus.
+    fn pick_frame(&self, gl: &mut Gl, key: u64, hl: Option<[f32; 4]>, gear: Option<(f32, f32)>, guest: Option<(f32, f32, [f32; 4])>) {
+        let Some(h) = hl else { return };
+        let fill = self.gpkr.get(key, [(self.pk_row != 0) as u8 as f32, 0.0, 0.0, 0.0])[0];
+        if fill > 0.01 {
+            let a = gl.alpha;
+            gl.alpha = a * fill.min(1.0);
+            gl.rrect(h[0], h[1], h[2], h[3], h[3].min(h[2]) / 2.0, FOC);
+            gl.alpha = a;
+            if let Some((x, y)) = gear {
+                gl.icon(ic::SETTINGS, x, y, 38, false, super::mix(FOC, BLACK, cover_k(hl, [x - 36.0, y - 36.0, 72.0, 72.0])));
+            }
+            if let Some((cx, cy, gr)) = guest {
+                let l = "Regarder en tant qu'invité";
+                gl.text(l, gr[0] + 34.0, cy + 9.0, 26, 1, super::mix(FOC, BLACK, cover_k(hl, gr)), gr[2]);
+                let _ = cx;
+            }
+        }
+        gl.ring(h[0], h[1], h[2], h[3], h[3].min(h[2]) / 2.0, 9.0, FOC);
     }
 
     /// Paramètres d'un compte (roue) : panneau à droite comme l'appli TV : avatar, nom, e-mail, « Verrouillage du
@@ -12211,6 +12299,9 @@ impl St {
             Self::row_title(gl, row, 96.0, ty, foc_row);
             self.draw_row_items(gl, r, 96.0, ty, foc_row);
         }
+        // éléments de l'en-tête sélectionnables : (n° hb, rectangle, bouton ?, libellé, icône) ; dessinés après le
+        // bandeau du haut et la sélection qui glisse
+        let mut hdr_els: Vec<(usize, [f32; 4], Option<()>, String, Option<u32>)> = Vec::new();
         // en-tête (remonte quand on descend dans les rangées)
         if a > 0.01 {
             gl.alpha = a;
@@ -12231,39 +12322,22 @@ impl St {
             // description : une ligne terminée par « ...plus », pastille blanche quand elle est sélectionnée (422 px)
             let flat = k.desc.replace(" ⏎ ", " ").replace('⏎', " ");
             if !flat.trim().is_empty() {
-                let dfoc = self.hdr && !self.rail && self.hb == 2;
-                if dfoc {
-                    gl.rrect(80.0, 628.0 + dyh, 422.0, 60.0, 30.0, FOC);
-                }
                 let first = wrap(gl, &flat, 27, 0, 300.0, 1).into_iter().next().unwrap_or_default();
                 let first = first.trim_end_matches('…').trim_end().to_owned();
-                gl.text(&format!("{first} ...plus"), 98.0, 667.0 + dyh, 27, 0, if dfoc { BLACK } else { FOC }, 390.0);
+                hdr_els.push((2, [80.0, 628.0 + dyh, 422.0, 60.0], None, format!("{first} ...plus"), None));
             }
             if !k.name.is_empty() {
                 let mut x = 96.0;
                 let cy = 762.0 + dyh;
-                let mut btn = |gl: &mut Gl, label: &str, icon: Option<u32>, foc: bool| {
+                let mut btn = |gl: &mut Gl, hb: usize, label: &str, icon: Option<u32>| {
                     let tw = gl.measure(label, 25, 1);
                     let w = if icon.is_some() { 73.0 + tw + 36.0 } else { tw + 72.0 };
-                    if foc {
-                        gl.rrect(x, cy - 36.0, w, 72.0, 36.0, FOC);
-                    } else {
-                        Self::glass(gl, x, cy - 36.0, w, 72.0, 36.0);
-                    }
-                    let col = if foc { BLACK } else { FOC };
-                    let tx = match icon {
-                        Some(ic) => {
-                            gl.icon(ic, x + 42.0, cy, 36, false, col);
-                            x + 73.0
-                        }
-                        None => x + 36.0,
-                    };
-                    gl.text(label, tx, cy + 9.0, 25, 1, col, w);
+                    Self::glass(gl, x, cy - 36.0, w, 72.0, 36.0);
+                    hdr_els.push((hb, [x, cy - 36.0, w, 72.0], Some(()), label.to_owned(), icon));
                     x += w + 24.0;
                 };
-                let hf = self.hdr && !self.rail;
                 if k.mix.is_some() {
-                    btn(gl, "Lire le mix", Some(ic::SENSORS), hf && self.hb == 0);
+                    btn(gl, 0, "Lire le mix", Some(ic::SENSORS));
                 }
                 if k.subbed {
                     let bell = match self.reel_notif().as_str() {
@@ -12271,9 +12345,9 @@ impl St {
                         "none" => ic::NOTIFICATIONS_OFF,
                         _ => ic::NOTIFICATIONS,
                     };
-                    btn(gl, "Abonné", Some(bell), (hf && self.hb == 1) || self.rdrop.is_some());
+                    btn(gl, 1, "Abonné", Some(bell));
                 } else if !k.own {
-                    btn(gl, "S'abonner", None, hf && self.hb == 1);
+                    btn(gl, 1, "S'abonner", None);
                 }
             }
             gl.alpha = 1.0;
@@ -12283,11 +12357,49 @@ impl St {
         gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
         gl.alpha = 1.0;
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
-        let top = if self.hdr && !self.rail { self.hb } else { 0 };
-        gl.circle(132.0, 102.0, 36.0, if top == 3 { FOC } else { SB });
-        gl.icon(ic::MIC, 132.0, 101.0, 42, false, if top == 3 { BLACK } else { FOC });
-        gl.rrect(186.0, 66.0, 630.0, 72.0, 36.0, if top == 4 { FOC } else { SB });
-        gl.text("Rechercher", 218.0, 114.0, 36, 2, if top == 4 { BLACK } else { TXT }, 560.0);
+        gl.circle(132.0, 102.0, 36.0, SB);
+        gl.rrect(186.0, 66.0, 630.0, 72.0, 36.0, SB);
+        // sélection qui glisse entre micro, recherche, description et boutons de l'en-tête (taille suit)
+        let top = if self.hdr && !self.rail { self.hb } else { usize::MAX };
+        let top = if self.rdrop.is_some() { 1 } else { top };
+        let to = match top {
+            3 => Some([96.0, 66.0, 72.0, 72.0]),
+            4 => Some([186.0, 66.0, 630.0, 72.0]),
+            h => hdr_els.iter().find(|e| e.0 == h).map(|e| e.1),
+        };
+        let hl = match to {
+            Some(t) => Some(self.gchan.get(1, t)),
+            None => {
+                self.gchan.reset();
+                None
+            }
+        };
+        if let Some(h) = hl {
+            // dans l'en-tête : atténuée avec lui quand il remonte
+            gl.alpha = if h[1] > 166.0 { a } else { 1.0 };
+            gl.rrect(h[0], h[1], h[2], h[3], h[3] / 2.0, FOC);
+            gl.alpha = 1.0;
+        }
+        gl.alpha = a;
+        for (_, q, b, label, icon) in &hdr_els {
+            let col = super::mix(FOC, BLACK, cover_k(hl, *q));
+            if b.is_none() {
+                gl.text(label, 98.0, q[1] + 39.0, 27, 0, col, 390.0);
+                continue;
+            }
+            let cy = q[1] + 36.0;
+            let tx = match icon {
+                Some(ic) => {
+                    gl.icon(*ic, q[0] + 42.0, cy, 36, false, col);
+                    q[0] + 73.0
+                }
+                None => q[0] + 36.0,
+            };
+            gl.text(label, tx, cy + 9.0, 25, 1, col, q[2]);
+        }
+        gl.alpha = 1.0;
+        gl.icon(ic::MIC, 132.0, 101.0, 42, false, super::mix(FOC, BLACK, cover_k(hl, [96.0, 66.0, 72.0, 72.0])));
+        gl.text("Rechercher", 218.0, 114.0, 36, 2, super::mix(TXT, BLACK, cover_k(hl, [186.0, 66.0, 630.0, 72.0])), 560.0);
         // panneaux de droite : notifications (bouton « Abonné ») ou « À propos » (description)
         if self.rdrop.is_some() {
             self.draw_notif_panel(gl);

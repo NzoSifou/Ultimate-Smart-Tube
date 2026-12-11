@@ -178,6 +178,12 @@ sections.
   glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
   suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
   rien à faire glisser.
+- [ ] **Glissement, 3e passe (12 déc.) — À VALIDER** : commentaires (« Commenter » et les cartes), réponses
+  (J'aime / Je n'aime pas / Signaler, « Répondre », réponses), carte de la chaîne du lecteur (S'abonner, Accéder à la
+  chaîne), en-tête d'une chaîne (micro, recherche, description, Lire le mix, S'abonner). « Qui regarde ? » : bloc
+  plein vers la roue et l'invité (anneau autour des comptes seulement). Correctif : la sélection se posait sans
+  glisser après plus de 0,6 s sans redessin (page immobile) ; elle ne se pose plus que si elle était absente de la
+  trame précédente. Historique : fondu devant l'horloge opaque dès la première trame.
 - [ ] **Squelette des commentaires (12 déc.) — À VALIDER** : cartes de chargement sous la carte « Commenter », à la
   place des vrais commentaires (avant : une carte entière à la place de la carte « Commenter ») ; « Aucun
   commentaire » sous cette carte.

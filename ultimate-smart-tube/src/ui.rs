@@ -1007,8 +1007,12 @@ impl Anim {
 /// Fond de sélection qui glisse d'un élément à l'autre (comme celui du menu), animé pendant le dessin :
 /// rectangle (x, y, l, h) qui rejoint sa cible ; posé sans glisser quand `key` change (autre groupe, autre liste)
 /// ou après un moment sans être dessiné (commandes réaffichées).
+/// Numéro de la trame dessinée (glissements : affiché à la trame précédente ou non).
+pub(crate) static FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 #[derive(Default)]
 pub(crate) struct Glide {
+    frame: std::cell::Cell<u64>,
     r: std::cell::Cell<[f32; 4]>,
     key: std::cell::Cell<u64>,
     at: std::cell::Cell<Option<Instant>>,
@@ -1020,9 +1024,12 @@ impl Glide {
         let now = Instant::now();
         let dt = self.at.get().map(|t| now.duration_since(t).as_secs_f32());
         self.at.set(Some(now));
-        // pas dessiné depuis un moment (commandes masquées) : posé ; sinon le premier pas est borné à une trame
-        // (le dernier dessin peut dater de 250 ms pendant la lecture : sans borne, un saut puis la fin du trajet)
-        if self.key.get() != key || dt.is_none_or(|d| d > 0.6) {
+        // absent de la trame précédente (élément masqué, autre page) : posé. Une page immobile n'est pas
+        // redessinée : la dernière trame peut dater de plusieurs secondes, la sélection y était, elle glisse.
+        // Premier pas borné à une trame (sinon un saut puis la fin du trajet).
+        let f = FRAME.load(std::sync::atomic::Ordering::Relaxed);
+        let prev = self.frame.replace(f);
+        if self.key.get() != key || dt.is_none() || (prev + 1 != f && prev != f) {
             self.key.set(key);
             self.r.set(to);
             self.moving.set(false);
@@ -1193,6 +1200,10 @@ struct St {
     gpick: Glide,
     gpkr: Glide,
     gconf: Glide,
+    /// arrondi de la sélection de la colonne de droite du lecteur (ronds J'aime… → cartes)
+    gprad: Glide,
+    /// en-tête d'une chaîne (micro, recherche, description, Lire le mix, S'abonner)
+    gchan: Glide,
     chk: std::cell::RefCell<HashMap<String, (bool, Instant)>>,
     chk_at: std::cell::Cell<Option<Instant>>,
     /// compte par défaut choisi (Paramètres) : Retour sur le menu ferme l'appli au lieu d'ouvrir « Qui regarde ? »
@@ -1624,7 +1635,7 @@ impl St {
     }
     /// Un glissement (fond de sélection) est en cours : trames enchaînées.
     fn glides_busy(&self) -> bool {
-        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf].iter().any(|g| g.busy())
+        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan].iter().any(|g| g.busy())
     }
     fn ov_visible(&self) -> bool {
         self.sheet != 0 || self.seek.is_some() || self.ov_until > Instant::now() || (self.paused && !self.ov_hide)
@@ -3637,6 +3648,8 @@ fn new_st(c: Cfg) -> St {
         gpick: Glide::default(),
         gpkr: Glide::default(),
         gconf: Glide::default(),
+        gprad: Glide::default(),
+        gchan: Glide::default(),
         chk: Default::default(),
         chk_at: Default::default(),
         def_on: default_profile(&c).is_some(),
@@ -5246,6 +5259,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
             let ts = ts.elapsed();
             if dirty {
                 let td = Instant::now();
+                FRAME.fetch_add(1, Relaxed);
                 st.draw(g);
                 let (all, pr) = (td.elapsed(), g.t_present);
                 let cpu = all.saturating_sub(pr);
