@@ -179,6 +179,11 @@ sections.
   glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
   suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
   rien à faire glisser.
+- [ ] **Glissements retirés (12 déc.) — À VALIDER** : « Qui regarde ? » : plus de glissement entre la rangée des
+  comptes et les boutons (roue, invité) ; gardé d'un compte à l'autre (et « Ajouter un compte ») et de la roue à
+  l'invité. Plus de glissement entre les boutons du haut et les vidéos (accueil, catégories, historique, recherche) ;
+  gardé entre les boutons. Paramètres : plus de glissement de la liste de gauche vers les choix de droite (ni retour) ;
+  gardé d'un choix à l'autre.
 - [ ] **Android 8 minimum (12 déc.) — À VALIDER** (Fire TV sous Fire OS 7, TV Android 8) : version minimale 26
   (build.sh, compilateurs « 26 », Java compilé avec Android 8). Fonctions d'Android 9 (nom du décodeur, usage et type
   du son) cherchées à l'exécution (ffi::api28) : Android 9 et plus inchangés, Android 8 les saute. Essayé sur

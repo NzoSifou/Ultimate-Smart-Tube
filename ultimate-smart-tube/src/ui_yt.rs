@@ -39,84 +39,26 @@ impl St {
         Some((r, f))
     }
 
-    /// `blk` d'une page de la colonne de droite des Paramètres : arrive depuis l'entrée de gauche (OK, droite) et
-    /// y revient (Retour, gauche).
+    /// `blk` d'une page de la colonne de droite des Paramètres (seulement quand on y est entré) : posé d'un coup en
+    /// entrant (pas de glissement depuis la liste de gauche, décision du 12 déc.), puis glisse d'un élément à l'autre.
     pub(super) fn blk_set(&self, gl: &mut Gl, key: u64, to: Option<([f32; 4], f32, f32)>) -> Option<([f32; 4], f32)> {
         let to = if self.set_in { to } else { None };
-        self.set_rrect.set(to.map(|t| t.0));
-        let from = Some((self.set_lrect.get(), 16.0));
-        self.blk(gl, &self.ged, &self.gedr, key, from, to)
+        self.blk(gl, &self.ged, &self.gedr, key, None, to)
     }
 
-    /// Anneau de sélection d'une carte : noté (glissement depuis les boutons du haut) ; masqué le temps que ce
-    /// glissement y arrive.
-    pub(super) fn fring(&self, gl: &mut Gl, x: f32, y: f32, w: f32, h: f32, rad: f32) {
-        self.fr.set(Some(([x, y, w, h], rad)));
-        if !(self.fr_off.get() == super::FRAME.load(std::sync::atomic::Ordering::Relaxed)) {
-            gl.ring(x, y, w, h, rad, 9.0, FOC);
-        }
-    }
-
-    /// Avant les cartes d'une page à boutons en haut : carte sélectionnée à noter ; son anneau masqué pendant que
-    /// la sélection y glisse depuis un bouton.
-    pub(super) fn top_pre(&self) {
-        self.fr.set(None);
-        let f = super::FRAME.load(std::sync::atomic::Ordering::Relaxed);
-        self.fr_off.set(if self.gtop_tr.get() && self.gtop.moving.get() { f } else { 0 });
-    }
-
-    /// Sélection des boutons du haut (bloc plein qui glisse d'un bouton à l'autre) ; vers la carte sélectionnée
-    /// (et retour), elle glisse en devenant un anneau. `btn` : bouton sélectionné (rectangle, arrondi), sinon la
-    /// carte notée par `fring`. Renvoie la sélection affichée (encres des boutons).
+    /// Sélection des boutons du haut : bloc plein qui glisse d'un bouton à l'autre. Vers la vidéo sélectionnée
+    /// et retour : posée d'un coup, sans glissement (décision du 12 déc.). `btn` : bouton sélectionné (rectangle,
+    /// arrondi). Renvoie la sélection affichée (encres des boutons).
     pub(super) fn top_glide(&self, gl: &mut Gl, key: u64, btn: Option<([f32; 4], f32)>) -> Option<[f32; 4]> {
-        let last_btn = self.gtop_btn.replace(btn.is_some());
-        let out = match (btn, self.fr.get()) {
-            (Some((q, r)), _) => {
-                self.gtop_tr.set(false);
-                let g = self.gtop.get(key, q);
-                let rf = self.gtopr.get(key, [r, 1.0, 0.0, 0.0]);
-                let a = gl.alpha;
-                gl.alpha = a * rf[1].clamp(0.0, 1.0);
-                gl.rrect(g[0], g[1], g[2], g[3], rf[0].min(g[3] / 2.0), FOC);
-                gl.alpha = a;
-                if rf[1] < 0.99 {
-                    gl.ring(g[0], g[1], g[2], g[3], rf[0].min(g[3] / 2.0), 9.0, FOC);
-                }
-                Some(g)
-            }
-            (None, Some((q, r))) => {
-                if last_btn {
-                    self.gtop_tr.set(true);
-                }
-                if !self.gtop_tr.get() {
-                    // d'une carte à l'autre : la sélection suit la carte, sans glisser (son anneau suffit)
-                    self.gtop.reset();
-                    self.gtopr.reset();
-                }
-                let g = self.gtop.get(key, q);
-                let rf = self.gtopr.get(key, [r, 0.0, 0.0, 0.0]);
-                if self.gtop_tr.get() {
-                    let a = gl.alpha;
-                    gl.alpha = a * rf[1].clamp(0.0, 1.0);
-                    gl.rrect(g[0], g[1], g[2], g[3], rf[0].min(g[3] / 2.0), FOC);
-                    gl.alpha = a;
-                    gl.ring(g[0], g[1], g[2], g[3], rf[0].min(g[3] / 2.0), 9.0, FOC);
-                    if !self.gtop.moving.get() {
-                        self.gtop_tr.set(false);
-                    }
-                    Some(g)
-                } else {
-                    None
-                }
-            }
-            (None, None) => {
-                self.gtop.reset();
-                self.gtopr.reset();
-                self.gtop_tr.set(false);
-                None
-            }
+        let Some((q, r)) = btn else {
+            self.gtop.reset();
+            self.gtopr.reset();
+            return None;
         };
-        out
+        let g = self.gtop.get(key, q);
+        let rad = self.gtopr.get(key, [r, 0.0, 0.0, 0.0])[0];
+        gl.rrect(g[0], g[1], g[2], g[3], rad.min(g[3] / 2.0), FOC);
+        Some(g)
     }
 }
 
@@ -4945,7 +4887,7 @@ impl St {
             None => gl.rrect(x, y, w, h, 16.0, [0.15, 0.15, 0.15, 1.0]),
         }
         if foc {
-            self.fring(gl, x - 8.5, y - 8.5, w + 17.0, h + 17.0, 24.5);
+            gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, 24.5, 9.0, FOC);
         }
         let tl = wrap(gl, &it.title, 36, 2, w, 2);
         for (k, l) in tl.iter().enumerate() {
@@ -4981,7 +4923,7 @@ impl St {
             }
         }
         if foc {
-            self.fring(gl, x - 8.5, y - 8.5, d + 17.0, d + 17.0, 24.5);
+            gl.ring(x - 8.5, y - 8.5, d + 17.0, d + 17.0, 24.5, 9.0, FOC);
             // aperçu : titre, playlist (« Meilleurs classements ») ou mix
             if it.id.len() == 11 || it.id.starts_with("VL") {
                 *self.foc_card.borrow_mut() = Some((it.id.clone(), x, y, d, d));
@@ -5021,7 +4963,7 @@ impl St {
             None => gl.circle(x + d / 2.0, y + d / 2.0, d / 2.0, [0.2, 0.2, 0.2, 1.0]),
         }
         if foc {
-            self.fring(gl, x - 8.5, y - 8.5, d + 17.0, d + 17.0, d / 2.0 + 8.5);
+            gl.ring(x - 8.5, y - 8.5, d + 17.0, d + 17.0, d / 2.0 + 8.5, 9.0, FOC);
         }
         let cx = x + d / 2.0;
         let new = it.badges.split(',').any(|b| b == "NEW");
@@ -5149,10 +5091,10 @@ impl St {
 
     /// Onglet d'une chaîne (« Vidéos », « Playlists ») : petite carte 300×166, icône en haut, libellé gras en bas
     /// (mesuré sur l'appli TV).
-    fn draw_tab_tile(&self, gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
+    fn draw_tab_tile(gl: &mut Gl, it: &Item, x: f32, y: f32, foc: bool) {
         gl.rrect(x, y, 300.0, 166.0, 16.0, [0.13, 0.13, 0.13, 1.0]);
         if foc {
-            self.fring(gl, x - 8.5, y - 8.5, 317.0, 183.0, 24.5);
+            gl.ring(x - 8.5, y - 8.5, 317.0, 183.0, 24.5, 9.0, FOC);
         }
         let icon = if it.badges.contains("PLAYLIST") {
             ic::PLAYLIST_PLAY
@@ -5248,7 +5190,7 @@ impl St {
             }
             let foc = foc_row && j == c;
             if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() {
-                self.draw_tab_tile(gl, it, x, ty + 36.0, foc);
+                Self::draw_tab_tile(gl, it, x, ty + 36.0, foc);
             } else if it.id.len() == 24 && it.id.starts_with("UC") {
                 self.draw_chan_tile(gl, it, x, ty + 36.0, foc);
             } else if it.badges == "GAME" {
@@ -5271,7 +5213,6 @@ impl St {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
         let results = (self.sfoc == 2 || (self.sfoc == 4 && self.sfrom == 2)) && !self.sres.is_empty();
-        self.top_pre();
         if results {
             // rangées de résultats : la rangée sélectionnée en haut (titre à 242, cartes à 278)
             let rows = self.rows().to_vec();
@@ -6590,7 +6531,7 @@ impl St {
         gl.rrect(x + w - 2.0 * r, y, 2.0 * r, h, r, right);
         gl.hgrad(x + r, y, w - 2.0 * r, h, left, right);
         if foc {
-            self.fring(gl, x - 8.5, y - 8.5, w + 17.0, h + 17.0, r + 8.5);
+            gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, r + 8.5, 9.0, FOC);
         }
         let lines = wrap(gl, &it.title, 34, 2, w - 48.0, 2);
         let n = lines.len();
@@ -6682,7 +6623,6 @@ impl St {
         if page.b.starts_with("VL") {
             return self.draw_playlist(gl, sx, &page);
         }
-        self.top_pre();
         // page d'une chaîne (Vidéos, Playlists) : sans menu de gauche, le contenu commence plus à gauche
         let sub = self.lib_grid();
         let grid = self.grid_nav();
@@ -6809,7 +6749,7 @@ impl St {
                     let (y, w, h) = (ty - 28.0, 504.0, 450.0);
                     gl.rrect(x, y, w, h, 24.0, [0.133, 0.133, 0.133, 1.0]);
                     if foc {
-                        self.fring(gl, x - 8.5, y - 8.5, w + 17.0, h + 17.0, 32.5);
+                        gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, 32.5, 9.0, FOC);
                     }
                     let l = "Actualiser";
                     let lw = gl.measure(l, 44, 0);
@@ -10090,6 +10030,9 @@ impl St {
     /// « Qui regarde ? » : cadre de sélection qui glisse entre les comptes (anneau), la roue et le bouton invité
     /// (remplis en blanc à son passage). Renvoie le cadre affiché.
     fn pick_glide(&self, key: u64, to: Option<[f32; 4]>, snap: bool) -> Option<[f32; 4]> {
+        // rangée des comptes ↔ boutons (roue, invité) : pas de glissement (clé différente : posé d'un coup) ;
+        // d'un compte à l'autre et de la roue à l'invité : glissement
+        let key = key * 2 + (self.pk_row != 0) as u64;
         match to {
             Some(t) => {
                 if snap {
@@ -10106,10 +10049,11 @@ impl St {
         }
     }
 
-    /// « Qui regarde ? » : cadre par-dessus tout. Anneau autour d'un compte ; bloc plein (qui se remplit en
-    /// glissant) vers la roue et le bouton invité, dont l'icône et le texte sont redessinés par-dessus.
+    /// « Qui regarde ? » : cadre par-dessus tout. Anneau autour d'un compte ; bloc plein sur la roue et le bouton
+    /// invité, dont l'icône et le texte sont redessinés par-dessus.
     fn pick_frame(&self, gl: &mut Gl, key: u64, hl: Option<[f32; 4]>, gear: Option<(f32, f32)>, guest: Option<(f32, f32, [f32; 4])>) {
         let Some(h) = hl else { return };
+        let key = key * 2 + (self.pk_row != 0) as u64;
         let fill = self.gpkr.get(key, [(self.pk_row != 0) as u8 as f32, 0.0, 0.0, 0.0])[0];
         if fill > 0.01 {
             let a = gl.alpha;
@@ -10847,25 +10791,8 @@ impl St {
             let off = self.aset.v;
             let inside = self.set_in || self.sed.is_some();
             let sy = self.set_hl(1_000_000 + self.set_c, 250.0 + pitch * k - off);
-            self.set_lrect.set([lx, sy - 42.0, lw, 84.0]);
-            // retour depuis la colonne de droite : la sélection revient en glissant depuis le choix quitté
-            let mut lg: Option<[f32; 4]> = None;
-            if inside || self.rail {
-                self.gsetl.reset();
-                self.set_ret.set(!self.rail && self.set_rrect.get().is_some());
-            } else if self.set_ret.get() {
-                let g = self.gsetl.get_from(7, self.set_rrect.get(), [lx, sy - 42.0, lw, 84.0]);
-                let t = ((g[2] - lw) / (PILL_W - lw)).clamp(0.0, 1.0);
-                gl.rrect(g[0], g[1], g[2], g[3], 16.0 + (g[3] / 2.0 - 16.0) * t, FOC);
-                lg = Some(g);
-                if !self.gsetl.moving.get() {
-                    self.set_ret.set(false);
-                }
-            } else {
+            if !inside && !self.rail {
                 gl.rrect(lx, sy - 42.0, lw, 84.0, 16.0, FOC);
-            }
-            if !self.set_in {
-                self.set_rrect.set(None);
             }
             for i in a..b {
                 let y = 250.0 + pitch * (i - a) as f32 - off;
@@ -10889,8 +10816,6 @@ impl St {
                 let v = self.set_value(e);
                 let over = if inside || self.rail {
                     0.0
-                } else if lg.is_some() {
-                    cover_k(lg, [lx, y - 42.0, lw, 84.0])
                 } else {
                     (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0)
                 };
@@ -10984,16 +10909,13 @@ impl St {
                 gl.rrect(px, y, pw, ph, ph / 2.0, OPT);
             }
         }
-        // sélection : arrive en glissant depuis l'entrée de la liste de gauche (OK, droite), puis d'un choix à
-        // l'autre ; taille et arrondi suivent
+        // sélection : posée d'un coup en entrant (pas de glissement depuis la liste de gauche), puis glisse d'un
+        // choix à l'autre
         let hl = if self.set_in {
-            let l = self.set_lrect.get();
-            let g = self.gsetp.get_from(key, Some([l[0], l[1] + scroll, l[2], l[3]]), [px, oy + pp * self.set_o as f32, pw, ph]);
+            let g = self.gsetp.get(key, [px, oy + pp * self.set_o as f32, pw, ph]);
             let g = [g[0], g[1] - scroll, g[2], g[3]];
-            let t = ((g[2] - l[2]) / (pw - l[2])).clamp(0.0, 1.0);
-            gl.alpha = a0 * fade(g[1]).max(1.0 - t);
-            gl.rrect(g[0], g[1], g[2], g[3], 16.0 + (ph / 2.0 - 16.0) * t, FOC);
-            self.set_rrect.set(Some([px, oy + pp * self.set_o as f32 - scroll, pw, ph]));
+            gl.alpha = a0 * fade(g[1]);
+            gl.rrect(g[0], g[1], g[2], g[3], ph / 2.0, FOC);
             Some(g)
         } else {
             self.gsetp.reset();
@@ -12427,7 +12349,7 @@ impl St {
             gl.text(&it.badges, x + 20.0, y + 37.0, 23, 1, BLACK, bw);
         }
         if foc {
-            self.fring(gl, x - 8.5, y - 8.5, w + 17.0, h + 17.0, 21.5);
+            gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, 21.5, 9.0, FOC);
         }
         gl.text_wrap(&it.title, x, y + h + 56.0, 42.0, 30, 2, if foc { FOC } else { TXT }, w, 2);
     }
