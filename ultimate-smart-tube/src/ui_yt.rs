@@ -754,6 +754,8 @@ pub struct MenuSt {
     pub mode: u8,
     pub sel: usize,
     pub loading: bool,
+    /// Short : miniature verticale centrée, titre et chaîne centrés (comme l'appli TV)
+    pub short: bool,
 }
 
 /// Planches de miniatures : largeur, hauteur, nombre, colonnes, lignes, intervalle (ms), adresse ($N = planche).
@@ -6976,15 +6978,25 @@ impl St {
             }
             "stop" if self.playing.is_some() => self.stop_playing(),
             // qualité choisie sur le téléphone : relue à la même position avec la nouvelle limite
-            "qual" if self.playing.is_some() => {
-                let h: i32 = arg(1).parse().unwrap_or(0);
-                if let Some(id) = self.playing_id.clone() {
-                    self.q_force = (h > 0).then(|| (id.clone(), h));
+            // piste audio choisie sur le téléphone (vidéo doublée) : relue à la même position
+            "atrack" if self.playing.is_some() => {
+                let cur = self.cur_track();
+                if let (Some(t), Some(id)) = (self.cur_tracks().into_iter().find(|t| t.0 == arg(1) && t.0 != cur), self.playing_id.clone()) {
+                    self.a_force = Some((id.clone(), t.0));
                     let pos = crate::play_pos_ms().unwrap_or(0);
                     self.res.remove(&id);
                     self.cast_at = Some((id.clone(), pos.max(1001)));
                     let at = self.playing.as_ref().and_then(|p| p.at);
                     self.play(id, at);
+                    self.toast(format!("Piste audio : {}", t.1));
+                }
+            }
+            // « Annuler » du compte à rebours sur le téléphone : comme la croix de l'écran de fin
+            "dismiss" => {
+                if self.upnext.take().is_some() {
+                    self.up_skip = self.playing_id.clone();
+                    self.es_nav = false;
+                    self.es_foc = 0;
                 }
             }
             // vitesse choisie sur le téléphone
@@ -7114,7 +7126,10 @@ impl St {
             (Some(id), Some(_)) => (id.clone(), if self.paused { 2 } else if crate::video_ready() { 1 } else { 3 }),
             _ => (String::new(), -1),
         };
-        let same = self.cast_sig == (id.clone(), st);
+        // compte à rebours de l'enchaînement (vidéo suivante, secondes restantes) : annoncé aussitôt au téléphone
+        let up = self.upnext.as_ref().filter(|u| !u.2).map(|u| (u.0.id.clone(), u.1.saturating_duration_since(Instant::now()).as_secs() as u32));
+        let up_id = up.as_ref().map(|u| u.0.clone()).unwrap_or_default();
+        let same = self.cast_sig == (id.clone(), st) && self.cast_up == up_id;
         // pause, rien : état renvoyé toutes les 5 s aussi (volume ou sous-titres changés sur la TV)
         if same && self.cast_sent.elapsed() < Duration::from_secs(5) {
             return;
@@ -7124,9 +7139,13 @@ impl St {
         // sous-titres : langue (« |a » : automatiques) ; qualité forcée (0 : auto), qualités, boucle
         let cc = self.cc_sel.and_then(|s| self.cc_tracks.iter().find(|x| x.0 == s)).map(|x| format!("{}{}", x.1, if x.3 { "|a" } else { "" })).unwrap_or_default();
         let q = self.q_force.as_ref().filter(|q| self.playing_id.as_deref() == Some(q.0.as_str())).map_or(0, |q| q.1);
-        let qs = self.qual_opts().iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",");
         let lp = self.looping.is_some() && self.looping == self.playing_id;
-        crate::cast::state(&id, t, d, st, self.qpos, &cc, q, &qs, lp);
+        // pistes audio (vidéo doublée) : jouée et liste « id~nom~1|… »
+        let tracks = self.cur_tracks();
+        let at = if tracks.len() > 1 { self.cur_track() } else { String::new() };
+        let ats = tracks.iter().map(|t| format!("{}~{}~{}", t.0, t.1.replace(['~', '|'], " "), t.2 as u8)).collect::<Vec<_>>().join("|");
+        crate::cast::state(&id, t, d, st, self.qpos, &cc, q, lp, &at, &ats, up.as_ref().map(|u| (u.0.as_str(), u.1)));
+        self.cast_up = up_id;
         self.cast_sig = (id, st);
         self.cast_sent = Instant::now();
     }
@@ -11075,8 +11094,8 @@ impl St {
         gl.alpha = a;
     }
 
-    pub(super) fn open_menu(&mut self, id: &str, title: &str, sub: &str) {
-        self.menu = Some(MenuSt { id: id.into(), ch: sub.into(), title: title.into(), sub: sub.into(), items: vec![], pls: vec![], mode: 0, sel: 0, loading: true });
+    pub(super) fn open_menu(&mut self, id: &str, title: &str, sub: &str, short: bool) {
+        self.menu = Some(MenuSt { id: id.into(), ch: sub.into(), title: title.into(), sub: sub.into(), items: vec![], pls: vec![], mode: 0, sel: 0, loading: true, short });
         fetch_menu(&self.c, id);
     }
 
@@ -11238,6 +11257,21 @@ impl St {
         if m.mode == 1 {
             gl.text("Enregistrer la vidéo", x, 106.0, 36, 2, FOC, w);
             gl.text_wrap(&m.title, x, 162.0, 42.0, 28, 0, TXT, w, 2);
+        } else if m.short {
+            // Short (mesuré sur l'appli TV) : miniature verticale 234×342 centrée, titre et chaîne centrés
+            let cx = 1201.0 + 680.0 / 2.0;
+            match self.tex.get(&format!("s/{}", m.id)).or_else(|| self.tex.get(&m.id)) {
+                Some(&t) => gl.rimage(t, cx - 117.0, 72.0, 234.0, 342.0, 16.0, 1.0),
+                None => gl.rrect(cx - 117.0, 72.0, 234.0, 342.0, 16.0, CARD),
+            }
+            let lines = wrap(gl, &m.title, 34, 2, w, 2);
+            for (i, l) in lines.iter().enumerate() {
+                let lw = gl.measure(l, 34, 2).min(w);
+                gl.text(l, cx - lw / 2.0, 473.0 + 48.0 * i as f32, 34, 2, FOC, w);
+            }
+            let sy = 473.0 + 48.0 * lines.len().max(1) as f32 + 9.0;
+            let sw = gl.measure(&m.sub, 28, 0).min(w);
+            gl.text(&m.sub, cx - sw / 2.0, sy.min(626.0), 28, 0, TXT, w);
         } else {
             match self.tex.get(&m.id) {
                 Some(&t) => gl.rimage(t, x, 72.0, w, 341.0, 13.0, 1.0),

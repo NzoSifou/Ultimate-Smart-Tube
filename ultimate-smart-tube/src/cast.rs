@@ -92,12 +92,12 @@ fn poll_loop() {
 
 /// État de la lecture pour les téléphones : vidéo, position et durée (s), état (1 lecture, 2 pause,
 /// 3 chargement, -1 rien), indice dans la liste.
-pub fn state(v: &str, t: f64, d: f64, st: i32, i: usize, cc: &str, q: i32, qs: &str, lp: bool) {
+pub fn state(v: &str, t: f64, d: f64, st: i32, i: usize, cc: &str, q: i32, lp: bool, at: &str, ats: &str, up: Option<(&str, u32)>) {
     let (srv, dev, _) = CFG.lock().unwrap().clone();
     // volume réel de la TV (le téléphone l'affiche au lieu de 100 %) et sous-titres affichés (« - » : aucun)
     let vol = crate::jv::volume_get();
     let vol = if vol >= 0 { format!("&vol={vol}") } else { String::new() };
-    let p = format!("/v1/cast/state?dev={dev}&v={v}&t={t:.2}&d={d:.2}&st={st}&i={i}{vol}&cc={}&q={q}&qs={qs}&lp={}", if cc.is_empty() { "-" } else { cc }, lp as u8);
+    let p = format!("/v1/cast/state?dev={dev}&v={v}&t={t:.2}&d={d:.2}&st={st}&i={i}{vol}&cc={}&q={q}&lp={}&at={}&ats={}&un={}&ut={}", if cc.is_empty() { "-" } else { cc }, lp as u8, enc(at), enc(ats), up.map_or("", |u| u.0), up.map_or(0, |u| u.1));
     std::thread::spawn(move || {
         let _ = net::http(&srv, &p);
     });

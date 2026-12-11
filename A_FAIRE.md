@@ -52,7 +52,19 @@ Ce qu'il fait comme écran (« LOUNGE_SCREEN ») :
   - Capacités de l'écran vérifiées par le téléphone : seulement dpa, mic, ntb, vsp, ads.
 - [ ] **Test décisif par l'utilisateur** : caster sur l'appli YouTube officielle de la Xiaomi et regarder si boucle,
   qualité et volume stable sont aussi grisés. Si oui : rien à faire de notre côté (limite de YouTube).
-- [ ] Ensuite, selon le test : qualité (setVideoQuality, et pourquoi le téléphone la grise), piste audio
+- [x] 11 déc. : test de l'utilisateur sur l'appli officielle : boucle, qualité et volume stable grisés là aussi
+  (limite de YouTube). Lecture, barre, suivante / précédente, sous-titres, volume, vitesse, télécommande et
+  recherche vocale validés.
+- [x] Fait le 11 déc., **à tester** : piste audio depuis le téléphone (setAudioTrack ; la TV annonce
+  onAudioTrackListChanged et onAudioTrackChanged), « Annuler » du compte à rebours (dismissAutoplay ; la TV annonce
+  nowAutoplaying puis autoplayDismissed). Modifications de la file : l'appli officielle n'utilise pas
+  addVideo / insertVideo / removeVideo / moveVideo / clearPlaylist (le téléphone renvoie la liste entière par
+  updatePlaylist, déjà géré) : rien à ajouter.
+- [x] Ménage du 11 déc. : retirés du cast les messages de qualité, de boucle (onPlaylistModeChanged,
+  onLoopModeChanged, setLoopMode…) et le reste des essais ; boucle et qualité restent pour Home Assistant.
+- [ ] Plus tard : boucle depuis le téléphone, si YouTube l'active un jour (indicateur de configuration du
+  téléphone envoyé par les serveurs de YouTube ; refaire onPlaylistModeChanged / setPlaylistMode ce jour-là).
+- [ ] (ancien) Ensuite, selon le test : qualité (setVideoQuality, et pourquoi le téléphone la grise), piste audio
   (onAudioTrackListChanged), nowAutoplaying / dismissAutoplay (fin de vidéo), APK du téléphone si des options
   restent grisées (ce que le téléphone attend pour les activer).
 
@@ -149,6 +161,8 @@ sections.
   décodeur préparé d'avance pendant l'aperçu (lecteur factice 16×16 puis setOutputSurface, commit b191662). Désactivé
   (WARM_OFF dans play.rs, lancement ~260 -> ~400 ms). Si les artefacts ne reviennent plus : chercher à le garder sans
   bug (lecteur factice à la taille de la vidéo, usage différent) ; s'ils reviennent : le réactiver et chercher ailleurs.
+- [ ] **Menu de l'appui long (11 déc.) — À VALIDER** : Short : miniature verticale centrée 234×342, titre et chaîne
+  centrés (capture de l'appli officielle) ; dans les Paramètres, la mise à jour et l'écran de liaison : plus de menu.
 - [ ] **Home Assistant : saut en pause (9 déc.) — À VALIDER** : depuis HA, une vidéo en pause reste en pause après un saut.
 - [ ] **Home Assistant : correctifs et lecteur complet (retour du 8 déc., à faire)**. L'intégration s'installe et
   « Lecture » marche, mais le reste non.

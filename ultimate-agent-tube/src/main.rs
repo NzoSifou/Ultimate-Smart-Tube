@@ -575,9 +575,13 @@ fn handle(mut s: TcpStream) {
             let v = q.get("v").copied().filter(|v| v.len() == 11).unwrap_or("");
             let vol = q.get("vol").and_then(|x| x.parse::<u32>().ok()).map(|x| x.min(100));
             let cc = q.get("cc").map(|c| if *c == "-" { "" } else { *c }).filter(|c| c.len() < 20 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'|'));
-            let qs: String = q.get("qs").copied().unwrap_or("").chars().filter(|c| c.is_ascii_digit() || *c == ',').take(60).collect();
-            let ql = q.get("q").and_then(|x| x.parse::<u32>().ok()).map(|x| (x, qs, q.get("lp") == Some(&"1")));
-            cast::state(d, v, f("t"), f("d"), f("st") as i32, f("i") as i64, vol, cc, ql)
+            let ql = q.get("q").and_then(|x| x.parse::<u32>().ok()).map(|x| (x, q.get("lp") == Some(&"1")));
+            // pistes audio : jouée (at) et liste (ats, « id~nom~1|… ») ; enchaînement : vidéo (un) et délai (ut)
+            let ats = pct(q.get("ats").copied().unwrap_or(""));
+            let at = pct(q.get("at").copied().unwrap_or(""));
+            let audio = q.get("at").map(|_| (at.as_str(), ats.as_str())).filter(|a| a.0.len() < 40 && a.1.len() < 2000 && !a.1.contains(['\t', '\n']));
+            let up = q.get("un").copied().filter(|u| u.len() == 11 || u.is_empty()).map(|u| (u, q.get("ut").and_then(|x| x.parse::<u32>().ok()).unwrap_or(0)));
+            cast::state(d, v, f("t"), f("d"), f("st") as i32, f("i") as i64, vol, cc, ql, audio, up)
         }),
         "/v1/cast/code" => dev(&q).and_then(|d| cast::code(d, &pct(q.get("name").copied().unwrap_or("")))),
         "/v1/cast/pair" => dev(&q).and_then(|d| cast::pair(d, q.get("code").copied().unwrap_or(""), &pct(q.get("name").copied().unwrap_or("")))),

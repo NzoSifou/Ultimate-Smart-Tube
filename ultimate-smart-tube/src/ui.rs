@@ -1106,6 +1106,7 @@ struct St {
     cast_wait: Option<String>,
     cast_at: Option<(String, i64)>,
     cast_sig: (String, i32),
+    cast_up: String,
     /// dernier état de lecture envoyé au serveur pour Home Assistant (vidéo, état)
     ha_sig: (String, i32),
     cast_sent: Instant,
@@ -3523,6 +3524,7 @@ fn new_st(c: Cfg) -> St {
         cast_wait: None,
         cast_at: None,
         cast_sig: (String::new(), -9),
+        cast_up: String::new(),
         ha_sig: (String::new(), -1),
         cast_sent: now,
         cast_code: None,
@@ -3902,9 +3904,12 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 Ev::Key(k) => dirty |= st.key(k),
                 Ev::LongOk => {
                     // appui long sur une carte vidéo : menu d'options (comme l'appli TV)
-                    if st.playing.is_none() && !st.rail && st.menu.is_none() && !(st.tab == 1 && st.sin) {
+                    // pas dans les Paramètres (onglet 5), la page de mise à jour (6) ni l'écran de liaison :
+                    // leurs rangées cachées garderaient une carte vidéo « en focus »
+                    if st.playing.is_none() && !st.rail && st.menu.is_none() && !(st.tab == 1 && st.sin) && !matches!(st.tab, 5 | 6) && !st.link_scr && st.confirm.is_none() {
                         if let Some(it) = st.cur().cloned().filter(|x| x.id.len() == 11) {
-                            st.open_menu(&it.id, &it.title, &it.ch);
+                            let short = it.short || it.badges.contains("REEL");
+                            st.open_menu(&it.id, &it.title, &it.ch, short);
                             dirty = true;
                         }
                     }

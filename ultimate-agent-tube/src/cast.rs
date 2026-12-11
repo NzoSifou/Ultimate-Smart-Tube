@@ -59,12 +59,13 @@ struct St {
     /// choix du téléphone récent : l'état de la TV ne le contredit pas tout de suite (piste pas encore chargée)
     cc_at: Option<Instant>,
     speed: f64,
-    /// lecture en boucle ; qualité (hauteur, 0 auto) et qualités proposées
+    /// lecture en boucle et qualité (hauteur, 0 auto) : pour Home Assistant (le cast YouTube ne les propose pas)
     looping: bool,
-    /// mode de boucle tel que le téléphone l'a nommé (« LOOP_MODE_SINGLE »…), renvoyé tel quel
-    loop_mode: String,
     qual: u32,
-    quals: String,
+    /// piste audio jouée et pistes de la vidéo (« id~nom~1|… »), vidéo du compte à rebours de l'enchaînement
+    atrack: String,
+    atracks: String,
+    upnext: String,
 }
 
 struct Screen {
@@ -171,16 +172,6 @@ fn bind_url(g: &mut St, kind: u8) -> String {
 
 /// Envoie des messages aux téléphones : (nom, [(clé, valeur)]).
 fn send(s: &Screen, msgs: &[(&str, Vec<(&str, String)>)]) {
-    // comme l'appli officielle : le mode de boucle accompagne toujours le mode de la liste
-    // (onLoopModeChanged, LOOP_MODE_ONE / ALL / OFF : la boucle du téléphone s'appuie dessus)
-    let extra;
-    let msgs = if msgs.iter().any(|m| m.0 == "onPlaylistModeChanged") && !msgs.iter().any(|m| m.0 == "onLoopModeChanged") {
-        let lm = loop_msg(&s.st.lock().unwrap());
-        extra = msgs.iter().cloned().chain(std::iter::once(lm)).collect::<Vec<_>>();
-        &extra[..]
-    } else {
-        msgs
-    };
     let (url, form) = {
         let mut g = s.st.lock().unwrap();
         if g.sid.is_empty() {
@@ -291,45 +282,26 @@ fn cc_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
     )
 }
 
-/// Lecture en boucle (capacité « mlm » de l'écran : le téléphone envoie « loopMode » avec la liste et attend
-/// « onLoopModeChanged », comme dans la télécommande web de YouTube).
-/// Mode de boucle, valeurs de l'appli officielle : LOOP_MODE_ONE (vidéo), LOOP_MODE_ALL (liste), LOOP_MODE_OFF.
-fn loop_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
-    let m = if !g.looping {
-        "LOOP_MODE_OFF"
-    } else if g.loop_mode == "LOOP_MODE_ALL" {
-        "LOOP_MODE_ALL"
-    } else {
-        "LOOP_MODE_ONE"
-    };
-    ("onLoopModeChanged", vec![("loopMode", m.to_owned())])
-}
-
-fn mode_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
-    // comme l'appli officielle : mode de la liste (boucle, lecture aléatoire)
-    ("onPlaylistModeChanged", vec![("shuffleEnabled", "false".into()), ("loopEnabled", g.looping.to_string())])
-}
-
-/// « loopMode » reçu (n'importe quel message) : boucle de la vidéo ou non.
-fn loop_in(s: &Screen, name: &str, p: &Value) -> bool {
-    let Some(m) = p.get("loopMode").and_then(|x| x.as_str()) else { return false };
-    let on = m != "LOOP_MODE_OFF" && !m.is_empty();
-    println!("cast : {name} loopMode={m}");
-    push(s, format!("loop\t{}", on as u8));
-    let msg = {
-        let mut g = s.st.lock().unwrap();
-        g.looping = on;
-        g.loop_mode = m.to_owned();
-        mode_msg(&g)
-    };
-    send(s, &[msg]);
-    true
-}
-
-/// Qualité de la vidéo et qualités proposées (« [0,2160,1080,…] », 0 : automatique).
-fn qual_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
-    let qs = if g.quals.is_empty() { "0,2160,1440,1080,720,480,360".to_owned() } else { g.quals.clone() };
-    ("onVideoQualityChanged", vec![("videoId", g.now.0.clone()), ("qualityLevel", g.qual.to_string()), ("availableQualityLevels", format!("[{qs}]"))])
+/// Pistes audio de la vidéo (doublages), au format de l'appli officielle : liste (seulement s'il y en a plusieurs)
+/// et piste jouée. `atracks` : « id~nom~1|id~nom~0 ».
+fn audio_msgs(g: &St) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
+    let list: Vec<Value> = g
+        .atracks
+        .split('|')
+        .filter_map(|t| {
+            let mut f = t.split('~');
+            let (id, name, def) = (f.next()?, f.next()?, f.next().unwrap_or("0"));
+            (!id.is_empty()).then(|| serde_json::json!({"id": id, "displayName": name, "isDefault": def == "1"}))
+        })
+        .collect();
+    let mut o = Vec::new();
+    if list.len() > 1 {
+        o.push(("onAudioTrackListChanged", vec![("audioTracks", Value::Array(list).to_string())]));
+    }
+    if !g.atrack.is_empty() && !g.now.0.is_empty() {
+        o.push(("onAudioTrackChanged", vec![("videoId", g.now.0.clone()), ("audioTrackId", g.atrack.clone())]));
+    }
+    o
 }
 
 fn speed_msg(g: &St) -> (&'static str, Vec<(&'static str, String)>) {
@@ -373,11 +345,10 @@ fn handle(s: &Screen, name: &str, p: &Value) {
                 let g = s.st.lock().unwrap();
                 (now_playing(&g), vol_msg(&g), speed_msg(&g))
             };
-            let (mm, qm) = {
-                let g = s.st.lock().unwrap();
-                (mode_msg(&g), qual_msg(&g))
-            };
-            send(s, &[("onHasPreviousNextChanged", vec![("hasPrevious", "true".into()), ("hasNext", "true".into())]), ("nowPlaying", np), vm, sm, mm, qm]);
+            let am = audio_msgs(&s.st.lock().unwrap());
+            let mut m = vec![("onHasPreviousNextChanged", vec![("hasPrevious", "true".into()), ("hasNext", "true".into())]), ("nowPlaying", np), vm, sm];
+            m.extend(am);
+            send(s, &m);
         }
         "remoteConnected" => {
             let n = field(p, "name");
@@ -387,11 +358,10 @@ fn handle(s: &Screen, name: &str, p: &Value) {
                 let g = s.st.lock().unwrap();
                 (now_playing(&g), vol_msg(&g), cc_msg(&g), speed_msg(&g))
             };
-            let (mm, qm) = {
-                let g = s.st.lock().unwrap();
-                (mode_msg(&g), qual_msg(&g))
-            };
-            send(s, &[("nowPlaying", np), vm, cm, sm, mm, qm]);
+            let am = audio_msgs(&s.st.lock().unwrap());
+            let mut m = vec![("nowPlaying", np), vm, cm, sm];
+            m.extend(am);
+            send(s, &m);
         }
         "remoteDisconnected" => push(s, format!("disc\t{}", field(p, "name"))),
         "getNowPlaying" => {
@@ -400,8 +370,6 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         }
         "setPlaylist" | "updatePlaylist" => {
             let (v, t, i, ids, list) = (field(p, "videoId"), field(p, "currentTime"), field(p, "currentIndex"), field(p, "videoIds"), field(p, "listId"));
-            // lecture en boucle choisie sur le téléphone (« loopMode » avec la liste)
-            loop_in(s, name, p);
             if let Some(m) = p.as_object() {
                 let extra: Vec<String> = m.iter().filter(|(k, _)| !matches!(k.as_str(), "videoId" | "currentTime" | "currentIndex" | "videoIds" | "listId" | "ctt" | "params" | "playerParams" | "eventDetails" | "audioOnly" | "prioritizeMobileSenderPlaybackStateOnConnection")).map(|(k, v)| format!("{k}={v}")).collect();
                 if !extra.is_empty() {
@@ -489,41 +457,21 @@ fn handle(s: &Screen, name: &str, p: &Value) {
         }
         "onUserActivity" | "getDiscoveryDeviceId" | "getPartyGamesMode" => {}
         "getReceiverStatus" => send(s, &[("receiverStatus", vec![])]),
-        "getLoopMode" => {
-            let m = loop_msg(&s.st.lock().unwrap());
-            send(s, &[m]);
-        }
         "setAutoplayMode" => {
             println!("cast : setAutoplayMode {p}");
             send(s, &[("onAutoplayModeChanged", vec![("autoplayMode", field(p, "autoplayMode"))])]);
         }
         "noop" => {}
-        // boucle (« loopMode », « loopEnabled ») ou qualité (« qualityLevel »), quel que soit le nom du message
-        _ if p.get("loopMode").is_some() => {
-            loop_in(s, name, p);
+        // piste audio choisie sur le téléphone (vidéo doublée)
+        "setAudioTrack" => {
+            let (v, t) = (field(p, "videoId"), field(p, "audioTrackId"));
+            println!("cast : piste audio {t} ({v})");
+            if !t.is_empty() && !t.contains(['\t', '\n']) {
+                push(s, format!("atrack\t{t}"));
+            }
         }
-        _ if p.get("loopEnabled").is_some() => {
-            let on = field(p, "loopEnabled") == "true";
-            println!("cast : {name} boucle {on}");
-            push(s, format!("loop\t{}", on as u8));
-            let m = {
-                let mut g = s.st.lock().unwrap();
-                g.looping = on;
-                mode_msg(&g)
-            };
-            send(s, &[m]);
-        }
-        _ if p.get("qualityLevel").is_some() => {
-            let q = field(p, "qualityLevel").trim_end_matches('p').parse::<u32>().unwrap_or(0);
-            println!("cast : {name} qualité {q}");
-            push(s, format!("qual\t{q}"));
-            let m = {
-                let mut g = s.st.lock().unwrap();
-                g.qual = q;
-                qual_msg(&g)
-            };
-            send(s, &[m]);
-        }
+        // « Annuler » du compte à rebours avant la vidéo suivante
+        "dismissAutoplay" => push(s, "dismiss".into()),
         _ => println!("cast : message {name} ignoré ({})", p.to_string().chars().take(300).collect::<String>()),
     }
 }
@@ -702,7 +650,7 @@ pub fn poll(dev: &str, name: &str) -> Result<String, String> {
 }
 
 /// État de la lecture sur la TV, retransmis aux téléphones connectés.
-pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u32>, cc: Option<&str>, q: Option<(u32, String, bool)>) -> Result<String, String> {
+pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u32>, cc: Option<&str>, q: Option<(u32, bool)>, audio: Option<(&str, &str)>, up: Option<(&str, u32)>) -> Result<String, String> {
     let s = screen(dev)?;
     let (np, sc, extra) = {
         let mut g = s.st.lock().unwrap();
@@ -726,20 +674,28 @@ pub fn state(dev: &str, v: &str, t: f64, d: f64, st: i32, i: i64, vol: Option<u3
             g.cc_asr = asr;
             extra.push(cc_msg(&g));
         }
-        // piste audio (l'appli officielle l'annonce à chaque vidéo)
-        if changed {
-            extra.push(("onAudioTrackChanged", vec![("audioTrackId", "und".to_owned()), ("videoId", v.to_owned())]));
+        // pistes audio (vidéo doublée) : liste et piste jouée, comme l'appli officielle
+        if let Some((cur, list)) = audio {
+            if changed || cur != g.atrack || list != g.atracks {
+                g.atrack = cur.to_owned();
+                g.atracks = list.to_owned();
+                extra.extend(audio_msgs(&g));
+            }
         }
-        if let Some((qual, quals, lp)) = q {
-            if qual != g.qual || quals != g.quals || changed {
-                g.qual = qual;
-                g.quals = quals;
-                extra.push(qual_msg(&g));
+        // enchaînement automatique : compte à rebours lancé (nowAutoplaying), annulé (autoplayDismissed)
+        let un = up.map(|u| u.0).unwrap_or("");
+        if un != g.upnext {
+            if !un.is_empty() {
+                extra.push(("nowAutoplaying", vec![("videoId", un.to_owned()), ("timeout", up.map_or(0, |u| u.1).to_string())]));
+            } else if !changed {
+                extra.push(("autoplayDismissed", vec![]));
             }
-            if lp != g.looping {
-                g.looping = lp;
-                extra.push(mode_msg(&g));
-            }
+            g.upnext = un.to_owned();
+        }
+        // qualité et lecture en boucle : pour Home Assistant seulement (le cast YouTube ne les propose pas)
+        if let Some((qual, lp)) = q {
+            g.qual = qual;
+            g.looping = lp;
         }
         if g.sid.is_empty() {
             return Ok(String::new());
