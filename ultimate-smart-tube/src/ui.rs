@@ -1021,6 +1021,11 @@ pub(crate) struct Glide {
 
 impl Glide {
     pub(crate) fn get(&self, key: u64, to: [f32; 4]) -> [f32; 4] {
+        self.get_from(key, None, to)
+    }
+
+    /// Comme `get`, mais une sélection qui apparaît part de `from` (autre colonne…) au lieu de se poser.
+    pub(crate) fn get_from(&self, key: u64, from: Option<[f32; 4]>, to: [f32; 4]) -> [f32; 4] {
         let now = Instant::now();
         let dt = self.at.get().map(|t| now.duration_since(t).as_secs_f32());
         self.at.set(Some(now));
@@ -1031,9 +1036,18 @@ impl Glide {
         let prev = self.frame.replace(f);
         if self.key.get() != key || dt.is_none() || (prev + 1 != f && prev != f) {
             self.key.set(key);
-            self.r.set(to);
-            self.moving.set(false);
-            return to;
+            match from {
+                Some(f) => {
+                    self.r.set(f);
+                    self.moving.set(true);
+                    return f;
+                }
+                None => {
+                    self.r.set(to);
+                    self.moving.set(false);
+                    return to;
+                }
+            }
         }
         let k = 1.0 - (-dt.unwrap_or(0.0).min(1.0 / 40.0) / TAU).exp();
         let mut r = self.r.get();
@@ -1204,6 +1218,25 @@ struct St {
     gprad: Glide,
     /// en-tête d'une chaîne (micro, recherche, description, Lire le mix, S'abonner)
     gchan: Glide,
+    /// boutons du haut des pages ↔ carte sélectionnée : sélection, (arrondi, remplissage), carte notée, anneau
+    /// de la carte masqué à la trame n°, glissement vers la carte en cours, bouton sélectionné à la trame d'avant
+    gtop: Glide,
+    gtopr: Glide,
+    fr: std::cell::Cell<Option<([f32; 4], f32)>>,
+    fr_off: std::cell::Cell<u64>,
+    gtop_tr: std::cell::Cell<bool>,
+    gtop_btn: std::cell::Cell<bool>,
+    /// Paramètres : sélection de la liste de gauche et de la colonne de droite (à l'écran), glissement de l'une à
+    /// l'autre (OK, droite, Retour)
+    set_lrect: std::cell::Cell<[f32; 4]>,
+    set_rrect: std::cell::Cell<Option<[f32; 4]>>,
+    gsetl: Glide,
+    set_ret: std::cell::Cell<bool>,
+    /// pages des Paramètres (sections, passages…) et menus déroulants : sélection, (arrondi, opacité)
+    ged: Glide,
+    gedr: Glide,
+    gpop: Glide,
+    gpopr: Glide,
     chk: std::cell::RefCell<HashMap<String, (bool, Instant)>>,
     chk_at: std::cell::Cell<Option<Instant>>,
     /// compte par défaut choisi (Paramètres) : Retour sur le menu ferme l'appli au lieu d'ouvrir « Qui regarde ? »
@@ -1635,7 +1668,7 @@ impl St {
     }
     /// Un glissement (fond de sélection) est en cours : trames enchaînées.
     fn glides_busy(&self) -> bool {
-        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan].iter().any(|g| g.busy())
+        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan, &self.gtop, &self.gtopr, &self.gsetl, &self.ged, &self.gedr, &self.gpop, &self.gpopr].iter().any(|g| g.busy())
     }
     fn ov_visible(&self) -> bool {
         self.sheet != 0 || self.seek.is_some() || self.ov_until > Instant::now() || (self.paused && !self.ov_hide)
@@ -2759,7 +2792,7 @@ impl St {
             gl.rrect(bx, by, bw, bh, bh / 2.0, if foc { FOC } else { [0.25, 0.25, 0.25, 1.0] });
             gl.text(b, bx + 28.0 * sc, by + bh / 2.0 + px as f32 * 0.36, px, 1, if foc { BLACK } else { FOC }, bw);
             if foc {
-                gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
+                self.fring(gl, x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5);
             }
             return;
         }
@@ -2793,7 +2826,7 @@ impl St {
                 }
             }
             if foc {
-                gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
+                self.fring(gl, x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5);
             }
         } else {
             if pl && it.th.contains("no_thumbnail") {
@@ -2849,7 +2882,7 @@ impl St {
             gl.rrect_part(x, y + h - 6.0, w * it.pct as f32 / 100.0, 6.0, x, y, w, h, RAD, [1.0, 0.0, 0.2, 1.0]);
         }
         if foc && !pv {
-            gl.ring(x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5, 9.0, FOC);
+            self.fring(gl, x - 8.5, y - 8.5, w + 17.0, h + 17.0, RAD + 8.5);
         }
         let (label, bg) = if it.live {
             ("EN DIRECT", RED)
@@ -2960,6 +2993,7 @@ impl St {
                 y_base - (k..base).map(|i| pitch(i)).sum::<f32>()
             }
         };
+        self.top_pre();
         let mut later = Vec::new();
         let mut want_icons: Vec<String> = Vec::new();
         for k in k0..(base + 3).min(if subs_page { 0 } else { rows.len() }) {
@@ -3013,14 +3047,18 @@ impl St {
         gl.rect(0.0, 0.0, gl.w, 160.0, BG);
         const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
         let hb = if self.tab == 0 && !self.rail { self.hbar } else { 0 };
-        gl.circle(192.0 + sx, 102.0, 36.0, if hb == 1 { FOC } else { SB });
-        gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, if hb == 1 { BLACK } else { FOC });
-        gl.rrect(246.0 + sx, 66.0, 630.0, 72.0, 36.0, if hb == 2 { FOC } else { SB });
-        gl.text(if hb == 1 { "Recherche vocale" } else { "Rechercher" }, 278.0 + sx, 114.0, 36, 2, match hb {
-            2 => BLACK,
-            1 => FOC,
-            _ => TXT,
-        }, 560.0);
+        // micro, recherche : sélection qui glisse de l'un à l'autre et jusqu'à la vidéo sélectionnée
+        let (mr, br) = ([156.0 + sx, 66.0, 72.0, 72.0], [246.0 + sx, 66.0, 630.0, 72.0]);
+        gl.circle(192.0 + sx, 102.0, 36.0, SB);
+        gl.rrect(br[0], br[1], br[2], br[3], 36.0, SB);
+        let btn = match hb {
+            1 => Some((mr, 36.0)),
+            2 => Some((br, 36.0)),
+            _ => None,
+        };
+        let hl = if self.rail { None } else { self.top_glide(gl, 1, btn) };
+        gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, mix(FOC, BLACK, yt::cover_k(hl, mr)));
+        gl.text(if hb == 1 { "Recherche vocale" } else { "Rechercher" }, 278.0 + sx, 114.0, 36, 2, mix(if hb == 1 { FOC } else { TXT }, BLACK, yt::cover_k(hl, br)), 560.0);
         if let Some(e) = &self.home_err {
             if self.tab == 0 {
                 gl.text(e, 940.0 + sx, 112.0, 22, 0, [0.9, 0.5, 0.4, 1.0], 900.0);
@@ -3650,6 +3688,20 @@ fn new_st(c: Cfg) -> St {
         gconf: Glide::default(),
         gprad: Glide::default(),
         gchan: Glide::default(),
+        gtop: Glide::default(),
+        gtopr: Glide::default(),
+        fr: Default::default(),
+        fr_off: Default::default(),
+        gtop_tr: Default::default(),
+        gtop_btn: Default::default(),
+        set_lrect: Default::default(),
+        set_rrect: Default::default(),
+        gsetl: Glide::default(),
+        set_ret: Default::default(),
+        ged: Glide::default(),
+        gedr: Glide::default(),
+        gpop: Glide::default(),
+        gpopr: Glide::default(),
         chk: Default::default(),
         chk_at: Default::default(),
         def_on: default_profile(&c).is_some(),

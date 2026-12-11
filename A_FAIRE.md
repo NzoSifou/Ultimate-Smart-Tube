@@ -178,6 +178,12 @@ sections.
   glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
   suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
   rien à faire glisser.
+- [ ] **Glissement, 4e passe (12 déc.) — À VALIDER** : barre du haut de l'accueil (micro, recherche) et de
+  l'historique (micro, recherche, filtre, suspendre, tout effacer), avec glissement jusqu'à la vidéo sélectionnée (le
+  bloc devient un anneau) et retour ; page Recherche : de la liste / du clavier vers la vidéo du bas. Paramètres : de
+  l'entrée de gauche vers le choix de droite (OK, droite) et retour ; pages Sections, Passages, Vidéo entière, Liste
+  noire, Administration ; menus déroulants (actions des passages, choix de l'administration, filtre de l'historique,
+  notifications « Abonné ») partant du bouton ; anneau qui glisse entre les couleurs des passages.
 - [ ] **Glissement, 3e passe (12 déc.) — À VALIDER** : commentaires (« Commenter » et les cartes), réponses
   (J'aime / Je n'aime pas / Signaler, « Répondre », réponses), carte de la chaîne du lecteur (S'abonner, Accéder à la
   chaîne), en-tête d'une chaîne (micro, recherche, description, Lire le mix, S'abonner). « Qui regarde ? » : bloc
