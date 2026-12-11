@@ -5,6 +5,8 @@ cd "$(dirname "$0")"
 SDK=/c/Users/nzosi/AppData/Local/Android/Sdk
 BT=$SDK/build-tools/36.1.0
 JAR=$SDK/platforms/android-29/android.jar
+# Java compilé avec Android 8 (version minimale) : refuse toute fonction plus récente appelée sans test de version
+JAR_MIN=$SDK/platforms/android-26/android.jar
 export PATH="$HOME/.cargo/bin:$PATH"
 O=build
 rm -rf $O && mkdir -p $O/c $O/dex
@@ -34,8 +36,9 @@ if [ -f ../secrets/app_keys.txt ]; then
 else
     echo "ATTENTION : secrets/app_keys.txt absent : appli sans signature (accès public refusé)"
 fi
-# version officielle : APK universel (ARM 32 et 64 bits, x86, x86_64) ; développement : ARM 32 bits (la TV)
-if [ "${1:-}" = release ]; then
+# version officielle : APK universel (ARM 32 et 64 bits, x86, x86_64) ; développement : ARM 32 bits (la TV) ;
+# « ./build.sh all » : APK universel sans rien publier (essais sur l'émulateur x86)
+if [ "${1:-}" = release ] || [ "${1:-}" = all ]; then
     ABIS="armv7-linux-androideabi=armeabi-v7a aarch64-linux-android=arm64-v8a x86_64-linux-android=x86_64 i686-linux-android=x86"
 else
     ABIS="armv7-linux-androideabi=armeabi-v7a"
@@ -48,10 +51,10 @@ for t in $ABIS; do
 done
 SO=target/armv7-linux-androideabi/release/libut.so
 
-javac -nowarn -source 8 -target 8 -bootclasspath "$JAR" -d $O/c java/fr/nzosifou/ultimatesmarttube/*.java 2>&1 | grep -v "warning" || true
-"$BT/d8.bat" --release --min-api 29 --lib "$JAR" --output $O/dex $O/c/fr/nzosifou/ultimatesmarttube/*.class
+javac -nowarn -source 8 -target 8 -bootclasspath "$JAR_MIN" -d $O/c java/fr/nzosifou/ultimatesmarttube/*.java 2>&1 | grep -v "warning" || true
+"$BT/d8.bat" --release --min-api 26 --lib "$JAR" --output $O/dex $O/c/fr/nzosifou/ultimatesmarttube/*.class
 "$BT/aapt2.exe" compile --dir res -o $O/res.zip
-"$BT/aapt2.exe" link -o $O/base.apk --manifest AndroidManifest.xml -I "$JAR" -R $O/res.zip --auto-add-overlay --min-sdk-version 29 --target-sdk-version 29 --version-code $VC --version-name $VN --replace-version
+"$BT/aapt2.exe" link -o $O/base.apk --manifest AndroidManifest.xml -I "$JAR" -R $O/res.zip --auto-add-overlay --min-sdk-version 26 --target-sdk-version 29 --version-code $VC --version-name $VN --replace-version
 python -I tools/pack.py $O/base.apk $O/u.apk $O/dex/classes.dex $LIBS
 "$BT/zipalign.exe" -f -P 16 4 $O/u.apk $O/a.apk
 "$BT/apksigner.bat" sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out $O/ut.apk $O/a.apk

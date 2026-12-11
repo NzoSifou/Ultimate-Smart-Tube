@@ -134,10 +134,6 @@ sections.
 
 ## Plus tard (idées validées par l'utilisateur, pas prioritaires)
 
-- [ ] **Fire TV (Fire OS 7 = Android 9) (12 déc.)** : passer la version minimale de 29 à 28 (build.sh :
-  --min-sdk-version, d8 --min-api, javac sur android-28 ; .cargo/config.toml : compilateurs …28-clang). Rien d'autre à
-  changer (vérifié : Java compile avec Android 9, fonctions natives toutes ≤ 28). Plus bas que 9 : voir l'analyse du
-  12 déc. (getName et AAudio setUsage/setContentType en 28, AAudio et AImageReader en 26).
 
 - [x] Fait le 3 déc., **à tester sur la Xiaomi** : **Panneau d'administration, phase 2** (3 déc.) : la roue ⚙ de chaque TV (onglet TV, grisée « bientôt ») doit
   piloter la TV à distance : tous ses réglages, sauvegarde / restauration, profils (ajout, suppression, codes de
@@ -183,6 +179,11 @@ sections.
   glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
   suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
   rien à faire glisser.
+- [ ] **Android 8 minimum (12 déc.) — À VALIDER** (Fire TV sous Fire OS 7, TV Android 8) : version minimale 26
+  (build.sh, compilateurs « 26 », Java compilé avec Android 8). Fonctions d'Android 9 (nom du décodeur, usage et type
+  du son) cherchées à l'exécution (ffi::api28) : Android 9 et plus inchangés, Android 8 les saute. Essayé sur
+  émulateur Android TV 8.0 (lecture vidéo + son) et Android 16 (chemin Android 9+). « ./build.sh all » : APK
+  universel sans publier. Reste à essayer sur la Fire TV elle-même (mode tunneled, codecs).
 - [ ] **« (recommandé) » d'après l'appareil (12 déc.) — À VALIDER** : au premier lancement (puis à chaque mise à
   jour du système), l'appli cherche le meilleur format décodé en matériel (AV1, sinon VP9, sinon H.264), sa
   définition maximale et si l'écran gère le HDR (hw.txt). Paramètres : « (recommandé) » sur ces choix (rien n'est

@@ -831,9 +831,13 @@ unsafe fn codec(mime: &str, w: i32, h: i32, csd: &[&[u8]], audio: (i32, i32), wi
             return None;
         }
         let mut nm = null_mut();
-        if AMediaCodec_getName(c, &mut nm) == 0 {
-            l!("décodeur {mime} = {} ({} ms)", CStr::from_ptr(nm).to_string_lossy(), ms());
-            AMediaCodec_releaseName(c, nm);
+        // nom du décodeur (journal) : Android 9 et plus
+        let a = crate::ffi::api28();
+        if let (Some(get), Some(rel)) = (a.codec_get_name, a.codec_release_name) {
+            if get(c, &mut nm) == 0 {
+                l!("décodeur {mime} = {} ({} ms)", CStr::from_ptr(nm).to_string_lossy(), ms());
+                rel(c, nm);
+            }
         }
         let f = AMediaFormat_new();
         AMediaFormat_setString(f, c"mime".as_ptr(), mc.as_ptr());
@@ -1528,8 +1532,14 @@ fn aaudio_open(rate: i32, ch: i32) -> Option<*mut AAudioStream> {
         // POWER_SAVING : gros tampon, peu de réveils CPU (le mode normal, essayé : même latence de départ sur la TV,
         // et des coupures)
         AAudioStreamBuilder_setPerformanceMode(b, 11);
-        AAudioStreamBuilder_setUsage(b, 1);
-        AAudioStreamBuilder_setContentType(b, 3);
+        // usage « média », type « film » : Android 9 et plus (Android 8 : média par défaut)
+        let a = crate::ffi::api28();
+        if let Some(f) = a.audio_set_usage {
+            f(b, 1);
+        }
+        if let Some(f) = a.audio_set_content_type {
+            f(b, 3);
+        }
         let mut st = null_mut();
         let r = AAudioStreamBuilder_openStream(b, &mut st);
         AAudioStreamBuilder_delete(b);

@@ -17,11 +17,41 @@ pub struct BufInfo {
     pub flags: u32,
 }
 
+/// Fonctions apparues avec Android 9 (API 28) : cherchées une fois à l'exécution. Android 9 et plus : les mêmes
+/// fonctions qu'un lien direct (un appel indirect de plus, une fois par décodeur / flux audio). Android 8 :
+/// absentes, l'appel est sauté (nom du décodeur pas journalisé ; usage et type du son par défaut : média). Un lien
+/// direct empêcherait la bibliothèque de se charger sur Android 8.
+pub struct Api28 {
+    pub codec_get_name: Option<unsafe extern "C" fn(*mut AMediaCodec, *mut *mut c_char) -> c_int>,
+    pub codec_release_name: Option<unsafe extern "C" fn(*mut AMediaCodec, *mut c_char)>,
+    pub audio_set_usage: Option<unsafe extern "C" fn(*mut AAudioStreamBuilder, c_int)>,
+    pub audio_set_content_type: Option<unsafe extern "C" fn(*mut AAudioStreamBuilder, c_int)>,
+}
+
+pub fn api28() -> &'static Api28 {
+    static A: std::sync::OnceLock<Api28> = std::sync::OnceLock::new();
+    A.get_or_init(|| unsafe {
+        let sym = |lib: &core::ffi::CStr, name: &core::ffi::CStr| -> *mut c_void {
+            let h = libc::dlopen(lib.as_ptr(), libc::RTLD_NOW);
+            if h.is_null() { core::ptr::null_mut() } else { libc::dlsym(h, name.as_ptr()) }
+        };
+        let (m, a) = (c"libmediandk.so", c"libaaudio.so");
+        let gn = sym(m, c"AMediaCodec_getName");
+        let rn = sym(m, c"AMediaCodec_releaseName");
+        let su = sym(a, c"AAudioStreamBuilder_setUsage");
+        let sc = sym(a, c"AAudioStreamBuilder_setContentType");
+        Api28 {
+            codec_get_name: (!gn.is_null()).then(|| core::mem::transmute(gn)),
+            codec_release_name: (!rn.is_null()).then(|| core::mem::transmute(rn)),
+            audio_set_usage: (!su.is_null()).then(|| core::mem::transmute(su)),
+            audio_set_content_type: (!sc.is_null()).then(|| core::mem::transmute(sc)),
+        }
+    })
+}
+
 #[link(name = "mediandk")]
 unsafe extern "C" {
     pub fn AMediaCodec_createDecoderByType(mime: *const c_char) -> *mut AMediaCodec;
-    pub fn AMediaCodec_getName(c: *mut AMediaCodec, out: *mut *mut c_char) -> c_int;
-    pub fn AMediaCodec_releaseName(c: *mut AMediaCodec, n: *mut c_char);
     pub fn AMediaCodec_configure(c: *mut AMediaCodec, f: *const AMediaFormat, w: *mut ANativeWindow, crypto: *mut c_void, flags: u32) -> c_int;
     pub fn AMediaCodec_start(c: *mut AMediaCodec) -> c_int;
     pub fn AMediaCodec_stop(c: *mut AMediaCodec) -> c_int;
@@ -62,8 +92,6 @@ unsafe extern "C" {
     pub fn AAudioStreamBuilder_setChannelCount(b: *mut AAudioStreamBuilder, n: c_int);
     pub fn AAudioStreamBuilder_setSampleRate(b: *mut AAudioStreamBuilder, r: c_int);
     pub fn AAudioStreamBuilder_setPerformanceMode(b: *mut AAudioStreamBuilder, m: c_int);
-    pub fn AAudioStreamBuilder_setUsage(b: *mut AAudioStreamBuilder, u: c_int);
-    pub fn AAudioStreamBuilder_setContentType(b: *mut AAudioStreamBuilder, t: c_int);
     pub fn AAudioStreamBuilder_openStream(b: *mut AAudioStreamBuilder, s: *mut *mut AAudioStream) -> c_int;
     pub fn AAudioStreamBuilder_delete(b: *mut AAudioStreamBuilder) -> c_int;
     pub fn AAudioStream_requestStart(s: *mut AAudioStream) -> c_int;
