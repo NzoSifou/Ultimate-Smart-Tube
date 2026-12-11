@@ -1020,13 +1020,15 @@ impl Glide {
         let now = Instant::now();
         let dt = self.at.get().map(|t| now.duration_since(t).as_secs_f32());
         self.at.set(Some(now));
-        if self.key.get() != key || dt.is_none_or(|d| d > 0.15) {
+        // pas dessiné depuis un moment (commandes masquées) : posé ; sinon le premier pas est borné à une trame
+        // (le dernier dessin peut dater de 250 ms pendant la lecture : sans borne, un saut puis la fin du trajet)
+        if self.key.get() != key || dt.is_none_or(|d| d > 0.6) {
             self.key.set(key);
             self.r.set(to);
             self.moving.set(false);
             return to;
         }
-        let k = 1.0 - (-dt.unwrap_or(0.0) / TAU).exp();
+        let k = 1.0 - (-dt.unwrap_or(0.0).min(1.0 / 40.0) / TAU).exp();
         let mut r = self.r.get();
         let mut far = false;
         for i in 0..4 {
@@ -5238,6 +5240,9 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                 });
                 animating |= st.apan.v != st.apan.to || st.alist.v != st.alist.to;
+                // glissements et coches lancés pendant ce dessin : trames suivantes enchaînées tout de suite
+                // (sinon la boucle se rendort entre deux trames : ~10 images/s pendant la lecture)
+                animating |= st.gbtn.busy() | st.gsheet.busy() | st.gsscr.busy() | st.chk_at.get().is_some_and(|t| t.elapsed() < Duration::from_millis(yt::CHK_MS + 40));
                 dirty = false;
                 if !st.drawn_once && !st.rows().is_empty() {
                     st.drawn_once = true;
