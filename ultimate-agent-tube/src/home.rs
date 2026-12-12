@@ -1713,9 +1713,6 @@ pub fn subs_page(a: &Acct) -> Result<String, String> {
             all = Some(&tr["content"]);
             continue;
         }
-        if i == 2 {
-            println!("SONDE onglet : {}", serde_json::to_string(tr).unwrap_or_default().chars().take(3000).collect::<String>());
-        }
         match tr["content"]["tvSurfaceContentRenderer"]["continuation"]["reloadContinuationData"]["continuation"].as_str() {
             Some(c) => {
                 let th = tr["thumbnail"]["thumbnails"].as_array().and_then(|t| t.last()).and_then(|t| t["url"].as_str()).unwrap_or("");
@@ -1752,19 +1749,14 @@ pub fn subs_tab(a: &Acct, c: &str) -> Result<String, String> {
     }
     let tok = acct::token(a)?;
     let v = browse(&tok, json!({"context": ctx(), "continuation": c}))?;
-    // SONDE TEMPORAIRE : où sont l'identifiant UC et le @ de la chaîne
-    fn walk(v: &Value, path: &str, out: &mut Vec<String>) {
-        match v {
-            Value::Object(m) => for (k, x) in m { if out.len() < 40 { walk(x, &format!("{path}.{k}"), out) } },
-            Value::Array(a) => for (i, x) in a.iter().enumerate().take(3) { walk(x, &format!("{path}[{i}]"), out) },
-            Value::String(t) if (t.starts_with('@') || (t.starts_with("UC") && t.len() == 24) || t.starts_with("/@")) => out.push(format!("{path} = {t}")),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    walk(&v, "", &mut out);
-    println!("SONDE subtab : {}", out.iter().take(25).cloned().collect::<Vec<_>>().join(" | "));
     let mut o = String::with_capacity(32 << 10);
+    // en-tête de la chaîne (appli TV) : « H TAB UC… TAB @identifiant » (bouton « Accéder à la chaîne »)
+    let hd = &v["continuationContents"]["tvSurfaceContentContinuation"]["header"]["tvSurfaceHeaderRenderer"];
+    let uc = find(&hd["buttons"], "browseId").and_then(|x| x.as_str()).filter(|x| x.starts_with("UC")).unwrap_or("");
+    let at = hd["avatar"]["avatarLockupRenderer"]["subtitle"]["simpleText"].as_str().unwrap_or("");
+    if !uc.is_empty() {
+        o.push_str(&format!("H\t{uc}\t{}\n", clean(at)));
+    }
     rows_txt(&shelves(&v).0, &mut o);
     save_menus(a);
     Ok(o)
