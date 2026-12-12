@@ -2067,6 +2067,7 @@ impl St {
         if let Some((r, t)) = self.res.get(&id).cloned() {
             if t.elapsed() < Duration::from_secs(5 * 3600) {
                 crate::l!("lecture {id} (URL déjà résolues)");
+                net::note_origin(&self.c.srv, &id, &self.c.dev, &self.caps(), [Some(r.v.as_str()), Some(r.a.as_str())]);
                 self.start_play(&id, r.dur, r.v, r.a, at);
                 return;
             }

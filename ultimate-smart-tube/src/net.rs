@@ -890,6 +890,20 @@ pub fn http(srv: &str, path: &str) -> Result<Vec<u8>, String> {
 /// lecteur en redemande de neuves pour le même format et reprend au même octet.
 static ORIGIN: std::sync::Mutex<Option<std::collections::HashMap<String, (String, String)>>> = std::sync::Mutex::new(None);
 
+/// Retient la requête /v1/play d'où viennent ces adresses (refresh_url). Rappelé au lancement de la lecture :
+/// le préchargement résout des dizaines de vidéos et vide la table au-delà de 200 entrées, la vidéo lancée
+/// pouvait ne plus y être (403 dès le départ, pas d'adresse neuve : écran noir à 0 s).
+pub fn note_origin(srv: &str, id: &str, dev: &str, caps: &str, urls: [Option<&str>; 2]) {
+    let mut g = ORIGIN.lock().unwrap();
+    let m = g.get_or_insert_default();
+    if m.len() > 200 {
+        m.clear();
+    }
+    for u in urls.into_iter().flatten().filter(|u| !u.ends_with("#L")) {
+        m.insert(u.to_owned(), (srv.to_owned(), format!("/v1/play?id={id}&dev={dev}&{caps}")));
+    }
+}
+
 /// Adresse neuve pour le même format (même itag) que `old`, demandée au serveur sans son cache ; None si le
 /// serveur ne propose plus ce format (le flux ne peut alors pas reprendre au même octet).
 pub fn refresh_url(old: &str) -> Option<String> {
@@ -959,15 +973,6 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
             _ => {}
         }
     }
-    {
-        let mut g = ORIGIN.lock().unwrap();
-        let m = g.get_or_insert_default();
-        if m.len() > 200 {
-            m.clear();
-        }
-        for u in [&v, &a].into_iter().flatten().filter(|u| !u.ends_with("#L")) {
-            m.insert(u.clone(), (srv.to_owned(), format!("/v1/play?id={id}&dev={dev}&{caps}")));
-        }
-    }
+    note_origin(srv, id, dev, caps, [v.as_deref(), a.as_deref()]);
     Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen, quals, tracks, atrack, adub })
 }
