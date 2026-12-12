@@ -172,6 +172,19 @@ sections.
   en vie tant que le décodeur existe, puis vidage (flush) après le rebranchement : aucune image du tout, erreurs
   OMX 0x80001013 du décodeur AV1 de la puce MStar. Le rebranchement de surface (setOutputSurface) n'est pas
   fiable sur cette puce : ABANDONNÉ (WARM_OFF reste à true).
+- [ ] **Recherche par rubrique (12 déc.) — À VALIDER** : barre « Rechercher dans les jeux vidéo », « Rechercher un
+  direct », « Rechercher un podcast », « Rechercher de la musique », « Rechercher dans l'actualité », « Rechercher
+  dans le sport » en haut de chaque rubrique ; l'accueil et Rechercher restent sur tout YouTube. Serveur
+  (/v1/search?in=…) : Jeux vidéo = jeux connus de la page Jeux vidéo qui correspondent (en premier) puis vidéos de la
+  catégorie Jeux vidéo (API officielle) ; En direct = directs en cours puis « Diffusés récemment » ; Actualités et
+  Sport = catégories de l'API officielle ; Musique = titres de YouTube Music puis clips ; Podcasts = podcasts du site
+  puis épisodes. API officielle : 100 unités par recherche (quota 10 000/jour) : pas de recherche pendant la saisie
+  dans ces rubriques, résultats gardés 30 min, recherche générale si le quota est épuisé. À regarder plus tard
+  (titre, chaîne) et Playlists (nom) : filtrées sur la TV (seulement ce qui est déjà chargé de la liste).
+  Abonnements : barre « Rechercher une chaîne » en haut (haut depuis « Tous ») : la saisie filtre la colonne des
+  chaînes, Retour rend la liste complète. Paramètres : barre « Rechercher dans les paramètres » (haut depuis la
+  première catégorie) : la liste propose les réglages trouvés, OK y mène. Économiseur d'écran : Retour le ferme sans
+  quitter l'appli. Pas encore testé sur la TV.
 - [x] **Démarrage plus rapide sans gel (11 déc.) — VALIDÉ le 12 déc. (vidéo 4K HDR, aucun bug)** : pendant l'aperçu, le décodeur de la vidéo est
   seulement créé d'avance (~130 ms gagnés), puis configuré directement sur le vrai écran (pas de surface factice :
   pas de gel). Reprise : l'image clé était manquée d'une fraction de ms (position arrondie à la ms), d'où 3 à 4 s
