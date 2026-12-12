@@ -172,11 +172,11 @@ sections.
   en vie tant que le décodeur existe, puis vidage (flush) après le rebranchement : aucune image du tout, erreurs
   OMX 0x80001013 du décodeur AV1 de la puce MStar. Le rebranchement de surface (setOutputSurface) n'est pas
   fiable sur cette puce : ABANDONNÉ (WARM_OFF reste à true).
-- [ ] **Écran noir à 0 s sur certaines vidéos (12 déc.) — À VALIDER** (« Cet escape game est terrifiant », Squeezie
+- [x] **Écran noir à 0 s sur certaines vidéos (12 déc.) — validé le 12 déc.** (« Cet escape game est terrifiant », Squeezie
   Gaming) : adresses déjà résolues refusées (403 dès le 1er octet) et la TV ne redemandait pas d'adresses neuves,
   la table qui retient leur origine étant vidée par le préchargement (plus de 200 entrées). L'origine est maintenant
   réenregistrée au lancement de la lecture : la TV redemande des adresses neuves au serveur et reprend.
-- [ ] **Abonnements comme l'appli TV (12 déc.) — À VALIDER** (testé sur la Xiaomi) : en entrant dans le contenu, la
+- [x] **Abonnements comme l'appli TV (12 déc.) — validé le 12 déc.** (testé sur la Xiaomi) : en entrant dans le contenu, la
   liste des chaînes glisse à gauche ; « Tous » : en-tête « Tous les abonnements », « Les plus pertinentes » qui
   défile, puis grille de 3 (la sélection bouge, droite après la 3e passe à la rangée suivante) ; chaîne : avatar, nom,
   @identifiant et « Accéder à la chaîne » (haut depuis la 1re rangée ; l'horloge s'efface), vidéos en grille de 3 ;
@@ -184,9 +184,9 @@ sections.
   chaîne : sous-écran (sans menu, flèche retour à gauche, « Abonnements › « requête » »), seulement les chaînes
   trouvées ; Retour ou la flèche ramène à la page complète. Recherche dans Jeux vidéo : le jeu en jaquette (comme
   la page Jeux vidéo) au lieu d'un encadré de chaîne.
-- [ ] **Retouches Abonnements / Paramètres / Shorts (12 déc.) — À VALIDER** (testé sur la Xiaomi) : l'horloge revient tout de suite en revenant sur la liste des chaînes ; la sélection glisse d'une chaîne à l'autre ; micro (recherche vocale) devant la barre des Abonnements et des Paramètres, avec la sélection qui glisse entre les deux ; barre des Paramètres assez large pour « Rechercher dans les paramètres » ; dans les sous-écrans, la flèche retour sélectionnée ne laisse plus la vidéo sélectionnée aussi ; Shorts : la sélection glisse entre J'aime, commentaires, défilement auto, plus, et S'abonner / chaîne / titre.
-- [ ] **Recherche dans les rubriques : réglage (12 déc.) — À VALIDER** : Télécommande et clavier › « Recherche dans les rubriques » : « Tout YouTube » (par défaut, barre « Rechercher », sans quota de l'API) ou « Dans la rubrique » (« Rechercher dans les jeux vidéo »…). Historique, abonnements, À regarder plus tard, playlists et paramètres cherchent toujours dans leur liste. Aussi : Haut arrive sur le micro (Abonnements, Paramètres) ; la sélection de la liste des chaînes ne glisse plus que verticalement.
-- [ ] **Recherche par rubrique (12 déc.) — À VALIDER** : barre « Rechercher dans les jeux vidéo », « Rechercher un
+- [x] **Retouches Abonnements / Paramètres / Shorts (12 déc.) — validé le 12 déc.** (testé sur la Xiaomi) : l'horloge revient tout de suite en revenant sur la liste des chaînes ; la sélection glisse d'une chaîne à l'autre ; micro (recherche vocale) devant la barre des Abonnements et des Paramètres, avec la sélection qui glisse entre les deux ; barre des Paramètres assez large pour « Rechercher dans les paramètres » ; dans les sous-écrans, la flèche retour sélectionnée ne laisse plus la vidéo sélectionnée aussi ; Shorts : la sélection glisse entre J'aime, commentaires, défilement auto, plus, et S'abonner / chaîne / titre.
+- [x] **Recherche dans les rubriques : réglage (12 déc.) — validé le 12 déc.** : Télécommande et clavier › « Recherche dans les rubriques » : « Tout YouTube » (par défaut, barre « Rechercher », sans quota de l'API) ou « Dans la rubrique » (« Rechercher dans les jeux vidéo »…). Historique, abonnements, À regarder plus tard, playlists et paramètres cherchent toujours dans leur liste. Aussi : Haut arrive sur le micro (Abonnements, Paramètres) ; la sélection de la liste des chaînes ne glisse plus que verticalement.
+- [x] **Recherche par rubrique (12 déc.) — validé le 12 déc.** : barre « Rechercher dans les jeux vidéo », « Rechercher un
   direct », « Rechercher un podcast », « Rechercher de la musique », « Rechercher dans l'actualité », « Rechercher
   dans le sport » en haut de chaque rubrique ; l'accueil et Rechercher restent sur tout YouTube. Serveur
   (/v1/search?in=…) : Jeux vidéo = jeux connus de la page Jeux vidéo qui correspondent (en premier) puis vidéos de la
@@ -1450,7 +1450,7 @@ Historique et liaison :
   code » ; Retour ferme l'écran ; l'écran se ferme tout seul une fois la session liée.
 - [x] « Oublier la session web » : demande une confirmation (OK : oublier, Retour : annuler).
 - [ ] Deux liaisons Ultimate Firefox Tube en même temps (deux TV ou deux codes).
-- [ ] **Sous-titres traduits (8 déc.)** : chaîne DeepL (clé mt_deepl, contexte envoyé) → Google (mt_google, quota limité à 16 000 caractères/jour dans la console pour rester gratuit) → serveur local ; moteur épuisé mis de côté 24 h ; traductions enregistrées dans data/mt/<id>.gz, gardées 5 ans. Clés testées depuis le serveur (DeepL : lignes gardées, limite 1 000 000/mois) ; à valider par l'utilisateur sur la TV (journal : « traduits par DeepL », « enregistrée »).
+- [x] **Sous-titres traduits (8 déc.) — validé par l'utilisateur le 12 déc. avec DeepL ; ordre changé le 12 déc. : Google d'abord, puis DeepL (offre gratuite de DeepL non renouvelée : 1 million de caractères une seule fois), puis le serveur local** : chaîne DeepL (clé mt_deepl, contexte envoyé) → Google (mt_google, quota limité à 16 000 caractères/jour dans la console pour rester gratuit) → serveur local ; moteur épuisé mis de côté 24 h ; traductions enregistrées dans data/mt/<id>.gz, gardées 5 ans. Clés testées depuis le serveur (DeepL : lignes gardées, limite 1 000 000/mois) ; à valider par l'utilisateur sur la TV (journal : « traduits par DeepL », « enregistrée »).
 - [x] Ajout d'un compte (24 nov.) : même écran que la connexion de l'appli TV et que la liaison (fond, carte du
   QR code), « Étape 1 sur 2 », « Ajouter votre compte Google » et le texte de l'appli TV, bouton « Générer un
   nouveau code », QR code vers google.com/device?user_code=… (Google n'a plus qu'à faire confirmer le code). Puis,

@@ -746,7 +746,8 @@ fn cc_translated(id: &str, i: usize) -> Result<String, String> {
     let lines: Vec<String> = cues.iter().map(|c| c.2.replace(" ⏎ ", " ").replace('\n', " ")).collect();
     let mut errs = vec![];
     let mut done = None;
-    for n in 0..3 {
+    // Google d'abord (500 000 caractères gratuits chaque mois), puis DeepL (offre gratuite non renouvelée), puis le serveur local
+    for n in [1, 0, 2] {
         let t = std::time::Instant::now();
         let (name, r) = match n {
             0 => match mt_key(0) { Some(k) => ("DeepL", mt_deepl(&k, &lang, &lines)), None => continue },
