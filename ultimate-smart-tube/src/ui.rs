@@ -1262,6 +1262,9 @@ struct St {
     hbar: u8,
     /// recherche dans l'historique (ouverte depuis la barre de l'historique)
     hsearch: bool,
+    /// recherche limitée à une rubrique (gaming, live, podcasts, music, news, sports) ou à une liste de la TV
+    /// (wl : À regarder plus tard, pl : Playlists) ; vide : tout YouTube
+    sscope: &'static str,
     /// recherche ouverte depuis la barre de l'accueil : bouton ← au lieu du menu ; page à retrouver
     search_back: Option<(usize, usize, Vec<usize>)>,
     /// minuteur de mise en veille : arrêt à cet instant, ou à la fin de la vidéo en cours
@@ -1649,6 +1652,8 @@ impl St {
         let exits = match &self.picker {
             // code de verrouillage, paramètres du compte, roue ou « invité » sélectionnés : Retour y revient
             _ if self.pin.is_some() || self.acct_panel.is_some() => false,
+            // économiseur affiché : Retour le ferme seulement (retour là où on était)
+            _ if self.saver.is_some() => false,
             Some(_) if self.pk_row != 0 => false,
             Some(p) => p.2 && (self.pref("exit2") != "1" || self.back_armed()),
             None => self.at_root() && (self.pref("exit2") != "1" || self.back_armed()),
@@ -3739,6 +3744,7 @@ fn new_st(c: Cfg) -> St {
         prefetch_at: None,
         hbar: 0,
         hsearch: false,
+        sscope: "",
         search_back: None,
         sleep_end: false,
         looping: None,

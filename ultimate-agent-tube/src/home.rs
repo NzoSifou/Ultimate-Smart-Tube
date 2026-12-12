@@ -222,7 +222,12 @@ fn tile(t: &Value) -> Option<Tile> {
             badges = "GAME".into();
         }
     }
-    Some(Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th, start, badges })
+    let t = Tile { id, title: text(&md["title"]), ch, meta: lines.join(" • "), dur, live, short, pct, th, start, badges };
+    // jeux vus (Jeux vidéo, chaînes de jeux) : retrouvés par la recherche de la rubrique Jeux vidéo
+    if t.badges == "GAME" && !t.title.is_empty() {
+        GAMES.lock().unwrap().get_or_insert_default().insert(norm(&t.title), t.clone());
+    }
+    Some(t)
 }
 
 /// Carte au nouveau format (`lockupViewModel`, résultats de recherche) : vidéo, Short ou chaîne.
@@ -1458,6 +1463,210 @@ pub fn search(a: &Acct, q: &str) -> Result<String, String> {
     let mut o = String::with_capacity(64 << 10);
     let n = rows_txt(&rows, &mut o);
     println!("recherche « {q} » ({}) : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
+    Ok(o)
+}
+
+/// Jeux vus dans les pages (titre normalisé -> carte du jeu).
+static GAMES: Mutex<Option<HashMap<String, Tile>>> = Mutex::new(None);
+/// Recherches par rubrique gardées 30 min (l'API officielle compte 100 unités par recherche).
+static SCOPED: Mutex<Option<HashMap<String, (Instant, String)>>> = Mutex::new(None);
+
+/// Minuscules, sans accents ni ponctuation (comparaison de titres).
+fn norm(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Recherche par l'API officielle (filtres de catégorie et de direct) : vidéos dans l'ordre de pertinence.
+fn api_search(q: &str, extra: &str) -> Result<Vec<Tile>, String> {
+    let v = acct::api_get(&format!("https://www.googleapis.com/youtube/v3/search?part=id&type=video&maxResults=30&regionCode=FR&relevanceLanguage=fr&q={}{extra}", enc(q)), "")?;
+    let ids: Vec<&str> = v["items"].as_array().into_iter().flatten().filter_map(|i| i["id"]["videoId"].as_str()).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let d = acct::api_get(&format!("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&hl=fr&id={}", ids.join(",")), "")?;
+    let mut by: HashMap<String, Tile> = d["items"].as_array().into_iter().flatten().filter_map(crate::api::popular_tile).map(|t| (t.id.clone(), t)).collect();
+    Ok(ids.iter().filter_map(|i| by.remove(*i)).collect())
+}
+
+/// Recherche du site web (sans compte), avec un filtre du site (`params`).
+fn web_search(q: &str, params: &str) -> Result<Value, String> {
+    let body = json!({"context": {"client": {"clientName": "WEB", "clientVersion": "2.20251201.01.00", "hl": "fr", "gl": "FR"}}, "query": q, "params": params});
+    let mut r = agent()
+        .post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://www.youtube.com")
+        .send(body.to_string())
+        .map_err(|e| e.to_string())?;
+    let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+/// Podcasts (playlists marquées podcast) d'une recherche du site.
+fn web_podcasts(v: &Value, out: &mut Vec<Tile>) {
+    match v {
+        Value::Object(m) => {
+            if let Some(l) = m.get("lockupViewModel") {
+                if l["contentType"].as_str() == Some("LOCKUP_CONTENT_TYPE_PODCAST") {
+                    if let Some(id) = l["contentId"].as_str() {
+                        let md = &l["metadata"]["lockupMetadataViewModel"];
+                        let ch = md["metadata"]["contentMetadataViewModel"]["metadataRows"][0]["metadataParts"][0]["text"]["content"].as_str().unwrap_or("").to_owned();
+                        let img = l["contentImage"].to_string();
+                        let cover = img.split("/vi/").nth(1).and_then(|r| r.get(..11)).unwrap_or("").to_owned();
+                        let count = find(&l["contentImage"], "thumbnailBadgeViewModel").and_then(|b| b["text"].as_str()).unwrap_or("").to_owned();
+                        out.push(Tile { id: format!("VL{id}"), title: md["title"]["content"].as_str().unwrap_or("").to_owned(), ch, meta: String::new(), dur: count, live: false, short: false, pct: 0, th: cover, start: 0, badges: String::new() });
+                    }
+                }
+                return;
+            }
+            m.values().for_each(|x| web_podcasts(x, out));
+        }
+        Value::Array(a) => a.iter().for_each(|x| web_podcasts(x, out)),
+        _ => {}
+    }
+}
+
+/// Titres de YouTube Music (filtre « Titres ») : la musique elle-même, pas un clip qui lui ressemble.
+fn music_songs(q: &str) -> Result<Vec<Tile>, String> {
+    let body = json!({"context": {"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20251201.01.00", "hl": "fr", "gl": "FR"}}, "query": q, "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA=="});
+    let mut r = agent()
+        .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://music.youtube.com")
+        .send(body.to_string())
+        .map_err(|e| e.to_string())?;
+    let s = r.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    fn walk(v: &Value, out: &mut Vec<Tile>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(r) = m.get("musicResponsiveListItemRenderer") {
+                    let Some(id) = r["playlistItemData"]["videoId"].as_str() else { return };
+                    let col = |i: usize| r["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array().cloned().unwrap_or_default();
+                    let title: String = col(0).iter().filter_map(|x| x["text"].as_str()).collect();
+                    let c1: Vec<String> = col(1).iter().filter_map(|x| x["text"].as_str().map(str::to_owned)).collect();
+                    let joined = c1.join("");
+                    let parts: Vec<&str> = joined.split(" • ").map(str::trim).collect();
+                    let dur = parts.last().filter(|p| p.contains(':') && p.chars().all(|c| c.is_ascii_digit() || c == ':')).map(|p| p.to_string()).unwrap_or_default();
+                    let artist = parts.first().map(|p| p.to_string()).unwrap_or_default();
+                    let album = if parts.len() >= 3 { parts[1].to_string() } else { String::new() };
+                    let th = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|x| x["url"].as_str()).unwrap_or("");
+                    let th = match th.rsplit_once('=') {
+                        Some((b, _)) if th.contains("googleusercontent") => format!("{b}=w544-h544-l90-rj"),
+                        _ => th.to_owned(),
+                    };
+                    out.push(Tile { id: id.to_owned(), title, ch: artist, meta: album, dur, live: false, short: false, pct: 0, th, start: 0, badges: "SQUARE,AUDIO".into() });
+                    return;
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    walk(&v, &mut out);
+    out.truncate(30);
+    Ok(out)
+}
+
+/// Recherche limitée à une rubrique : jeux vidéo, directs, podcasts, musique, actualités, sport.
+/// `scope` : gaming, live, podcasts, music, news, sports ; autre chose : recherche générale.
+pub fn search_in(a: &Acct, q: &str, scope: &str) -> Result<String, String> {
+    if !matches!(scope, "gaming" | "live" | "podcasts" | "music" | "news" | "sports") {
+        return search(a, q);
+    }
+    let key = format!("{scope}\t{}", norm(q));
+    if let Some((t, o)) = SCOPED.lock().unwrap().get_or_insert_default().get(&key) {
+        if t.elapsed() < Duration::from_secs(1800) {
+            return Ok(o.clone());
+        }
+    }
+    let t0 = Instant::now();
+    let mut rows: Vec<Shelf> = Vec::new();
+    let row = |title: &str, items: Vec<Tile>| Shelf { title: title.into(), items, more: String::new() };
+    let r: Result<(), String> = (|| {
+        match scope {
+            "gaming" => {
+                // jeux : connus par la page Jeux vidéo (lue si besoin), le plus proche de la saisie en premier
+                if GAMES.lock().unwrap().as_ref().is_none_or(|g| g.is_empty()) {
+                    let _ = page(a, "FEtopics_gaming");
+                }
+                let n = norm(q);
+                let mut g: Vec<(usize, Tile)> = GAMES
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|m| m.iter().filter(|(k, _)| k.contains(&n) || (k.len() >= 3 && n.contains(k.as_str()))).map(|(k, t)| (if *k == n { 0 } else if k.starts_with(&n) { 1 } else { 2 + k.len() }, t.clone())).collect())
+                    .unwrap_or_default();
+                g.sort_by_key(|x| x.0);
+                let games: Vec<Tile> = g.into_iter().map(|x| x.1).take(12).collect();
+                if !games.is_empty() {
+                    rows.push(row("Jeux", games));
+                }
+                rows.push(row("Vidéos de jeux vidéo", api_search(q, "&videoCategoryId=20")?));
+            }
+            "live" => {
+                rows.push(row("En direct", api_search(q, "&eventType=live")?));
+                rows.push(row("Diffusés récemment", api_search(q, "&eventType=completed&order=date")?));
+            }
+            "news" => rows.push(row("Actualités", api_search(q, "&videoCategoryId=25")?)),
+            "sports" => rows.push(row("Sport", api_search(q, "&videoCategoryId=17")?)),
+            "music" => {
+                rows.push(row("Titres", music_songs(q)?));
+                if let Ok(v) = api_search(q, "&videoCategoryId=10") {
+                    rows.push(row("Clips et vidéos musicales", v));
+                }
+            }
+            _ => {
+                let mut p = Vec::new();
+                web_podcasts(&web_search(&format!("{q} podcast"), "EgIQAw==")?, &mut p);
+                if p.len() < 6 {
+                    web_podcasts(&web_search(q, "EgIQAw==")?, &mut p);
+                }
+                let mut seen = std::collections::HashSet::new();
+                p.retain(|t| seen.insert(t.id.clone()));
+                rows.push(row("Podcasts", p));
+                let mut ep = Vec::new();
+                web_tiles(&web_search(&format!("{q} podcast"), "EgIQAQ==")?, &mut ep);
+                ep.retain(|t| !t.short);
+                rows.push(row("Épisodes", ep));
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = r {
+        // quota de l'API épuisé, site indisponible… : recherche générale plutôt qu'une page vide
+        println!("recherche {scope} « {q} » : {e} ; recherche générale à la place");
+        return search(a, q);
+    }
+    rows.retain(|r| !r.items.is_empty());
+    let mut rows: Vec<(Shelf, Option<String>)> = rows.into_iter().map(|r| (r, None)).collect();
+    mark_reels(&mut rows);
+    let mut o = String::with_capacity(64 << 10);
+    let n = rows_txt(&rows, &mut o);
+    println!("recherche {scope} « {q} » ({}) : {} rangées, {n} cartes en {} ms", a.name, rows.len(), t0.elapsed().as_millis());
+    let mut g = SCOPED.lock().unwrap();
+    let m = g.get_or_insert_default();
+    if m.len() > 500 {
+        m.clear();
+    }
+    m.insert(key, (Instant::now(), o.clone()));
     Ok(o)
 }
 

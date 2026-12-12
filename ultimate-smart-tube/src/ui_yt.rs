@@ -1185,6 +1185,48 @@ pub const SBV_PLACES: [(&str, &str); 13] = [
 ];
 
 /// Rubrique d'une page InnerTube (filtre « vidéo entière »).
+/// Texte de la barre de recherche d'une rubrique ou d'une liste.
+pub fn scope_label(s: &str) -> &'static str {
+    match s {
+        "gaming" => "Rechercher dans les jeux vidéo",
+        "live" => "Rechercher un direct",
+        "podcasts" => "Rechercher un podcast",
+        "music" => "Rechercher de la musique",
+        "news" => "Rechercher dans l'actualité",
+        "sports" => "Rechercher dans le sport",
+        "wl" => "Rechercher dans À regarder plus tard",
+        "pl" => "Rechercher une playlist",
+        _ => "Rechercher",
+    }
+}
+
+/// Recherche faite par l'API officielle (quota : pas de recherche pendant la saisie).
+fn scope_api(s: &str) -> bool {
+    matches!(s, "gaming" | "live" | "news" | "sports")
+}
+
+/// Recherche dans une liste de la TV (filtrée sur place, sans le serveur).
+fn scope_local(s: &str) -> bool {
+    matches!(s, "wl" | "pl")
+}
+
+/// Minuscules sans accents ni ponctuation (filtre des listes).
+fn norm_q(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ç' => 'c',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect()
+}
+
 pub fn sbv_place(b: &str) -> &'static str {
     match b {
         "FEtopics_gaming" => "gaming",
@@ -1261,9 +1303,10 @@ pub fn fetch_suggest(c: &super::Cfg, q: &str) {
     });
 }
 
-pub fn fetch_search(c: &super::Cfg, q: &str) {
+pub fn fetch_search(c: &super::Cfg, q: &str, scope: &str) {
     let (c, q) = (c.clone(), q.to_owned());
-    thread::spawn(move || match q2(&c, &format!("/v1/search?q={}", enc(&q))) {
+    let sc = if scope.is_empty() { String::new() } else { format!("&in={scope}") };
+    thread::spawn(move || match q2(&c, &format!("/v1/search?q={}{sc}", enc(&q))) {
         Ok(s) => send(Ev::Search(q, parse_rows(&s))),
         Err(e) => send(Ev::Err(format!("Recherche : {e}"))),
     });
@@ -4522,6 +4565,7 @@ impl St {
     /// non : droite deux fois mène à la barre, OK l'ouvre).
     pub(super) fn open_search_at(&mut self, ime: bool) {
         self.hsearch = false;
+        self.sscope = "";
         self.tab = 3;
         self.rail = false;
         self.sfoc = 1;
@@ -4550,7 +4594,7 @@ impl St {
     }
 
     pub(super) fn ask_suggest(&mut self) {
-        if self.sq.trim().is_empty() || self.hsearch {
+        if self.sq.trim().is_empty() || self.hsearch || scope_local(self.sscope) {
             self.ssug.clear();
         } else {
             fetch_suggest(&self.c, &self.sq);
@@ -4565,7 +4609,7 @@ impl St {
         let n = if !self.rows().is_empty() || self.sq.trim().chars().count() >= 4 { 5 } else { 10 };
         let past = if self.hsearch { &self.hshist } else { &self.shist };
         let mut v: Vec<(String, bool)> = past.iter().filter(|h| h.to_lowercase().starts_with(&q)).take(n).map(|h| (h.clone(), true)).collect();
-        if !self.hsearch && !q.is_empty() {
+        if !self.hsearch && !scope_local(self.sscope) && !q.is_empty() {
             for s in &self.ssug {
                 if v.len() >= n {
                     break;
@@ -4597,7 +4641,8 @@ impl St {
     /// Recherche pendant la saisie (dès 4 caractères) : résultats sous le clavier, sans prendre la sélection.
     pub(super) fn auto_search(&mut self) {
         let q = self.sq.trim().to_owned();
-        if q.chars().count() < 4 || self.tab != 3 {
+        // rubrique cherchée par l'API officielle : seulement à la validation (quota)
+        if q.chars().count() < 4 || self.tab != 3 || scope_api(self.sscope) {
             return;
         }
         // la requête envoyée est `sq` tel quel : le résultat n'est gardé que si la saisie n'a pas changé
@@ -4607,9 +4652,31 @@ impl St {
             if let Some(ck) = self.web_cookie.clone() {
                 fetch_hsearch(&self.c, ck, &q);
             }
+        } else if scope_local(self.sscope) {
+            self.local_search(&q);
         } else {
-            fetch_search(&self.c, &q);
+            fetch_search(&self.c, &q, self.sscope);
         }
+    }
+
+    /// Recherche dans la liste ouverte (À regarder plus tard : titre ou chaîne ; Playlists : nom) : sur place.
+    fn local_search(&self, q: &str) {
+        let words: Vec<String> = norm_q(q).split_whitespace().map(str::to_owned).collect();
+        let pl = self.sscope == "pl";
+        let items: Vec<Item> = self
+            .lstack
+            .first()
+            .into_iter()
+            .flat_map(|p| p.rows.iter())
+            .flat_map(|r| r.items.iter())
+            .filter(|it| {
+                let h = norm_q(&if pl { it.title.clone() } else { format!("{} {}", it.title, it.ch) });
+                words.iter().all(|w| h.contains(w.as_str()))
+            })
+            .cloned()
+            .collect();
+        let rows = if items.is_empty() { vec![] } else { vec![Row { title: String::new(), items }] };
+        send(Ev::Search(q.to_owned(), rows));
     }
 
     fn run_search(&mut self, q: String) {
@@ -4632,8 +4699,11 @@ impl St {
             return;
         }
         self.sres.clear();
-        
-        fetch_search(&self.c, &q);
+        if scope_local(self.sscope) {
+            self.local_search(&q);
+            return;
+        }
+        fetch_search(&self.c, &q, self.sscope);
     }
 
     fn typed(&mut self) {
@@ -4651,8 +4721,9 @@ impl St {
     /// Touches de la recherche (appli TV) : liste à gauche, clavier, puis les rangées (recommandations ou résultats).
     /// Quitte la recherche : retour à la page d'où on l'a ouverte (barre de l'accueil), sinon à l'accueil.
     fn leave_search(&mut self) {
-        if self.hsearch {
+        if self.hsearch || !self.sscope.is_empty() {
             self.hsearch = false;
+            self.sscope = "";
             self.sq.clear();
             self.sres.clear();
             self.ssug.clear();
@@ -5347,7 +5418,7 @@ impl St {
             gl.text(t, 278.0, 114.0, 36, 2, FOC, 900.0);
         } else if self.sq.is_empty() {
             // micro sélectionné : « Recherche vocale » (appli TV)
-            let ph = if self.sfoc == 3 && !self.rail { "Recherche vocale" } else if self.hsearch { "Rechercher dans l'historique" } else { "Rechercher" };
+            let ph = if self.sfoc == 3 && !self.rail { "Recherche vocale" } else if self.hsearch { "Rechercher dans l'historique" } else { scope_label(self.sscope) };
             gl.text(ph, 278.0, 114.0, 36, 2, super::mix([0.35, 0.35, 0.35, 1.0], [0.4, 0.4, 0.4, 1.0], bk), 900.0);
             if bar_f && self.ime_open {
                 gl.rect(280.0, 82.0, 3.0, 42.0, BLACK);
@@ -6175,7 +6246,24 @@ impl St {
         self.tab == 4
             && self.lstack.len() == 1
             && self.chan_tab_ret.is_none()
-            && self.lstack.first().is_some_and(|p| !matches!(p.b.as_str(), "FElibrary" | "FEhistory" | "FEplaylist_aggregation") && !p.b.starts_with("VL") && !p.b.contains('~'))
+            && self.lstack.first().is_some_and(|p| {
+                // À regarder plus tard et Playlists (menu de gauche) : barre de recherche dans la liste
+                (p.chips.is_empty() && (p.b == "FEplaylist_aggregation" || p.b.starts_with("FEmy_youtube~")))
+                    || (!matches!(p.b.as_str(), "FElibrary" | "FEhistory" | "FEplaylist_aggregation") && !p.b.starts_with("VL") && !p.b.contains('~'))
+            })
+    }
+
+    /// Portée de la barre de recherche de la rubrique affichée (voir `sscope`).
+    pub(super) fn bar_scope(&self) -> &'static str {
+        match self.lstack.first().map(|p| p.b.as_str()) {
+            Some("FEplaylist_aggregation") => "pl",
+            Some(b) if b.starts_with("FEmy_youtube~") => "wl",
+            Some(b) if b.starts_with("FEtopics_") => match sbv_place(b) {
+                "lib" | "chan" => "",
+                x => x,
+            },
+            _ => "",
+        }
     }
 
     /// Jours suivants de l'historique quand on approche du bas.
@@ -6353,9 +6441,15 @@ impl St {
                     if hist {
                         self.open_hist_search();
                     } else {
-                        // Retour (bouton ←) ramènera à la rubrique, comme depuis l'accueil
+                        // Retour (bouton ←) ramènera à la rubrique, comme depuis l'accueil ; recherche limitée à la
+                        // rubrique (jeux vidéo, directs…) ou à la liste (À regarder plus tard, Playlists)
+                        let sc = self.bar_scope();
                         self.search_back = Some((self.tab, self.r, self.cols.clone()));
                         self.open_search();
+                        self.sscope = sc;
+                        self.sq.clear();
+                        self.sres.clear();
+                        self.ssug.clear();
                     }
                     if mic {
                         self.start_voice();
@@ -6793,7 +6887,7 @@ impl St {
             // historique : boutons à droite, placés pour le menu replié (menu ouvert : tout glisse, ils sont coupés
             // au bord de l'écran) ; la barre s'arrête avant
             let btns = !topic && self.web_cookie.is_some();
-            let bw = if btns { (self.hist_btn_x(gl) - 24.0 - 246.0).min(630.0) } else { 630.0 };
+            let bw = if btns { (self.hist_btn_x(gl) - 24.0 - 246.0).min(630.0) } else if topic { 630f32.max(gl.measure(scope_label(self.bar_scope()), 36, 2) + 90.0) } else { 630.0 };
             // fonds, sélection qui glisse (micro, barre, boutons, vidéo sélectionnée), puis contenus
             let (mr, br) = ([156.0 + sx, 66.0, 72.0, 72.0], [246.0 + sx, 66.0, bw, 72.0]);
             gl.circle(192.0 + sx, 102.0, 36.0, SB);
@@ -6811,7 +6905,7 @@ impl St {
             let hl = if self.rail { None } else { self.top_glide(gl, 2, btn) };
             gl.icon(ic::MIC, 192.0 + sx, 101.0, 42, false, super::mix(FOC, BLACK, cover_k(hl, mr)));
             let base = if hb == 1 { FOC } else { TXT };
-            gl.text(if hb == 1 { "Recherche vocale" } else if topic { "Rechercher" } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, super::mix(base, BLACK, cover_k(hl, br)), bw - 50.0);
+            gl.text(if hb == 1 { "Recherche vocale" } else if topic { scope_label(self.bar_scope()) } else { "Rechercher dans l'historique" }, 278.0 + sx, 114.0, 36, 2, super::mix(base, BLACK, cover_k(hl, br)), bw - 50.0);
             if btns {
                 self.draw_hist_buttons(gl, sx, hl);
             }

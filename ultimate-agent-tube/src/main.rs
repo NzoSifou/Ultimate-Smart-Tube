@@ -691,7 +691,7 @@ fn handle(mut s: TcpStream) {
         }),
         "/v1/search" => acct_of(&q).and_then(|a| {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
-            if s.is_empty() || s.len() > 200 { Err("recherche vide".into()) } else { home::search(&a, &s) }
+            if s.is_empty() || s.len() > 200 { Err("recherche vide".into()) } else { home::search_in(&a, &s, q.get("in").copied().unwrap_or("")) }
         }),
         "/v1/suggest" => {
             let s = pct(q.get("q").copied().unwrap_or("")).trim().to_owned();
