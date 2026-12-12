@@ -1222,6 +1222,11 @@ struct St {
     gchan: Glide,
     /// boutons du haut des pages (accueil, historique, recherche) : sélection, arrondi
     gtop: Glide,
+    /// sélection qui glisse : boutons des Shorts (et leur arrondi), liste des Abonnements, barre des Abonnements
+    /// et des Paramètres (micro ↔ barre)
+    gsbtn: Glide,
+    gsbtnr: Glide,
+    gsubl: Glide,
     gtopr: Glide,
     /// pages des Paramètres (sections, passages…) et menus déroulants : sélection, (arrondi, opacité)
     ged: Glide,
@@ -1389,6 +1394,9 @@ struct St {
     /// liste des chaînes repoussée à gauche (0 affichée, 1 masquée) ; en-tête de chaque chaîne (UC…, @)
     sub_back: bool,
     sub_hdr: bool,
+    /// micro sélectionné (à gauche de la barre) : Abonnements, Paramètres
+    sub_mic: bool,
+    set_mic: bool,
     asl: Anim,
     shead: HashMap<String, (String, String)>,
     stabs: HashMap<String, Vec<Row>>,
@@ -1677,7 +1685,7 @@ impl St {
     }
     /// Un glissement (fond de sélection) est en cours : trames enchaînées.
     fn glides_busy(&self) -> bool {
-        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan, &self.gtop, &self.gtopr, &self.ged, &self.gedr, &self.gpop, &self.gpopr].iter().any(|g| g.busy())
+        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan, &self.gtop, &self.gtopr, &self.ged, &self.gedr, &self.gpop, &self.gpopr, &self.gsbtn, &self.gsbtnr, &self.gsubl].iter().any(|g| g.busy())
     }
     /// Diagnostic : ce qui entretient l'animation (glissements en cours, coches, fondus du lecteur).
     fn anim_why(&self) -> String {
@@ -1783,6 +1791,9 @@ impl St {
             self.seti_seen = si;
             self.seti_at = Instant::now();
         }
+        // Abonnements : liste repoussée à gauche dans le contenu (cible posée avant le pas d'animation, sinon
+        // l'animation pouvait s'arrêter juste avant la fin : horloge masquée sans bouton)
+        self.asl.set(if self.sin || self.rail || self.sub_bar || self.sub_back { 0.0 } else { 1.0 });
         let mut any = self.page_at.elapsed() < Duration::from_millis(280)
             || self.seti_at.elapsed() < Duration::from_millis(300);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
@@ -3725,6 +3736,9 @@ fn new_st(c: Cfg) -> St {
         gprad: Glide::default(),
         gchan: Glide::default(),
         gtop: Glide::default(),
+        gsbtn: Glide::default(),
+        gsbtnr: Glide::default(),
+        gsubl: Glide::default(),
         gtopr: Glide::default(),
         ged: Glide::default(),
         gedr: Glide::default(),
@@ -3832,6 +3846,8 @@ fn new_st(c: Cfg) -> St {
         set_bar: false,
         sub_back: false,
         sub_hdr: false,
+        sub_mic: false,
+        set_mic: false,
         asl: Anim { v: 0.0, to: 0.0 },
         shead: HashMap::new(),
         stabs: HashMap::new(),

@@ -184,6 +184,7 @@ sections.
   chaîne : sous-écran (sans menu, flèche retour à gauche, « Abonnements › « requête » »), seulement les chaînes
   trouvées ; Retour ou la flèche ramène à la page complète. Recherche dans Jeux vidéo : le jeu en jaquette (comme
   la page Jeux vidéo) au lieu d'un encadré de chaîne.
+- [ ] **Retouches Abonnements / Paramètres / Shorts (12 déc.) — À VALIDER** (testé sur la Xiaomi) : l'horloge revient tout de suite en revenant sur la liste des chaînes ; la sélection glisse d'une chaîne à l'autre ; micro (recherche vocale) devant la barre des Abonnements et des Paramètres, avec la sélection qui glisse entre les deux ; barre des Paramètres assez large pour « Rechercher dans les paramètres » ; dans les sous-écrans, la flèche retour sélectionnée ne laisse plus la vidéo sélectionnée aussi ; Shorts : la sélection glisse entre J'aime, commentaires, défilement auto, plus, et S'abonner / chaîne / titre.
 - [ ] **Recherche par rubrique (12 déc.) — À VALIDER** : barre « Rechercher dans les jeux vidéo », « Rechercher un
   direct », « Rechercher un podcast », « Rechercher de la musique », « Rechercher dans l'actualité », « Rechercher
   dans le sport » en haut de chaque rubrique ; l'accueil et Rechercher restent sur tout YouTube. Serveur

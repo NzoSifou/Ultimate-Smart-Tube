@@ -4007,22 +4007,29 @@ impl St {
             }
             return true;
         }
-        // barre « Rechercher une chaîne » : OK ouvre la recherche
+        // micro et barre « Rechercher une chaîne » : OK ouvre la recherche (le micro : recherche vocale)
         if self.sub_bar {
             match k {
                 20 => self.sub_bar = false,
+                21 if !self.sub_mic => self.sub_mic = true,
+                22 => self.sub_mic = false,
                 21 | 4 | 111 => {
                     self.sub_bar = false;
                     self.rail = true;
                     self.ri = super::R_SUBS;
                 }
                 _ if ok => {
+                    let mic = self.sub_mic;
+                    self.sub_bar = false;
                     self.search_back = Some((self.tab, self.r, self.cols.clone()));
                     self.open_search();
                     self.sscope = "subs";
                     self.sq.clear();
                     self.sres.clear();
                     self.ssug.clear();
+                    if mic {
+                        self.start_voice();
+                    }
                 }
                 _ => {}
             }
@@ -4056,6 +4063,7 @@ impl St {
                         i += if k == 19 { -1 } else { 1 };
                         if i < 0 {
                             self.sub_bar = !subscr;
+                            self.sub_mic = false;
                             break;
                         }
                         if i as usize >= n {
@@ -4145,7 +4153,6 @@ impl St {
         let Some(p) = self.spage.clone() else { return };
         let subscr = !self.sub_q.is_empty();
         // liste repoussée à gauche quand on entre dans le contenu (appli TV) ; contenu de 620 à 156
-        self.asl.set(if self.sin || self.rail || self.sub_bar || self.sub_back { 0.0 } else { 1.0 });
         let h = self.asl.v;
         let dx = -464.0 * h;
         // liste : défilement pour garder l'entrée sélectionnée visible
@@ -4219,13 +4226,17 @@ impl St {
                 gl.text(&format!("« {} »", self.sub_q), 174.0 + sx + w + 62.0, 119.0, 45, 2, FOC, 1100.0);
             } else {
                 gl.text("Abonnements", 174.0 + sx, 119.0, 45, 2, FOC, 900.0);
-                // barre « Rechercher une chaîne » en haut du contenu
-                let bf = self.sub_bar && !self.rail;
-                let bx = 620.0 + sx;
-                gl.rrect(bx, 66.0, 630.0, 72.0, 36.0, if bf { FOC } else { SB });
-                let c = if bf { BLACK } else { FOC };
-                gl.icon(ic::SEARCH, bx + 44.0, 102.0, 36, false, c);
-                gl.text("Rechercher une chaîne", bx + 80.0, 114.0, 36, 2, if bf { BLACK } else { [0.6, 0.6, 0.6, 1.0] }, 520.0);
+                // micro et barre « Rechercher une chaîne » en haut du contenu ; la sélection glisse de l'un à l'autre
+                let (mr, br) = ([620.0 + sx, 66.0, 72.0, 72.0], [710.0 + sx, 66.0, 630.0, 72.0]);
+                gl.circle(mr[0] + 36.0, 102.0, 36.0, SB);
+                gl.rrect(br[0], 66.0, br[2], 72.0, 36.0, SB);
+                let btn = (self.sub_bar && !self.rail).then(|| (if self.sub_mic { mr } else { br }, 36.0));
+                let hl = self.top_glide(gl, 3, btn);
+                gl.icon(ic::MIC, mr[0] + 36.0, 101.0, 42, false, super::mix(FOC, BLACK, cover_k(hl, mr)));
+                let kb = cover_k(hl, br);
+                gl.icon(ic::SEARCH, br[0] + 44.0, 102.0, 36, false, super::mix(FOC, BLACK, kb));
+                let lab = if self.sub_bar && self.sub_mic { "Recherche vocale" } else { "Rechercher une chaîne" };
+                gl.text(lab, br[0] + 80.0, 114.0, 36, 2, super::mix([0.6, 0.6, 0.6, 1.0], BLACK, kb), 520.0);
             }
         }
         if h > 0.0 {
@@ -4261,6 +4272,16 @@ impl St {
         gl.rect(588.0 + sx + dx, 192.0, 3.0, gl.h - 192.0, [0.16, 0.16, 0.16, 1.0]);
         if h < 1.0 {
             gl.alpha = a0 * (1.0 - h);
+            // sélection blanche qui glisse d'une chaîne à l'autre
+            let lr = |i: usize| [147.0 + sx + dx, sl_y(&p.list, i) - off - 39.0, 420.0, 78.0];
+            let hl = if self.sin && !self.sub_bar && !self.sub_back && !self.rail && self.sli < p.list.len() {
+                let g = self.gsubl.get(1, lr(self.sli));
+                gl.rrect(g[0], g[1], g[2], g[3], 20.0, FOC);
+                Some(g)
+            } else {
+                self.gsubl.reset();
+                None
+            };
             for (i, e) in p.list.iter().enumerate() {
                 let y = sl_y(&p.list, i) - off;
                 if y < 150.0 {
@@ -4274,15 +4295,14 @@ impl St {
                     gl.text(&e.title, 164.0 + lx, y + 8.0, 26, 1, TXT, 400.0);
                     continue;
                 }
-                let foc = self.sin && !self.sub_bar && !self.sub_back && !self.rail && i == self.sli;
+                let kf = cover_k(hl, lr(i));
+                let foc = kf > 0.5;
                 // entrée affichée : fond gris aussi quand le menu de gauche est ouvert
                 let shown = (!self.sin || self.rail || self.sub_back) && i == self.ssel;
-                if foc {
-                    gl.rrect(147.0 + lx, y - 39.0, 420.0, 78.0, 20.0, FOC);
-                } else if shown {
+                if shown {
                     gl.rrect(147.0 + lx, y - 39.0, 420.0, 78.0, 20.0, [1.0, 1.0, 1.0, 0.1]);
                 }
-                let col = if foc { BLACK } else { FOC };
+                let col = super::mix(FOC, BLACK, kf);
                 if e.kind == 0 {
                     gl.icon(ic::PLAYLIST_PLAY, 192.0 + lx, y, 40, false, col);
                 } else {
@@ -6316,20 +6336,55 @@ impl St {
         // titre : la fiche, sinon la carte d'où vient le Short (connu avant la fin du chargement)
         let title = info.as_ref().map(|i| i.title.clone()).filter(|t| !t.is_empty()).or_else(|| self.find_item(id).map(|x| x.title).filter(|t| !t.is_empty())).unwrap_or_default();
         let sub = self.reel_sub_shown();
-        let row = |gl: &mut Gl, y: f32, h: f32, foc: bool| -> Rgba {
-            if foc {
-                gl.rrect(PX0, y, PW, h, 16.0, FOC);
-            } else if acts {
-                gl.rrect(PX0, y, PW, h, 16.0, CARD);
-            }
-            if foc { INK } else { FOC }
-        };
         // squelette (gris qui pulse) tant que la fiche du Short n'est pas arrivée
         let k = 0.5 + 0.5 * ((super::now_ms() % 1_400_000) as f32 / 1000.0 * std::f32::consts::TAU / 1.4).sin();
         let sk: Rgba = [1.0, 1.0, 1.0, 0.10 + 0.06 * k];
+        // disposition : S'abonner (5), chaîne (6), titre (7), boutons ronds (1 à 4)
         let mut top = 810.0;
-        let mut drop_at = None;
+        let r5 = sub.then(|| [PX0, top, PW, 88.0]);
         if sub {
+            top -= 102.0;
+        }
+        let r6 = [PX0, top, PW, 88.0];
+        let bottom = top - 13.0;
+        let lines = if title.is_empty() { vec![] } else { wrap(gl, &title, 32, 2, 564.0, 3) };
+        let n = lines.len().max(1);
+        let r7 = (!title.is_empty()).then(|| [PX0, bottom - 90.0 - 48.0 * (n - 1) as f32, PW, 90.0 + 48.0 * (n - 1) as f32]);
+        const BX: [f32; 4] = [1304.0, 1400.0, 1496.0, 1592.0];
+        let rb = |b: usize| [BX[b] - 36.0, 912.0, 72.0, 72.0];
+        // fonds des boutons (commandes affichées), puis la sélection blanche qui glisse d'un bouton à l'autre
+        if acts {
+            for r in [r5, Some(r6), r7].into_iter().flatten() {
+                gl.rrect(r[0], r[1], r[2], r[3], 16.0, CARD);
+            }
+            for &x in &BX {
+                gl.circle(x, 948.0, 36.0, CARD);
+            }
+        }
+        let foc = if self.rdrop.is_some() { 5 } else { self.rfoc };
+        let tgt = match foc {
+            1..=4 => Some((rb(foc - 1), 36.0)),
+            5 => r5.map(|r| (r, 16.0)),
+            6 => Some((r6, 16.0)),
+            7 => r7.map(|r| (r, 16.0)),
+            _ => None,
+        };
+        let hl = match tgt.filter(|_| !self.rail) {
+            Some((q, rad)) => {
+                let g = self.gsbtn.get(1, q);
+                let rr = self.gsbtnr.get(1, [rad, 0.0, 0.0, 0.0])[0];
+                gl.rrect(g[0], g[1], g[2], g[3], rr.min(g[3] / 2.0), FOC);
+                Some(g)
+            }
+            None => {
+                self.gsbtn.reset();
+                self.gsbtnr.reset();
+                None
+            }
+        };
+        let ink = |r: [f32; 4]| super::mix(FOC, INK, cover_k(hl, r));
+        let mut drop_at = None;
+        if let Some(r) = r5 {
             let i = info.as_ref().unwrap();
             let subbed = i.subbed;
             // état des notifications demandé une fois par Short (abonné seulement)
@@ -6337,20 +6392,19 @@ impl St {
                 self.rnotif_asked = id.to_owned();
                 fetch_notif(&self.c, id, self.web_cookie.clone());
             }
-            let c = row(gl, top, 88.0, self.rfoc == 5 || self.rdrop.is_some());
+            let c = ink(r);
             let bell = match self.reel_notif().as_str() {
                 "all" => ic::NOTIFICATIONS_ACTIVE,
                 "none" => ic::NOTIFICATIONS_OFF,
                 _ => ic::NOTIFICATIONS,
             };
-            gl.icon(if subbed { bell } else { ic::ADD }, 1304.0, top + 44.0, 36, false, c);
-            gl.text(if subbed { "Abonné" } else { "S'abonner" }, 1350.0, top + 54.0, 28, 1, c, 480.0);
-            drop_at = Some(top);
-            top -= 102.0;
+            gl.icon(if subbed { bell } else { ic::ADD }, 1304.0, r[1] + 44.0, 36, false, c);
+            gl.text(if subbed { "Abonné" } else { "S'abonner" }, 1350.0, r[1] + 54.0, 28, 1, c, 480.0);
+            drop_at = Some(r[1]);
         }
         match &info {
             Some(i) => {
-                let c = row(gl, top, 88.0, self.rfoc == 6);
+                let c = ink(r6);
                 self.want_avatar(&i.ch);
                 self.avatar(gl, &i.ch, &i.ch_name, 1278.0, top + 17.0, 54.0);
                 let h = if i.handle.is_empty() { i.ch_name.clone() } else { i.handle.clone() };
@@ -6361,54 +6415,49 @@ impl St {
                 gl.rrect(1350.0, top + 32.0, 260.0, 26.0, 8.0, sk);
             }
         }
-        let bottom = top - 13.0;
-        if title.is_empty() {
-            gl.rrect(1278.0, bottom - 116.0, 540.0, 32.0, 8.0, sk);
-            gl.rrect(1278.0, bottom - 68.0, 360.0, 32.0, 8.0, sk);
-        } else {
-            let lines = wrap(gl, &title, 32, 2, 564.0, 3);
-            let n = lines.len().max(1);
-            let ty = bottom - 90.0 - 48.0 * (n - 1) as f32;
-            let c = row(gl, ty, 90.0 + 48.0 * (n - 1) as f32, self.rfoc == 7);
-            for (k, l) in lines.iter().enumerate() {
-                gl.text(l, 1278.0, bottom - 33.0 - 48.0 * (n - 1 - k) as f32, 32, 2, c, 564.0);
+        match r7 {
+            None => {
+                gl.rrect(1278.0, bottom - 116.0, 540.0, 32.0, 8.0, sk);
+                gl.rrect(1278.0, bottom - 68.0, 360.0, 32.0, 8.0, sk);
             }
-            // son doublé automatiquement par YouTube : étiquette au-dessus du titre (appli TV)
-            let mut ey = ty - 26.0;
-            if self.res.get(id).is_some_and(|r| r.0.adub) {
-                gl.icon(ic::LANGUAGE, PX0 + 14.0, ey, 28, false, TXT);
-                gl.text("Doublée automatiquement", PX0 + 38.0, ey + 9.0, 24, 1, TXT, 500.0);
-                ey -= 46.0;
-            }
-            // étiquettes de la carte (« Nouveauté »…), comme sur les miniatures
-            if let Some(b) = self.rbadges.get(id).filter(|_| self.pref("c_badge") != "0") {
-                // alignées sur le bord gauche du bouton du titre
-                let mut bx = PX0;
-                for s in b.split(',').filter(|s| !s.is_empty()) {
-                    let bw = gl.measure(s, 23, 1) + 16.0;
-                    gl.rrect(bx, ey - 16.0, bw, 32.0, 6.0, [0.945, 0.945, 0.945, 1.0]);
-                    gl.text(s, bx + 8.0, ey + 8.0, 23, 1, BLACK, bw);
-                    bx += bw + 10.0;
+            Some(r) => {
+                let c = ink(r);
+                for (k, l) in lines.iter().enumerate() {
+                    gl.text(l, 1278.0, bottom - 33.0 - 48.0 * (n - 1 - k) as f32, 32, 2, c, 564.0);
+                }
+                // son doublé automatiquement par YouTube : étiquette au-dessus du titre (appli TV)
+                let mut ey = r[1] - 26.0;
+                if self.res.get(id).is_some_and(|r| r.0.adub) {
+                    gl.icon(ic::LANGUAGE, PX0 + 14.0, ey, 28, false, TXT);
+                    gl.text("Doublée automatiquement", PX0 + 38.0, ey + 9.0, 24, 1, TXT, 500.0);
+                    ey -= 46.0;
+                }
+                // étiquettes de la carte (« Nouveauté »…), comme sur les miniatures
+                if let Some(b) = self.rbadges.get(id).filter(|_| self.pref("c_badge") != "0") {
+                    // alignées sur le bord gauche du bouton du titre
+                    let mut bx = PX0;
+                    for s in b.split(',').filter(|s| !s.is_empty()) {
+                        let bw = gl.measure(s, 23, 1) + 16.0;
+                        gl.rrect(bx, ey - 16.0, bw, 32.0, 6.0, [0.945, 0.945, 0.945, 1.0]);
+                        gl.text(s, bx + 8.0, ey + 8.0, 23, 1, BLACK, bw);
+                        bx += bw + 10.0;
+                    }
                 }
             }
         }
         // boutons : J'aime, commentaires, défilement automatique (à la place du Remix de l'appli TV), plus
         let liked = info.as_ref().is_some_and(|i| i.rating == "like");
         let auto = self.pref("reel_auto") == "1";
-        for (b, (x, icon)) in [(1304.0, ic::FAVORITE), (1400.0, ic::CHAT), (1496.0, ic::ARROW_UPWARD), (1592.0, ic::MORE_VERT)].iter().enumerate() {
-            let foc = self.rfoc == b + 1;
-            let bg = if foc {
-                gl.circle(*x, 948.0, 36.0, FOC);
+        for (b, (x, icon)) in [(BX[0], ic::FAVORITE), (BX[1], ic::CHAT), (BX[2], ic::ARROW_UPWARD), (BX[3], ic::MORE_VERT)].iter().enumerate() {
+            let kf = cover_k(hl, rb(b));
+            let bg = if kf > 0.5 {
                 FOC
+            } else if acts {
+                super::mix(self.reel_flat(), [1.0, 1.0, 1.0, 1.0], 0.1)
             } else {
-                if acts {
-                    gl.circle(*x, 948.0, 36.0, CARD);
-                    super::mix(self.reel_flat(), [1.0, 1.0, 1.0, 1.0], 0.1)
-                } else {
-                    self.reel_cols().0
-                }
+                self.reel_cols().0
             };
-            let fg = if foc { BLACK } else { FOC };
+            let fg = super::mix(FOC, BLACK, kf);
             gl.icon(*icon, *x, 948.0, 36, b == 0 && liked, fg);
             if b == 2 && !auto {
                 // désactivé : flèche barrée (trait détouré de la couleur du fond pour rester lisible)
@@ -6417,7 +6466,7 @@ impl St {
                 }
                 gl.line((x - 15.0, 933.0), (x + 15.0, 963.0), 3.5, fg);
             }
-            if foc {
+            if self.rfoc == b + 1 {
                 let l = match b {
                     0 => info.as_ref().map(|i| count(i.likes)).unwrap_or_else(|| "J'aime".into()),
                     1 => info.as_ref().filter(|i| i.comments > 0).map(|i| count(i.comments)).unwrap_or_else(|| "Commentaires".into()),
@@ -7050,7 +7099,7 @@ impl St {
             if ty < -800.0 {
                 continue;
             }
-            let foc_row = r == self.r && !self.rail && self.hbar == 0 && self.lchip.is_none();
+            let foc_row = r == self.r && !self.rail && self.hbar == 0 && self.lchip.is_none() && !self.lback;
             if !row.title.is_empty() && !row.title.starts_with('\u{6}') {
                 if let (Some(u), t) = row_icon(&row.title) {
                     let u = u.to_owned();
@@ -9913,18 +9962,25 @@ impl St {
         if self.set_bar && !self.set_lv {
             match k {
                 20 => self.set_bar = false,
+                21 if !self.set_mic => self.set_mic = true,
+                22 => self.set_mic = false,
                 21 | 4 | 111 => {
                     self.set_bar = false;
                     self.rail = true;
                     self.ri = super::R_SET;
                 }
                 _ if ok => {
+                    let mic = self.set_mic;
+                    self.set_bar = false;
                     self.search_back = Some((self.tab, self.r, self.cols.clone()));
                     self.open_search();
                     self.sscope = "set";
                     self.sq.clear();
                     self.sres.clear();
                     self.ssug.clear();
+                    if mic {
+                        self.start_voice();
+                    }
                 }
                 _ => {}
             }
@@ -9935,7 +9991,10 @@ impl St {
             let cats = set_cats();
             let p = cats.iter().position(|&c| c == self.set_c).unwrap_or(0);
             match k {
-                19 if p == 0 => self.set_bar = true,
+                19 if p == 0 => {
+                    self.set_bar = true;
+                    self.set_mic = false;
+                }
                 4 | 111 | 21 => {
                     self.rail = true;
                     self.ri = super::R_SET;
@@ -11227,13 +11286,20 @@ impl St {
             gl.text(name, 172.0 + sx + w + 62.0, 119.0, 45, 2, FOC, 1200.0);
         } else {
             let w = gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
-            // barre « Rechercher dans les paramètres » à droite du titre
-            let bf = self.set_bar && !self.rail;
-            let (bx, bw) = ((172.0 + sx + w + 60.0).max(620.0 + sx), 630.0);
-            gl.rrect(bx, 66.0, bw, 72.0, 36.0, if bf { FOC } else { [0.153, 0.153, 0.153, 1.0] });
-            let c = if bf { BLACK } else { FOC };
-            gl.icon(ic::SEARCH, bx + 44.0, 102.0, 36, false, c);
-            gl.text("Rechercher dans les paramètres", bx + 80.0, 114.0, 36, 2, if bf { BLACK } else { [0.6, 0.6, 0.6, 1.0] }, bw - 110.0);
+            // micro et barre « Rechercher dans les paramètres » à droite du titre ; la sélection glisse
+            const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
+            let lab = if self.set_bar && self.set_mic { "Recherche vocale" } else { "Rechercher dans les paramètres" };
+            let mx = (172.0 + sx + w + 60.0).max(620.0 + sx);
+            let bw = gl.measure("Rechercher dans les paramètres", 36, 2) + 130.0;
+            let (mr, br) = ([mx, 66.0, 72.0, 72.0], [mx + 90.0, 66.0, bw, 72.0]);
+            gl.circle(mx + 36.0, 102.0, 36.0, SB);
+            gl.rrect(br[0], 66.0, bw, 72.0, 36.0, SB);
+            let btn = (self.set_bar && !self.rail).then(|| (if self.set_mic { mr } else { br }, 36.0));
+            let hl = self.top_glide(gl, 4, btn);
+            gl.icon(ic::MIC, mx + 36.0, 101.0, 42, false, super::mix(FOC, BLACK, cover_k(hl, mr)));
+            let kb = cover_k(hl, br);
+            gl.icon(ic::SEARCH, br[0] + 44.0, 102.0, 36, false, super::mix(FOC, BLACK, kb));
+            gl.text(lab, br[0] + 80.0, 114.0, 36, 2, super::mix([0.6, 0.6, 0.6, 1.0], BLACK, kb), bw - 90.0);
         }
         gl.rect(lx + lw + 23.0, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
         // colonne de droite : défile vers le haut ou le bas, dans le sens du déplacement (l'ancienne part,
