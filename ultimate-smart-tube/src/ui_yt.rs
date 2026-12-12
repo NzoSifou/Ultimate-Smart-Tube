@@ -1446,6 +1446,7 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("drc", "yt"),
     ("c_dur", "1"),
     ("c_badge", "1"),
+    ("topic_q", "all"),
     ("c_meta", "all"),
     ("next_cd", "8"),
     ("end_exit", "1"),
@@ -2046,6 +2047,7 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "vexit2", title: "Quitter une vidéo", desc: "Appuis sur Retour pour arrêter la vidéo (commandes masquées)", icon: ic::ARROW_BACK, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
     SetE::Choice { key: "exit2", title: "Quitter l'application", desc: "Appuis sur Retour pour fermer Ultimate Smart Tube", icon: ic::EXIT_TO_APP, opts: &[("Un appui", "0"), ("Deux appuis (confirmation)", "1")] },
     SetE::Choice { key: "kbd", title: "Clavier de recherche", desc: "Clavier de l'appli ; avec le clavier TV : Haut jusqu'à la barre, puis OK ; ou clavier TV seul, ouvert dès la recherche", icon: ic::SEARCH, opts: &[("Clavier par défaut", "def"), ("Clavier par défaut + clavier TV", "both"), ("Clavier TV uniquement", "tv")] },
+    SetE::Choice { key: "topic_q", title: "Recherche dans les rubriques", desc: "Jeux vidéo, Actualités, Sport, Musique… : recherche dans tout YouTube, comme depuis l'accueil, ou limitée à la rubrique ouverte (utilise le quota de l'API officielle). Historique, abonnements, listes et paramètres cherchent toujours dans leur propre liste", icon: ic::SEARCH, opts: &[("Tout YouTube", "all"), ("Dans la rubrique", "topic")] },
     SetE::Cat { name: "Affichage", icon: ic::PALETTE, desc: "Menu, aperçu des vidéos, cartes, barre de lecture et horloge" },
     SetE::Sections,
     SetE::Choice { key: "preview", title: "Aperçu vidéo", desc: "La vidéo sélectionnée depuis un instant démarre à la place de sa miniature", icon: ic::PLAY_ARROW, opts: &[("Activé", "1"), ("Uniquement sur YouTube Music", "music"), ("Désactivé", "0")] },
@@ -4063,7 +4065,7 @@ impl St {
                         i += if k == 19 { -1 } else { 1 };
                         if i < 0 {
                             self.sub_bar = !subscr;
-                            self.sub_mic = false;
+                            self.sub_mic = true;
                             break;
                         }
                         if i as usize >= n {
@@ -4275,7 +4277,10 @@ impl St {
             // sélection blanche qui glisse d'une chaîne à l'autre
             let lr = |i: usize| [147.0 + sx + dx, sl_y(&p.list, i) - off - 39.0, 420.0, 78.0];
             let hl = if self.sin && !self.sub_bar && !self.sub_back && !self.rail && self.sli < p.list.len() {
-                let g = self.gsubl.get(1, lr(self.sli));
+                // seule la hauteur glisse : la position horizontale suit le menu et la liste sans retard
+                let r = lr(self.sli);
+                let g = self.gsubl.get(1, [0.0, r[1], r[2], r[3]]);
+                let g = [r[0], g[1], g[2], g[3]];
                 gl.rrect(g[0], g[1], g[2], g[3], 20.0, FOC);
                 Some(g)
             } else {
@@ -6575,8 +6580,10 @@ impl St {
         match self.lstack.first().map(|p| p.b.as_str()) {
             Some("FEplaylist_aggregation") => "pl",
             Some(b) if b.starts_with("FEmy_youtube~") => "wl",
+            // rubriques : recherche limitée seulement si le réglage le demande (sinon tout YouTube, sans quota)
             Some(b) if b.starts_with("FEtopics_") => match sbv_place(b) {
                 "lib" | "chan" => "",
+                _ if self.pref("topic_q") != "topic" => "",
                 x => x,
             },
             _ => "",
@@ -9993,7 +10000,7 @@ impl St {
             match k {
                 19 if p == 0 => {
                     self.set_bar = true;
-                    self.set_mic = false;
+                    self.set_mic = true;
                 }
                 4 | 111 | 21 => {
                     self.rail = true;
