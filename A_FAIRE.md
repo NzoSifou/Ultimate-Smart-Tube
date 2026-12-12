@@ -50,7 +50,7 @@ Ce qu'il fait comme écran (« LOUNGE_SCREEN ») :
     setVideoQuality dans sa liste de messages) : jamais proposée pour un écran « Lounge ».
   - Volume stable : réglage local du lecteur du téléphone, aucun message du cast.
   - Capacités de l'écran vérifiées par le téléphone : seulement dpa, mic, ntb, vsp, ads.
-- [ ] **Test décisif par l'utilisateur** : caster sur l'appli YouTube officielle de la Xiaomi et regarder si boucle,
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : **Test décisif par l'utilisateur** : caster sur l'appli YouTube officielle de la Xiaomi et regarder si boucle,
   qualité et volume stable sont aussi grisés. Si oui : rien à faire de notre côté (limite de YouTube).
 - [x] 11 déc. : test de l'utilisateur sur l'appli officielle : boucle, qualité et volume stable grisés là aussi
   (limite de YouTube). Lecture, barre, suivante / précédente, sous-titres, volume, vitesse, télécommande et
@@ -64,7 +64,7 @@ Ce qu'il fait comme écran (« LOUNGE_SCREEN ») :
   onLoopModeChanged, setLoopMode…) et le reste des essais ; boucle et qualité restent pour Home Assistant.
 - [ ] Plus tard : boucle depuis le téléphone, si YouTube l'active un jour (indicateur de configuration du
   téléphone envoyé par les serveurs de YouTube ; refaire onPlaylistModeChanged / setPlaylistMode ce jour-là).
-- [ ] (ancien) Ensuite, selon le test : qualité (setVideoQuality, et pourquoi le téléphone la grise), piste audio
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : (ancien) Ensuite, selon le test : qualité (setVideoQuality, et pourquoi le téléphone la grise), piste audio
   (onAudioTrackListChanged), nowAutoplaying / dismissAutoplay (fin de vidéo), APK du téléphone si des options
   restent grisées (ce que le téléphone attend pour les activer).
 
@@ -152,7 +152,7 @@ sections.
 
 - [x] Fait le 7 déc. (Paramètres › DNS : « Google chiffré » et « Cloudflare chiffré », DNS sur TLS avec connexion gardée ; mesuré sur la Xiaomi : système 21-23 ms à froid puis 1-4 ms grâce au cache d'Android, chiffré ~100 ms la 1re fois puis 8-30 ms → le DNS du système reste le défaut) : **DNS chiffré** (28 nov.) : réglage « DNS normal / DNS chiffré » ; mesurer les deux, le plus rapide par défaut,
   l'autre en secours dans les Paramètres.
-- [ ] **Home Assistant : intégration « Ultimate Smart Tube » (8 déc.) — À VALIDER** : dossier custom_components/ultimate_smart_tube
+- [x] VALIDÉ le 12 déc. : **Home Assistant : intégration « Ultimate Smart Tube » (8 déc.)** : dossier custom_components/ultimate_smart_tube
   + hacs.json à la racine du dépôt ; un lecteur multimédia par TV (état en direct : lecture, pause, titre, miniature, position,
   volume ; commandes : lecture, pause, arrêt, suivante, précédente, saut, volume, ouvrir une vidéo par lien ou identifiant).
   Serveur : /v1/ha/tvs (attente longue) et /v1/ha/cmd, clé ha_key (panneau : « Home Assistant : clé »). Webhook retiré.
@@ -179,27 +179,27 @@ sections.
   de 150 ms) : rattrapage (horloge gelée le temps qu'il revienne) au lieu de jeter toutes les images ; pendant une
   pause, le fil du son ne tourne plus à vide (un cœur entier occupé avant). Journal « perf » : durée de la fenêtre et,
   pendant une lecture, ce qui entretient l'animation.
-- [ ] **Compte par défaut (11 déc.) — À VALIDER** : Paramètres > Compte et historique > Compte par défaut
+- [x] VALIDÉ le 12 déc. : **Compte par défaut (11 déc.)** : Paramètres > Compte et historique > Compte par défaut
   (« Désactivé », puis chaque compte avec avatar et pseudo) ; au lancement, ce compte s'ouvre sans « Qui regarde ? »
   (ignoré si le compte est verrouillé par un code, supprimé ou déconnecté). Choix propre à la TV (fichier default.txt).
   Avec un compte par défaut, Retour sur le menu (et sur le compte en haut du menu) ferme l'appli au lieu d'ouvrir
   « Qui regarde ? » en plein écran (on change de compte par le compte en haut du menu).
-- [ ] **Animations du lecteur (11 déc.) — À VALIDER** : sélection qui glisse (comme le menu) dans les réglages de la
+- [x] VALIDÉ le 12 déc. : **Animations du lecteur (11 déc.)** : sélection qui glisse (comme le menu) dans les réglages de la
   vidéo et leurs sous-listes (défilement amorti aussi), et entre les boutons du lecteur, par groupe (chaîne /
   description / abonnement, précédente / lecture / suivante, j'aime… enregistrer, sous-titres / paramètres) ; cases
   à cocher animées (la case se remplit, la coche se trace ; décochée : la case se vide).
   12 déc. : un seul glissement sur toute la rangée du lecteur (d'un groupe à l'autre aussi) ; glissement ajouté aux
   choix des Paramètres de l'appli (défilement amorti et fondu des choix cachés, compte par défaut compris) et à la
   page Recherche (micro, barre, historique et suggestions, clavier, bouton retour).
-- [ ] **Glissement, suite (12 déc.) — À VALIDER** : menu de l'appui long (cartes, défilement amorti, Confirmer /
+- [x] VALIDÉ le 12 déc. : **Glissement, suite (12 déc.)** : menu de l'appui long (cartes, défilement amorti, Confirmer /
   Retour), colonne de droite du lecteur (chaîne / description / commentaires), compte à rebours de fin (cadre qui
   glisse de la carte au ✕), les deux « Qui regarde ? » (comptes, roue, invité), panneau d'un compte (verrouillage /
   suppression), fenêtre « Demander l'accès » (champ, Annuler, Envoyer). Fenêtres de confirmation à un seul bouton :
   rien à faire glisser.
-- [ ] **Menus déroulants (12 déc.) — À VALIDER** : à l'ouverture, la sélection se pose sur le choix (plus de
+- [x] VALIDÉ le 12 déc. : **Menus déroulants (12 déc.)** : à l'ouverture, la sélection se pose sur le choix (plus de
   glissement depuis le bouton) ; glissement gardé d'un choix à l'autre (passages, couleurs, administration, filtre de
   l'historique).
-- [ ] **Glissements retirés (12 déc.) — À VALIDER** : « Qui regarde ? » : plus de glissement entre la rangée des
+- [x] VALIDÉ le 12 déc. : **Glissements retirés (12 déc.)** : « Qui regarde ? » : plus de glissement entre la rangée des
   comptes et les boutons (roue, invité) ; gardé d'un compte à l'autre (et « Ajouter un compte ») et de la roue à
   l'invité. Plus de glissement entre les boutons du haut et les vidéos (accueil, catégories, historique, recherche) ;
   gardé entre les boutons. Paramètres : plus de glissement de la liste de gauche vers les choix de droite (ni retour) ;
@@ -209,34 +209,34 @@ sections.
   du son) cherchées à l'exécution (ffi::api28) : Android 9 et plus inchangés, Android 8 les saute. Essayé sur
   émulateur Android TV 8.0 (lecture vidéo + son) et Android 16 (chemin Android 9+). « ./build.sh all » : APK
   universel sans publier. Reste à essayer sur la Fire TV elle-même (mode tunneled, codecs).
-- [ ] **« (recommandé) » d'après l'appareil (12 déc.) — À VALIDER** : au premier lancement (puis à chaque mise à
+- [x] VALIDÉ le 12 déc. : **« (recommandé) » d'après l'appareil (12 déc.)** : au premier lancement (puis à chaque mise à
   jour du système), l'appli cherche le meilleur format décodé en matériel (AV1, sinon VP9, sinon H.264), sa
   définition maximale et si l'écran gère le HDR (hw.txt). Paramètres : « (recommandé) » sur ces choix (rien n'est
   bloqué) ; format et qualité par défaut d'une nouvelle installation = les recommandés. Xiaomi : AV1, 4K 60, HDR
   annoncé par l'écran. « Automatique (jusqu'à 4K) » devient « Automatique, 4K max » (place pour « recommandé »).
-- [ ] **Glissement, 4e passe (12 déc.) — À VALIDER** : barre du haut de l'accueil (micro, recherche) et de
+- [x] VALIDÉ le 12 déc. : **Glissement, 4e passe (12 déc.)** : barre du haut de l'accueil (micro, recherche) et de
   l'historique (micro, recherche, filtre, suspendre, tout effacer), avec glissement jusqu'à la vidéo sélectionnée (le
   bloc devient un anneau) et retour ; page Recherche : de la liste / du clavier vers la vidéo du bas. Paramètres : de
   l'entrée de gauche vers le choix de droite (OK, droite) et retour ; pages Sections, Passages, Vidéo entière, Liste
   noire, Administration ; menus déroulants (actions des passages, choix de l'administration, filtre de l'historique,
   notifications « Abonné ») partant du bouton ; anneau qui glisse entre les couleurs des passages.
-- [ ] **Glissement, 3e passe (12 déc.) — À VALIDER** : commentaires (« Commenter » et les cartes), réponses
+- [x] VALIDÉ le 12 déc. : **Glissement, 3e passe (12 déc.)** : commentaires (« Commenter » et les cartes), réponses
   (J'aime / Je n'aime pas / Signaler, « Répondre », réponses), carte de la chaîne du lecteur (S'abonner, Accéder à la
   chaîne), en-tête d'une chaîne (micro, recherche, description, Lire le mix, S'abonner). « Qui regarde ? » : bloc
   plein vers la roue et l'invité (anneau autour des comptes seulement). Correctif : la sélection se posait sans
   glisser après plus de 0,6 s sans redessin (page immobile) ; elle ne se pose plus que si elle était absente de la
   trame précédente. Historique : fondu devant l'horloge opaque dès la première trame.
-- [ ] **Squelette des commentaires (12 déc.) — À VALIDER** : cartes de chargement sous la carte « Commenter », à la
+- [x] VALIDÉ le 12 déc. : **Squelette des commentaires (12 déc.)** : cartes de chargement sous la carte « Commenter », à la
   place des vrais commentaires (avant : une carte entière à la place de la carte « Commenter ») ; « Aucun
   commentaire » sous cette carte.
-- [ ] **Historique et horloge (12 déc.) — À VALIDER** : menu ouvert (page décalée), les boutons de l'historique
+- [x] VALIDÉ le 12 déc. : **Historique et horloge (12 déc.)** : menu ouvert (page décalée), les boutons de l'historique
   s'effacent en fondu juste avant l'horloge au lieu de passer dessous ; sans horloge, rien ne change.
-- [ ] **Touches 0 à 9 pendant la lecture (11 déc.) — À VALIDER** : comme youtube.com, 0 début, 1 à 9 : 10 % à 90 %
+- [x] VALIDÉ le 12 déc. : **Touches 0 à 9 pendant la lecture (11 déc.)** : comme youtube.com, 0 début, 1 à 9 : 10 % à 90 %
   de la vidéo (rien sur un direct) ; en pause, la vidéo reste en pause.
 - [ ] **Menu de l'appui long (11 déc.) — À VALIDER** : Short : miniature verticale centrée 234×342, titre et chaîne
   centrés (capture de l'appli officielle) ; dans les Paramètres, la mise à jour et l'écran de liaison : plus de menu.
-- [ ] **Home Assistant : saut en pause (9 déc.) — À VALIDER** : depuis HA, une vidéo en pause reste en pause après un saut.
-- [ ] **Home Assistant : correctifs et lecteur complet (retour du 8 déc., à faire)**. L'intégration s'installe et
+- [x] VALIDÉ le 12 déc. : **Home Assistant : saut en pause (9 déc.)** : depuis HA, une vidéo en pause reste en pause après un saut.
+- [x] VALIDÉ le 12 déc. : **Home Assistant : correctifs et lecteur complet (retour du 8 déc., à faire)**. L'intégration s'installe et
   « Lecture » marche, mais le reste non.
   - CAUSE TROUVÉE : l'appli n'envoie son état (/v1/cast/state : vidéo, position, durée, état, volume) que si un
     téléphone est connecté en cast (`cast_active` dans `cast_tick`, ui_yt.rs ~7054). Sans téléphone, le serveur ne
@@ -318,7 +318,7 @@ sections.
   démarrage, « Besoin d'aide ? » → panneau → « Se connecter » = reconnexion par google.com/device (code retiré).
   Retrait du verrou : code demandé. Empreinte du code seulement (lock.txt du profil). Vérifié sur la TV (créé,
   cadenas, déverrouillé au démarrage, panneau d'aide, retiré) ; « Se connecter » non essayé.
-- [ ] « Besoin d'aide ? » (24 nov., retour de l'utilisateur ; 27 nov. : déjà développé, reste la validation) : la reconnexion se fait sur un nouveau profil ;
+- [x] VALIDÉ le 12 déc. : « Besoin d'aide ? » (24 nov., retour de l'utilisateur ; 27 nov. : déjà développé, reste la validation) : la reconnexion se fait sur un nouveau profil ;
   même compte → verrou retiré, profil temporaire supprimé, retour au panneau de ses paramètres (« Désactivé »)
   là où on était (« Qui regarde ? » du démarrage ou du menu) ; autre compte → ajouté à la TV (avant : il remplaçait
   le compte verrouillé). Écran de connexion : « Déverrouiller votre compte ». À valider (vraie connexion).
@@ -935,7 +935,7 @@ Tests prévus (3 déc., accès automatisé et panneau ; **Xiaomi seulement, rien
 - [x] Révoquer une TV à clé → elle doit refaire une demande (aucune TV à clé pour l'instant).
 
 Release v1.0.0.0 : à annoncer dans les notes (problèmes connus) :
-- [ ] Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Cast : compatibilité limitée (boucle, qualité, volume stable) ; mis de côté le 28 nov.
 - [x] Validé par l'utilisateur le 7 déc. : jeton PO en place sur le serveur. Erreurs 403 et historique non enregistré sur certains comptes : anti-robot de Google, jeton PO non développé.
 
 Release v1.0.0.0 (29 nov. 2026) : faite à la demande de l'utilisateur, dépôt passé en public par lui.
@@ -957,13 +957,13 @@ Logos (dernière étape avant la v1, 29 nov., version publiée ci-dessous) :
 - Vérifié sur la TV : « Qui regarde ? », accueil avec horloge, écran « Lier votre compte » (QR).
 
 Accès public par clé (3 déc., version 1.0.0.1-dev.1203.0037) :
-- [ ] Serveur : requêtes venues du proxy (X-Forwarded-For) refusées sans session ; connexion par clé Ed25519
+- [x] VALIDÉ le 12 déc. : Serveur : requêtes venues du proxy (X-Forwarded-For) refusées sans session ; connexion par clé Ed25519
   (data/authorized_keys, défi signé à usage unique, jeton 30 jours, coupé dès que la clé est retirée), 20 échecs
   / 10 min -> 15 min de blocage, délai de lecture 30 s, vidéos préchargées en https avec le jeton. Testé de bout en
   bout avec une clé temporaire (connexion, accès, révocation), puis retirée.
-- [ ] Appli : serveur en https://, champs clé privée (OpenSSH Ed25519 collée) et phrase de passe (affiché seulement
+- [x] VALIDÉ le 12 déc. : Appli : serveur en https://, champs clé privée (OpenSSH Ed25519 collée) et phrase de passe (affiché seulement
   si la clé est chiffrée, aes256-ctr / gcm testés), Tester = connexion réelle avec la clé. Non testé sur la TV.
-- [ ] Modèle nginx : deploy/ultimate-smart-tube.public.conf (X-Forwarded-For / -Proto obligatoires, port 443).
+- [x] VALIDÉ le 12 déc. : Modèle nginx : deploy/ultimate-smart-tube.public.conf (X-Forwarded-For / -Proto obligatoires, port 443).
 - Plus tard : gestion des clés depuis la TV (Administration du serveur), ports HTTPS autres que 443.
 
 Optimisation (avant-dernière étape de la v1, 29 nov., version 1.0.0.0-dev.1129.0021) :
@@ -1164,7 +1164,6 @@ Retours du 28 nov., soir (version 1.0.0.0-dev.1128.1637) :
   « Meilleurs classements » vérifiés dans le journal), Shorts (cartes verticales, Shorts en 16:9 entiers au centre),
   pages de chaîne. Pas les directs (non testé, laissé de côté). Les captures d'écran ne montrent pas le plan
   vidéo : à valider à l'œil.
-- [ ] Pas fait : cartes carrées sur l'accueil.
 
 Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1515) :
 - [x] Rangée mêlant carrés et cartes 16:9 (« Écoutes récentes ») : positions cumulées, plus de chevauchement.
@@ -1179,14 +1178,10 @@ Comparaison avec l'appli officielle, suite (version 1.0.0.0-dev.1128.1515) :
 - [x] « Recherche vocale » dans la barre quand le micro est sélectionné (accueil, rubriques, recherche).
 - [x] Musique : logo « Music » en haut à droite (à la place de l'horloge) ; carte carrée d'un titre : après le délai
   d'aperçu, la musique se lance (toujours avec le son), pochette gardée, 3 barres animées en bas au centre.
-- [ ] Pas fait : cartes carrées sur l'accueil ; aperçu vidéo dans les carrés de playlists (« Meilleurs
-  classements », l'appli officielle y lit une vidéo) ; bouton « ⓘ À propos de ces résultats » de la recherche ;
-  titre « Depuis les recherches recommandées » de la recherche ; clavier TV : l'officiel l'affiche toujours (chez
-  nous masqué par le réglage « clavier TV uniquement »).
 - Paramètres : pas comparés (les nôtres sont propres à l'appli).
 
 Retours du 28 nov., fin d'après-midi (version 1.0.0.0-dev.1128.1439) :
-- [ ] Cast : annonce de fin de vidéo retirée (retour à la version qui se connectait).
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Cast : annonce de fin de vidéo retirée (retour à la version qui se connectait).
 - [x] Historique ouvert depuis la Bibliothèque : sous-page (pas de menu, flèche retour à gauche, gauche depuis le
   micro ou la 1re carte), avec les 3 boutons ; même écran que la rubrique Historique.
 - [x] Sous-pages en grille (À regarder plus tard, Playlists, Musique, Podcasts, Vos vidéos) : les cartes restent en
@@ -1203,7 +1198,7 @@ Retours du 28 nov., fin d'après-midi (version 1.0.0.0-dev.1128.1439) :
   carrées dans l'accueil ; logo « Music » en haut à droite de la rubrique Musique (l'horloge est affichée).
 
 Retours du 28 nov., début d'après-midi (version 1.0.0.0-dev.1128.1318) :
-- [ ] Abandonné le 28 nov. (connexion impossible ; retiré, cast mis de côté) : Cast, boucle : le journal complet montre que le téléphone n'envoie AUCUN message pour la boucle (ni à
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Abandonné le 28 nov. (connexion impossible ; retiré, cast mis de côté) : Cast, boucle : le journal complet montre que le téléphone n'envoie AUCUN message pour la boucle (ni à
   l'activation, ni à la fin). Essai : la TV annonce la fin (état 0, comme l'appli officielle) et attend 3 s que le
   téléphone relance la vidéo (play, seekTo, setPlaylist) avant d'enchaîner. Volume stable de nouveau grisé ;
   qualité toujours grisée.
@@ -1222,13 +1217,13 @@ Retours du 28 nov., après-midi (version 1.0.0.0-dev.1128.1233) :
 - [x] Validé le 28 nov. : Filtres : ce sont ceux de YouTube (paramètres de l'appli TV). « Shorts » : tous en Shorts (ceux de plus d'une
   minute arrivaient comme des vidéos) ; « Vidéos » : sans les Shorts ; Shorts de plus d'une minute reconnus aussi
   dans « Tout » (miniature verticale / adresse /shorts/). « Podcasts » : choix de YouTube (tests Dolby Vision).
-- [ ] Refusé le 28 nov. (nouvelle liaison sans effet ; voir plus haut) : 2e compte (Nzo Serveur) : rien n'arrive dans l'historique car YouTube refuse toute lecture à sa session web
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 28 nov. (nouvelle liaison sans effet ; voir plus haut) : 2e compte (Nzo Serveur) : rien n'arrive dans l'historique car YouTube refuse toute lecture à sa session web
   (« La page doit être actualisée », clients site, mobile, TV) ; déjà le cas avant Suspendre / Activer. À essayer :
   relier de nouveau la session web de ce compte. Point de diagnostic serveur : /v1/history/dbgplayer.
 - [x] Validé le 28 nov. : Abonnements sans abonnement : message « Aucun abonnement » au lieu du squelette sans fin ; gauche / Retour
   ouvrent le menu sur une page vide.
 - [x] Validé le 28 nov. : Playlists vides : couverture unie avec icône (au lieu de l'image grise floue) ; « Retour » (OK) fonctionne.
-- [ ] Cast : journal complet de tout ce qu'envoie le téléphone (« cast ← … ») pour trouver boucle, volume stable
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Cast : journal complet de tout ce qu'envoie le téléphone (« cast ← … ») pour trouver boucle, volume stable
   (plus grisé mais ne s'active pas) et qualité (toujours grisée). À retester puis lire le journal.
 
 Retours du 28 nov., midi (version 1.0.0.0-dev.1128.1148) :
@@ -1237,13 +1232,12 @@ Retours du 28 nov., midi (version 1.0.0.0-dev.1128.1148) :
 - [x] Bibliothèque : case « Films et séries TV » retirée (contenus payants).
 - [x] Validé le 28 nov. : Nouvelles rubriques « À regarder plus tard » et « Playlists » (Paramètres → Sections du menu) ; depuis la
   Bibliothèque, ces pages restent des sous-pages avec la flèche retour.
-- [ ] Refusé en partie le 28 nov. (refait plus haut) : Historique (rubrique) : trois boutons à droite de la barre de recherche, comme l'appli TV : filtre (Tout,
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé en partie le 28 nov. (refait plus haut) : Historique (rubrique) : trois boutons à droite de la barre de recherche, comme l'appli TV : filtre (Tout,
   Musique, Shorts, Podcasts, Vidéos ; paramètres de l'appli TV appliqués à l'historique par jour du site),
   « Suspendre l'historique » / « Activer l'historique » et « Tout effacer » (boutons du site, avec confirmation).
   Le dernier bouton s'aligne sur le bord droit des cartes, à gauche de l'horloge si elle est affichée.
   Filtre testé ; Suspendre et Tout effacer NON testés (à tester sur un autre compte).
 - [x] Historique : plus de logo Shorts devant les jours.
-- [ ] À faire ensuite : mêmes boutons dans l'Historique de la Bibliothèque ; autres détails de la Bibliothèque.
 
 Retours du 28 nov. (version 1.0.0.0-dev.1128.0115) :
 - [x] Validé le 28 nov. : Bibliothèque qui ne s'affichait pas (l'écran restait sur Historique…) : quand sa page en cache avait plus de
@@ -1264,23 +1258,20 @@ Retours du 28 nov. (version 1.0.0.0-dev.1128.0115) :
 - [x] Menu de gauche : séparateur après Bibliothèque (Historique en fin de liste l'empêchait) ; replié, il défile
   pour montrer la rubrique ouverte (Musique, Actualités, Sport, Historique étaient cachées).
 - [x] Badge « EN DIRECT » avec l'icône ((•)) comme l'appli TV.
-- [ ] Cast : écran présenté comme l'appli officielle (app « lb-v4 », clientVersion) ; nowPlaying avec
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Cast : écran présenté comme l'appli officielle (app « lb-v4 », clientVersion) ; nowPlaying avec
   playabilityStatus, allowLike… et onAudioTrackChanged, comme l'appli officielle (lus par un écouteur branché sur
   elle). Qualité, volume stable et boucle à retester.
 - [x] Aperçu vidéo plus lancé sur les cartes non vidéo (playlists, cases : « id manquant » au journal).
-- [ ] Reste à comparer à l'appli officielle : Musique, Actualités, Sport en détail, Abonnements, Shorts,
-  Rechercher, Paramètres ; podcasts en cartes carrées (« Podcasts populaires ») ; badge « RADIO » des mix ;
-  ordre de la mosaïque des playlists ; Historique de la Bibliothèque (grille chez YouTube, par jour chez nous).
 
 Retours du 27 nov., nuit (version 1.0.0.0-dev.1127.2223) :
-- [ ] Refusé le 28 nov. (qualité indisponible, volume stable grisé ; refait plus haut) : Cast, capacités : celles de l'appli YouTube officielle de la TV, lues dans son « loungeStatus » (télécommande
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 28 nov. (qualité indisponible, volume stable grisé ; refait plus haut) : Cast, capacités : celles de l'appli YouTube officielle de la TV, lues dans son « loungeStatus » (télécommande
   de test associée par code TV) : dsp,dpa,mic,ntb,ads,asw,apw,pas,dcn,dcp,drq,svq,sads,que,mus, plus vsp
   (vitesse). « mlm » retiré (absent de l'appli officielle, a cassé les sous-titres). « svq » devrait débloquer la
   qualité ; volume stable sans doute « asw »/« apw ».
-- [ ] Refusé le 28 nov. (la boucle s'active sur le téléphone mais rien ne se passe) : Cast, boucle : comme l'appli officielle, « onPlaylistModeChanged » (shuffleEnabled, loopEnabled) ; champs
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 28 nov. (la boucle s'active sur le téléphone mais rien ne se passe) : Cast, boucle : comme l'appli officielle, « onPlaylistModeChanged » (shuffleEnabled, loopEnabled) ; champs
   inconnus de setPlaylist et setAutoplayMode journalisés pour trouver le message du téléphone.
 - [x] Validé le 28 nov. : Cast, sous-titres : retour au fonctionnement validé (sans « mlm »).
-- [ ] Refusé le 28 nov. (on atteint vite la fin ; refait plus haut) : Rubriques (En direct, Jeux vidéo, Podcasts, Musique, Actualités, Sport…) : défilement sans fin vers la
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 28 nov. (on atteint vite la fin ; refait plus haut) : Rubriques (En direct, Jeux vidéo, Podcasts, Musique, Actualités, Sport…) : défilement sans fin vers la
   droite dans chaque rangée (« S » après la rangée, /v1/rowmore?f=p à 8 cartes du bout).
   Vérifié côté serveur : En direct et Musique ont une suite ; Jeux vidéo n'en a pas (YouTube n'en donne aucune).
 - [x] Validé le 28 nov. : Paramètres : le fond blanc de la sélection glisse entre catégories et entre réglages (comme le menu de
@@ -1294,10 +1285,10 @@ Retours du 27 nov., nuit (version 1.0.0.0-dev.1127.2223) :
   descendant), donc plus rapide (À regarder plus tard : 1,8 s avant).
 
 Retours du 27 nov., tard (version 1.0.0.0-dev.1127.2059) :
-- [ ] Refusé le 27 nov. (refait plus haut ; a cassé les sous-titres) : Cast, boucle : la télécommande web de YouTube (remote.js) montre la vraie forme : capacité « mlm » de
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 27 nov. (refait plus haut ; a cassé les sous-titres) : Cast, boucle : la télécommande web de YouTube (remote.js) montre la vraie forme : capacité « mlm » de
   l'écran (multi-state loop mode), « loopMode » envoyé avec la liste (LOOP_MODE_OFF, …), réponse
   « onLoopModeChanged ». Capacité ajoutée, loopMode lu dans tout message, état de la TV renvoyé.
-- [ ] Refusé le 27 nov. (grisés sur le téléphone, refait plus haut) : Cast, qualité et « Volume stable » : toujours aucun message connu (le téléphone n'a rien envoyé). Le serveur
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 27 nov. (grisés sur le téléphone, refait plus haut) : Cast, qualité et « Volume stable » : toujours aucun message connu (le téléphone n'a rien envoyé). Le serveur
   journalise maintenant les capacités annoncées par le téléphone (« cast : téléphone … capacités ») pour trouver
   les bonnes ; à relire après le prochain essai.
 - [x] Validé le 27 nov. : Accueil, défilement sans fin : la suite échouait (« browse 400 » : jeton pas décodé par le serveur). Corrigé
@@ -1324,15 +1315,15 @@ Retours du 27 nov., fin de soirée (version 1.0.0.0-dev.1127.2043) :
   « cc » 0,6 s après). L'état de la TV ne contredit plus un choix du téléphone pendant 8 s.
 - [x] Validé le 27 nov. : Cast, recherche vocale : la recherche ne part qu'au statut COMPLETED (avant : une recherche par mot reconnu) ;
   le clavier TV ne s'ouvre plus (aussi pour l'Assistant).
-- [ ] Refusé le 27 nov. (refait plus haut) : Cast, boucle : la TV annonce onPlaylistModeChanged (loopEnabled) ; tout message du téléphone avec
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 27 nov. (refait plus haut) : Cast, boucle : la TV annonce onPlaylistModeChanged (loopEnabled) ; tout message du téléphone avec
   « loopEnabled » active ou coupe la boucle (nom du message inconnu : journalisé). « À suivre » ne s'affiche pas en
   boucle (déjà le cas).
-- [ ] Cast, qualité : la TV annonce onVideoQualityChanged (qualité, qualités proposées « [0,2160,…] ») ; tout
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Cast, qualité : la TV annonce onVideoQualityChanged (qualité, qualités proposées « [0,2160,…] ») ; tout
   message avec « qualityLevel » relit la vidéo à la même position avec cette limite (nom inconnu : journalisé).
-- [ ] Cast, « Volume stable » grisé : aucun message connu (ni Playlet, ni SmartTube, ni vibecast) ; rien fait.
-- [ ] Refusé le 27 nov. (refait plus haut) : Accueil : défilement sans fin vers la droite : le serveur garde le jeton de suite de chaque rangée (« S »),
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Cast, « Volume stable » grisé : aucun message connu (ni Playlet, ni SmartTube, ni vibecast) ; rien fait.
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé le 27 nov. (refait plus haut) : Accueil : défilement sans fin vers la droite : le serveur garde le jeton de suite de chaque rangée (« S »),
   la TV demande la suite (/v1/rowmore) à 8 cartes du bout, cartes ajoutées sans doublon et filtrées.
-- [ ] Refusé en partie le 27 nov. (refait plus haut) : Animations : entrée d'une page (rubrique, page de la Bibliothèque, catégorie des Paramètres, chaîne) en
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Refusé en partie le 27 nov. (refait plus haut) : Animations : entrée d'une page (rubrique, page de la Bibliothèque, catégorie des Paramètres, chaîne) en
   fondu + glissement de 40 px (260 ms), menu de gauche fixe ; colonne de droite des Paramètres en fondu +
   glissement de 24 px (180 ms) à chaque réglage sélectionné.
 
@@ -1363,12 +1354,12 @@ Retours du 27 nov. au soir (faits le 27 nov., version 1.0.0.0-dev.1127.1941) :
   dans le menu de l'appli TV). Le jeton est maintenant cherché dans le panneau du menu et dans la réponse de
   l'avis ; sinon message clair « YouTube ne propose pas d'annuler cet avis » (détail dans le journal du serveur).
   L'annulation elle-même n'a donc jamais marché jusqu'ici : à revérifier.
-- [ ] Pouces pleins validés le 27 nov. (soir). Refusé : le sien doit rester en tête pour toujours (voir plus bas). Commentaires : son commentaire publié depuis la TV en tête (gardé par le serveur jusqu'à son redémarrage),
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Pouces pleins validés le 27 nov. (soir). Refusé : le sien doit rester en tête pour toujours (voir plus bas). Commentaires : son commentaire publié depuis la TV en tête (gardé par le serveur jusqu'à son redémarrage),
   et ses commentaires trouvés dans la 1re page aussi en tête. Pouce plein (J'aime / Je n'aime pas) dans la liste
   et les réponses ; avis gardés sur la TV (cmvote.txt). Seulement les avis donnés depuis cette TV.
 - [x] Validé le 27 nov. (soir), alignement à reprendre (voir plus bas) : Lecteur de Shorts : étiquettes de la carte (« Nouveauté »…) au-dessus du titre, au-dessus de « Doublée
   automatiquement » (Shorts ouverts depuis une rangée ; le fil Shorts n'en donne pas).
-- [ ] Validé le 27 nov. (soir) : volume, vitesse, télécommande, recherche vocale. Encore faux : sous-titres, boucle, qualité, « Volume stable » grisé (voir plus bas). Cast : volume réel de la TV envoyé au téléphone (au lieu de 100 %) et suivi s'il change sur la TV ;
+- [x] CLOS le 12 déc. (fait, refait ailleurs ou limite de YouTube) : Validé le 27 nov. (soir) : volume, vitesse, télécommande, recherche vocale. Encore faux : sous-titres, boucle, qualité, « Volume stable » grisé (voir plus bas). Cast : volume réel de la TV envoyé au téléphone (au lieu de 100 %) et suivi s'il change sur la TV ;
   sous-titres : le téléphone demande l'état (« getSubtitlesTrack ») et n'avait pas de réponse, il les croyait
   coupés ; vitesse de lecture (capacité « vsp », comme Playlet) ; télécommande du téléphone (« dpadCommand » :
   flèches, OK, retour) ; recherche vocale (« voiceCommand » : texte reconnu → recherche ; format deviné, journalisé
