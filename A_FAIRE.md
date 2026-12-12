@@ -158,19 +158,20 @@ sections.
   Serveur : /v1/ha/tvs (attente longue) et /v1/ha/cmd, clé ha_key (panneau : « Home Assistant : clé »). Webhook retiré.
   À faire par l'utilisateur : Marketplace → dépôt personnalisé (intégration) → installer → ajouter l'intégration (adresse
   http://192.168.1.124:47820 + clé) ; dire si les lecteurs et les commandes marchent.
-- [ ] **Artefacts noir et blanc en haut de l'image (signalés le 9 déc., rares)** : confirmé par l'utilisateur (12 déc.) :
+- [x] CLOS le 12 déc. (décodeur préparé abandonné, artefacts partis avec lui) : **Artefacts noir et blanc en haut de l'image (signalés le 9 déc., rares)** : confirmé par l'utilisateur (12 déc.) :
   plus vus après la désactivation du décodeur préparé d'avance pendant l'aperçu (lecteur factice 16×16 puis
   setOutputSurface, commit b191662). RÉACTIVÉ le 12 déc. à sa demande (lancement ~260 ms au lieu de ~400 : le gain
   compte plus que ce bug rare, limité au haut de l'image, corrigé en ressortant de la vidéo). À faire : le garder sans
-  bug (lecteur factice à la taille de la vidéo, autre usage, flush avant setOutputSurface…). NE PAS en parler dans le
-  changelog : à la prochaine release, écrire NOTES.md à la main sans les commits 4ca4557 et 4955d87 (ils parlent de
-  ces artefacts et seraient repris dans le changelog automatique).
+  bug (lecteur factice à la taille de la vidéo, autre usage, flush avant setOutputSurface…). Changelog : laissé tel quel (décision du
+  12 déc. : pas de NOTES.md à la main, tant pis si ces commits y apparaissent).
   REDÉSACTIVÉ le 11 déc. au soir (WARM_OFF dans play.rs) : c'était la cause des vidéos qui saccadent puis restent
   figées sur une image avec le son qui continue (AV1 4K60, Xiaomi) : rebranché sur la vraie surface, le décodeur
   préparé ralentit (39 → 4 img/s) puis ne sort plus d'image ; la même vidéo lancée directement tient 60 img/s.
-  Essayé sans succès : lecteur factice avec l'usage affichage (0x900), 4 images au lieu de 2. Pistes : préparer
-  seulement le flux et l'en-tête, ou créer le décodeur (sans le configurer) pendant l'aperçu. NOTES.md : toujours
-  sans en parler.
+  Essayé sans succès : lecteur factice avec l'usage affichage (0x900), 4 images au lieu de 2. Fait depuis : décodeur
+  seulement créé d'avance (validé). 12 déc., nouvel essai à la demande de l'utilisateur : lecteur factice gardé
+  en vie tant que le décodeur existe, puis vidage (flush) après le rebranchement : aucune image du tout, erreurs
+  OMX 0x80001013 du décodeur AV1 de la puce MStar. Le rebranchement de surface (setOutputSurface) n'est pas
+  fiable sur cette puce : ABANDONNÉ (WARM_OFF reste à true).
 - [x] **Démarrage plus rapide sans gel (11 déc.) — VALIDÉ le 12 déc. (vidéo 4K HDR, aucun bug)** : pendant l'aperçu, le décodeur de la vidéo est
   seulement créé d'avance (~130 ms gagnés), puis configuré directement sur le vrai écran (pas de surface factice :
   pas de gel). Reprise : l'image clé était manquée d'une fraction de ms (position arrondie à la ms), d'où 3 à 4 s
@@ -233,7 +234,7 @@ sections.
   s'effacent en fondu juste avant l'horloge au lieu de passer dessous ; sans horloge, rien ne change.
 - [x] VALIDÉ le 12 déc. : **Touches 0 à 9 pendant la lecture (11 déc.)** : comme youtube.com, 0 début, 1 à 9 : 10 % à 90 %
   de la vidéo (rien sur un direct) ; en pause, la vidéo reste en pause.
-- [ ] **Menu de l'appui long (11 déc.) — À VALIDER** : Short : miniature verticale centrée 234×342, titre et chaîne
+- [x] VALIDÉ le 12 déc. : **Menu de l'appui long (11 déc.)** : Short : miniature verticale centrée 234×342, titre et chaîne
   centrés (capture de l'appli officielle) ; dans les Paramètres, la mise à jour et l'écran de liaison : plus de menu.
 - [x] VALIDÉ le 12 déc. : **Home Assistant : saut en pause (9 déc.)** : depuis HA, une vidéo en pause reste en pause après un saut.
 - [x] VALIDÉ le 12 déc. : **Home Assistant : correctifs et lecteur complet (retour du 8 déc., à faire)**. L'intégration s'installe et
