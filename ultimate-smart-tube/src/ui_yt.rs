@@ -1196,6 +1196,8 @@ pub fn scope_label(s: &str) -> &'static str {
         "sports" => "Rechercher dans le sport",
         "wl" => "Rechercher dans À regarder plus tard",
         "pl" => "Rechercher une playlist",
+        "set" => "Rechercher dans les paramètres",
+        "subs" => "Rechercher une chaîne",
         _ => "Rechercher",
     }
 }
@@ -1207,7 +1209,39 @@ fn scope_api(s: &str) -> bool {
 
 /// Recherche dans une liste de la TV (filtrée sur place, sans le serveur).
 fn scope_local(s: &str) -> bool {
-    matches!(s, "wl" | "pl")
+    matches!(s, "wl" | "pl" | "set" | "subs")
+}
+
+/// Nom d'une entrée des Paramètres.
+fn set_title(e: &SetE) -> &'static str {
+    match e {
+        SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => title,
+        SetE::Sponsor => "Passages",
+        SetE::Sections => "Sections du menu",
+        SetE::Admin => "Administration du serveur",
+        SetE::Block => "Liste noire",
+        SetE::SbFull => "Vidéo entière",
+        SetE::Cat { name, .. } => name,
+    }
+}
+
+/// Entrées des Paramètres qui contiennent tous les mots de `q` (nom d'abord, puis description), dans l'ordre.
+fn set_find(q: &str) -> Vec<usize> {
+    let w: Vec<String> = norm_q(q).split_whitespace().map(str::to_owned).collect();
+    if w.is_empty() {
+        return vec![];
+    }
+    let desc = |e: &SetE| match e {
+        SetE::Choice { desc, .. } | SetE::Info { desc, .. } | SetE::Action { desc, .. } => *desc,
+        SetE::Sponsor | SetE::SbFull => "SponsorBlock",
+        _ => "",
+    };
+    let hit = |h: &str| w.iter().all(|x| norm_q(h).contains(x.as_str()));
+    let all = || SETTINGS.iter().enumerate().filter(|e| !matches!(e.1, SetE::Cat { .. }));
+    let mut v: Vec<usize> = all().filter(|e| hit(set_title(e.1))).map(|e| e.0).collect();
+    let more: Vec<usize> = all().filter(|e| !v.contains(&e.0) && hit(&format!("{} {}", set_title(e.1), desc(e.1)))).map(|e| e.0).collect();
+    v.extend(more);
+    v
 }
 
 /// Minuscules sans accents ni ponctuation (filtre des listes).
@@ -3913,10 +3947,66 @@ impl St {
         self.sin = sin;
     }
 
+    /// Filtre des chaînes de la colonne des Abonnements (`sub_q` ; vide : liste complète). `pick` : la première
+    /// chaîne trouvée est sélectionnée et affichée.
+    pub(super) fn apply_sub_filter(&mut self, pick: bool) {
+        let Some(p) = self.spage.as_mut() else { return };
+        let full = self.sub_full.take().unwrap_or_else(|| p.list.clone());
+        if self.sub_q.is_empty() {
+            p.list = full;
+        } else {
+            let w: Vec<String> = norm_q(&self.sub_q).split_whitespace().map(str::to_owned).collect();
+            let mut seen = std::collections::HashSet::new();
+            p.list = full.iter().filter(|e| e.kind == 0 || (e.kind == 1 && w.iter().all(|x| norm_q(&e.title).contains(x.as_str())) && seen.insert(e.tok.clone()))).cloned().collect();
+            self.sub_full = Some(full);
+        }
+        if pick {
+            let n = self.spage.as_ref().map_or(0, |p| p.list.len());
+            self.sli = if n > 1 && !self.sub_q.is_empty() { 1 } else { 0 };
+            self.ssel = usize::MAX;
+            self.sin = true;
+            self.sub_bar = false;
+            self.select_sub();
+            if self.sub_q.is_empty() {
+                return;
+            }
+            if n <= 1 {
+                self.toast("Aucune chaîne trouvée");
+            }
+        }
+    }
+
     /// Page Abonnements : la liste à gauche (Tous, chaînes récentes, A-Z), le contenu à droite.
     pub(super) fn key_subs(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
         let n = self.spage.as_ref().map_or(0, |p| p.list.len());
+        // barre « Rechercher une chaîne » : OK ouvre la recherche (filtre de la colonne)
+        if self.sub_bar {
+            match k {
+                20 => self.sub_bar = false,
+                4 | 111 if !self.sub_q.is_empty() => {
+                    self.sub_q.clear();
+                    self.apply_sub_filter(true);
+                }
+                21 | 4 | 111 => {
+                    self.sub_bar = false;
+                    self.rail = true;
+                    self.ri = super::R_SUBS;
+                }
+                _ if ok => {
+                    self.search_back = Some((self.tab, self.r, self.cols.clone()));
+                    let q = self.sub_q.clone();
+                    self.open_search();
+                    self.sscope = "subs";
+                    self.sq = q;
+                    self.sres.clear();
+                    self.ssug.clear();
+                }
+                _ => {}
+            }
+            self.focus_at = Instant::now();
+            return true;
+        }
         if self.sin {
             let kind = |s: &Self, i: usize| s.spage.as_ref().map_or(2, |p| p.list[i].kind);
             match k {
@@ -3924,7 +4014,11 @@ impl St {
                     let mut i = self.sli as isize;
                     loop {
                         i += if k == 19 { -1 } else { 1 };
-                        if i < 0 || i as usize >= n {
+                        if i < 0 {
+                            self.sub_bar = true;
+                            break;
+                        }
+                        if i as usize >= n {
                             break;
                         }
                         if kind(self, i as usize) != 2 {
@@ -3933,6 +4027,11 @@ impl St {
                             break;
                         }
                     }
+                }
+                // chaînes filtrées : Retour rend la liste complète
+                4 | 111 if !self.sub_q.is_empty() => {
+                    self.sub_q.clear();
+                    self.apply_sub_filter(true);
                 }
                 21 | 4 | 111 => {
                     self.rail = true;
@@ -4046,6 +4145,17 @@ impl St {
         gl.rect(0.0, 0.0, 600.0 + sx, gl.h, BGC);
         gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
         gl.text("Abonnements", 174.0 + sx, 119.0, 45, 2, FOC, 900.0);
+        // barre « Rechercher une chaîne » (filtre de la colonne) en haut du contenu
+        let bf = self.sub_bar && !self.rail;
+        let lab = if self.sub_q.is_empty() { "Rechercher une chaîne".to_owned() } else { format!("Chaînes : « {} »", self.sub_q) };
+        let bw = 630f32.max(gl.measure(&lab, 36, 2) + 140.0).min(1200.0);
+        gl.rrect(620.0 + sx, 66.0, bw, 72.0, 36.0, if bf { FOC } else { [0.153, 0.153, 0.153, 1.0] });
+        let c = if bf { BLACK } else { FOC };
+        gl.icon(ic::SEARCH, 664.0 + sx, 102.0, 36, false, c);
+        gl.text(&lab, 700.0 + sx, 114.0, 36, 2, if bf || !self.sub_q.is_empty() { c } else { [0.6, 0.6, 0.6, 1.0] }, bw - 140.0);
+        if !self.sub_q.is_empty() {
+            gl.icon(ic::CLOSE, 620.0 + sx + bw - 44.0, 102.0, 32, false, c);
+        }
         gl.rect(588.0 + sx, 192.0, 3.0, gl.h - 192.0, [0.16, 0.16, 0.16, 1.0]);
         for (i, e) in p.list.iter().enumerate() {
             let y = sl_y(&p.list, i) - off;
@@ -4059,7 +4169,7 @@ impl St {
                 gl.text(&e.title, 164.0 + sx, y + 8.0, 26, 1, TXT, 400.0);
                 continue;
             }
-            let foc = self.sin && !self.rail && i == self.sli;
+            let foc = self.sin && !self.sub_bar && !self.rail && i == self.sli;
             // entrée affichée : fond gris aussi quand le menu de gauche est ouvert
             let shown = (!self.sin || self.rail) && i == self.ssel;
             if foc {
@@ -4607,6 +4717,21 @@ impl St {
     pub(super) fn slist(&self) -> Vec<(String, bool)> {
         let q = self.sq.trim().to_lowercase();
         let n = if !self.rows().is_empty() || self.sq.trim().chars().count() >= 4 { 5 } else { 10 };
+        // Paramètres, Abonnements : les réglages, les chaînes qui contiennent la saisie
+        if self.sscope == "set" {
+            return set_find(&self.sq).into_iter().take(n).map(|i| (set_title(&SETTINGS[i]).to_owned(), false)).collect();
+        }
+        if self.sscope == "subs" {
+            let w: Vec<String> = norm_q(&self.sq).split_whitespace().map(str::to_owned).collect();
+            let list = self.sub_full.as_ref().or(self.spage.as_ref().map(|p| &p.list));
+            return list
+                .into_iter()
+                .flatten()
+                .filter(|e| e.kind == 1 && w.iter().all(|x| norm_q(&e.title).contains(x.as_str())))
+                .take(n)
+                .map(|e| (e.title.clone(), false))
+                .collect();
+        }
         let past = if self.hsearch { &self.hshist } else { &self.shist };
         let mut v: Vec<(String, bool)> = past.iter().filter(|h| h.to_lowercase().starts_with(&q)).take(n).map(|h| (h.clone(), true)).collect();
         if !self.hsearch && !scope_local(self.sscope) && !q.is_empty() {
@@ -4625,7 +4750,7 @@ impl St {
     /// Garde une recherche dans la liste des recherches passées (accueil ou historique).
     fn remember_search(&mut self, q: &str) {
         let q = q.trim().to_owned();
-        if q.is_empty() {
+        if q.is_empty() || matches!(self.sscope, "set" | "subs") {
             return;
         }
         let (list, file) = if self.hsearch { (&mut self.hshist, "hsearch.txt") } else { (&mut self.shist, "search.txt") };
@@ -4661,6 +4786,9 @@ impl St {
 
     /// Recherche dans la liste ouverte (À regarder plus tard : titre ou chaîne ; Playlists : nom) : sur place.
     fn local_search(&self, q: &str) {
+        if matches!(self.sscope, "set" | "subs") {
+            return;
+        }
         let words: Vec<String> = norm_q(q).split_whitespace().map(str::to_owned).collect();
         let pl = self.sscope == "pl";
         let items: Vec<Item> = self
@@ -4699,6 +4827,28 @@ impl St {
             return;
         }
         self.sres.clear();
+        if self.sscope == "set" {
+            // réglage trouvé : retour aux Paramètres, sur ce réglage
+            match set_find(&q).first().copied() {
+                Some(i) => {
+                    self.leave_search();
+                    self.set_c = (0..i).rev().find(|&c| matches!(SETTINGS[c], SetE::Cat { .. })).unwrap_or(0);
+                    self.set_i = i;
+                    self.set_lv = true;
+                    self.set_in = false;
+                    self.set_bar = false;
+                }
+                None => self.toast("Aucun réglage trouvé"),
+            }
+            return;
+        }
+        if self.sscope == "subs" {
+            // chaînes filtrées : retour aux Abonnements, sur la première
+            self.leave_search();
+            self.sub_q = q.clone();
+            self.apply_sub_filter(true);
+            return;
+        }
         if scope_local(self.sscope) {
             self.local_search(&q);
             return;
@@ -9641,11 +9791,33 @@ impl St {
             }
             return true;
         }
+        // barre « Rechercher dans les paramètres » : OK ouvre la recherche (choisir un réglage y ramène)
+        if self.set_bar && !self.set_lv {
+            match k {
+                20 => self.set_bar = false,
+                21 | 4 | 111 => {
+                    self.set_bar = false;
+                    self.rail = true;
+                    self.ri = super::R_SET;
+                }
+                _ if ok => {
+                    self.search_back = Some((self.tab, self.r, self.cols.clone()));
+                    self.open_search();
+                    self.sscope = "set";
+                    self.sq.clear();
+                    self.sres.clear();
+                    self.ssug.clear();
+                }
+                _ => {}
+            }
+            return true;
+        }
         // liste des catégories : haut/bas, OK ou droite y entre (sur sa première entrée, ou la dernière visitée)
         if !self.set_lv {
             let cats = set_cats();
             let p = cats.iter().position(|&c| c == self.set_c).unwrap_or(0);
             match k {
+                19 if p == 0 => self.set_bar = true,
                 4 | 111 | 21 => {
                     self.rail = true;
                     self.ri = super::R_SET;
@@ -10853,18 +11025,19 @@ impl St {
             let cats = set_cats();
             let at = cats.iter().position(|&c| c == self.set_c).unwrap_or(0);
             let sy = self.set_hl(0, 250.0 + 92.0 * at as f32);
-            if !self.rail {
+            let bar = self.set_bar;
+            if !self.rail && !bar {
                 gl.rrect(lx, sy - 40.0, lw, 80.0, 16.0, FOC);
             }
             for (n, &c) in cats.iter().enumerate() {
                 let SetE::Cat { name, icon, .. } = SETTINGS[c] else { continue };
                 let y = 250.0 + 92.0 * n as f32;
-                let foc = c == self.set_c && !self.rail;
+                let foc = c == self.set_c && !self.rail && !bar;
                 if c == self.set_c && self.rail {
                     gl.rrect(lx, y - 40.0, lw, 80.0, 16.0, [1.0, 1.0, 1.0, 0.1]);
                 }
                 // texte noir à mesure que le fond passe dessous
-                let over = if self.rail { 0.0 } else { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) };
+                let over = if self.rail || bar { 0.0 } else { (1.0 - (y - sy).abs() / 60.0).clamp(0.0, 1.0) };
                 let col = super::mix(FOC, BLACK, over);
                 gl.icon(icon, x0 + 18.0, y, 36, foc, col);
                 gl.text(name, x0 + 62.0, y + 11.0, 30, 1, col, lw - 110.0);
@@ -10935,7 +11108,14 @@ impl St {
             gl.icon(ic::CHEVRON_RIGHT, 172.0 + sx + w + 30.0, 103.0, 48, false, DIM);
             gl.text(name, 172.0 + sx + w + 62.0, 119.0, 45, 2, FOC, 1200.0);
         } else {
-            gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
+            let w = gl.text("Paramètres", 172.0 + sx, 119.0, 45, 2, FOC, 900.0);
+            // barre « Rechercher dans les paramètres » à droite du titre
+            let bf = self.set_bar && !self.rail;
+            let (bx, bw) = ((172.0 + sx + w + 60.0).max(620.0 + sx), 630.0);
+            gl.rrect(bx, 66.0, bw, 72.0, 36.0, if bf { FOC } else { [0.153, 0.153, 0.153, 1.0] });
+            let c = if bf { BLACK } else { FOC };
+            gl.icon(ic::SEARCH, bx + 44.0, 102.0, 36, false, c);
+            gl.text("Rechercher dans les paramètres", bx + 80.0, 114.0, 36, 2, if bf { BLACK } else { [0.6, 0.6, 0.6, 1.0] }, bw - 110.0);
         }
         gl.rect(lx + lw + 23.0, 192.0, 3.0, 888.0, [0.16, 0.16, 0.16, 1.0]);
         // colonne de droite : défile vers le haut ou le bas, dans le sens du déplacement (l'ancienne part,

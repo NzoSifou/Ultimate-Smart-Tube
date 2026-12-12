@@ -1377,6 +1377,13 @@ struct St {
     sli: usize,
     ssel: usize,
     sin: bool,
+    /// Abonnements : filtre des chaînes de la colonne (saisi dans la recherche), liste complète gardée pendant le
+    /// filtre, barre « Rechercher une chaîne » sélectionnée
+    sub_q: String,
+    sub_full: Option<Vec<yt::SubEntry>>,
+    sub_bar: bool,
+    /// Paramètres : barre « Rechercher dans les paramètres » sélectionnée
+    set_bar: bool,
     stabs: HashMap<String, Vec<Row>>,
     spend: bool,
     alist: Anim,
@@ -1623,7 +1630,7 @@ impl St {
         } else if self.tab == 3 {
             if !self.sres.is_empty() {
                 &self.sres
-            } else if !self.home.is_empty() && !self.hsearch && self.sq.is_empty() {
+            } else if !self.home.is_empty() && !self.hsearch && self.sscope.is_empty() && self.sq.is_empty() {
                 &self.home[..1]
             } else {
                 &[]
@@ -3808,6 +3815,10 @@ fn new_st(c: Cfg) -> St {
         sli: 0,
         ssel: 0,
         sin: true,
+        sub_q: String::new(),
+        sub_full: None,
+        sub_bar: false,
+        set_bar: false,
         stabs: HashMap::new(),
         spend: false,
         alist: Anim { v: 0.0, to: 0.0 },
@@ -4584,6 +4595,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.srows = st.filt(p.all.clone(), "subs");
                     }
                     st.spage = Some(p);
+                    // filtre des chaînes en cours : appliqué à la liste rechargée
+                    if !st.sub_q.is_empty() {
+                        st.sub_full = None;
+                        st.apply_sub_filter(false);
+                    }
                     if first && st.tab == 1 {
                         st.sin = true;
                         st.reset_focus();
