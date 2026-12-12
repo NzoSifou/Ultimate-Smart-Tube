@@ -176,6 +176,14 @@ sections.
   Gaming) : adresses déjà résolues refusées (403 dès le 1er octet) et la TV ne redemandait pas d'adresses neuves,
   la table qui retient leur origine étant vidée par le préchargement (plus de 200 entrées). L'origine est maintenant
   réenregistrée au lancement de la lecture : la TV redemande des adresses neuves au serveur et reprend.
+- [ ] **Abonnements comme l'appli TV (12 déc.) — À VALIDER** (testé sur la Xiaomi) : en entrant dans le contenu, la
+  liste des chaînes glisse à gauche ; « Tous » : en-tête « Tous les abonnements », « Les plus pertinentes » qui
+  défile, puis grille de 3 (la sélection bouge, droite après la 3e passe à la rangée suivante) ; chaîne : avatar, nom,
+  @identifiant et « Accéder à la chaîne » (haut depuis la 1re rangée ; l'horloge s'efface), vidéos en grille de 3 ;
+  gauche depuis la 1re colonne réaffiche la liste. Serveur : en-tête « H UC… @… » dans /v1/subtab. Recherche d'une
+  chaîne : sous-écran (sans menu, flèche retour à gauche, « Abonnements › « requête » »), seulement les chaînes
+  trouvées ; Retour ou la flèche ramène à la page complète. Recherche dans Jeux vidéo : le jeu en jaquette (comme
+  la page Jeux vidéo) au lieu d'un encadré de chaîne.
 - [ ] **Recherche par rubrique (12 déc.) — À VALIDER** : barre « Rechercher dans les jeux vidéo », « Rechercher un
   direct », « Rechercher un podcast », « Rechercher de la musique », « Rechercher dans l'actualité », « Rechercher
   dans le sport » en haut de chaque rubrique ; l'accueil et Rechercher restent sur tout YouTube. Serveur

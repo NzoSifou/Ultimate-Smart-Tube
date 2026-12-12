@@ -697,7 +697,10 @@ pub fn parse_subs_page(s: &str) -> SubsPage {
 pub fn fetch_subtab(c: &super::Cfg, tok: &str) {
     let (c, tok) = (c.clone(), tok.to_owned());
     thread::spawn(move || match q(&c, &format!("/v1/subtab?c={tok}")) {
-        Ok(s) => send(Ev::SubTab(tok, parse_rows(&s))),
+        Ok(s) => {
+            let hd = s.lines().find_map(|l| l.strip_prefix("H\t")).and_then(|l| l.split_once('\t')).map(|(a, b)| (a.to_owned(), b.to_owned())).unwrap_or_default();
+            send(Ev::SubTab(tok, parse_rows(&s), hd))
+        }
         Err(e) => send(Ev::Err(format!("Abonnements : {e}"))),
     });
 }
@@ -3947,47 +3950,67 @@ impl St {
         self.sin = sin;
     }
 
-    /// Filtre des chaînes de la colonne des Abonnements (`sub_q` ; vide : liste complète). `pick` : la première
-    /// chaîne trouvée est sélectionnée et affichée.
-    pub(super) fn apply_sub_filter(&mut self, pick: bool) {
+    /// Sous-écran de recherche des Abonnements : la colonne ne garde que les chaînes dont le nom contient `sub_q`
+    /// (vide : retour à la page, liste complète). La première chaîne trouvée est sélectionnée et affichée.
+    pub(super) fn apply_sub_filter(&mut self, _pick: bool) {
+        let Some(full) = self.sub_full.take().or_else(|| self.spage.as_ref().map(|p| p.list.clone())) else { return };
+        let w: Vec<String> = norm_q(&self.sub_q).split_whitespace().map(str::to_owned).collect();
+        let mut seen = std::collections::HashSet::new();
+        let hits: Vec<SubEntry> = if w.is_empty() {
+            vec![]
+        } else {
+            full.iter().filter(|e| e.kind == 1 && w.iter().all(|x| norm_q(&e.title).contains(x.as_str())) && seen.insert(e.tok.clone())).cloned().collect()
+        };
+        if !self.sub_q.is_empty() && hits.is_empty() {
+            self.toast("Aucune chaîne trouvée");
+            self.sub_q.clear();
+        }
         let Some(p) = self.spage.as_mut() else { return };
-        let full = self.sub_full.take().unwrap_or_else(|| p.list.clone());
         if self.sub_q.is_empty() {
             p.list = full;
         } else {
-            let w: Vec<String> = norm_q(&self.sub_q).split_whitespace().map(str::to_owned).collect();
-            let mut seen = std::collections::HashSet::new();
-            p.list = full.iter().filter(|e| e.kind == 0 || (e.kind == 1 && w.iter().all(|x| norm_q(&e.title).contains(x.as_str())) && seen.insert(e.tok.clone()))).cloned().collect();
+            p.list = hits;
             self.sub_full = Some(full);
         }
-        if pick {
-            let n = self.spage.as_ref().map_or(0, |p| p.list.len());
-            self.sli = if n > 1 && !self.sub_q.is_empty() { 1 } else { 0 };
-            self.ssel = usize::MAX;
-            self.sin = true;
-            self.sub_bar = false;
-            self.select_sub();
-            if self.sub_q.is_empty() {
-                return;
-            }
-            if n <= 1 {
-                self.toast("Aucune chaîne trouvée");
-            }
-        }
+        self.sli = 0;
+        self.ssel = usize::MAX;
+        self.sin = true;
+        self.sub_bar = false;
+        self.sub_back = false;
+        self.sub_hdr = false;
+        self.rail = false;
+        self.select_sub();
     }
 
-    /// Page Abonnements : la liste à gauche (Tous, chaînes récentes, A-Z), le contenu à droite.
+    /// Rangée en grille de 3 de la page Abonnements (sans titre, pas de Shorts) : la sélection se déplace, les
+    /// cartes ne défilent pas ; droite au bout passe à la rangée suivante.
+    fn sub_grid(&self, r: usize) -> bool {
+        self.srows.get(r).is_some_and(|x| x.title.is_empty() && !x.items.iter().all(|i| i.short))
+    }
+
+    /// Page Abonnements : la liste à gauche (Tous, chaînes récentes, A-Z), le contenu à droite (la liste se
+    /// masque dès qu'on y entre, appli TV). Recherche d'une chaîne : sous-écran, mêmes colonnes, flèche retour.
     pub(super) fn key_subs(&mut self, k: i32) -> bool {
         let ok = matches!(k, 23 | 66 | 96);
         let n = self.spage.as_ref().map_or(0, |p| p.list.len());
-        // barre « Rechercher une chaîne » : OK ouvre la recherche (filtre de la colonne)
-        if self.sub_bar {
+        let subscr = !self.sub_q.is_empty();
+        self.focus_at = Instant::now();
+        // sous-écran : flèche retour (comme Retour)
+        if self.sub_back {
             match k {
-                20 => self.sub_bar = false,
-                4 | 111 if !self.sub_q.is_empty() => {
+                22 => self.sub_back = false,
+                _ if ok || k == 4 || k == 111 => {
                     self.sub_q.clear();
                     self.apply_sub_filter(true);
                 }
+                _ => {}
+            }
+            return true;
+        }
+        // barre « Rechercher une chaîne » : OK ouvre la recherche
+        if self.sub_bar {
+            match k {
+                20 => self.sub_bar = false,
                 21 | 4 | 111 => {
                     self.sub_bar = false;
                     self.rail = true;
@@ -3995,16 +4018,33 @@ impl St {
                 }
                 _ if ok => {
                     self.search_back = Some((self.tab, self.r, self.cols.clone()));
-                    let q = self.sub_q.clone();
                     self.open_search();
                     self.sscope = "subs";
-                    self.sq = q;
+                    self.sq.clear();
                     self.sres.clear();
                     self.ssug.clear();
                 }
                 _ => {}
             }
-            self.focus_at = Instant::now();
+            return true;
+        }
+        // bouton « Accéder à la chaîne »
+        if self.sub_hdr {
+            match k {
+                20 => self.sub_hdr = false,
+                21 | 4 | 111 => {
+                    self.sub_hdr = false;
+                    self.sin = true;
+                }
+                _ if ok => {
+                    let uc = self.spage.as_ref().and_then(|p| p.list.get(self.ssel)).and_then(|e| self.shead.get(&e.tok)).map(|h| h.0.clone());
+                    if let Some(uc) = uc {
+                        self.sub_hdr = false;
+                        self.open_channel(&uc);
+                    }
+                }
+                _ => {}
+            }
             return true;
         }
         if self.sin {
@@ -4015,7 +4055,7 @@ impl St {
                     loop {
                         i += if k == 19 { -1 } else { 1 };
                         if i < 0 {
-                            self.sub_bar = true;
+                            self.sub_bar = !subscr;
                             break;
                         }
                         if i as usize >= n {
@@ -4028,17 +4068,18 @@ impl St {
                         }
                     }
                 }
-                // chaînes filtrées : Retour rend la liste complète
-                4 | 111 if !self.sub_q.is_empty() => {
+                // sous-écran : Retour en sort (page complète), gauche va sur la flèche
+                4 | 111 if subscr => {
                     self.sub_q.clear();
                     self.apply_sub_filter(true);
                 }
+                21 if subscr => self.sub_back = true,
                 21 | 4 | 111 => {
                     self.rail = true;
                     self.ri = super::R_SUBS;
                 }
-                22 => {
-                    if self.spend {
+                _ if k == 22 || ok => {
+                    if self.spend || ok {
                         self.spend = false;
                         self.select_sub();
                     }
@@ -4046,28 +4087,43 @@ impl St {
                         self.sin = false;
                     }
                 }
-                _ if ok => {
-                    self.spend = false;
-                    self.select_sub();
-                    if !self.srows.is_empty() {
-                        self.sin = false;
-                    }
-                }
                 _ => {}
             }
-            self.focus_at = Instant::now();
             return true;
         }
         let rows = self.srows.len();
         let c = self.cols.get(self.r).copied().unwrap_or(0);
         let len = self.srows.get(self.r).map_or(0, |r| r.items.len());
+        let grid = self.sub_grid(self.r);
         match k {
             4 | 111 => self.sin = true,
             21 if c == 0 => self.sin = true,
             21 => self.cols[self.r] = c - 1,
             22 if c + 1 < len => self.cols[self.r] = c + 1,
-            19 if self.r > 0 => self.r -= 1,
-            20 if self.r + 1 < rows => self.r += 1,
+            // grille : droite au bout de la rangée passe au début de la suivante
+            22 if grid && self.r + 1 < rows && self.sub_grid(self.r + 1) => {
+                self.r += 1;
+                self.cols[self.r] = 0;
+            }
+            19 | 20 => {
+                let to = if k == 19 { self.r.checked_sub(1) } else { Some(self.r + 1).filter(|&x| x < rows) };
+                match to {
+                    Some(t) => {
+                        // grille → grille : même colonne ; rangée qui défile → grille : première carte
+                        if self.sub_grid(t) {
+                            let tl = self.srows[t].items.len();
+                            self.cols[t] = if grid { c.min(tl.saturating_sub(1)) } else { 0 };
+                        }
+                        self.r = t;
+                    }
+                    // haut depuis la première rangée d'une chaîne : « Accéder à la chaîne »
+                    None if k == 19 => {
+                        let has = self.spage.as_ref().and_then(|p| p.list.get(self.ssel)).is_some_and(|e| e.kind == 1 && self.shead.contains_key(&e.tok));
+                        self.sub_hdr = has;
+                    }
+                    None => {}
+                }
+            }
             _ if ok => {
                 if self.cur().is_some_and(|x| x.short) {
                     self.open_reel_from_row();
@@ -4077,7 +4133,6 @@ impl St {
             }
             _ => {}
         }
-        self.focus_at = Instant::now();
         true
     }
 
@@ -4086,7 +4141,13 @@ impl St {
     /// (cartes 528 px, Shorts verticaux, rangées sans titre en grille de 3).
     pub(super) fn draw_subs(&mut self, gl: &mut Gl, sx: f32) {
         const BGC: Rgba = [0.059, 0.059, 0.059, 1.0];
+        const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
         let Some(p) = self.spage.clone() else { return };
+        let subscr = !self.sub_q.is_empty();
+        // liste repoussée à gauche quand on entre dans le contenu (appli TV) ; contenu de 620 à 156
+        self.asl.set(if self.sin || self.rail || self.sub_bar || self.sub_back { 0.0 } else { 1.0 });
+        let h = self.asl.v;
+        let dx = -464.0 * h;
         // liste : défilement pour garder l'entrée sélectionnée visible
         let fy = sl_y(&p.list, self.sli);
         let to = (fy - 760.0).max(0.0);
@@ -4099,7 +4160,7 @@ impl St {
         let base = (ry.floor() as usize).min(rows.len().saturating_sub(1));
         let cum = |i: usize| rows[..i].iter().map(pitch).sum::<f32>();
         let scroll = if rows.is_empty() { 0.0 } else { cum(base) + (ry - base as f32) * pitch(&rows[base]) };
-        let x0 = 620.0 + sx;
+        let x0 = 620.0 + sx + dx;
         if rows.is_empty() {
             self.draw_skeleton(gl, x0, 216.0, 528.0 / 720.0, 2);
         }
@@ -4111,7 +4172,7 @@ impl St {
             if ty < -800.0 {
                 continue;
             }
-            let foc_row = !self.sin && r == self.r;
+            let foc_row = !self.sin && !self.sub_hdr && r == self.r;
             let tc = if foc_row { FOC } else { [0.87, 0.87, 0.87, 1.0] };
             if row.title == "Shorts" {
                 // rangée de Shorts d'une chaîne : logo Shorts devant le titre (appli TV)
@@ -4122,12 +4183,14 @@ impl St {
             }
             // première rangée sans titre (chaîne choisie) : cartes remontées de 32 px (appli TV, mesuré)
             let ty = if r == 0 && row.title.is_empty() { ty - 32.0 } else { ty };
-            let cf = self.ax.get(r).map_or(0.0, |x| x.v);
+            // grille de 3 : la sélection se déplace, les cartes restent ; sinon la rangée défile
+            let grid = self.sub_grid(r);
+            let cf = if grid { 0.0 } else { self.ax.get(r).map_or(0.0, |x| x.v) };
             let c = self.cols.get(r).copied().unwrap_or(0);
             for (j, it) in row.items.iter().enumerate() {
                 let step = if it.short { 342.0 } else { 564.0 };
                 let x = x0 + (j as f32 - cf) * step;
-                if x < 560.0 + sx - step {
+                if x < 100.0 - step {
                     continue;
                 }
                 if x > 1920.0 {
@@ -4141,57 +4204,111 @@ impl St {
                 }
             }
         }
-        // colonne de gauche par-dessus le contenu qui défile
-        gl.rect(0.0, 0.0, 600.0 + sx, gl.h, BGC);
+        // colonne de gauche par-dessus le contenu qui défile (repoussée à gauche avec la liste)
+        gl.rect(0.0, 0.0, (600.0 + sx + dx).max(0.0), gl.h, BGC);
         gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
-        gl.text("Abonnements", 174.0 + sx, 119.0, 45, 2, FOC, 900.0);
-        // barre « Rechercher une chaîne » (filtre de la colonne) en haut du contenu
-        let bf = self.sub_bar && !self.rail;
-        let lab = if self.sub_q.is_empty() { "Rechercher une chaîne".to_owned() } else { format!("Chaînes : « {} »", self.sub_q) };
-        let bw = 630f32.max(gl.measure(&lab, 36, 2) + 140.0).min(1200.0);
-        gl.rrect(620.0 + sx, 66.0, bw, 72.0, 36.0, if bf { FOC } else { [0.153, 0.153, 0.153, 1.0] });
-        let c = if bf { BLACK } else { FOC };
-        gl.icon(ic::SEARCH, 664.0 + sx, 102.0, 36, false, c);
-        gl.text(&lab, 700.0 + sx, 114.0, 36, 2, if bf || !self.sub_q.is_empty() { c } else { [0.6, 0.6, 0.6, 1.0] }, bw - 140.0);
-        if !self.sub_q.is_empty() {
-            gl.icon(ic::CLOSE, 620.0 + sx + bw - 44.0, 102.0, 32, false, c);
-        }
-        gl.rect(588.0 + sx, 192.0, 3.0, gl.h - 192.0, [0.16, 0.16, 0.16, 1.0]);
-        for (i, e) in p.list.iter().enumerate() {
-            let y = sl_y(&p.list, i) - off;
-            if y < 150.0 {
-                continue;
-            }
-            if y > 1120.0 {
-                break;
-            }
-            if e.kind == 2 {
-                gl.text(&e.title, 164.0 + sx, y + 8.0, 26, 1, TXT, 400.0);
-                continue;
-            }
-            let foc = self.sin && !self.sub_bar && !self.rail && i == self.sli;
-            // entrée affichée : fond gris aussi quand le menu de gauche est ouvert
-            let shown = (!self.sin || self.rail) && i == self.ssel;
-            if foc {
-                gl.rrect(147.0 + sx, y - 39.0, 420.0, 78.0, 20.0, FOC);
-            } else if shown {
-                gl.rrect(147.0 + sx, y - 39.0, 420.0, 78.0, 20.0, [1.0, 1.0, 1.0, 0.1]);
-            }
-            let col = if foc { BLACK } else { FOC };
-            if e.kind == 0 {
-                gl.icon(ic::PLAYLIST_PLAY, 192.0 + sx, y, 40, false, col);
+        let cur = p.list.get(self.ssel).cloned();
+        // en-tête : « Abonnements » (liste affichée) ; liste masquée : « Tous les abonnements », ou la chaîne
+        // (avatar, nom, @identifiant, « Accéder à la chaîne »)
+        let a0 = gl.alpha;
+        if h < 1.0 {
+            gl.alpha = a0 * (1.0 - h);
+            if subscr {
+                let w = gl.text("Abonnements", 174.0 + sx, 119.0, 45, 2, [0.67, 0.67, 0.67, 1.0], 900.0);
+                gl.icon(ic::CHEVRON_RIGHT, 174.0 + sx + w + 30.0, 103.0, 48, false, [0.67, 0.67, 0.67, 1.0]);
+                gl.text(&format!("« {} »", self.sub_q), 174.0 + sx + w + 62.0, 119.0, 45, 2, FOC, 1100.0);
             } else {
-                self.want_small(&e.thumb);
-                match self.avatars.get(&e.thumb) {
-                    Some(&t) => gl.rimage(t, 165.0 + sx, y - 27.0, 54.0, 54.0, 27.0, 1.0),
-                    None => gl.circle(192.0 + sx, y, 27.0, [0.25, 0.25, 0.25, 1.0]),
+                gl.text("Abonnements", 174.0 + sx, 119.0, 45, 2, FOC, 900.0);
+                // barre « Rechercher une chaîne » en haut du contenu
+                let bf = self.sub_bar && !self.rail;
+                let bx = 620.0 + sx;
+                gl.rrect(bx, 66.0, 630.0, 72.0, 36.0, if bf { FOC } else { SB });
+                let c = if bf { BLACK } else { FOC };
+                gl.icon(ic::SEARCH, bx + 44.0, 102.0, 36, false, c);
+                gl.text("Rechercher une chaîne", bx + 80.0, 114.0, 36, 2, if bf { BLACK } else { [0.6, 0.6, 0.6, 1.0] }, 520.0);
+            }
+        }
+        if h > 0.0 {
+            gl.alpha = a0 * h;
+            match cur.as_ref().filter(|e| e.kind == 1) {
+                Some(e) => {
+                    self.want_small(&e.thumb);
+                    match self.avatars.get(&e.thumb) {
+                        Some(&t) => gl.rimage(t, 156.0, 75.0, 72.0, 72.0, 36.0, gl.alpha),
+                        None => gl.circle(192.0, 111.0, 36.0, [0.25, 0.25, 0.25, 1.0]),
+                    }
+                    let hd = self.shead.get(&e.tok).cloned();
+                    let at = hd.as_ref().map_or("", |x| x.1.as_str());
+                    gl.text(&e.title, 253.0, if at.is_empty() { 122.0 } else { 106.0 }, 30, 1, FOC, 1100.0);
+                    if !at.is_empty() {
+                        gl.text(at, 253.0, 140.0, 22, 0, [0.67, 0.67, 0.67, 1.0], 1100.0);
+                    }
+                    if hd.is_some() {
+                        let l = "Accéder à la chaîne";
+                        let w = gl.measure(l, 26, 1) + 72.0;
+                        let bx = 1812.0 - w;
+                        let f = self.sub_hdr;
+                        gl.rrect(bx, 66.0, w, 72.0, 36.0, if f { FOC } else { SB });
+                        gl.text(l, bx + 36.0, 112.0, 26, 1, if f { BLACK } else { FOC }, w);
+                    }
                 }
-                if e.new {
-                    gl.circle(209.5 + sx, y + 20.5, 8.5, if foc { FOC } else { BGC });
-                    gl.circle(209.5 + sx, y + 20.5, 6.5, [0.24, 0.6, 0.96, 1.0]);
+                None => {
+                    gl.text("Tous les abonnements", 156.0, 106.0, 30, 1, FOC, 1100.0);
                 }
             }
-            gl.text(&e.title, 238.0 + sx, y + 11.0, 30, 1, col, 320.0);
+        }
+        gl.alpha = a0;
+        gl.rect(588.0 + sx + dx, 192.0, 3.0, gl.h - 192.0, [0.16, 0.16, 0.16, 1.0]);
+        if h < 1.0 {
+            gl.alpha = a0 * (1.0 - h);
+            for (i, e) in p.list.iter().enumerate() {
+                let y = sl_y(&p.list, i) - off;
+                if y < 150.0 {
+                    continue;
+                }
+                if y > 1120.0 {
+                    break;
+                }
+                let lx = sx + dx;
+                if e.kind == 2 {
+                    gl.text(&e.title, 164.0 + lx, y + 8.0, 26, 1, TXT, 400.0);
+                    continue;
+                }
+                let foc = self.sin && !self.sub_bar && !self.sub_back && !self.rail && i == self.sli;
+                // entrée affichée : fond gris aussi quand le menu de gauche est ouvert
+                let shown = (!self.sin || self.rail || self.sub_back) && i == self.ssel;
+                if foc {
+                    gl.rrect(147.0 + lx, y - 39.0, 420.0, 78.0, 20.0, FOC);
+                } else if shown {
+                    gl.rrect(147.0 + lx, y - 39.0, 420.0, 78.0, 20.0, [1.0, 1.0, 1.0, 0.1]);
+                }
+                let col = if foc { BLACK } else { FOC };
+                if e.kind == 0 {
+                    gl.icon(ic::PLAYLIST_PLAY, 192.0 + lx, y, 40, false, col);
+                } else {
+                    self.want_small(&e.thumb);
+                    match self.avatars.get(&e.thumb) {
+                        Some(&t) => gl.rimage(t, 165.0 + lx, y - 27.0, 54.0, 54.0, 27.0, gl.alpha),
+                        None => gl.circle(192.0 + lx, y, 27.0, [0.25, 0.25, 0.25, 1.0]),
+                    }
+                    if e.new {
+                        gl.circle(209.5 + lx, y + 20.5, 8.5, if foc { FOC } else { BGC });
+                        gl.circle(209.5 + lx, y + 20.5, 6.5, [0.24, 0.6, 0.96, 1.0]);
+                    }
+                }
+                gl.text(&e.title, 238.0 + lx, y + 11.0, 30, 1, col, 320.0);
+            }
+            gl.alpha = a0;
+        }
+        // sous-écran de recherche : flèche retour à gauche (pas de menu)
+        if subscr {
+            if self.sub_back {
+                gl.circle(78.0, 540.0, 36.0, FOC);
+                gl.icon(ic::ARROW_BACK, 78.0, 540.0, 36, false, BLACK);
+            } else {
+                gl.circle(78.0, 540.0, 36.0, SB);
+                gl.icon(ic::ARROW_BACK, 78.0, 540.0, 36, false, FOC);
+            }
         }
     }
 
@@ -5389,7 +5506,7 @@ impl St {
         // positions cumulées : la largeur dépend du type de carte
         let sq = |it: &Item| it.badges.split(',').any(|b| b == "SQUARE");
         // carrés (297 px) : 333 d'une carte à l'autre ; jaquettes de jeux : 249 (appli TV)
-        let wof = |it: &Item| if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() { 336.0 } else if it.id.len() == 24 && it.id.starts_with("UC") { 332.0 } else if it.badges == "GAME" { 249.0 } else if sq(it) { 333.0 } else if it.short { 342.0 } else { 564.0 };
+        let wof = |it: &Item| if it.badges == "GAME" { 249.0 } else if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() { 336.0 } else if it.id.len() == 24 && it.id.starts_with("UC") { 332.0 } else if sq(it) { 333.0 } else if it.short { 342.0 } else { 564.0 };
         let mut xs = Vec::with_capacity(row.items.len());
         let mut acc = 0.0;
         for it in &row.items {
@@ -5410,12 +5527,13 @@ impl St {
                 break;
             }
             let foc = foc_row && j == c;
-            if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() {
+            // jaquette de jeu (identifiant de chaîne UC… et image) : avant les cartes de chaîne
+            if it.badges == "GAME" {
+                self.draw_game_tile(gl, it, x, ty + 38.0, foc);
+            } else if it.id.len() == 24 && it.id.starts_with("UC") && !it.th.is_empty() {
                 Self::draw_tab_tile(gl, it, x, ty + 36.0, foc);
             } else if it.id.len() == 24 && it.id.starts_with("UC") {
                 self.draw_chan_tile(gl, it, x, ty + 36.0, foc);
-            } else if it.badges == "GAME" {
-                self.draw_game_tile(gl, it, x, ty + 38.0, foc);
             } else if sq(it) {
                 self.draw_square_tile(gl, it, x, ty + 38.0, foc);
             } else if it.short {

@@ -57,7 +57,8 @@ pub enum Ev {
     /// page Abonnements de l'appli TV (liste des chaînes + contenu de « Tous »)
     SubsPage(yt::SubsPage),
     /// contenu d'une chaîne de la liste : (jeton, rangées)
-    SubTab(String, Vec<Row>),
+    /// contenu d'une chaîne de la page Abonnements, et son en-tête (UC…, @identifiant)
+    SubTab(String, Vec<Row>, (String, String)),
     /// suggestions pour une saisie, résultats d'une recherche
     Suggest(String, Vec<String>),
     Search(String, Vec<Row>),
@@ -1384,6 +1385,12 @@ struct St {
     sub_bar: bool,
     /// Paramètres : barre « Rechercher dans les paramètres » sélectionnée
     set_bar: bool,
+    /// Abonnements : flèche retour du sous-écran de recherche, bouton « Accéder à la chaîne » sélectionnés ;
+    /// liste des chaînes repoussée à gauche (0 affichée, 1 masquée) ; en-tête de chaque chaîne (UC…, @)
+    sub_back: bool,
+    sub_hdr: bool,
+    asl: Anim,
+    shead: HashMap<String, (String, String)>,
     stabs: HashMap<String, Vec<Row>>,
     spend: bool,
     alist: Anim,
@@ -1780,7 +1787,7 @@ impl St {
             || self.seti_at.elapsed() < Duration::from_millis(300);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
             | (self.strip_seen.elapsed() < Duration::from_millis(100) && self.strip_t0.elapsed() < Duration::from_millis(300))
-            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | (self.reel && !self.reel_ready()) | self.arsel.step(dt, 0.3) | self.arscr.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
+            | self.aret.is_some_and(|r| r.1.elapsed() < Duration::from_millis(200)) | self.abar.step(dt, 0.01) | self.acur.step(dt, 0.01) | self.ay.step(dt, 0.002) | self.arail.step(dt, 0.004) | (self.reel && !self.reel_ready()) | self.arsel.step(dt, 0.3) | self.arscr.step(dt, 0.3) | self.aseth.step(dt, 0.3) | self.aov.step(dt, 0.02) | self.apan.step(dt, 0.5) | self.asg.step(dt, 0.004) | self.agr.step(dt, 0.002) | self.ahdr.step(dt, 0.003) | self.alist.step(dt, 0.5) | self.asl.step(dt, 0.004) | self.aset.step(dt, 0.5) | self.vlvl.step(dt, 0.01);
         self.vb_tick();
         any |= self.vb.0 != self.vb.1 && self.vb.2.elapsed() < Duration::from_millis(yt::VB_MS as u64 + 50);
         for a in self.ax.iter_mut() {
@@ -2404,7 +2411,7 @@ impl St {
     fn at_root(&self) -> bool {
         let adding = self.login.is_some() && profiles(&self.c).len() > 1;
         // écran de liaison (étape 2 ou Paramètres) : Retour le ferme, l'appli reste ouverte
-        !adding && !self.link_scr && self.playing.is_none() && ((self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4)) || (self.rail && self.def_on))
+        !adding && !self.link_scr && self.playing.is_none() && ((self.rows().is_empty() && !matches!(self.tab, 2 | 3 | 4) && self.sub_q.is_empty()) || (self.rail && self.def_on))
     }
 
     /// Premier appui sur Retour fait il y a moins de 3 s (durée du message) (réglages « deux appuis »).
@@ -3002,7 +3009,7 @@ impl St {
         let scale = |k: usize| dz * (1.0 - (1.0 - SMALL) * (k as f32 - ry).abs().min(1.0));
         // rangée de chaînes (rondes) ou de Shorts (verticaux) : taille fixe, comme l'appli TV
         // rangée de cartes carrées (YouTube Music) ou de jaquettes de jeux : taille fixe aussi
-        let special = |k: usize| rows.get(k).map_or(0, |r| if r.items.iter().any(|x| x.id.len() == 24 && x.id.starts_with("UC")) { 1 } else if !r.items.is_empty() && r.items.iter().all(|x| x.short) { 2 } else if r.items.iter().any(|x| x.badges == "GAME" || x.badges.split(',').any(|b| b == "SQUARE")) { 3 } else { 0 });
+        let special = |k: usize| rows.get(k).map_or(0, |r| if r.items.iter().any(|x| x.id.len() == 24 && x.id.starts_with("UC") && x.badges != "GAME") { 1 } else if !r.items.is_empty() && r.items.iter().all(|x| x.short) { 2 } else if r.items.iter().any(|x| x.badges == "GAME" || x.badges.split(',').any(|b| b == "SQUARE")) { 3 } else { 0 });
         let pitch = |k: usize| {
             (match special(k) {
                 1 | 3 => 656.0,
@@ -3093,7 +3100,8 @@ impl St {
         }
         // page « Vidéos » / « Playlists » d'une chaîne : pas de menu de gauche (appli TV)
         // page « Vidéos » / « Playlists » d'une chaîne, sous-page de la Bibliothèque : pas de menu de gauche
-        if !(self.tab == 4 && (self.chan_tab_ret.is_some() || self.lib_sub() || self.lstack.last().is_some_and(|p| p.b.starts_with("VL")))) {
+        // sous-écran de recherche des Abonnements (chaînes filtrées) : pas de menu de gauche non plus
+        if !(self.tab == 4 && (self.chan_tab_ret.is_some() || self.lib_sub() || self.lstack.last().is_some_and(|p| p.b.starts_with("VL")))) && !(self.tab == 1 && !self.sub_q.is_empty()) {
             self.draw_rail(gl);
         }
         self.draw_toast(gl, 980.0);
@@ -3118,7 +3126,9 @@ impl St {
         let lib = self.tab == 4 && self.lstack.last().is_some_and(|p| p.b == "FElibrary");
         // rubrique Musique : logo « Music » en haut à droite (appli TV), à la place de l'horloge
         let music = self.tab == 4 && self.lstack.len() == 1 && self.lstack[0].b == "FEtopics_music";
-        let clock = matches!(self.pref("clock"), "1" | "2" | "3") && !lib && !music;
+        // Abonnements, chaîne affichée (liste masquée) : « Accéder à la chaîne » à la place de l'horloge
+        let subch = self.tab == 1 && self.asl.v > 0.0 && self.spage.as_ref().and_then(|p| p.list.get(self.ssel)).is_some_and(|e| e.kind == 1 && self.shead.contains_key(&e.tok));
+        let clock = matches!(self.pref("clock"), "1" | "2" | "3") && !lib && !music && !subch;
         if music {
             let t = self.music_logo(gl);
             gl.image(t, 1648.0, 70.0, 168.0, 64.0, 1.0);
@@ -3820,6 +3830,10 @@ fn new_st(c: Cfg) -> St {
         sub_full: None,
         sub_bar: false,
         set_bar: false,
+        sub_back: false,
+        sub_hdr: false,
+        asl: Anim { v: 0.0, to: 0.0 },
+        shead: HashMap::new(),
         stabs: HashMap::new(),
         spend: false,
         alist: Anim { v: 0.0, to: 0.0 },
@@ -4595,19 +4609,24 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     if first || st.ssel == 0 {
                         st.srows = st.filt(p.all.clone(), "subs");
                     }
-                    st.spage = Some(p);
-                    // filtre des chaînes en cours : appliqué à la liste rechargée
+                    // sous-écran de recherche ouvert : la liste filtrée reste, la liste complète est remplacée
+                    let mut p = p;
                     if !st.sub_q.is_empty() {
-                        st.sub_full = None;
-                        st.apply_sub_filter(false);
+                        if let Some(old) = st.spage.as_ref() {
+                            st.sub_full = Some(std::mem::replace(&mut p.list, old.list.clone()));
+                        }
                     }
+                    st.spage = Some(p);
                     if first && st.tab == 1 {
                         st.sin = true;
                         st.reset_focus();
                     }
                     dirty = true;
                 }
-                Ev::SubTab(tok, rows) => {
+                Ev::SubTab(tok, rows, hd) => {
+                    if !hd.0.is_empty() {
+                        st.shead.insert(tok.clone(), hd);
+                    }
                     let rows = st.filt(rows, "subs");
                     let cur = st.spage.as_ref().and_then(|p| p.list.get(st.ssel)).map(|e| e.tok.clone());
                     if cur.as_deref() == Some(tok.as_str()) && st.tab == 1 {
