@@ -545,6 +545,18 @@ public final class A extends Activity {
         return d;
     }
 
+    /** Écran gardé allumé pendant la lecture (sinon l'économiseur d'Android se lance en pleine vidéo). */
+    static void keep(final int on) {
+        final A a = me;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                if (on != 0) a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else a.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        });
+    }
+
     /** Volume de la TV (son multimédia) en % : réglé depuis le téléphone pendant un cast, barre de volume d'Android. */
     static void vol(final int pct) {
         final A a = me;

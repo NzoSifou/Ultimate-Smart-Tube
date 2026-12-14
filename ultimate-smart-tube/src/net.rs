@@ -904,19 +904,31 @@ pub fn note_origin(srv: &str, id: &str, dev: &str, caps: &str, urls: [Option<&st
     }
 }
 
+/// Le fichier de la vidéo en cours a changé chez YouTube (adresses neuves impossibles au même octet) :
+/// l'interface résout de nouveau la vidéo et relance la lecture à la même position.
+pub static FILE_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Adresse neuve pour le même format (même itag) que `old`, demandée au serveur sans son cache ; None si le
 /// serveur ne propose plus ce format (le flux ne peut alors pas reprendre au même octet).
 pub fn refresh_url(old: &str) -> Option<String> {
     let (srv, path) = ORIGIN.lock().unwrap().as_ref()?.get(old).cloned()?;
     let itag = param(old, "itag")?.to_owned();
+    let clen = param(old, "clen").map(str::to_owned);
     let b = http(&srv, &format!("{path}&fresh=1")).ok()?;
     let body = String::from_utf8_lossy(&b);
+    // même format ET même fichier (taille) : YouTube sert parfois, sous le même itag, un autre encodage selon le
+    // client (index différent) ; reprendre « au même octet » dans un autre fichier donnait des données décalées
+    // (son jamais reparti, image figée). Autre fichier : la lecture est relancée à la même position (FILE_CHANGED).
     let nu = body
         .lines()
         .filter(|l| l.starts_with("v ") || l.starts_with("a "))
         .filter_map(|l| l.rsplit(' ').next())
-        .find(|u| param(u, "itag") == Some(itag.as_str()))?
-        .to_owned();
+        .find(|u| param(u, "itag") == Some(itag.as_str()) && (clen.is_none() || param(u, "clen") == clen.as_deref()));
+    let Some(nu) = nu.map(str::to_owned) else {
+        crate::l!("adresses neuves : autre fichier pour l'itag {itag}, lecture relancée");
+        FILE_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+        return None;
+    };
     ORIGIN.lock().unwrap().get_or_insert_default().insert(nu.clone(), (srv, path));
     Some(nu)
 }

@@ -474,6 +474,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                             match net::refresh_url(&cur) {
                                 Some(nu) => {
                                     l!("{tag} 403 à répétition à {} : adresses neuves, reprise au même endroit", b.got);
+                                    crate::cur_renew(&cur, &nu);
                                     cur = nu;
                                     (host0, path0) = net::split(&cur);
                                     fails = 0;

@@ -35,6 +35,8 @@ pub enum Ev {
     /// miniature non reçue (serveur injoignable, 502, image illisible) : redemandée plus tard
     ThumbFail(String),
     Resolved(String, net::Res, bool),
+    /// vidéo en cours résolue de nouveau (son fichier a changé chez YouTube) : relance à la position (ms)
+    Refetched(String, net::Res, i64),
     /// commande du téléphone (cast) ; code d'association reçu (None : échec)
     Cast(String),
     CastCode(Option<String>),
@@ -1119,6 +1121,8 @@ struct St {
     focus_at: Instant,
     playing: Option<Playing>,
     paused: bool,
+    /// écran gardé allumé (dernier état envoyé à Android)
+    kept: bool,
     ov_until: Instant,
     ov_hide: bool,
     ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
@@ -1794,6 +1798,25 @@ impl St {
         // Abonnements : liste repoussée à gauche dans le contenu (cible posée avant le pas d'animation, sinon
         // l'animation pouvait s'arrêter juste avant la fin : horloge masquée sans bouton)
         self.asl.set(if self.sin || self.rail || self.sub_bar || self.sub_back { 0.0 } else { 1.0 });
+        // fichier de la vidéo changé chez YouTube (adresses expirées, renouvelées vers un autre encodage) : nouvelle
+        // résolution et relance à la même position, au lieu d'une image figée sans son
+        if net::FILE_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            if let Some(id) = self.playing_id.clone().filter(|_| self.playing.is_some()) {
+                let t = crate::play_pos_ms().unwrap_or(0);
+                let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.caps() + "&fresh=1");
+                thread::spawn(move || {
+                    if let Ok(r) = net::resolve(&srv, &id, &dev, &caps) {
+                        send(Ev::Refetched(id, r, t));
+                    }
+                });
+            }
+        }
+        // lecture en cours (pas en pause) : l'écran reste allumé, l'économiseur d'Android ne se lance pas
+        let keep = self.playing.is_some() && !self.paused;
+        if keep != self.kept {
+            self.kept = keep;
+            crate::jv::keep(keep);
+        }
         let mut any = self.page_at.elapsed() < Duration::from_millis(280)
             || self.seti_at.elapsed() < Duration::from_millis(300);
         any |= (self.aseek_on && self.aseek_t0.elapsed() < Duration::from_millis(230))
@@ -3671,6 +3694,7 @@ fn new_st(c: Cfg) -> St {
         focus_at: now,
         playing: None,
         paused: false,
+        kept: false,
         ov_until: now,
         ov_hide: false,
         ov_focus: yt::PLAY,
@@ -5089,6 +5113,17 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     }
                     if gl.is_some() && !st.tex.contains_key(&id) {
                         st.tex_q.push_back((id, w, h, px));
+                    }
+                }
+                Ev::Refetched(id, r, t) => {
+                    if st.playing_id.as_deref() == Some(id.as_str()) && st.playing.is_some() {
+                        crate::l!("lecture {id} relancée à {:.1} s (adresses neuves)", t as f64 / 1000.0);
+                        st.res.insert(id.clone(), (r.clone(), Instant::now()));
+                        net::note_origin(&st.c.srv, &id, &st.c.dev, &st.caps(), [Some(r.v.as_str()), Some(r.a.as_str())]);
+                        crate::play_urls(r.v, r.a);
+                        if t > 0 {
+                            crate::play_start_at(t);
+                        }
                     }
                 }
                 Ev::Resolved(id, r, go) => {

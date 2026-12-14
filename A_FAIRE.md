@@ -232,6 +232,13 @@ sections.
   l'invité. Plus de glissement entre les boutons du haut et les vidéos (accueil, catégories, historique, recherche) ;
   gardé entre les boutons. Paramètres : plus de glissement de la liste de gauche vers les choix de droite (ni retour) ;
   gardé d'un choix à l'autre.
+- [ ] **Vidéo figée après un saut SponsorBlock, économiseur d'Android en pleine vidéo (14 déc.) — À VALIDER** :
+  1) adresses expirées (403) au saut : les neuves, même itag, pointaient vers un AUTRE fichier (index 697 → 592
+  entrées) ; reprise « au même octet » dans un autre fichier : son jamais reparti, image figée, même en relançant.
+  Maintenant : même itag ET même taille exigés, sinon la vidéo est résolue de nouveau et relancée à la même
+  position ; adresse renouvelée gardée pour les sauts suivants. 2) « Nap time… Dreaming » d'Android en pleine
+  lecture (l'écran gardé allumé ne tenait qu'à la vue vidéo) : drapeau FLAG_KEEP_SCREEN_ON de la fenêtre pendant
+  la lecture (hors pause).
 - [ ] **Android 8 minimum (12 déc.) — À VALIDER** (Fire TV sous Fire OS 7, TV Android 8) : version minimale 26
   (build.sh, compilateurs « 26 », Java compilé avec Android 8). Fonctions d'Android 9 (nom du décodeur, usage et type
   du son) cherchées à l'exécution (ffi::api28) : Android 9 et plus inchangés, Android 8 les saute. Essayé sur

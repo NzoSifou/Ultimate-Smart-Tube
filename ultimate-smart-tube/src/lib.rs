@@ -156,6 +156,17 @@ pub fn play_urls(v: String, a: String) {
     play_from(v, a, [None, None]);
 }
 
+/// Adresse renouvelée (403) pendant la lecture : les sauts suivants partent de la neuve, sans repasser par deux refus.
+pub fn cur_renew(old: &str, new: &str) {
+    if let Some((v, a)) = CUR.lock().unwrap().as_mut() {
+        if v == old {
+            *v = new.to_owned();
+        } else if a == old {
+            *a = new.to_owned();
+        }
+    }
+}
+
 /// Avance / recule : reprise au fragment indexé le plus proche avant `t_ms`. false si la vidéo n'est pas indexée (direct).
 pub fn play_seek(t_ms: i64) -> bool {
     // + 999 µs : la position arrive en ms, arrondie vers le bas ; une image clé à 77,6776 s demandée à 77 677 ms

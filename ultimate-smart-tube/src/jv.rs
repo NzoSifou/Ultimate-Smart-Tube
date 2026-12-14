@@ -9,7 +9,7 @@ static VM: AtomicPtr<JavaVM> = AtomicPtr::new(null_mut());
 static CLS: AtomicPtr<_jobject> = AtomicPtr::new(null_mut());
 static M: [AtomicUsize; SIG.len()] = [const { AtomicUsize::new(0) }; SIG.len()];
 
-const SIG: [(&str, &str); 20] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V"), ("wn", "(Ljava/lang/String;)V"), ("notif", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), ("ch", "(Ljava/lang/String;)V"), ("gv", "()I")];
+const SIG: [(&str, &str); 21] = [("ao", "(III)I"), ("aw", "(Ljava/nio/ByteBuffer;IJI)I"), ("ap", "(I)V"), ("apos", "()J"), ("ar", "()V"), ("sid", "()I"), ("ko", "(I)V"), ("vr", "(IIIII)V"), ("vre", "()V"), ("rs", "()V"), ("ver", "()I"), ("inst", "(Ljava/lang/String;)V"), ("voice", "(I)V"), ("ime", "(ILjava/lang/String;)V"), ("vol", "(I)V"), ("front", "()V"), ("wn", "(Ljava/lang/String;)V"), ("notif", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), ("ch", "(Ljava/lang/String;)V"), ("gv", "()I"), ("keep", "(I)V")];
 
 pub unsafe fn init(env: *mut JNIEnv, cls: jclass) {
     unsafe {
@@ -271,6 +271,16 @@ pub fn ime_mode(mode: i32, t: &str) {
         let a = [jvalue { i: mode }, jvalue { l: js }];
         ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(13), a.as_ptr());
         ((**e).DeleteLocalRef.unwrap())(e, js);
+        exc(e);
+    }
+}
+
+/// Écran gardé allumé (lecture en cours) ou rendu à la mise en veille d'Android.
+pub fn keep(on: bool) {
+    unsafe {
+        let e = env();
+        let a = [jvalue { i: on as i32 }];
+        ((**e).CallStaticVoidMethodA.unwrap())(e, CLS.load(Relaxed), mid(20), a.as_ptr());
         exc(e);
     }
 }
