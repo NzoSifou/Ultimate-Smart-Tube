@@ -156,6 +156,26 @@ pub fn play_urls(v: String, a: String) {
     play_from(v, a, [None, None]);
 }
 
+/// Adresses de la lecture en cours (vidéo, son).
+pub fn cur_pair() -> Option<(String, String)> {
+    CUR.lock().unwrap().clone()
+}
+
+/// Lecture en cours à relancer (nouvelle résolution, même position) : fichier changé chez YouTube, flux
+/// abandonné (serveur ou YouTube injoignables, refus à répétition), direct refusé.
+pub fn recover(why: &str) {
+    l!("lecture à relancer : {why}");
+    ui::send(ui::Ev::Recover);
+}
+
+/// Relance demandée pour l'adresse `url`, seulement si c'est celle de la lecture en cours (un vieux téléchargeur,
+/// d'une lecture déjà remplacée, ne doit pas relancer la nouvelle).
+pub fn want_recover(url: &str, why: &str) {
+    if CUR.lock().unwrap().as_ref().is_some_and(|(v, a)| v == url || a == url) {
+        recover(why);
+    }
+}
+
 /// Adresse renouvelée (403) pendant la lecture : les sauts suivants partent de la neuve, sans repasser par deux refus.
 pub fn cur_renew(old: &str, new: &str) {
     if let Some((v, a)) = CUR.lock().unwrap().as_mut() {

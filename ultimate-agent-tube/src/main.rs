@@ -135,6 +135,11 @@ fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ")
 }
 
+/// Paramètre d'une adresse googlevideo.
+fn url_arg<'a>(u: &'a str, k: &str) -> Option<&'a str> {
+    u.split(['?', '&']).find_map(|kv| kv.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
+}
+
 fn play(q: &HashMap<&str, &str>, base: &str, ut: &str) -> Result<String, String> {
     let id = q.get("id").filter(|s| s.len() == 11).ok_or("id manquant")?;
     let caps = yt::Caps {
@@ -148,11 +153,28 @@ fn play(q: &HashMap<&str, &str>, base: &str, ut: &str) -> Result<String, String>
     };
     let t = Instant::now();
     // adresses refusées par googlevideo (403 à répétition) : la TV en redemande de neuves, sans le cache
-    if q.get("fresh") == Some(&"1") {
+    let old_ip = if q.get("fresh") == Some(&"1") {
         println!("play {id} : adresses neuves demandées par la TV");
-        yt::forget(id);
+        yt::forget(id).and_then(|p| p.fmts.first().and_then(|f| url_arg(&f.url, "ip").map(str::to_owned)))
+    } else {
+        None
+    };
+    let (mut p, mut cached) = yt::player(id)?;
+    // adresses en cache trop proches de leur expiration (préchargées des heures plus tôt) : la vidéo entière ne
+    // tiendrait pas (la TV les garde en plus de son côté) ; il faut au moins sa durée + 30 min (5 h au plus)
+    let left = |p: &yt::Player| p.fmts.first().and_then(|f| url_arg(&f.url, "expire")).and_then(|e| e.parse::<i64>().ok()).map(|e| e - admin::unix() as i64);
+    if cached && !p.live && left(&p).is_some_and(|l| l < (p.dur_ms as i64 / 1000 + 1800).min(5 * 3600)) {
+        println!("play {id} : adresses du cache bientôt expirées ({} min), résolution neuve", left(&p).unwrap_or(0) / 60);
+        yt::uncache(id);
+        (p, cached) = yt::player(id)?;
     }
-    let (p, cached) = yt::player(id)?;
+    // IP publique changée (box redémarrée) : toutes les adresses en cache sont mortes d'un coup
+    if let (Some(o), Some(n)) = (old_ip, p.fmts.first().and_then(|f| url_arg(&f.url, "ip"))) {
+        if o != n {
+            println!("play {id} : IP publique changée ({o} → {n}), cache des adresses vidé");
+            yt::forget_all();
+        }
+    }
     let (v, a) = yt::pick(&p, &caps);
     let (v, a) = (v.ok_or("aucune vidéo compatible")?, a.ok_or("aucune audio")?);
     // préchargement « À regarder plus tard » : formats choisis par les TV de ce compte, et adresses locales
@@ -208,6 +230,8 @@ fn play(q: &HashMap<&str, &str>, base: &str, ut: &str) -> Result<String, String>
     ) + &if p.live { format!("L {} {} {}\n", p.seg.max(1), p.dvr as u8, p.maxdvr) } else { String::new() }
         + &format!("g {:.2}
 ", a.loud)
+        // validité restante des adresses (s) : la TV ne les réutilise pas au-delà (horloge murale, veille comprise)
+        + &left(&p).map_or(String::new(), |l| format!("e {l}\n"))
         + &if v.hdr { format!("x {}
 ", v.tf) } else { String::new() }
         // pistes audio (doublages) : « A identifiant TAB nom TAB défaut », puis celle choisie

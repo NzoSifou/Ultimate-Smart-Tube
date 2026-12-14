@@ -205,12 +205,23 @@ fn parse(v: &Value) -> Result<Player, String> {
 }
 
 /// Adresses en cache d'une vidéo oubliées (la TV en redemande de neuves après des refus 403).
-pub fn forget(id: &str) {
-    if let Some(c) = CACHE.get() {
-        c.lock().unwrap().remove(id);
-    }
+pub fn forget(id: &str) -> Option<Player> {
+    let p = uncache(id);
     if let Ok((_, vd)) = visitor(false) {
         crate::pot::drop_token(&vd);
+    }
+    p
+}
+
+/// Adresses en cache d'une vidéo retirées (jeton PO gardé).
+pub fn uncache(id: &str) -> Option<Player> {
+    CACHE.get().and_then(|c| c.lock().unwrap().remove(id))
+}
+
+/// IP publique changée : plus aucune adresse en cache n'est valable.
+pub fn forget_all() {
+    if let Some(c) = CACHE.get() {
+        c.lock().unwrap().clear();
     }
 }
 

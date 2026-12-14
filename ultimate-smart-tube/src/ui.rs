@@ -140,6 +140,8 @@ pub enum Ev {
     Next(String, Vec<Item>, Option<String>),
     /// fin du flux vidéo (lecture automatique de la suivante)
     Ended,
+    /// lecture à relancer avec des adresses neuves (refus, fichier changé, flux abandonné)
+    Recover,
     /// le décodeur vidéo refuse de démarrer (mémoire vidéo de la TV) : surface recréée, puis relance
     DecFail,
     Avatar(String, i32, i32, Vec<u8>),
@@ -1123,6 +1125,8 @@ struct St {
     paused: bool,
     /// écran gardé allumé (dernier état envoyé à Android)
     kept: bool,
+    /// relances de la lecture en cours : (vidéo, nombre, première, dernière)
+    recov: Option<(String, u32, Instant, Instant)>,
     ov_until: Instant,
     ov_hide: bool,
     ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
@@ -1798,17 +1802,13 @@ impl St {
         // Abonnements : liste repoussée à gauche dans le contenu (cible posée avant le pas d'animation, sinon
         // l'animation pouvait s'arrêter juste avant la fin : horloge masquée sans bouton)
         self.asl.set(if self.sin || self.rail || self.sub_bar || self.sub_back { 0.0 } else { 1.0 });
-        // fichier de la vidéo changé chez YouTube (adresses expirées, renouvelées vers un autre encodage) : nouvelle
-        // résolution et relance à la même position, au lieu d'une image figée sans son
-        if net::FILE_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            if let Some(id) = self.playing_id.clone().filter(|_| self.playing.is_some()) {
-                let t = crate::play_pos_ms().unwrap_or(0);
-                let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.caps() + "&fresh=1");
-                thread::spawn(move || {
-                    if let Ok(r) = net::resolve(&srv, &id, &dev, &caps) {
-                        send(Ev::Refetched(id, r, t));
-                    }
-                });
+        // IP publique changée (box redémarrée) : les adresses gardées ne valent plus rien (403 au clic)
+        if net::IP_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            crate::l!("IP publique changée : résolutions gardées oubliées");
+            let keep = self.playing_id.clone();
+            self.res.retain(|k, _| Some(k) == keep.as_ref());
+            for r in self.res.values_mut() {
+                r.0.exp = 1;
             }
         }
         // lecture en cours (pas en pause) : l'écran reste allumé, l'économiseur d'Android ne se lance pas
@@ -2106,7 +2106,9 @@ impl St {
             return;
         }
         if let Some((r, t)) = self.res.get(&id).cloned() {
-            if t.elapsed() < Duration::from_secs(5 * 3600) {
+            // valables pour toute la vidéo, à l'heure murale (Instant s'arrête pendant la veille de la TV) ; serveur
+            // ancien sans expiration : 5 h
+            if r.valid_for_play().unwrap_or(t.elapsed() < Duration::from_secs(5 * 3600)) {
                 crate::l!("lecture {id} (URL déjà résolues)");
                 net::note_origin(&self.c.srv, &id, &self.c.dev, &self.caps(), [Some(r.v.as_str()), Some(r.a.as_str())]);
                 self.start_play(&id, r.dur, r.v, r.a, at);
@@ -2115,6 +2117,42 @@ impl St {
         }
         self.pending_play = Some((id.clone(), at));
         self.resolve(id, true);
+    }
+
+    /// Lecture en cours à relancer (adresses refusées, fichier changé chez YouTube, flux abandonné) : résolution
+    /// neuve et reprise à la même position. 4 relances au plus en 2 min pour une vidéo (YouTube qui refuse tout :
+    /// un message plutôt qu'une boucle) ; vidéo et son qui lâchent ensemble : une seule.
+    fn recover(&mut self) {
+        let Some(id) = self.playing_id.clone().filter(|_| self.playing.is_some()) else { return };
+        let (n, t0) = match &self.recov {
+            Some((i, _, _, last)) if *i == id && last.elapsed() < Duration::from_secs(4) => return,
+            Some((i, n, t0, _)) if *i == id && t0.elapsed() < Duration::from_secs(120) => (*n, *t0),
+            _ => (0, Instant::now()),
+        };
+        self.recov = Some((id.clone(), n + 1, t0, Instant::now()));
+        if n >= 4 {
+            if n == 4 {
+                self.toast("Lecture interrompue : YouTube refuse cette vidéo pour l'instant");
+            }
+            return;
+        }
+        let t = crate::play_pos_ms().unwrap_or(0);
+        crate::l!("relance de {id} à {:.1} s ({})", t as f64 / 1000.0, n + 1);
+        let (srv, dev, caps) = (self.c.srv.clone(), self.c.dev.clone(), self.caps() + "&fresh=1");
+        thread::spawn(move || {
+            let mut err = String::new();
+            // serveur en cours de redémarrage, Wi-Fi coupé : 1 + 2 + 4 s
+            for k in 0..4 {
+                match net::resolve(&srv, &id, &dev, &caps) {
+                    Ok(r) => return send(Ev::Refetched(id, r, t)),
+                    Err(e) => err = e,
+                }
+                if k < 3 {
+                    thread::sleep(Duration::from_millis(1000 << k));
+                }
+            }
+            send(Ev::Err(format!("Lecture interrompue : {err}")));
+        });
     }
 
     fn resolve(&mut self, id: String, go: bool) {
@@ -3695,6 +3733,7 @@ fn new_st(c: Cfg) -> St {
         playing: None,
         paused: false,
         kept: false,
+        recov: None,
         ov_until: now,
         ov_hide: false,
         ov_focus: yt::PLAY,
@@ -5115,15 +5154,20 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                         st.tex_q.push_back((id, w, h, px));
                     }
                 }
+                Ev::Recover => st.recover(),
                 Ev::Refetched(id, r, t) => {
                     if st.playing_id.as_deref() == Some(id.as_str()) && st.playing.is_some() {
                         crate::l!("lecture {id} relancée à {:.1} s (adresses neuves)", t as f64 / 1000.0);
                         st.res.insert(id.clone(), (r.clone(), Instant::now()));
                         net::note_origin(&st.c.srv, &id, &st.c.dev, &st.caps(), [Some(r.v.as_str()), Some(r.a.as_str())]);
+                        let live = r.v.contains("&live=1");
                         crate::play_urls(r.v, r.a);
-                        if t > 0 {
+                        // direct : bord du direct (pas de position dans un fichier)
+                        if t > 0 && !live {
                             crate::play_start_at(t);
                         }
+                        // relancée en lecture (start remet la pause à zéro)
+                        st.paused = false;
                     }
                 }
                 Ev::Resolved(id, r, go) => {

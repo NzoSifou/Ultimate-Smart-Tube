@@ -239,6 +239,17 @@ sections.
   position ; adresse renouvelée gardée pour les sauts suivants. 2) « Nap time… Dreaming » d'Android en pleine
   lecture (l'écran gardé allumé ne tenait qu'à la vue vidéo) : drapeau FLAG_KEEP_SCREEN_ON de la fenêtre pendant
   la lecture (hors pause).
+- [ ] **Adresses expirées (403) : tous les cas (14 déc.) — À VALIDER** : 171 demandes d'adresses neuves en 72 h
+  (journaux du serveur), par paquets de 3. Corrigé : 1) serveur : adresses du cache resservies seulement s'il leur
+  reste la durée de la vidéo + 30 min (préchargées 5 h plus tôt, il ne leur restait parfois que 61 min), validité
+  restante envoyée à la TV (ligne « e ») ; 2) TV : résolution gardée d'après cette expiration, à l'heure murale (Instant
+  s'arrête en veille : vidéo résolue à 4 h, lancée à 18 h avec des adresses mortes) ; 3) un seul renouvellement à la
+  fois, vidéo ET son d'un coup, 4 essais si le serveur ne répond pas ; 4) fin de fichier refusée : renouvellement
+  avant de couper la fin ; 5) flux abandonné (erreurs à répétition, ~5 s) : relance à la même position au lieu de
+  « vidéo finie » (la suivante démarrait) ou d'une image figée ; 4 relances au plus en 2 min puis message ; 6) table
+  des origines : la vidéo en cours n'est plus effacée à 200 entrées ; 7) direct : 3 refus 403 d'affilée → relance au
+  bord du direct (avant : refus sans fin) ; rediffusion abandonnée → relance ; 8) vieux téléchargeur d'une lecture
+  remplacée : ne relance plus rien ; 9) IP publique changée : cache du serveur vidé, résolutions de la TV oubliées.
 - [ ] **Android 8 minimum (12 déc.) — À VALIDER** (Fire TV sous Fire OS 7, TV Android 8) : version minimale 26
   (build.sh, compilateurs « 26 », Java compilé avec Android 8). Fonctions d'Android 9 (nom du décodeur, usage et type
   du son) cherchées à l'exécution (ffi::api28) : Android 9 et plus inchangés, Android 8 les saute. Essayé sur

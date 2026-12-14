@@ -330,6 +330,20 @@ pub struct Res {
     pub atrack: String,
     /// piste son doublée automatiquement par YouTube
     pub adub: bool,
+    /// expiration des adresses (heure murale, s depuis 1970 ; 0 inconnue)
+    pub exp: i64,
+}
+
+pub fn unix_s() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+impl Res {
+    /// Adresses encore valables pour toute la vidéo (sa durée + 10 min, 5 h au plus). Comptée à l'heure murale :
+    /// l'horloge d'Instant s'arrête quand la TV est en veille (vidéo résolue à 4 h, lancée à 18 h : adresses mortes).
+    pub fn valid_for_play(&self) -> Option<bool> {
+        (self.exp > 0).then(|| self.exp - unix_s() > (self.dur / 1000 + 600).min(5 * 3600))
+    }
 }
 
 pub struct Resp {
@@ -897,40 +911,87 @@ pub fn note_origin(srv: &str, id: &str, dev: &str, caps: &str, urls: [Option<&st
     let mut g = ORIGIN.lock().unwrap();
     let m = g.get_or_insert_default();
     if m.len() > 200 {
-        m.clear();
+        // vidéo en cours gardée (sinon plus d'adresse neuve possible pour elle : flux abandonné)
+        let keep: Vec<(String, String)> = crate::cur_pair().into_iter().flat_map(|(v, a)| [v, a]).filter_map(|u| m.get(&u).cloned()).collect();
+        m.retain(|_, o| keep.contains(o));
     }
     for u in urls.into_iter().flatten().filter(|u| !u.ends_with("#L")) {
         m.insert(u.to_owned(), (srv.to_owned(), format!("/v1/play?id={id}&dev={dev}&{caps}")));
     }
 }
 
-/// Le fichier de la vidéo en cours a changé chez YouTube (adresses neuves impossibles au même octet) :
-/// l'interface résout de nouveau la vidéo et relance la lecture à la même position.
-pub static FILE_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// L'IP publique a changé (adresses neuves pour une autre IP) : toutes les résolutions gardées sont mortes.
+pub static IP_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Adresse neuve pour le même format (même itag) que `old`, demandée au serveur sans son cache ; None si le
-/// serveur ne propose plus ce format (le flux ne peut alors pas reprendre au même octet).
+/// Adresses déjà renouvelées : ancienne → neuve (vidéo ET son d'un coup, partagé entre téléchargeurs).
+static RENEWED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+/// Un seul renouvellement à la fois : les autres téléchargeurs attendent puis reprennent son résultat
+/// (avant : 2 téléchargeurs vidéo + le son demandaient chacun, 3 requêtes à YouTube pour un même refus).
+static RENEWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Adresse neuve pour le même fichier (même itag, même taille) que `old`, demandée au serveur sans son cache.
+/// None : serveur injoignable après plusieurs essais, origine inconnue, ou autre fichier chez YouTube (réencodé :
+/// la lecture est alors relancée à la même position, via crate::want_recover).
 pub fn refresh_url(old: &str) -> Option<String> {
-    let (srv, path) = ORIGIN.lock().unwrap().as_ref()?.get(old).cloned()?;
-    let itag = param(old, "itag")?.to_owned();
-    let clen = param(old, "clen").map(str::to_owned);
-    let b = http(&srv, &format!("{path}&fresh=1")).ok()?;
-    let body = String::from_utf8_lossy(&b);
-    // même format ET même fichier (taille) : YouTube sert parfois, sous le même itag, un autre encodage selon le
-    // client (index différent) ; reprendre « au même octet » dans un autre fichier donnait des données décalées
-    // (son jamais reparti, image figée). Autre fichier : la lecture est relancée à la même position (FILE_CHANGED).
-    let nu = body
-        .lines()
-        .filter(|l| l.starts_with("v ") || l.starts_with("a "))
-        .filter_map(|l| l.rsplit(' ').next())
-        .find(|u| param(u, "itag") == Some(itag.as_str()) && (clen.is_none() || param(u, "clen") == clen.as_deref()));
-    let Some(nu) = nu.map(str::to_owned) else {
-        crate::l!("adresses neuves : autre fichier pour l'itag {itag}, lecture relancée");
-        FILE_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _one = RENEWING.lock().unwrap();
+    if let Some(n) = RENEWED.lock().unwrap().as_ref().and_then(|m| m.get(old)).cloned() {
+        return Some(n);
+    }
+    let Some((srv, path)) = ORIGIN.lock().unwrap().as_ref().and_then(|m| m.get(old)).cloned() else {
+        crate::l!("adresses neuves : origine inconnue");
         return None;
     };
-    ORIGIN.lock().unwrap().get_or_insert_default().insert(nu.clone(), (srv, path));
-    Some(nu)
+    // serveur redémarré, Wi-Fi coupé un instant : on réessaie (0,5 + 1 + 2 s) avant de laisser tomber
+    let mut body = None;
+    for k in 0..4 {
+        match http(&srv, &format!("{path}&fresh=1")) {
+            Ok(b) => {
+                body = Some(b);
+                break;
+            }
+            Err(e) => {
+                crate::l!("adresses neuves : {e} (essai {})", k + 1);
+                if k < 3 {
+                    std::thread::sleep(std::time::Duration::from_millis(500 << k));
+                }
+            }
+        }
+    }
+    let body = String::from_utf8_lossy(&body?).into_owned();
+    let news: Vec<&str> = body.lines().filter(|l| l.starts_with("v ") || l.starts_with("a ")).filter_map(|l| l.rsplit(' ').next()).collect();
+    // même format ET même fichier (taille) : YouTube réencode parfois une vidéo (index différent) ; reprendre « au
+    // même octet » dans un autre fichier donnait des données décalées (son jamais reparti, image figée)
+    let same = |o: &str, n: &str| param(n, "itag") == param(o, "itag") && param(n, "clen") == param(o, "clen");
+    {
+        let mut og = ORIGIN.lock().unwrap();
+        let om = og.get_or_insert_default();
+        // toutes les adresses de cette requête (vidéo et son, générations précédentes) renouvelées d'un coup
+        let olds: Vec<String> = om.iter().filter(|(_, o)| o.0 == srv && o.1 == path).map(|(u, _)| u.clone()).collect();
+        let mut rg = RENEWED.lock().unwrap();
+        let rm = rg.get_or_insert_default();
+        if rm.len() > 400 {
+            rm.clear();
+        }
+        for o in &olds {
+            if let Some(n) = news.iter().find(|n| same(o, n)) {
+                rm.insert(o.clone(), n.to_string());
+                crate::cur_renew(o, n);
+            }
+        }
+        for n in &news {
+            om.insert(n.to_string(), (srv.clone(), path.clone()));
+        }
+    }
+    if let Some(n) = news.first().filter(|n| param(n, "ip").is_some() && param(n, "ip") != param(old, "ip")) {
+        crate::l!("adresses neuves : IP publique changée ({:?} → {:?})", param(old, "ip"), param(n, "ip"));
+        IP_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let nu = RENEWED.lock().unwrap().as_ref().and_then(|m| m.get(old)).cloned();
+    if nu.is_none() {
+        crate::l!("adresses neuves : autre fichier pour l'itag {:?}", param(old, "itag"));
+        crate::want_recover(old, "fichier changé chez YouTube");
+    }
+    nu
 }
 
 /// Demande au serveur les URL de la vidéo. Renvoie (titre, url vidéo, url audio).
@@ -939,7 +1000,7 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
     let b = http(srv, &format!("/v1/play?id={id}&dev={dev}&{caps}"))?;
     let body = String::from_utf8_lossy(&b);
     let (mut d, mut v, mut a, mut mime, mut w, mut h, mut color, mut seg, mut dvr) = (0i64, None, None, String::new(), 0, 0, 0, 5000i64, 0i64);
-    let mut loud = 0f32;
+    let (mut loud, mut exp) = (0f32, 0i64);
     let (mut vcodec, mut acodec, mut fps, mut vclen) = (String::new(), String::new(), 0i32, 0u64);
     let mut quals = Vec::new();
     let (mut tracks, mut atrack, mut adub) = (Vec::new(), String::new(), false);
@@ -964,6 +1025,8 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
                 acodec = x.split(' ').nth(2).unwrap_or("").to_owned();
             }
             Some(("g", x)) => loud = x.trim().parse().unwrap_or(0.0),
+            // validité restante des adresses (s), d'après le serveur
+            Some(("e", x)) => exp = x.trim().parse::<i64>().map_or(0, |e| unix_s() + e),
             Some(("q", x)) => quals = x.trim().split(',').filter_map(|s| s.parse().ok()).collect(),
             Some(("A", x)) => {
                 let f: Vec<&str> = x.split('\t').collect();
@@ -986,5 +1049,9 @@ pub fn resolve(srv: &str, id: &str, dev: &str, caps: &str) -> Result<Res, String
         }
     }
     note_origin(srv, id, dev, caps, [v.as_deref(), a.as_deref()]);
-    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen, quals, tracks, atrack, adub })
+    // serveur plus ancien : expiration lue dans l'adresse (horloge de la TV)
+    if exp == 0 {
+        exp = v.as_deref().and_then(|u| param(u, "expire")).and_then(|e| e.parse().ok()).unwrap_or(0);
+    }
+    Ok(Res { dur: d, v: v.ok_or("pas de vidéo")?, a: a.ok_or("pas d'audio")?, mime, w, h, color, seg, dvr, loud, vcodec, acodec, fps, vclen, quals, tracks, atrack, adub, exp })
 }

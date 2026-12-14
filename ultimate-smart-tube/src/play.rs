@@ -390,6 +390,8 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
     let mut fails = 0;
     // refus 403 d'affilée au milieu du fichier, et adresses neuves déjà demandées
     let (mut f403, mut renewed) = (0u32, 0u32);
+    // fin de fichier refusée : adresse renouvelée une fois avant de croire à une limite de YouTube
+    let mut end_renew = false;
     while !p.dead() && !sh.dead.load(Relaxed) {
         if !p.wait_room(max) {
             break;
@@ -451,6 +453,17 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                     c = None;
                     rc = None;
                     rd = None;
+                    // adresse expirée pile sur le dernier bloc (le plus souvent) : renouvelée d'abord, sinon la fin
+                    // de la vidéo était coupée et la suivante démarrait en avance
+                    if !std::mem::replace(&mut end_renew, true) {
+                        if let Some(nu) = net::refresh_url(&cur) {
+                            l!("{tag} fin du fichier refusée à {} : adresses neuves", b.got);
+                            crate::cur_renew(&cur, &nu);
+                            cur = nu;
+                            (host0, path0) = net::split(&cur);
+                            continue;
+                        }
+                    }
                     if e2 - b.got < 2 << 10 {
                         l!("{tag} fin du fichier refusée à {} (sur {total}) : le flux s'arrête là", b.got);
                         sh.eof.fetch_min(b.got, Relaxed);
@@ -468,7 +481,7 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                     // demandées au serveur pour le même format, et reprise au même octet (2 fois au plus)
                     if e.to_string() == "http 403" {
                         f403 += 1;
-                        if f403 >= 2 && renewed < 2 {
+                        if f403 >= 2 && renewed < 3 {
                             renewed += 1;
                             f403 = 0;
                             match net::refresh_url(&cur) {
@@ -485,11 +498,12 @@ fn worker(url: Arc<String>, total: u64, p: Arc<Pipe>, sh: Arc<Sh>, max: usize, t
                         }
                     }
                     fails += 1;
-                    if fails > 6 {
+                    // ~5 s de tentatives espacées (Wi-Fi coupé un instant) ; au-delà, la lecture est relancée (dl_from)
+                    if fails > 8 {
                         sh.dead.store(true, Relaxed);
                         break;
                     }
-                    sleep(Duration::from_millis(100));
+                    sleep(Duration::from_millis((100 * fails as u64).min(1000)));
                 }
             }
         }
@@ -712,6 +726,15 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
     let mut c: Option<net::Conn> = None;
     let mut seq = if live { first_seq(&mut c, &host0, &path0) } else { 0 };
     let (mut tmp, mut fails, mut head) = (vec![0u8; 1 << 16], 0, u64::MAX);
+    // direct : adresses expirées (direct regardé plus de 6 h, ou lancé depuis une vieille résolution) → refus 403
+    // sans fin (« en direct on n'abandonne jamais ») ; au 3e d'affilée, la lecture est relancée avec des neuves
+    let mut n403 = 0u32;
+    let mut note = |e: &str, p: &Arc<Pipe>| {
+        n403 = if e == "http 403" { n403 + 1 } else { 0 };
+        if n403 == 3 && is_current(p) {
+            crate::recover(&format!("{tag} direct refusé (403 à répétition)"));
+        }
+    };
     l!("{tag} {} à partir du segment {seq}", if live { "direct" } else { "rediffusion" });
     while !p.dead() && p.wait_room(48 << 20) {
         if !live && seq > head {
@@ -741,8 +764,14 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
             Seg::Fail(e) => {
                 fails += 1;
                 l!("{tag} segment {seq} : {e} (essai {fails})");
+                note(&e, &p);
                 if !live && fails > 10 {
                     l!("{tag} abandon au segment {seq}");
+                    // pas la fin de la rediffusion : relance (tuyau laissé ouvert, sinon « vidéo finie »)
+                    if is_current(&p) {
+                        crate::recover("rediffusion abandonnée");
+                        return;
+                    }
                     break;
                 }
                 // reprise du même segment (octets déjà poussés sautés), de plus en plus espacée ; en direct on n'abandonne jamais
@@ -761,6 +790,7 @@ fn dl_seg(url: String, p: Arc<Pipe>, tag: &'static str) {
                         Seg::Fail(e) => {
                             fails += 1;
                             l!("{tag} segment {seq} : {e} (essai {fails})");
+                            note(&e, &p);
                             if !live && fails > 10 {
                                 break;
                             }
@@ -806,8 +836,19 @@ fn dl_from(url: String, p: Arc<Pipe>, max: usize, tag: &'static str, jump: Optio
     for h in hs {
         let _ = h.join();
     }
+    // flux abandonné (erreurs à répétition) : ce n'est PAS la fin de la vidéo (avant : fin du tuyau → « vidéo finie »,
+    // la suivante démarrait ; ou son coupé, image figée). Lecture relancée par l'interface, tuyau laissé ouvert.
+    if sh.dead.load(Relaxed) && !p.dead() && is_current(&p) {
+        crate::recover(&format!("{tag} flux abandonné à {} Mo", *sh.pushed.lock().unwrap() >> 20));
+        return;
+    }
     l!("{tag} téléchargement fini {} Mo", *sh.pushed.lock().unwrap() >> 20);
     p.end();
+}
+
+/// Tuyau de la lecture en cours (pas celui d'une lecture ou d'un saut déjà remplacés).
+fn is_current(p: &Arc<Pipe>) -> bool {
+    PIPES.lock().unwrap().iter().flatten().any(|x| Arc::ptr_eq(x, p))
 }
 
 enum Dm {

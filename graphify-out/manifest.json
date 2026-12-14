@@ -54,9 +54,9 @@
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/cast.rs": {
-    "mtime": 1796768375.6179137,
-    "seen": 1796768466.7829666,
-    "ast_hash": "a6e1519cf8fd16054f8c75db729a2db2",
+    "mtime": 1797011448.4774206,
+    "seen": 1797011513.6425667,
+    "ast_hash": "4603816ed348486ce0b54c1a187e5795",
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/chapters.rs": {
@@ -102,9 +102,9 @@
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/home.rs": {
-    "mtime": 1796667254.388911,
-    "seen": 1796667539.3650625,
-    "ast_hash": "154eac26f217b68b1ece5ed989977a8b",
+    "mtime": 1797091143.958691,
+    "seen": 1797091400.059526,
+    "ast_hash": "f12ba5e98bbe3708c674df42d5929a85",
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/link.rs": {
@@ -120,9 +120,9 @@
     "semantic_hash": "8b3193147292e4a598384ad3962b0ade"
   },
   "ultimate-agent-tube/src/main.rs": {
-    "mtime": 1796768390.010391,
-    "seen": 1796768466.7829666,
-    "ast_hash": "483c7fd7bb8b1230c9699463ff45a67a",
+    "mtime": 1797283567.941211,
+    "seen": 1797283822.263698,
+    "ast_hash": "1c8fbdda93e3683c0ac7170da77f3011",
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/pot.rs": {
@@ -156,9 +156,9 @@
     "semantic_hash": "07cf16324c0cccf841bc1c5594d81525"
   },
   "ultimate-agent-tube/src/yt.rs": {
-    "mtime": 1796765843.7787907,
-    "seen": 1796765860.3412066,
-    "ast_hash": "aa141a2880910dcfca165641876199e1",
+    "mtime": 1797283561.2686434,
+    "seen": 1797283822.263698,
+    "ast_hash": "8ea288566a887baaa6189c6a0c7cf3a7",
     "semantic_hash": ""
   },
   "ultimate-firefox/controller.py": {
@@ -216,15 +216,15 @@
     "semantic_hash": ""
   },
   "ultimate-smart-tube/build.sh": {
-    "mtime": 1796600741.7902293,
-    "seen": 1796600879.3236258,
-    "ast_hash": "d9f1e3a0084d7b6eb38c70d33d08035e",
+    "mtime": 1797023194.9700046,
+    "seen": 1797024922.2311773,
+    "ast_hash": "314b46926c27ac3315ea65fcb8cbedb0",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/java/fr/nzosifou/ultimatesmarttube/A.java": {
-    "mtime": 1796253344.8254857,
-    "seen": 1796253453.8023682,
-    "ast_hash": "70e582a8a0e2af129798e722dca226e3",
+    "mtime": 1797274678.9172232,
+    "seen": 1797275125.5757866,
+    "ast_hash": "84d778e29179bae066c5e1e3f62627bb",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/java/fr/nzosifou/ultimatesmarttube/S.java": {
@@ -240,15 +240,15 @@
     "semantic_hash": "79b084b8c7ef8159753e7905fdc179f2"
   },
   "ultimate-smart-tube/src/cast.rs": {
-    "mtime": 1795808453.8401022,
-    "seen": 1796234829.4728978,
-    "ast_hash": "d8b9e1550cc78595b00cd30e5a3f0a3f",
-    "semantic_hash": "d8b9e1550cc78595b00cd30e5a3f0a3f"
+    "mtime": 1797011480.5233998,
+    "seen": 1797011513.6425667,
+    "ast_hash": "5e215134a032c635d13d1cd5f329703f",
+    "semantic_hash": ""
   },
   "ultimate-smart-tube/src/ffi.rs": {
-    "mtime": 1796669204.3117073,
-    "seen": 1796669857.2265785,
-    "ast_hash": "df9f5d03d9d26530c52f3cc966119b1e",
+    "mtime": 1797023159.8564818,
+    "seen": 1797024922.2311773,
+    "ast_hash": "c0a55c5eb5f6f0f55e8b0fa29bc945c5",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/gl.rs": {
@@ -264,15 +264,15 @@
     "semantic_hash": "a89fb0f327fafdca5bcd7f8f8ac1715d"
   },
   "ultimate-smart-tube/src/jv.rs": {
-    "mtime": 1795805447.5905228,
-    "seen": 1796234829.4729042,
-    "ast_hash": "4bd4a39e9b73f142ce5165e06b3ce34a",
-    "semantic_hash": "4bd4a39e9b73f142ce5165e06b3ce34a"
+    "mtime": 1797274678.9177284,
+    "seen": 1797275125.5757866,
+    "ast_hash": "a56b6081b97e9512c75263400d4dbcda",
+    "semantic_hash": ""
   },
   "ultimate-smart-tube/src/lib.rs": {
-    "mtime": 1796669267.4821,
-    "seen": 1796669857.2265785,
-    "ast_hash": "9212386e57750d60f61bd3ea5798c7b1",
+    "mtime": 1797283755.4846125,
+    "seen": 1797283822.263698,
+    "ast_hash": "6588ae42bbb1cc6ac2785b16ea679bc3",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/mp4.rs": {
@@ -282,15 +282,15 @@
     "semantic_hash": "925da06beae76e2a9eebeee809d23785"
   },
   "ultimate-smart-tube/src/net.rs": {
-    "mtime": 1796674421.5058055,
-    "seen": 1796674526.5942636,
-    "ast_hash": "33b86bb7cbd46f97f5dca279f4cc8c5d",
+    "mtime": 1797283694.9867556,
+    "seen": 1797283822.263698,
+    "ast_hash": "7ad3d5b00f333d6680f522c968d5e2bd",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/play.rs": {
-    "mtime": 1796669267.4811015,
-    "seen": 1796669857.2265785,
-    "ast_hash": "0a2ce8116cf9e304b73fe47747888c1d",
+    "mtime": 1797283755.4866183,
+    "seen": 1797283822.263698,
+    "ast_hash": "c1a0bc37febe4a0943cfe33c57041aa1",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/stretch.rs": {
@@ -300,15 +300,15 @@
     "semantic_hash": "c2100b09049ec570387d43f3cb281139"
   },
   "ultimate-smart-tube/src/ui.rs": {
-    "mtime": 1796760639.4261227,
-    "seen": 1796761483.9767704,
-    "ast_hash": "88213f8bce991d6aca508ea1497a276d",
+    "mtime": 1797283788.890228,
+    "seen": 1797283822.263698,
+    "ast_hash": "61f3c61bcb776b8fc38eac4fc0450ff7",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/ui_yt.rs": {
-    "mtime": 1796760632.6788282,
-    "seen": 1796761483.9767704,
-    "ast_hash": "d7a25915a8e22f5eb26b462c75e24182",
+    "mtime": 1797094083.4730089,
+    "seen": 1797094402.5056179,
+    "ast_hash": "71b1cb781552feda1ce26f1ee1adf28e",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/webm.rs": {
@@ -396,9 +396,9 @@
     "semantic_hash": "75486bdd6fca484f22e2cf14bb9da44b"
   },
   "A_FAIRE.md": {
-    "mtime": 1796767979.6206107,
-    "seen": 1796768466.7829666,
-    "ast_hash": "37d8dbaf9125792094030b294faf1962",
+    "mtime": 1797283812.1171467,
+    "seen": 1797283822.263698,
+    "ast_hash": "d401d837b5ea8a7118a187a7910401df",
     "semantic_hash": ""
   },
   "CLAUDE.md": {
@@ -504,8 +504,8 @@
     "semantic_hash": ""
   },
   "ultimate-smart-tube/NOTES.md": {
-    "mtime": 1796675801.8218012,
-    "seen": 1796675823.3417044,
+    "mtime": 1797095807.06273,
+    "seen": 1797095829.8944542,
     "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
     "semantic_hash": ""
   },
@@ -516,9 +516,9 @@
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/auth.rs": {
-    "mtime": 1796768411.9154963,
-    "seen": 1796768466.7829666,
-    "ast_hash": "59dba49886dd00e8e991b938087a86f4",
+    "mtime": 1796839657.9218838,
+    "seen": 1796839739.1805158,
+    "ast_hash": "6d924ea979901e46acb3d3c057f8ec66",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/key.rs": {
@@ -528,9 +528,9 @@
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/access.rs": {
-    "mtime": 1796768401.9003108,
-    "seen": 1796768466.7829666,
-    "ast_hash": "58eacf8d92f045d8b4e230eaa2817ba3",
+    "mtime": 1797095432.8316257,
+    "seen": 1797095480.011321,
+    "ast_hash": "9c9a543dea66c5f258a6c5e09dd2c42f",
     "semantic_hash": ""
   },
   "ultimate-agent-tube/src/admin_page.html": {
@@ -564,9 +564,9 @@
     "semantic_hash": ""
   },
   "custom_components/ultimate_smart_tube/__init__.py": {
-    "mtime": 1796768448.2830126,
-    "seen": 1796768466.7829666,
-    "ast_hash": "dd7940de4fd2d453c0fccac820de69fd",
+    "mtime": 1796839712.3675823,
+    "seen": 1796839739.1805158,
+    "ast_hash": "fbe89161f9332833490489dd5c1f9df6",
     "semantic_hash": ""
   },
   "custom_components/ultimate_smart_tube/config_flow.py": {
@@ -582,15 +582,15 @@
     "semantic_hash": ""
   },
   "custom_components/ultimate_smart_tube/manifest.json": {
-    "mtime": 1796768457.346892,
-    "seen": 1796768466.7829666,
-    "ast_hash": "10e6223ee5f963d45fb4acd79ffbed53",
+    "mtime": 1796839712.56143,
+    "seen": 1796839739.1805158,
+    "ast_hash": "13d4870e1f52796d3fa225e0144e847e",
     "semantic_hash": ""
   },
   "custom_components/ultimate_smart_tube/media_player.py": {
-    "mtime": 1796768448.3766336,
-    "seen": 1796768466.7829666,
-    "ast_hash": "24758c08d073e51a4c64bb8971e055f7",
+    "mtime": 1796839712.4673953,
+    "seen": 1796839739.1805158,
+    "ast_hash": "d12eb7c8640a29021033c099e7a73814",
     "semantic_hash": ""
   },
   "custom_components/ultimate_smart_tube/strings.json": {
@@ -615,6 +615,30 @@
     "mtime": 1796768448.5442321,
     "seen": 1796768466.7829666,
     "ast_hash": "0b5379bd8eabf2bec5124c6e71a44b29",
+    "semantic_hash": ""
+  },
+  "custom_components/ultimate_smart_tube/brand/icon.png": {
+    "mtime": 1796839682.3091903,
+    "seen": 1796839739.1805158,
+    "ast_hash": "0f299d5229d752a5d9d9bcf4c398b044",
+    "semantic_hash": ""
+  },
+  "custom_components/ultimate_smart_tube/brand/icon@2x.png": {
+    "mtime": 1796839682.3439336,
+    "seen": 1796839739.1805158,
+    "ast_hash": "9f4782504b8b321c97d7bc7a2a4ad6f3",
+    "semantic_hash": ""
+  },
+  "custom_components/ultimate_smart_tube/brand/logo.png": {
+    "mtime": 1796839682.35096,
+    "seen": 1796839739.1805158,
+    "ast_hash": "3fda0b622c2f8e54ea52fa658907dc83",
+    "semantic_hash": ""
+  },
+  "custom_components/ultimate_smart_tube/brand/logo@2x.png": {
+    "mtime": 1796839682.3710444,
+    "seen": 1796839739.1805158,
+    "ast_hash": "20ebbaf18e22f38c49d55f1ca216af7e",
     "semantic_hash": ""
   }
 }
