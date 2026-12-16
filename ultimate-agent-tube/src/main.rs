@@ -155,6 +155,7 @@ fn play(q: &HashMap<&str, &str>, base: &str, ut: &str) -> Result<String, String>
     // adresses refusées par googlevideo (403 à répétition) : la TV en redemande de neuves, sans le cache
     let old_ip = if q.get("fresh") == Some(&"1") {
         println!("play {id} : adresses neuves demandées par la TV");
+        yt::suspect();
         yt::forget(id).and_then(|p| p.fmts.first().and_then(|f| url_arg(&f.url, "ip").map(str::to_owned)))
     } else {
         None

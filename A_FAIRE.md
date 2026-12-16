@@ -250,6 +250,12 @@ sections.
   des origines : la vidéo en cours n'est plus effacée à 200 entrées ; 7) direct : 3 refus 403 d'affilée → relance au
   bord du direct (avant : refus sans fin) ; rediffusion abandonnée → relance ; 8) vieux téléchargeur d'une lecture
   remplacée : ne relance plus rien ; 9) IP publique changée : cache du serveur vidé, résolutions de la TV oubliées.
+- [ ] **Vidéos coupées / relancées en boucle (403 au-delà du 1er Mo) (16 déc.) — À VALIDER** : depuis ~15 h, toutes
+  les adresses du serveur étaient refusées par googlevideo au-delà du premier Mo (Playrooms #3 impossible à lire),
+  même neuves. Même IP, même client VISIONOS : une session visiteur neuve marchait (avec ou sans jeton PO) → certaines
+  sessions visiteur sont « refusées » par YouTube. Serveur : vérification de la session (lecture à mi-fichier)
+  toutes les 5 min et à chaque demande d'adresses neuves de la TV ; refusée → nouvelle session (et cache vidé),
+  3e essai sans jeton PO. À surveiller dans les journaux : « session visiteur refusée par googlevideo ».
 - [ ] **Écran noir et relances en boucle sur une vidéo 4K (16 déc.) — À VALIDER** (« Personne ne comprend ce que
   Claude vient de prouver », AV1 4K) : le décodeur 4K créé d'avance était configuré pendant que celui de l'aperçu se
   fermait encore ; la puce MStar n'a qu'une mémoire d'affichage (« dispBuf ») → erreur interne silencieuse (0 image,

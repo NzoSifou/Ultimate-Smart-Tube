@@ -1,6 +1,7 @@
 //! Extraction YouTube (InnerTube) : session visiteur + /player (client VISIONOS, URL directes sans JS).
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use ureq::Agent;
@@ -245,24 +246,66 @@ pub fn player(id: &str) -> Result<(Player, bool), String> {
             return Ok((p.clone(), true));
         }
     }
-    let (mut ck, mut vd) = visitor(false)?;
-    let mut r = parse(&player_req(id, &ck, &vd)?);
-    if matches!(&r, Err(e) if e.starts_with("LOGIN_REQUIRED")) {
-        // session visiteur grillée : on en refait une et on réessaie une fois
-        (ck, vd) = visitor(true)?;
-        r = parse(&player_req(id, &ck, &vd)?);
-    }
-    let mut p = r?;
-    if let Some(token) = crate::pot::token(&vd) {
-        let token = url_encode(&token);
-        for f in &mut p.fmts {
-            f.url.push(if f.url.contains('?') { '&' } else { '?' });
-            f.url.push_str("pot=");
-            f.url.push_str(&token);
+    // session visiteur vérifiée au plus toutes les 5 min (ou tout de suite si la TV a signalé des refus) : certaines
+    // sessions reçoivent des adresses que googlevideo coupe au-delà du premier Mo (403), toutes vidéos confondues
+    // (une seule vérification à la fois : le préchargement résout 40 vidéos en parallèle)
+    let check = {
+        let mut g = CHECKED.lock().unwrap();
+        let due = SUSPECT.swap(false, Relaxed) || g.is_none_or(|t| t.elapsed() > Duration::from_secs(300));
+        if due {
+            *g = Some(Instant::now());
         }
+        due
+    };
+    let mut tries = 0;
+    loop {
+        let (mut ck, mut vd) = visitor(tries > 0)?;
+        let mut r = parse(&player_req(id, &ck, &vd)?);
+        if matches!(&r, Err(e) if e.starts_with("LOGIN_REQUIRED")) {
+            // session visiteur grillée : on en refait une et on réessaie une fois
+            (ck, vd) = visitor(true)?;
+            r = parse(&player_req(id, &ck, &vd)?);
+        }
+        let mut p = r?;
+        // 3e essai : sans jeton PO (un jeton refusé suffit à faire couper les adresses)
+        if tries < 2 {
+            if let Some(token) = crate::pot::token(&vd) {
+                let token = url_encode(&token);
+                for f in &mut p.fmts {
+                    f.url.push(if f.url.contains('?') { '&' } else { '?' });
+                    f.url.push_str("pot=");
+                    f.url.push_str(&token);
+                }
+            }
+        }
+        if check && !p.live && tries < 2 && !far_ok(&p) {
+            tries += 1;
+            println!("session visiteur refusée par googlevideo (403 au-delà du premier Mo) : nouvelle session, essai {}", tries + 1);
+            crate::pot::drop_token(&vd);
+            forget_all();
+            continue;
+        }
+        c.lock().unwrap().insert(id.to_owned(), p.clone());
+        return Ok((p, false));
     }
-    c.lock().unwrap().insert(id.to_owned(), p.clone());
-    Ok((p, false))
+}
+
+static SUSPECT: AtomicBool = AtomicBool::new(false);
+static CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// La TV a reçu des refus (403) : la prochaine résolution vérifie la session visiteur.
+pub fn suspect() {
+    SUSPECT.store(true, Relaxed);
+}
+
+/// Les adresses servent-elles au-delà du premier Mo ? (une session refusée n'a que ~1 Mo par fichier)
+fn far_ok(p: &Player) -> bool {
+    let Some(f) = p.fmts.iter().filter(|f| f.clen > 3 << 20).max_by_key(|f| f.clen) else { return true };
+    let off = (f.clen / 2).min(8 << 20);
+    match agent().get(&f.url).header("User-Agent", VUA).header("Range", &format!("bytes={off}-{}", off + 1023)).call() {
+        Ok(r) => r.status().as_u16() != 403,
+        Err(_) => true,
+    }
 }
 
 /// Capacités de l'appareil, transmises par la TV.
