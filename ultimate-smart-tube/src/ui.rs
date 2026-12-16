@@ -1127,6 +1127,8 @@ struct St {
     kept: bool,
     /// relances de la lecture en cours : (vidéo, nombre, première, dernière)
     recov: Option<(String, u32, Instant, Instant)>,
+    /// décodeur vidéo indisponible : (vidéo, échecs, premier échec)
+    decfails: Option<(String, u32, Instant)>,
     ov_until: Instant,
     ov_hide: bool,
     ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
@@ -3734,6 +3736,7 @@ fn new_st(c: Cfg) -> St {
         paused: false,
         kept: false,
         recov: None,
+        decfails: None,
         ov_until: now,
         ov_hide: false,
         ov_focus: yt::PLAY,
@@ -4485,7 +4488,34 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::DecFail => {
                     if let Some(id) = st.playing_id.clone().filter(|_| st.playing.is_some()) {
+                        // 3e échec en 1 min pour la même vidéo : la mémoire vidéo de la TV ne suffit plus pour cette
+                        // définition ; relance une qualité en dessous (1080p au plus) au lieu de recommencer sans fin
+                        let n = match &st.decfails {
+                            Some((i, n, t)) if *i == id && t.elapsed() < Duration::from_secs(60) => n + 1,
+                            _ => 1,
+                        };
+                        st.decfails = Some((id.clone(), n, st.decfails.as_ref().filter(|d| d.0 == id && n > 1).map_or_else(Instant::now, |d| d.2)));
+                        if n >= 3 {
+                            let h = st.res.get(&id).map_or(2160, |r| r.0.h.min(r.0.w));
+                            let lower = if h > 1080 { 1080 } else if h > 720 { 720 } else { 480 };
+                            if n > 5 || h <= 480 {
+                                crate::l!("décodeur indisponible : {id} abandonnée");
+                                st.stop_playing();
+                                st.toast("La TV n'arrive pas à décoder cette vidéo pour l'instant");
+                                dirty = true;
+                                continue;
+                            }
+                            crate::l!("décodeur indisponible ({n}e fois) : {id} relancée en {lower}p");
+                            st.q_force = Some((id.clone(), lower));
+                            st.res.remove(&id);
+                            st.toast(format!("Vidéo relancée en {lower}p (mémoire vidéo de la TV insuffisante)"));
+                        }
                         crate::l!("décodeur indisponible : surface vidéo recréée, relance de {id}");
+                        // panne en cours de lecture (après un saut) : reprise au même endroit
+                        let pos = crate::play_pos_ms().unwrap_or(0);
+                        if pos > 1000 {
+                            st.cast_at = Some((id.clone(), pos));
+                        }
                         let (reel, at) = (st.reel, st.playing.as_ref().and_then(|p| p.at));
                         st.stop_playing();
                         st.reel = reel;

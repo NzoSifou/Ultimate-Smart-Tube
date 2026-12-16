@@ -250,6 +250,14 @@ sections.
   des origines : la vidéo en cours n'est plus effacée à 200 entrées ; 7) direct : 3 refus 403 d'affilée → relance au
   bord du direct (avant : refus sans fin) ; rediffusion abandonnée → relance ; 8) vieux téléchargeur d'une lecture
   remplacée : ne relance plus rien ; 9) IP publique changée : cache du serveur vidé, résolutions de la TV oubliées.
+- [ ] **Écran noir et relances en boucle sur une vidéo 4K (16 déc.) — À VALIDER** (« Personne ne comprend ce que
+  Claude vient de prouver », AV1 4K) : le décodeur 4K créé d'avance était configuré pendant que celui de l'aperçu se
+  fermait encore ; la puce MStar n'a qu'une mémoire d'affichage (« dispBuf ») → erreur interne silencieuse (0 image,
+  écran noir 11 s), fermeture bloquée 3 s, puis « dequeueBuffer : Out of memory » à chaque relance (boucle visible).
+  Corrigé : attente de la fin de fermeture du décodeur précédent avant tout démarrage ; décodeur sans image au bout de
+  6 s (tampon plein) ou en erreur à répétition → relance à la même position ; 3e échec en 1 min → relance une qualité
+  en dessous (1080p) avec un message, abandon après 5. Vu en passant : le tout premier aperçu après le lancement de
+  l'appli est resté figé à 0,7 s (carte noire) ; les suivants allaient bien — à surveiller.
 - [ ] **Android 8 minimum (12 déc.) — À VALIDER** (Fire TV sous Fire OS 7, TV Android 8) : version minimale 26
   (build.sh, compilateurs « 26 », Java compilé avec Android 8). Fonctions d'Android 9 (nom du décodeur, usage et type
   du son) cherchées à l'exécution (ffi::api28) : Android 9 et plus inchangés, Android 8 les saute. Essayé sur

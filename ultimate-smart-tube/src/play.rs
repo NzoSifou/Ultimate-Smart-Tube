@@ -1350,9 +1350,11 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
                 if STOP.load(Relaxed) {
                     break;
                 }
-                if k > 0 {
-                    // un décodeur se ferme encore en arrière-plan (la puce n'en accepte peut-être qu'un) : on attend
-                    // juste sa fin ; sinon, la mémoire 4K du précédent : 400 ms
+                // un décodeur (l'aperçu) se ferme encore en arrière-plan : on attend sa fin AVANT le premier essai.
+                // La puce MStar n'a qu'une mémoire d'affichage (« dispBuf ») : le décodeur 4K créé d'avance, configuré
+                // pendant que l'aperçu la tenait encore, échouait ensuite en silence (écran noir, 0 image), puis la
+                // mémoire 4K ne revenait plus (relances en boucle). Coût : la fin de fermeture de l'aperçu (~150 ms).
+                if k > 0 || CLOSING.load(Relaxed) > 0 {
                     if CLOSING.load(Relaxed) > 0 {
                         let t = now_ns();
                         while CLOSING.load(Relaxed) > 0 && now_ns() - t < 1_500_000_000 && !STOP.load(Relaxed) {
@@ -1385,8 +1387,17 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
     // les images rejoignent le son, au lieu de les jeter une à une pendant une ou deux secondes (4K AV1)
     let (mut first_at, mut late, mut catching) = (0i64, 0u32, false);
     let mut last = now_ns();
+    // décodeur en panne sans le dire (erreur interne après un démarrage réussi) : aucune image au bout de 6 s alors
+    // que le tampon est plein, ou erreurs à répétition → relance par l'interface (avant : écran noir sans fin)
+    let (mut wait_from, mut errs, mut failed) = (now_ns(), 0u32, false);
     while !STOP.load(Relaxed) {
+        if first && skipped == 0 && !UPAUSE.load(Relaxed) && now_ns() - wait_from > 6_000_000_000 && p.len() > 1 << 20 {
+            l!("v aucune image en {} s, tampon {} Ko : décodeur en panne", (now_ns() - wait_from) / 1_000_000_000, p.len() >> 10);
+            failed = true;
+            break;
+        }
         if p.dead() {
+            wait_from = now_ns();
             // saut : on vide le décodeur (l'image affichée reste) et on relit l'en-tête du nouveau flux
             let Some(np) = next_pipe(0, &p) else { break };
             unsafe { AMediaCodec_flush(c) };
@@ -1413,6 +1424,13 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
         }
         if held.is_none() {
             let o = unsafe { AMediaCodec_dequeueOutputBuffer(c, &mut info, 5000) };
+            // -1 à -3 : rien encore, format ou tampons changés ; en deçà : décodeur en erreur
+            errs = if o < -3 { errs + 1 } else { 0 };
+            if errs >= 50 {
+                l!("v décodeur en erreur ({o}) à répétition");
+                failed = true;
+                break;
+            }
             if o >= 0 {
                 if info.flags & 4 != 0 {
                     unsafe { AMediaCodec_releaseOutputBuffer(c, o as usize, false) };
@@ -1569,6 +1587,9 @@ fn video(mut p: Arc<Pipe>, win: usize, mp4: bool, au: bool) -> Option<()> {
         }
     }
     close_vcodec(c);
+    if failed && !STOP.load(Relaxed) {
+        crate::ui::send(crate::ui::Ev::DecFail);
+    }
     Some(())
 }
 
