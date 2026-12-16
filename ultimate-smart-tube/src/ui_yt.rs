@@ -8736,6 +8736,11 @@ impl St {
         };
         let h = match &self.q_force {
             Some((id, h)) if self.playing_id.as_deref() == Some(id.as_str()) || self.pending_play.as_ref().is_some_and(|p| p.0 == *id) => h.to_string(),
+            // mémoire vidéo de la TV insuffisante pour la 4K (vue récemment) : 1080p au plus, sans essai voué à l'échec
+            _ if self.hires_off.is_some_and(|t| t > Instant::now()) => match self.pref("quality").parse::<i32>().unwrap_or(0) {
+                q if q > 0 && q <= 1080 => q.to_string(),
+                _ => "1080".to_owned(),
+            },
             _ => self.pref("quality").to_owned(),
         };
         format!("c={c}&h={h}&fps=60&hdr={}&ac=opus,mp4a&drc={}", (self.pref("hdr") != "0") as u8, (self.pref("drc") == "1") as u8)

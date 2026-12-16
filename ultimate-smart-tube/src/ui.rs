@@ -1129,6 +1129,8 @@ struct St {
     recov: Option<(String, u32, Instant, Instant)>,
     /// décodeur vidéo indisponible : (vidéo, échecs, premier échec)
     decfails: Option<(String, u32, Instant)>,
+    /// 4K impossible (mémoire vidéo de la TV) jusqu'à cet instant : 1080p au plus
+    pub(super) hires_off: Option<Instant>,
     ov_until: Instant,
     ov_hide: bool,
     ov_focus: usize, // 0 barre, 1 précédente, 2 lecture/pause, 3 suivante
@@ -2110,7 +2112,9 @@ impl St {
         if let Some((r, t)) = self.res.get(&id).cloned() {
             // valables pour toute la vidéo, à l'heure murale (Instant s'arrête pendant la veille de la TV) ; serveur
             // ancien sans expiration : 5 h
-            if r.valid_for_play().unwrap_or(t.elapsed() < Duration::from_secs(5 * 3600)) {
+            // 4K mise de côté (mémoire vidéo de la TV) : une résolution 4K gardée est refaite en 1080p
+            let hires_ok = self.hires_off.is_none_or(|u| u <= Instant::now()) || r.h.min(r.w) <= 1080;
+            if hires_ok && r.valid_for_play().unwrap_or(t.elapsed() < Duration::from_secs(5 * 3600)) {
                 crate::l!("lecture {id} (URL déjà résolues)");
                 net::note_origin(&self.c.srv, &id, &self.c.dev, &self.caps(), [Some(r.v.as_str()), Some(r.a.as_str())]);
                 self.start_play(&id, r.dur, r.v, r.a, at);
@@ -3737,6 +3741,7 @@ fn new_st(c: Cfg) -> St {
         kept: false,
         recov: None,
         decfails: None,
+        hires_off: None,
         ov_until: now,
         ov_hide: false,
         ov_focus: yt::PLAY,
@@ -4488,14 +4493,14 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                 }
                 Ev::DecFail => {
                     if let Some(id) = st.playing_id.clone().filter(|_| st.playing.is_some()) {
-                        // 3e échec en 1 min pour la même vidéo : la mémoire vidéo de la TV ne suffit plus pour cette
+                        // 2e échec en 1 min pour la même vidéo : la mémoire vidéo de la TV ne suffit plus pour cette
                         // définition ; relance une qualité en dessous (1080p au plus) au lieu de recommencer sans fin
                         let n = match &st.decfails {
                             Some((i, n, t)) if *i == id && t.elapsed() < Duration::from_secs(60) => n + 1,
                             _ => 1,
                         };
                         st.decfails = Some((id.clone(), n, st.decfails.as_ref().filter(|d| d.0 == id && n > 1).map_or_else(Instant::now, |d| d.2)));
-                        if n >= 3 {
+                        if n >= 2 {
                             let h = st.res.get(&id).map_or(2160, |r| r.0.h.min(r.0.w));
                             let lower = if h > 1080 { 1080 } else if h > 720 { 720 } else { 480 };
                             if n > 5 || h <= 480 {
@@ -4506,6 +4511,11 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                                 continue;
                             }
                             crate::l!("décodeur indisponible ({n}e fois) : {id} relancée en {lower}p");
+                            // la mémoire 4K ne revient pas d'elle-même (bloquée dans le service des décodeurs de la TV) :
+                            // vidéos suivantes directement en 1080p pendant 15 min, puis nouvel essai en 4K
+                            if h > 1080 {
+                                st.hires_off = Some(Instant::now() + Duration::from_secs(900));
+                            }
                             st.q_force = Some((id.clone(), lower));
                             st.res.remove(&id);
                             st.toast(format!("Vidéo relancée en {lower}p (mémoire vidéo de la TV insuffisante)"));

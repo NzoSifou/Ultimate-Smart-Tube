@@ -258,6 +258,11 @@ sections.
   6 s (tampon plein) ou en erreur à répétition → relance à la même position ; 3e échec en 1 min → relance une qualité
   en dessous (1080p) avec un message, abandon après 5. Vu en passant : le tout premier aperçu après le lancement de
   l'appli est resté figé à 0,7 s (carte noire) ; les suivants allaient bien — à surveiller.
+  Suite (16 déc., 1 h 44) : toute vidéo 4K échoue depuis la panne de 1 h 06, même après réinstallation de l'appli :
+  « GraphicBufferAllocator: Failed to allocate (3840 x 2160) » / « dequeueBuffer: Out of memory » → mémoire vidéo
+  4K bloquée dans le système (service des décodeurs, depuis le décodeur planté), pas dans l'appli ; seul un
+  redémarrage complet de la TV la rend. Ajouté : repli en 1080p dès le 2e échec, puis 1080p d'office pendant 15 min
+  (plus de clignotements sur chaque vidéo), nouvel essai 4K ensuite. À vérifier : 4K revenue après redémarrage.
 - [ ] **Android 8 minimum (12 déc.) — À VALIDER** (Fire TV sous Fire OS 7, TV Android 8) : version minimale 26
   (build.sh, compilateurs « 26 », Java compilé avec Android 8). Fonctions d'Android 9 (nom du décodeur, usage et type
   du son) cherchées à l'exécution (ffi::api28) : Android 9 et plus inchangés, Android 8 les saute. Essayé sur
