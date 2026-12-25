@@ -108,6 +108,7 @@ public final class A extends Activity {
         String tn = null;
         try { tn = android.provider.Settings.Global.getString(getContentResolver(), "device_name"); } catch (Exception e) {}
         nm((tn == null ? "" : tn) + "|" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+        getExternalFilesDir(null); // crée le dossier du journal gardé sur disque (ut.log, lisible par adb)
         hw(hwCaps(getFilesDir().getPath()));
         i(getFilesDir().getPath(), srv, dev(), it.getStringExtra("id"), it.getStringExtra("caps"));
         open(it);

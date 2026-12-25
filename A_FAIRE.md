@@ -250,6 +250,13 @@ sections.
   des origines : la vidéo en cours n'est plus effacée à 200 entrées ; 7) direct : 3 refus 403 d'affilée → relance au
   bord du direct (avant : refus sans fin) ; rediffusion abandonnée → relance ; 8) vieux téléchargeur d'une lecture
   remplacée : ne relance plus rien ; 9) IP publique changée : cache du serveur vidé, résolutions de la TV oubliées.
+- [ ] **TV figée 15 min après lenteurs dans les menus puis lancement d'une vidéo (25 déc., ~17 h 50) — À SURVEILLER** :
+  cause inconnue, logcat effacé par le débranchement. Serveur : aperçus en série, lancement de yzAQ342Sap4 en 4K à
+  17 h 52, pause à 17 h 54, appli relancée seule à 17 h 57 (tuée pendant le gel), TV débranchée vers 18 h. Pistes :
+  manque de mémoire (1,8 Go, swap déjà à moitié plein) ou blocage du service vidéo MStar (cf. écran noir 4K).
+  Ajouté : journal de l'appli gardé sur disque (/sdcard/Android/data/fr.nzosifou.ultimatesmarttube/files/ut.log,
+  puis ut.1.log), avec relevé « santé » toutes les 30 s (mémoire libre, swap, mémoire de l'appli, fils).
+  Au prochain gel : lire ce fichier avant tout.
 - [ ] **Son perdu puis écran noir et retour de 1-2 s toutes les 10 s (25 déc.) — À VALIDER** : le son refusé (403) dès
   le début ; à chaque « 403 à répétition », l'appli reprenait une adresse renouvelée gardée en mémoire (déjà morte)
   sans redemander au serveur → flux du son abandonné → relance à la position −1,6 s → même chose (boucle), puis plus

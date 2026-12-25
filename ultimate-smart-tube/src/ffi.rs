@@ -116,4 +116,61 @@ unsafe extern "C" {
 pub fn log(s: &str) {
     let c = std::ffi::CString::new(s).unwrap_or_default();
     unsafe { __android_log_write(4, c"ut".as_ptr(), c.as_ptr()) };
+    disk_log(s);
+}
+
+/// Journal gardé sur disque (survit à un redémarrage forcé de la TV, qui efface logcat) :
+/// /sdcard/Android/data/fr.nzosifou.ultimatesmarttube/files/ut.log (puis ut.1.log), lisible par adb.
+/// Lignes mises en mémoire, écrites et synchronisées toutes les 2 s par un fil à part (rien de lent pour l'appelant),
+/// avec un relevé de santé toutes les 30 s (mémoire libre de la TV, swap, mémoire de l'appli, charge).
+const LOG_DIR: &str = "/sdcard/Android/data/fr.nzosifou.ultimatesmarttube/files";
+static PENDING: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
+fn disk_log(s: &str) {
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new().name("journal".into()).spawn(flusher);
+    });
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    // heure de Paris approximative (UTC+1) : les TV et le serveur sont lus à la main, pas de fuseau à gérer ici
+    let (secs, ms) = (t.as_secs() + 3600, t.subsec_millis());
+    let mut g = PENDING.lock().unwrap();
+    if g.len() < 4 << 20 {
+        use std::io::Write;
+        let _ = writeln!(g, "{:02}:{:02}:{:02}.{ms:03} {s}", secs / 3600 % 24, secs / 60 % 60, secs % 60);
+    }
+}
+
+fn health() -> String {
+    let rd = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let mi = rd("/proc/meminfo");
+    let kb = |k: &str| mi.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) >> 10;
+    let rss = rd("/proc/self/statm").split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 4 >> 10;
+    // threads de l'appli (une fuite de fils se verrait ici) ; /proc/loadavg est fermé aux applis sur cette TV
+    let thr = rd("/proc/self/status").lines().find(|l| l.starts_with("Threads:")).and_then(|l| l.split_whitespace().nth(1)).unwrap_or("?").to_owned();
+    format!("santé : TV libre {} Mo, swap libre {}/{} Mo, appli {rss} Mo, {thr} fils", kb("MemAvailable:"), kb("SwapFree:"), kb("SwapTotal:"))
+}
+
+fn flusher() {
+    use std::io::Write;
+    let path = format!("{LOG_DIR}/ut.log");
+    let mut n = 0u32;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if n % 15 == 0 {
+            log(&health());
+        }
+        n += 1;
+        let buf = std::mem::take(&mut *PENDING.lock().unwrap());
+        if buf.is_empty() {
+            continue;
+        }
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 3 << 20) {
+            let _ = std::fs::rename(&path, format!("{LOG_DIR}/ut.1.log"));
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(&buf);
+            let _ = f.sync_data();
+        }
+    }
 }
