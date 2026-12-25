@@ -250,6 +250,11 @@ sections.
   des origines : la vidéo en cours n'est plus effacée à 200 entrées ; 7) direct : 3 refus 403 d'affilée → relance au
   bord du direct (avant : refus sans fin) ; rediffusion abandonnée → relance ; 8) vieux téléchargeur d'une lecture
   remplacée : ne relance plus rien ; 9) IP publique changée : cache du serveur vidé, résolutions de la TV oubliées.
+- [ ] **Son perdu puis écran noir et retour de 1-2 s toutes les 10 s (25 déc.) — À VALIDER** : le son refusé (403) dès
+  le début ; à chaque « 403 à répétition », l'appli reprenait une adresse renouvelée gardée en mémoire (déjà morte)
+  sans redemander au serveur → flux du son abandonné → relance à la position −1,6 s → même chose (boucle), puis plus
+  de relance au bout de 4. Corrigé : adresse renouvelée resservie seulement 10 s (vidéo et son qui tombent ensemble),
+  ensuite demande au serveur. Serveur : la vérification de session teste aussi le son.
 - [ ] **Vidéos coupées / relancées en boucle (403 au-delà du 1er Mo) (16 déc.) — À VALIDER** : depuis ~15 h, toutes
   les adresses du serveur étaient refusées par googlevideo au-delà du premier Mo (Playrooms #3 impossible à lire),
   même neuves. Même IP, même client VISIONOS : une session visiteur neuve marchait (avec ou sans jeton PO) → certaines

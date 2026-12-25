@@ -924,7 +924,7 @@ pub fn note_origin(srv: &str, id: &str, dev: &str, caps: &str, urls: [Option<&st
 pub static IP_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Adresses déjà renouvelées : ancienne → neuve (vidéo ET son d'un coup, partagé entre téléchargeurs).
-static RENEWED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+static RENEWED: std::sync::Mutex<Option<std::collections::HashMap<String, (String, std::time::Instant)>>> = std::sync::Mutex::new(None);
 /// Un seul renouvellement à la fois : les autres téléchargeurs attendent puis reprennent son résultat
 /// (avant : 2 téléchargeurs vidéo + le son demandaient chacun, 3 requêtes à YouTube pour un même refus).
 static RENEWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -934,7 +934,10 @@ static RENEWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// la lecture est alors relancée à la même position, via crate::want_recover).
 pub fn refresh_url(old: &str) -> Option<String> {
     let _one = RENEWING.lock().unwrap();
-    if let Some(n) = RENEWED.lock().unwrap().as_ref().and_then(|m| m.get(old)).cloned() {
+    // déjà renouvelée à l'instant par un autre flux (vidéo et son tombent ensemble) : même réponse. Plus vieille,
+    // elle peut être morte à son tour (session refusée par YouTube) : avant, elle resservait sans fin sans que le
+    // serveur soit consulté (son jamais revenu, relances toutes les 10 s)
+    if let Some((n, _)) = RENEWED.lock().unwrap().as_ref().and_then(|m| m.get(old)).filter(|e| e.1.elapsed() < std::time::Duration::from_secs(10)).cloned() {
         return Some(n);
     }
     let Some((srv, path)) = ORIGIN.lock().unwrap().as_ref().and_then(|m| m.get(old)).cloned() else {
@@ -974,7 +977,7 @@ pub fn refresh_url(old: &str) -> Option<String> {
         }
         for o in &olds {
             if let Some(n) = news.iter().find(|n| same(o, n)) {
-                rm.insert(o.clone(), n.to_string());
+                rm.insert(o.clone(), (n.to_string(), std::time::Instant::now()));
                 crate::cur_renew(o, n);
             }
         }
@@ -986,7 +989,7 @@ pub fn refresh_url(old: &str) -> Option<String> {
         crate::l!("adresses neuves : IP publique changée ({:?} → {:?})", param(old, "ip"), param(n, "ip"));
         IP_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    let nu = RENEWED.lock().unwrap().as_ref().and_then(|m| m.get(old)).cloned();
+    let nu = RENEWED.lock().unwrap().as_ref().and_then(|m| m.get(old)).map(|e| e.0.clone());
     if nu.is_none() {
         crate::l!("adresses neuves : autre fichier pour l'itag {:?}", param(old, "itag"));
         crate::want_recover(old, "fichier changé chez YouTube");
