@@ -1,7 +1,7 @@
-# Graph Report - ultimate-tube  (2026-12-16)
+# Graph Report - ultimate-tube  (2026-12-25)
 
 ## Corpus Check
-- 90 files · ~252,976 words
+- 90 files · ~253,018 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 17 file(s) not represented in the graph (top: (none) 5, .conf 4, .xml 3)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a421b84a`
+- Built from commit: `88d8215a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -421,16 +421,16 @@ Nodes (8): codeowners, config_flow, documentation, domain, iot_class, name, requ
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Gl` connect `Gl` to `.load`, `c_int`, `Rgba`, `ui_yt.rs`, `.glyph`, `c_uint`, `UI : miniatures et abonnements`, `gl.rs`, `St`, `St`, `.draw_panel`, `.draw_picker`, `.pref`, `.push`, `.quad2`, `.key_play`?**
-  _High betweenness centrality (0.065) - this node is a cross-community bridge._
+- **Why does `Ev` connect `Démarrage et événements TV` to `Cfg`, `Pont JNI Android`, `Rgba`, `ui_yt.rs`, `UI : miniatures et abonnements`, `boot`, `Gl`, `Mutex`, `.draw_panel`, `http`, `ultimate-smart-tube/src/cast.rs`?**
+  _High betweenness centrality (0.071) - this node is a cross-community bridge._
 - **Are the 8 inferred relationships involving `Ev` (e.g. with `Res` and `Chan`) actually correct?**
   _`Ev` has 8 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Admin`, `Avatar`, `Cast` to the rest of the system?**
   _101 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Icônes Material` be split into smaller, more focused modules?**
   _Cohesion score 0.020833333333333332 - nodes in this community are weakly interconnected._
-- **Why does `Ev` connect `Démarrage et événements TV` to `Cfg`, `Pont JNI Android`, `Rgba`, `ui_yt.rs`, `UI : miniatures et abonnements`, `boot`, `Gl`, `Mutex`, `.draw_panel`, `http`, `ultimate-smart-tube/src/cast.rs`?**
-  _High betweenness centrality (0.063) - this node is a cross-community bridge._
+- **Why does `Gl` connect `Gl` to `.load`, `c_int`, `Rgba`, `ui_yt.rs`, `.glyph`, `c_uint`, `UI : miniatures et abonnements`, `gl.rs`, `St`, `St`, `.draw_panel`, `.draw_picker`, `.pref`, `.push`, `.quad2`, `.key_play`?**
+  _High betweenness centrality (0.062) - this node is a cross-community bridge._
 - **Are the 61 inferred relationships involving `Cfg` (e.g. with `act()` and `admin_req()`) actually correct?**
   _`Cfg` has 61 INFERRED edges - model-reasoned connections that need verification._
 - **Should `history.rs` be split into smaller, more focused modules?**

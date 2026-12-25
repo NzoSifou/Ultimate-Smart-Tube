@@ -299,13 +299,20 @@ pub fn suspect() {
 }
 
 /// Les adresses servent-elles au-delà du premier Mo ? (une session refusée n'a que ~1 Mo par fichier)
+/// Vidéo ET son vérifiés (en parallèle) : le son peut être refusé seul (son coupé, image qui continue).
 fn far_ok(p: &Player) -> bool {
-    let Some(f) = p.fmts.iter().filter(|f| f.clen > 3 << 20).max_by_key(|f| f.clen) else { return true };
-    let off = (f.clen / 2).min(8 << 20);
-    match agent().get(&f.url).header("User-Agent", VUA).header("Range", &format!("bytes={off}-{}", off + 1023)).call() {
-        Ok(r) => r.status().as_u16() != 403,
-        Err(_) => true,
-    }
+    let big = |audio: bool| p.fmts.iter().filter(|f| f.mime.starts_with("audio") == audio && f.clen > 3 << 20).max_by_key(|f| f.clen);
+    let ok = |f: &Fmt| {
+        let off = (f.clen / 2).min(8 << 20);
+        match agent().get(&f.url).header("User-Agent", VUA).header("Range", &format!("bytes={off}-{}", off + 1023)).call() {
+            Ok(r) => r.status().as_u16() != 403,
+            Err(_) => true,
+        }
+    };
+    std::thread::scope(|sc| {
+        let a = big(true).map(|f| sc.spawn(move || ok(f)));
+        big(false).is_none_or(|f| ok(f)) && a.is_none_or(|h| h.join().unwrap_or(true))
+    })
 }
 
 /// Capacités de l'appareil, transmises par la TV.
