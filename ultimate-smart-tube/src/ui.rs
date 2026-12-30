@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "ui_yt.rs"]
 mod yt;
+#[path = "ui_look.rs"]
+mod look;
 pub use yt::set_hw;
 use crate::ic;
 
@@ -1507,6 +1509,8 @@ struct St {
     /// la carte devient un encart avec « Annuler » (comme l'appli TV)
     hidden: HashMap<String, (usize, String)>,
     sbp: (usize, usize, u8, usize),
+    /// Paramètres › Affichage : couleurs (barre, cadre), boutons du lecteur, sélecteur de couleur
+    look: look::Look,
     /// page « Vidéo entière » : ligne (0 étiquette, puis les rubriques), colonne (catégorie)
     sbvp: (usize, usize),
     /// Paramètres › Système › Administration du serveur
@@ -3182,6 +3186,7 @@ impl St {
         if !(self.tab == 4 && (self.chan_tab_ret.is_some() || self.lib_sub() || self.lstack.last().is_some_and(|p| p.b.starts_with("VL")))) && !(self.tab == 1 && !self.sub_q.is_empty()) {
             self.draw_rail(gl);
         }
+        self.draw_deco(gl);
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
         self.draw_menu(gl);
@@ -3462,7 +3467,9 @@ impl St {
             }
             let f = if at_live { 1.0 } else { (1.0 - lag as f32 / (edge - lo).max(1) as f32).clamp(0.0, 1.0) };
             gl.rrect(96.0, 710.0, 1728.0, 8.0, 4.0, [1.0, 1.0, 1.0, 0.35]);
-            gl.rrect(96.0, 710.0, (1728.0 * f).max(8.0), 8.0, 4.0, self.bar_color(fbar));
+            let lw = (1728.0 * f).max(8.0);
+            let gb = if self.bar_full() { [96.0, 710.0, 1728.0, 8.0] } else { [96.0, 710.0, lw, 8.0] };
+            gl.paint_rrect(96.0, 710.0, lw, 8.0, 4.0, 0.0, &self.bar_paint(fbar), gb);
             if fbar {
                 gl.circle(96.0 + 1728.0 * f, 714.0, 12.0, WHITE);
             }
@@ -3496,9 +3503,31 @@ impl St {
                     None => hms(pos),
                 };
                 gl.text(&lbl, 96.0, 685.0, 22, 1, TC, 1400.0);
-                let d = hms(p.dur);
+                // à droite : durée totale, temps restant ou les deux (réglage), et durée sans les passages
+                // SponsorBlock affichés sur la barre, entre parenthèses
+                let left = (p.dur - pos).max(0);
+                let mut d = match self.pref("time_r") {
+                    "left" => format!("-{}", hms(left)),
+                    "both" => format!("-{} / {}", hms(left), hms(p.dur)),
+                    _ => hms(p.dur),
+                };
+                if self.pref("time_sb") == "1" {
+                    let mut seg: Vec<(i64, i64)> = self.skips.iter().filter(|g| g.2 != "poi_highlight" && self.skip_on(&g.2) && g.1 > g.0).map(|g| (g.0.max(0), g.1.min(p.dur))).collect();
+                    seg.sort();
+                    let (mut cut, mut end) = (0i64, i64::MIN);
+                    for (a, b) in seg {
+                        let a = a.max(end);
+                        if b > a {
+                            cut += b - a;
+                        }
+                        end = end.max(b);
+                    }
+                    if cut > 0 {
+                        d = format!("{d} ({} sans passages)", hms(p.dur - cut));
+                    }
+                }
                 let dw = gl.measure(&d, 22, 1);
-                gl.text(&d, 1824.0 - dw, 685.0, 22, 1, DC, 300.0);
+                gl.text(&d, 1824.0 - dw, 685.0, 22, 1, DC, 700.0);
             }
             // barre de 8 px coupée aux chapitres (6 px de vide juste avant chaque chapitre, comme YouTube) ;
             // sélectionnée (avance rapide) : partie lue en couleur + curseur blanc
@@ -3542,7 +3571,10 @@ impl St {
                 }
             }
             let mut x0 = 96.0f32;
-            let bc = self.bar_color(fbar);
+            // partie lue : couleur unie ou dégradé, étalé sur toute la barre (la lecture le dévoile) ou sur la
+            // seule partie lue
+            let bp = self.bar_paint(fbar);
+            let full = self.bar_full();
             for (i, c) in cuts.iter().enumerate() {
                 let last = i + 1 == cuts.len();
                 let x1 = if last { 1824.0 } else { c - 6.0 };
@@ -3560,7 +3592,8 @@ impl St {
                         gl.rrect(x0, by, x1 - x0, bh, rr(x1 - x0, bh), [1.0, 1.0, 1.0, 0.35]);
                         if fx > x0 {
                             let w = (fx.min(x1) - x0).max(6.0);
-                            gl.rrect(x0, by, w, bh, rr(w, bh), bc);
+                            let gb = if full { [96.0, by, 1728.0, bh] } else { [96.0, by, (fx - 96.0).max(6.0), bh] };
+                            gl.paint_rrect(x0, by, w, bh, rr(w, bh), 0.0, &bp, gb);
                         }
                     }
                 }
@@ -3662,6 +3695,11 @@ impl St {
             "yellow" => [1.0, 0.85, 0.2, 1.0],
             _ => FOC,
         };
+        // cadre des cartes : couleur unie, dégradé ou une couleur par côté (anciens réglages repris)
+        gl.frame = self.paint("frame");
+        if let crate::paint::Paint::Solid(c) = gl.frame {
+            gl.accent = c;
+        }
         if self.sed.as_ref().is_some_and(|e| e.onb) {
             return self.draw_onb(gl);
         }
@@ -3981,6 +4019,7 @@ fn new_st(c: Cfg) -> St {
         sb_muted: false,
         hidden: HashMap::new(),
         sbp: (0, 0, 0, 0),
+        look: Default::default(),
         sbvp: (0, 0),
         adm: Default::default(),
         syncing: false,
@@ -4211,7 +4250,10 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     // pas dans les Paramètres (onglet 5), la page de mise à jour (6) ni l'écran de liaison :
                     // leurs rangées cachées garderaient une carte vidéo « en focus »
                     if st.playing.is_none() && !st.rail && st.menu.is_none() && !(st.tab == 1 && st.sin) && !matches!(st.tab, 5 | 6) && !st.link_scr && st.confirm.is_none() {
-                        if let Some(it) = st.cur().cloned().filter(|x| x.id.len() == 11) {
+                        // la carte doit être celle qui est vraiment sélectionnée à l'écran (dans tous les écrans :
+                        // recherche, chaîne, Bibliothèque…) : pas quand la sélection est sur un bouton, le clavier…
+                        let drawn = st.foc_card.borrow().as_ref().map(|f| f.0.clone());
+                        if let Some(it) = drawn.filter(|d| d.len() == 11).and_then(|d| st.rows().iter().flat_map(|r| r.items.iter()).find(|x| x.id == d).cloned()) {
                             let short = it.short || it.badges.contains("REEL");
                             st.open_menu(&it.id, &it.title, &it.ch, short);
                             dirty = true;

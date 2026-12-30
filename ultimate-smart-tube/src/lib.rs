@@ -10,6 +10,7 @@ mod jv;
 mod mp4;
 mod key;
 mod net;
+mod paint;
 mod play;
 mod stretch;
 mod ui;

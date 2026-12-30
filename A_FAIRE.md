@@ -257,6 +257,19 @@ sections.
   Ajouté : journal de l'appli gardé sur disque (/sdcard/Android/data/fr.nzosifou.ultimatesmarttube/files/ut.log,
   puis ut.1.log), avec relevé « santé » toutes les 30 s (mémoire libre, swap, mémoire de l'appli, fils).
   Au prochain gel : lire ce fichier avant tout.
+  **Récidive évitée de justesse le 27 déc. (18 h 08-18 h 10, ut.log + logcat lus)** : la TV sortait de veille (18 h 08 min 25 s).
+  Au réveil, Android a tué 12 applis d'un coup (manque de mémoire) et a repris pendant 2 min 13 s la compilation de fond
+  d'une appli (dex2oat, commencée à 5 h, 4 fils). Tout était ~10 fois plus lent : décodeur d'aperçu prêt en 1,3-1,9 s
+  (0,14 s d'habitude), décodeur 4K en 2,1 s (0,16 s), affichage de l'interface bloqué jusqu'à 1,2 s.
+  Dans les 45 s qui ont suivi, aperçus puis CLcJbm94sTE en 4K60 (première 4K60 du journal), puis 51LMsV5TdHg en 4K30.
+  Au lancement de 51LMsV5TdHg, la réserve de mémoire vidéo était pleine (« mma_alloc failed ») : les images 4K de
+  12 Mo ont été prises dans la RAM ordinaire.
+  L'appli seule était correcte (300-350 Mo, TV libre ~700 Mo) ; la charge de 62 est normale sur cette TV (fils du pilote MStar).
+  Le 25 déc. c'était de la 4K30 : la 4K60 n'est donc pas seule en cause.
+  Correctif proposé — REFUSÉ pour l'instant (30 déc. : 2 cas seulement, plus revu depuis ; à développer si ça revient souvent) :
+  (1) après une sortie de veille, plafonner à 1080p pendant ~3 min (détecté par l'écart entre l'horloge avec veille et l'horloge sans veille) ;
+  (2) pendant une lecture > 1080p, si l'interface bloque plusieurs fois > 250 ms en 10 s, ou si le décodeur met plus de 1 s
+  à démarrer, relancer en 1080p à la même position (même mécanisme que DecFail / hires_off 15 min).
 - [ ] **Son perdu puis écran noir et retour de 1-2 s toutes les 10 s (25 déc.) — À VALIDER** : le son refusé (403) dès
   le début ; à chaque « 403 à répétition », l'appli reprenait une adresse renouvelée gardée en mémoire (déjà morte)
   sans redemander au serveur → flux du son abandonné → relance à la position −1,6 s → même chose (boucle), puis plus
@@ -1668,3 +1681,24 @@ rangée), vitesse par chaîne, horloge, avance rapide / rangée des chapitres / 
 - [x] Miniatures de chapitres : recadrées au centre en 336×188 par le serveur (certaines sont en 4:3 avec bandes
   noires). Pas reproduit sur la vidéo de test (déjà sans bandes) : à vérifier sur la vidéo où c'était visible.
 
+## Personnalisation et correctifs du 30 déc. — À VALIDER
+- [ ] **Menu de l'appui long sur OK dans tous les écrans** : il s'ouvrait dans la recherche et sur les pages de chaîne,
+  mais n'y était pas dessiné (invisible, il prenait les touches). Il s'ouvre maintenant sur la carte vraiment
+  sélectionnée, dans tous les écrans : recherche, chaîne, Bibliothèque (historique, à regarder plus tard, playlists,
+  y compris la liste d'une playlist), abonnements.
+- [ ] **Vidéos sous les commandes du lecteur** : droite sur la 3e vidéo d'une ligne → 1re vidéo de la ligne suivante.
+- [ ] **Couleurs de la barre de lecture** (Paramètres › Affichage) : comme YouTube (couleur inactive / active) ou
+  couleur unique. Chaque couleur peut être unie ou en dégradé (autant de couleurs que voulu, répartition avec
+  poignées et « 30 % | 70 % » sur chaque part, angle par pas de 15°, dégradés prêts). Le dégradé s'étale sur toute la
+  barre (la lecture le dévoile) ou sur la seule partie lue.
+- [ ] **Sélecteur de couleur** commun : couleurs prêtes, teinte, saturation, luminosité, rouge, vert, bleu, code
+  hexadécimal (saisie aux chiffres de la télécommande ou haut / bas). Aussi pour les couleurs SponsorBlock.
+- [ ] **Cadre des cartes** : couleur unie, dégradé ou une couleur par côté (remplace « Couleur d'accent », repris).
+- [ ] **Décorations festives** autour de la carte sélectionnée : Noël du 1er au 25 déc., Nouvel An les 31 déc. et
+  1er janv. ; réglage pour les désactiver ou forcer une fête (aperçu).
+- [ ] **Temps à droite de la barre** : durée totale, temps restant, ou les deux ; option « (durée sans passages) »
+  qui retire les passages SponsorBlock affichés sur la barre.
+- [ ] **Boutons du lecteur** : chaque bouton (sauf lecture / pause) peut être masqué ; les autres se resserrent.
+- [ ] **Packs d'icônes au choix** (YouTube / Material actuel, Fluent, Phosphor, Tabler, Lucide…) : PAS FAIT,
+  il faut télécharger les polices d'icônes (permission demandée). Cupertino (SF Symbols) interdit hors appareils
+  Apple : remplacé par un pack de style iOS sous licence libre (Ionicons ou Phosphor).

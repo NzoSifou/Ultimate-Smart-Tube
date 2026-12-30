@@ -252,9 +252,9 @@
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/gl.rs": {
-    "mtime": 1796238472.0181303,
-    "seen": 1796238511.0666811,
-    "ast_hash": "9ebbd2b3940d491498cc45fba60cc168",
+    "mtime": 1798632546.103745,
+    "seen": 1798632712.244256,
+    "ast_hash": "8d08946211c997a068b801fac2e40304",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/ic.rs": {
@@ -270,9 +270,9 @@
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/lib.rs": {
-    "mtime": 1797283755.4846125,
-    "seen": 1797283822.263698,
-    "ast_hash": "6588ae42bbb1cc6ac2785b16ea679bc3",
+    "mtime": 1798632546.104742,
+    "seen": 1798632712.244256,
+    "ast_hash": "b868ee8e8977072f2cb6cdddb9c4cfae",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/mp4.rs": {
@@ -300,15 +300,15 @@
     "semantic_hash": "c2100b09049ec570387d43f3cb281139"
   },
   "ultimate-smart-tube/src/ui.rs": {
-    "mtime": 1797382160.4361982,
-    "seen": 1797382276.5860147,
-    "ast_hash": "77a66b778387fed68795d12fa682b909",
+    "mtime": 1798632546.1027422,
+    "seen": 1798632712.244256,
+    "ast_hash": "7a694d59534a6b09138be5e041da7c73",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/ui_yt.rs": {
-    "mtime": 1797382149.668855,
-    "seen": 1797382276.5860147,
-    "ast_hash": "4cf9140745a341585160a23dbb3fb29b",
+    "mtime": 1798632546.0982285,
+    "seen": 1798632712.244256,
+    "ast_hash": "35d2d5e8bdfd176e3a55aefde6247db2",
     "semantic_hash": ""
   },
   "ultimate-smart-tube/src/webm.rs": {
@@ -396,9 +396,9 @@
     "semantic_hash": "75486bdd6fca484f22e2cf14bb9da44b"
   },
   "A_FAIRE.md": {
-    "mtime": 1798223910.0549192,
-    "seen": 1798223917.6865456,
-    "ast_hash": "98b9eaacdd9789abf2960d261e6c6fb4",
+    "mtime": 1798632697.3942187,
+    "seen": 1798632712.244256,
+    "ast_hash": "090dff8dc5e0c76a7979745d151b5c6c",
     "semantic_hash": ""
   },
   "CLAUDE.md": {
@@ -639,6 +639,18 @@
     "mtime": 1796839682.3710444,
     "seen": 1796839739.1805158,
     "ast_hash": "20ebbaf18e22f38c49d55f1ca216af7e",
+    "semantic_hash": ""
+  },
+  "ultimate-smart-tube/src/paint.rs": {
+    "mtime": 1798632546.0992298,
+    "seen": 1798632712.244256,
+    "ast_hash": "ea48dcca71fb95e00934a8224d6540c0",
+    "semantic_hash": ""
+  },
+  "ultimate-smart-tube/src/ui_look.rs": {
+    "mtime": 1798632546.091643,
+    "seen": 1798632712.244256,
+    "ast_hash": "e3b3b04da3d28a26d922ace7e909d8b2",
     "semantic_hash": ""
   }
 }

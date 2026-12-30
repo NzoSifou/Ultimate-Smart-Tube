@@ -67,7 +67,7 @@ const FS: &str = "#version 300 es
 precision highp float; uniform sampler2D x; uniform int m; in vec2 vt; in vec4 vc; in vec4 vq; in vec2 vr; out vec4 o;
 float msk(){ if(vr.x<=0.0 && vr.y<=0.0) return 1.0; vec2 h=vq.zw*0.5; vec2 d=abs(vq.xy-h)-h+vr.x;
  float e=length(max(d,0.0))+min(max(d.x,d.y),0.0)-vr.x; float a=clamp(0.5-e,0.0,1.0); if(vr.y>0.0) a*=clamp(e+vr.y+0.5,0.0,1.0); return a; }
-void main(){ float k=msk(); if(m==0) o=vc*k; else if(m==1) o=vec4(texture(x,vt).rgb,1.0)*vc.a*k; else if(m==3) o=texture(x,vt)*vc.a*k; else o=vc*texture(x,vt).r; }";
+void main(){ float k=msk(); if(m==0) o=vc*k; else if(m==4) o=texture(x,vec2(clamp(vt.x,0.0,1.0),0.5))*vc.a*k; else if(m==5) o=texture(x,vec2(fract(atan(vt.x,-vt.y)/6.2831853),0.5))*vc.a*k; else if(m==1) o=vec4(texture(x,vt).rgb,1.0)*vc.a*k; else if(m==3) o=texture(x,vt)*vc.a*k; else o=vc*texture(x,vt).r; }";
 
 pub type Rgba = [f32; 4];
 
@@ -92,6 +92,10 @@ struct Glyph {
 pub struct Gl {
     /// couleur du cadre de sélection (réglage « Couleur d'accent »)
     pub accent: [f32; 4],
+    /// cadre de sélection des cartes : couleur unie, dégradé ou une couleur par côté (réglage « Cadre des cartes »)
+    pub frame: crate::paint::Paint,
+    /// textures des dégradés déjà préparés (réglage → texture)
+    grads: HashMap<String, c_uint>,
     dpy: P,
     cfg: P,
     ctx: P,
@@ -261,6 +265,8 @@ impl Gl {
             glTexImage2D(0x0DE1, 0, 0x8229, AT, AT, 0, 0x1903, 0x1401, null_mut());
             let mut g = Gl {
                 accent: [0.945, 0.945, 0.945, 1.0],
+                frame: crate::paint::Paint::Solid([0.945, 0.945, 0.945, 1.0]),
+                grads: HashMap::new(),
                 dpy,
                 cfg,
                 ctx,
@@ -452,9 +458,75 @@ impl Gl {
     }
 
     pub fn ring(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, t: f32, c: Rgba) {
-        // cadre de sélection (9 px, blanc) : couleur d'accent choisie dans les réglages
-        let c = if t == 9.0 && c[3] >= 0.99 && c[0].min(c[1]).min(c[2]) >= 0.9 { self.accent } else { c };
+        // cadre de sélection (9 px, blanc) : couleurs choisies dans les réglages (unie, dégradé, une par côté)
+        if t == 9.0 && c[3] >= 0.99 && c[0].min(c[1]).min(c[2]) >= 0.9 {
+            if !matches!(self.frame, crate::paint::Paint::Solid(_)) {
+                let p = self.frame.clone();
+                return self.paint_rrect(x, y, w, h, rad, t, &p, [x, y, w, h]);
+            }
+            let c = self.accent;
+            return self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, t);
+        }
         self.quad2(0, 0, x, y, w, h, [0.0; 4], c, c, rad, t);
+    }
+
+    /// Texture d'un dégradé (préparée une fois ; au-delà de 48, toutes refaites à la demande).
+    fn grad_tex(&mut self, p: &crate::paint::Paint) -> c_uint {
+        let k = p.to_str();
+        if let Some(t) = self.grads.get(&k) {
+            return *t;
+        }
+        if self.grads.len() >= 48 {
+            for (_, t) in self.grads.drain() {
+                unsafe { glDeleteTextures(1, &t) };
+            }
+        }
+        let t = self.tex_rgba(256, 1, &p.bytes());
+        self.grads.insert(k, t);
+        t
+    }
+
+    /// Rectangle arrondi (ou contour d'épaisseur `stroke`) peint : couleur unie, dégradé dont l'étendue est le
+    /// rectangle `gb` (x, y, l, h : la barre entière quand on n'en dessine qu'un morceau), ou une couleur par côté
+    /// autour du centre de `gb`.
+    pub fn paint_rrect(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, stroke: f32, p: &crate::paint::Paint, gb: [f32; 4]) {
+        use crate::paint::Paint;
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let (mode, uv): (i32, Box<dyn Fn(f32, f32) -> (f32, f32)>) = match p {
+            Paint::Solid(c) => return self.quad2(0, 0, x, y, w, h, [0.0; 4], *c, *c, rad, stroke),
+            Paint::Lin { angle, .. } => {
+                let a = angle.to_radians();
+                let (dx, dy) = (a.sin(), -a.cos());
+                let (cx, cy) = (gb[0] + gb[2] / 2.0, gb[1] + gb[3] / 2.0);
+                let e = (dx.abs() * gb[2] / 2.0 + dy.abs() * gb[3] / 2.0).max(0.5);
+                (4, Box::new(move |px, py| (0.5 + ((px - cx) * dx + (py - cy) * dy) / (2.0 * e), 0.0)))
+            }
+            Paint::Sides(_) => {
+                let (cx, cy) = (gb[0] + gb[2] / 2.0, gb[1] + gb[3] / 2.0);
+                // coins vers les diagonales du rectangle : écart normalisé (un côté = un quart du tour)
+                let (hw, hh) = ((gb[2] / 2.0).max(1.0), (gb[3] / 2.0).max(1.0));
+                (5, Box::new(move |px, py| ((px - cx) / hw, (py - cy) / hh)))
+            }
+        };
+        let tex = self.grad_tex(p);
+        let c = pm([1.0; 4], self.alpha);
+        let st = (self.verts.len() / VF) as i32;
+        let (x0, y0) = (x + self.ox, y + self.oy);
+        let (x1, y1) = (x0 + w, y0 + h);
+        for (px, py, lx, ly, ax, ay) in [
+            (x0, y0, 0.0, 0.0, x, y),
+            (x1, y0, w, 0.0, x + w, y),
+            (x0, y1, 0.0, h, x, y + h),
+            (x1, y0, w, 0.0, x + w, y),
+            (x1, y1, w, h, x + w, y + h),
+            (x0, y1, 0.0, h, x, y + h),
+        ] {
+            let (u, v) = uv(ax, ay);
+            self.verts.extend_from_slice(&[px, py, u, v, c[0], c[1], c[2], c[3], lx, ly, w, h, rad, stroke]);
+        }
+        self.call(mode, tex, st, 6);
     }
 
     /// Découpe arrondie : la zone devient transparente (aperçu vidéo sous l'interface).

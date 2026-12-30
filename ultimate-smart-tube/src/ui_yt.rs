@@ -89,6 +89,21 @@ pub const B_CC: usize = 11;
 pub const B_SET: usize = 12;
 /// mode audio seul (musiques et podcasts seulement), après Paramètres
 pub const B_AUDIO: usize = 13;
+/// Boutons du lecteur qu'on peut masquer (Paramètres › Affichage › Boutons du lecteur) : (bouton, clé, nom, icône).
+pub const BTN_KEYS: [(usize, &str, &str, u32); 12] = [
+    (B_CHAN, "chan", "Chaîne", crate::ic::ACCOUNT_CIRCLE),
+    (B_DESC, "desc", "Description", crate::ic::INFO),
+    (B_SUB, "sub", "S'abonner", crate::ic::NOTIFICATIONS),
+    (B_PREV, "prev", "Vidéo précédente", crate::ic::SKIP_PREVIOUS),
+    (B_NEXT, "next", "Vidéo suivante", crate::ic::SKIP_NEXT),
+    (B_LIKE, "like", "J'aime", crate::ic::THUMB_UP),
+    (B_DISLIKE, "dislike", "Je n'aime pas", crate::ic::THUMB_DOWN),
+    (B_COMM, "comm", "Commentaires et chat", crate::ic::CHAT),
+    (B_SAVE, "save", "Enregistrer", crate::ic::BOOKMARK),
+    (B_CC, "cc", "Sous-titres", crate::ic::CLOSED_CAPTION),
+    (B_SET, "set", "Paramètres", crate::ic::SETTINGS),
+    (B_AUDIO, "audio", "Mode audio seul", crate::ic::MUSIC_NOTE),
+];
 
 #[derive(Clone, Default)]
 pub struct VInfo {
@@ -1218,7 +1233,7 @@ fn scope_local(s: &str) -> bool {
 /// Nom d'une entrée des Paramètres.
 fn set_title(e: &SetE) -> &'static str {
     match e {
-        SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => title,
+        SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } | SetE::Look { title, .. } => title,
         SetE::Sponsor => "Passages",
         SetE::Sections => "Sections du menu",
         SetE::Admin => "Administration du serveur",
@@ -1235,7 +1250,7 @@ fn set_find(q: &str) -> Vec<usize> {
         return vec![];
     }
     let desc = |e: &SetE| match e {
-        SetE::Choice { desc, .. } | SetE::Info { desc, .. } | SetE::Action { desc, .. } => *desc,
+        SetE::Choice { desc, .. } | SetE::Info { desc, .. } | SetE::Action { desc, .. } | SetE::Look { desc, .. } => *desc,
         SetE::Sponsor | SetE::SbFull => "SponsorBlock",
         _ => "",
     };
@@ -1466,6 +1481,9 @@ const PREF_DEF: &[(&str, &str)] = &[
     ("exit2", "0"),
     ("kbd", "def"),
     ("barcolor", "yt"),
+    ("deco", "auto"),
+    ("time_r", "total"),
+    ("time_sb", "0"),
     ("preview", "1"),
     ("pv_sound", "1"),
     ("hist", "1"),
@@ -1675,20 +1693,6 @@ pub fn web_status(c: &super::Cfg, code: &str) {
 /// Return YouTube Dislike activé (lu par le fil qui charge la fiche de la vidéo).
 static RYD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Couleurs de la barre de lecture (partie lue).
-const BAR_OPTS: &[(&str, &str)] = &[
-    ("Comme YouTube", "yt"),
-    ("Rouge", "red"),
-    ("Vert", "green"),
-    ("Bleu", "blue"),
-    ("Violet", "purple"),
-    ("Rose", "pink"),
-    ("Orange", "orange"),
-    ("Jaune", "yellow"),
-    ("Cyan", "cyan"),
-    ("Blanc", "white"),
-];
-
 fn bar_rgba(v: &str) -> Rgba {
     match v {
         "red" => [1.0, 0.0, 0.2, 1.0],
@@ -1783,6 +1787,8 @@ enum SetE {
     Block,
     /// SponsorBlock, vidéo entière : par catégorie, étiquette et rubriques où ces vidéos sont masquées
     SbFull,
+    /// page de personnalisation (ui_look.rs) : 1 barre de lecture, 2 cadre des cartes, 3 boutons du lecteur
+    Look { id: u8, title: &'static str, desc: &'static str, icon: u32 },
 }
 
 /// Minuscules sans accents (comparaisons de la liste noire).
@@ -2058,11 +2064,15 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
     SetE::Choice { key: "c_meta", title: "Vues et date sur les cartes", desc: "Ligne sous le nom de la chaîne", icon: ic::HISTORY, opts: &[("Vues et date", "all"), ("Vues seulement", "views"), ("Date seulement", "date"), ("Masquées", "none")] },
     SetE::Choice { key: "saver", title: "Économiseur d'écran", desc: "Sans rien toucher (hors lecture) : les vidéos recommandées défilent en grand ; une touche pour revenir", icon: ic::BEDTIME, opts: &[("Désactivé", "0"), ("Après 2 min", "2"), ("Après 5 min", "5"), ("Après 10 min", "10")] },
-    SetE::Choice { key: "accent", title: "Couleur d'accent", desc: "Cadre de sélection des cartes", icon: ic::PALETTE, opts: &[("Blanc", "0"), ("Rouge", "red"), ("Bleu", "blue"), ("Vert", "green"), ("Violet", "purple"), ("Orange", "orange"), ("Jaune", "yellow")] },
+    SetE::Look { id: 2, title: "Cadre des cartes", desc: "Cadre de la vidéo sélectionnée : couleur unie, dégradé ou une couleur par côté", icon: ic::PALETTE },
+    SetE::Choice { key: "deco", title: "Décorations festives", desc: "Autour de la vidéo sélectionnée : guirlande, sapin et sucre d'orge du 1er au 25 décembre ; guirlande dorée, champagne et confettis le 31 décembre et le 1er janvier", icon: ic::PALETTE, opts: &[("Selon la date", "auto"), ("Désactivées", "0"), ("Toujours Noël", "xmas"), ("Toujours Nouvel An", "ny")] },
     SetE::Choice { key: "density", title: "Cartes par rangée", desc: "Taille des cartes de l'accueil et des abonnements", icon: ic::VIEW_LIST, opts: &[("Comme YouTube", "0"), ("2 par rangée", "2"), ("3 par rangée", "3"), ("4 par rangée", "4")] },
     SetE::Choice { key: "card_text", title: "Taille du texte des cartes", desc: "Titre, chaîne et vues sous les miniatures", icon: ic::TUNE, opts: &[("Petite", "s"), ("Normale", "0"), ("Grande", "l")] },
     SetE::Choice { key: "thumb_q", title: "Qualité des miniatures", desc: "Auto : selon le débit de la connexion. Plus nettes (plus lourdes) ou plus légères (plus rapides)", icon: ic::HD, opts: &[("Auto", "0"), ("Légère", "light"), ("Normale", "normal"), ("Nette", "sharp")] },
-    SetE::Choice { key: "barcolor", title: "Couleur de la barre de lecture", desc: "Partie déjà lue de la barre. YouTube : blanche, rouge quand la barre est sélectionnée", icon: ic::PALETTE, opts: BAR_OPTS },
+    SetE::Look { id: 1, title: "Couleurs de la barre de lecture", desc: "Partie déjà lue de la barre : comme YouTube (inactive / active) ou une seule couleur, unie ou en dégradé", icon: ic::PALETTE },
+    SetE::Choice { key: "time_r", title: "Temps à droite de la barre", desc: "Durée totale de la vidéo, temps restant, ou les deux", icon: ic::SCHEDULE, opts: &[("Durée totale", "total"), ("Temps restant", "left"), ("Restant / durée totale", "both")] },
+    SetE::Choice { key: "time_sb", title: "Durée sans les passages SponsorBlock", desc: "Entre parenthèses après le temps : la durée de la vidéo sans les passages affichés sur la barre", icon: ic::SKIP_NEXT, opts: &[("Masquée", "0"), ("Affichée", "1")] },
+    SetE::Look { id: 3, title: "Boutons du lecteur", desc: "Afficher ou masquer chaque bouton sous la barre de lecture (chaîne, description, sous-titres…)", icon: ic::SMART_DISPLAY },
     SetE::Choice { key: "clock", title: "Horloge", desc: "L'heure en haut à droite de l'écran", icon: ic::SCHEDULE, opts: &[("Masquée", "0"), ("Sur les pages", "1"), ("Pages et commandes du lecteur", "2"), ("Pages et lecteur en permanence", "3"), ("Lecteur en permanence seulement", "4")] },
     SetE::Cat { name: "Contenus", icon: ic::TUNE, desc: "Vidéos masquées, titres et miniatures DeArrow, « Je n'aime pas »" },
     SetE::Choice { key: "f_shorts", title: "Masquer les Shorts", desc: "Plus de Shorts dans l'accueil, les abonnements et la recherche (la section Shorts reste)", icon: ic::VISIBILITY_OFF, opts: &[("Non", "0"), ("Oui", "1")] },
@@ -3061,6 +3071,8 @@ impl St {
                 20 if r + 1 < rows => self.sg = Some((r + 1, c.min(n - (r + 1) * 3 - 1))),
                 21 if c > 0 => self.sg = Some((r, c - 1)),
                 22 if c < 2 && r * 3 + c + 1 < n => self.sg = Some((r, c + 1)),
+                // droite au bout de la ligne : première vidéo de la ligne suivante (comme la grille des Abonnements)
+                22 if c == 2 && (r + 1) * 3 < n => self.sg = Some((r + 1, 0)),
                 23 | 66 | 96 => {
                     if let Some(id) = self.sugg.get(r * 3 + c).map(|x| x.id.clone()) {
                         self.play_next(id);
@@ -3173,11 +3185,17 @@ impl St {
                 self.scrub(if k == 21 { -1 } else { 1 });
             }
             21 | 22 => {
-                let last = if self.av_kind().0 || self.av_kind().1 { B_AUDIO } else { B_SET };
-                self.ov_focus = if k == 21 { (self.ov_focus - 1).max(1) } else { (self.ov_focus + 1).min(last) };
-                // vidéo de sa propre chaîne : pas de bouton S'abonner
-                if self.ov_focus == B_SUB && self.info.as_ref().is_some_and(|i| i.own) {
-                    self.ov_focus = if k == 21 { B_DESC } else { B_SUB + 1 };
+                // bouton voisin affiché (masqués dans les réglages, S'abonner sur sa propre chaîne, audio seul)
+                let mut f = self.ov_focus;
+                loop {
+                    f = if k == 21 { f.wrapping_sub(1) } else { f + 1 };
+                    if !(1..=B_AUDIO).contains(&f) {
+                        break;
+                    }
+                    if self.btn_on(f) {
+                        self.ov_focus = f;
+                        break;
+                    }
                 }
             }
             23 | 66 | 96 => match self.ov_focus {
@@ -3331,6 +3349,22 @@ impl St {
     /// Rangée de boutons du lecteur, mesurée sur l'appli YouTube TV (1920×1080) :
     /// avatar 54 px dans un cercle de 72, pastilles de 72 px de haut, lecture r=48 au centre,
     /// actions groupées dans des pastilles de verre (cases de 72 px) alignées à droite sur 1824.
+    /// Bouton du lecteur affiché : pas masqué dans les réglages, S'abonner hors de sa propre chaîne, mode audio seul
+    /// pour une musique ou un podcast seulement.
+    pub(super) fn btn_on(&self, b: usize) -> bool {
+        if b == PLAY {
+            return true;
+        }
+        if b == B_SUB && self.info.as_ref().is_some_and(|i| i.own) {
+            return false;
+        }
+        if b == B_AUDIO && !(self.av_kind().0 || self.av_kind().1) {
+            return false;
+        }
+        let Some(k) = BTN_KEYS.iter().find(|x| x.0 == b).map(|x| x.1) else { return true };
+        !self.pref("pbtn_off").split(',').any(|x| x == k)
+    }
+
     pub(super) fn draw_buttons(&self, gl: &mut Gl) {
         use crate::ic;
         let (cy, f) = (789.0, self.ov_focus);
@@ -3345,8 +3379,10 @@ impl St {
         ];
         // mode audio seul : seulement pour une musique ou un podcast
         let audio_ok = self.av_kind().0 || self.av_kind().1;
-        let g1: &[(usize, u32, bool)] = if audio_ok { groups[1] } else { &groups[1][..2] };
-        let groups = [groups[0], g1];
+        let _ = audio_ok;
+        let g0: Vec<(usize, u32, bool)> = groups[0].iter().copied().filter(|b| self.btn_on(b.0)).collect();
+        let g1: Vec<(usize, u32, bool)> = groups[1].iter().copied().filter(|b| self.btn_on(b.0)).collect();
+        let groups: Vec<Vec<(usize, u32, bool)>> = [g0, g1].into_iter().filter(|g| !g.is_empty()).collect();
         // emplacements : (bouton, groupe, rectangle) ; groupes : 0 chaîne / description / abonnement,
         // 1 précédente / lecture / suivante, 2 et 3 les actions à droite
         let subbed = info.is_some_and(|i| i.subbed);
@@ -3354,16 +3390,28 @@ impl St {
         let (sl, sic) = if subbed { ("Abonné", Some(ic::NOTIFICATIONS)) } else { ("S’abonner", None) };
         let wd = gl.measure("Description", 26, 1) + 72.0;
         let ws = gl.measure(sl, 26, 1) + 72.0 + if sic.is_some() { 40.0 } else { 0.0 };
-        let mut slots: Vec<(usize, u64, [f32; 4])> = vec![(B_CHAN, 0, [96.0, cy - 36.0, 72.0, 72.0]), (B_DESC, 0, [180.0, cy - 36.0, wd, 72.0])];
-        if !own {
-            slots.push((B_SUB, 0, [192.0 + wd, cy - 36.0, ws, 72.0]));
+        let _ = own;
+        let mut slots: Vec<(usize, u64, [f32; 4])> = Vec::new();
+        // à gauche : chaîne, description, abonnement, serrés (boutons masqués dans les réglages : les autres se décalent)
+        let mut lx = 96.0;
+        for (b, w) in [(B_CHAN, 72.0), (B_DESC, wd), (B_SUB, ws)] {
+            if self.btn_on(b) {
+                slots.push((b, 0, [lx, cy - 36.0, w, 72.0]));
+                lx += w + 12.0;
+            }
         }
-        slots.push((B_PREV, 1, [822.0, cy - 36.0, 72.0, 72.0]));
+        if self.btn_on(B_PREV) {
+            slots.push((B_PREV, 1, [822.0, cy - 36.0, 72.0, 72.0]));
+        }
         slots.push((PLAY, 1, [912.0, cy - 48.0, 96.0, 96.0]));
-        slots.push((B_NEXT, 1, [1026.0, cy - 36.0, 72.0, 72.0]));
+        if self.btn_on(B_NEXT) {
+            slots.push((B_NEXT, 1, [1026.0, cy - 36.0, 72.0, 72.0]));
+        }
         let mut glass_r: Vec<[f32; 4]> = Vec::new();
         let mut right = 1824.0;
+        let ng = groups.len();
         for (gi, g) in groups.iter().enumerate().rev() {
+            let gi = gi + 2 - ng;
             let gw = 72.0 * g.len() as f32;
             let x0 = right - gw;
             glass_r.push([x0, cy - 36.0, gw, 72.0]);
@@ -3403,9 +3451,12 @@ impl St {
         };
         let at = |b: usize| slots.iter().find(|s| s.0 == b).map(|s| s.2);
         // chaîne (avatar)
-        match info.and_then(|i| self.avatars.get(&i.ch)) {
-            Some(&t) => gl.rimage(t, 132.0 - 27.0, cy - 27.0, 54.0, 54.0, 27.0, 1.0),
-            None => gl.circle(132.0, cy, 27.0, [0.3, 0.3, 0.3, 1.0]),
+        if let Some(q) = at(B_CHAN) {
+            let x = q[0] + 36.0;
+            match info.and_then(|i| self.avatars.get(&i.ch)) {
+                Some(&t) => gl.rimage(t, x - 27.0, cy - 27.0, 54.0, 54.0, 27.0, 1.0),
+                None => gl.circle(x, cy, 27.0, [0.3, 0.3, 0.3, 1.0]),
+            }
         }
         // description, abonnement
         if let Some(q) = at(B_DESC) {
@@ -3450,20 +3501,7 @@ impl St {
             _ => None,
         };
         if let Some(l) = label {
-            let x = match f {
-                B_CHAN => 132.0,
-                B_LIKE => 1416.0,
-                B_DISLIKE => 1488.0,
-                B_COMM => 1560.0,
-                B_SAVE => 1632.0,
-                B_CC if audio_ok => 1644.0,
-                B_SET if audio_ok => 1716.0,
-                B_CC => 1716.0,
-                B_SET => 1788.0,
-                B_AUDIO => 1788.0,
-                B_PREV => 858.0,
-                _ => 1062.0,
-            };
+            let x = at(f).map_or(960.0, |q| q[0] + q[2] / 2.0);
             let w = gl.measure(&l, 22, 1);
             let lx = (x - w / 2.0).clamp(96.0, 1824.0 - w);
             gl.text(&l, lx, 866.0, 22, 1, WHITE, 900.0);
@@ -4609,7 +4647,7 @@ impl St {
         }
     }
 
-    fn sb_set(&mut self, cat: &str, vis: bool, act: u8, c: Rgba) {
+    pub(super) fn sb_set(&mut self, cat: &str, vis: bool, act: u8, c: Rgba) {
         let hx = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         self.set_pref(&format!("sb_{cat}"), &format!("{} {} {:02x}{:02x}{:02x}", vis as u8, act, hx(c[0]), hx(c[1]), hx(c[2])));
     }
@@ -5729,6 +5767,9 @@ impl St {
         }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
+        self.draw_deco(gl);
+        // menu de l'appui long (il s'ouvre ici aussi : sans ce dessin, il restait invisible et prenait les touches)
+        self.draw_menu(gl);
         gl.present(BGC);
     }
 
@@ -7855,12 +7896,7 @@ impl St {
 
     /// Couleur de la partie lue de la barre de lecture (`foc` : barre sélectionnée).
     pub(super) fn bar_color(&self, foc: bool) -> Rgba {
-        match self.pref("barcolor") {
-            "yt" | "" => {
-                if foc { [1.0, 0.0, 0.2, 1.0] } else { WHITE }
-            }
-            v => bar_rgba(v),
-        }
+        self.bar_paint(foc).first()
     }
 
     /// Sections du menu dans l'ordre choisi : (indice de RAIL, affichée).
@@ -8043,6 +8079,9 @@ impl St {
     /// OK sur la pastille : choix de la couleur ; sur l'œil : affichée ou non sur la barre ; sur l'action : menu des
     /// 4 actions.
     fn key_sponsor(&mut self, k: i32) -> bool {
+        if self.look.pick.is_some() {
+            return self.key_look(0, k);
+        }
         let (mut r, mut c, mut pop, mut ps) = self.sbp;
         let n = SB_CATS.len();
         r = r.min(n - 1);
@@ -8082,8 +8121,9 @@ impl St {
                 22 => c = (c + 1).min(if poi { 1 } else { 2 }),
                 23 | 66 | 96 => match c {
                     0 => {
-                        pop = 2;
-                        ps = SB_PALETTE.iter().position(|p| (0..3).all(|i| (p[i] - col[i]).abs() < 0.01)).unwrap_or(0);
+                        // sélecteur de couleur (couleurs prêtes de SponsorBlock incluses, palette libre, code)
+                        let _ = SB_PALETTE;
+                        self.pick_sb(SB_CATS[r].0, col);
                     }
                     1 => self.sb_set(cat, !vis, act, col),
                     _ => {
@@ -8136,7 +8176,7 @@ impl St {
                 };
             }
         }
-        let hl = self.blk_set(gl, 2, to);
+        let hl = self.blk_set(gl, 2, if self.look.pick.is_some() { None } else { to });
         for (i, (cat, label, _)) in SB_CATS.iter().enumerate() {
             let y = 322.0 + 64.0 * i as f32;
             let (vis, act, col) = self.sb_cfg(cat);
@@ -8165,6 +8205,9 @@ impl St {
             let tc = ink(hl, if act > 0 { FOC } else { OFF }, [px, y, pw, 56.0]);
             gl.text(SB_ACTS[act as usize], px + 26.0, y + 37.0, 24, 1, tc, pw - 80.0);
             gl.icon(ic::EXPAND_MORE, px + pw - 34.0, y + 28.0, 30, false, tc);
+        }
+        if self.look.pick.is_some() {
+            return self.draw_look(gl, cx, 0);
         }
         if !self.set_in || pop == 0 {
             return;
@@ -9347,6 +9390,112 @@ impl St {
     }
 
     /// Heure en haut à droite (calée à droite sur xr) ; ombrée quand elle est posée sur la vidéo.
+    /// Fête du moment pour les décorations du cadre des cartes : 1 Noël (1er au 25 décembre), 2 Nouvel An
+    /// (31 décembre et 1er janvier) ; réglage « Décorations festives » (désactivées, ou une fête forcée pour la voir).
+    pub(super) fn festive(&self) -> u8 {
+        match self.pref("deco") {
+            "0" => 0,
+            "xmas" => 1,
+            "ny" => 2,
+            _ => match local_md() {
+                (12, d) if d <= 25 => 1,
+                (12, 31) | (1, 1) => 2,
+                _ => 0,
+            },
+        }
+    }
+
+    /// Décorations festives autour de la carte sélectionnée (dessinées par-dessus son cadre, sans animation) :
+    /// Noël : guirlande d'ampoules, sapin, sucre d'orge, cadeau ; Nouvel An : guirlande dorée, champagne, confettis.
+    pub(super) fn draw_deco(&self, gl: &mut Gl) {
+        let kind = self.festive();
+        if kind == 0 || self.rail || self.menu.is_some() {
+            return;
+        }
+        let Some((_, x, y, w, h)) = self.foc_card.borrow().clone() else { return };
+        let a = gl.alpha;
+        // cadre : 8 px autour de la miniature
+        let (x0, y0, x1, y1) = (x - 9.0, y - 9.0, x + w + 9.0, y + h + 9.0);
+        // guirlande : fil qui pend entre des crochets le long du bord haut, ampoules accrochées au fil
+        let (wire, bulbs): (Rgba, &[Rgba]) = if kind == 1 {
+            ([0.08, 0.32, 0.12, 1.0], &[[0.95, 0.15, 0.15, 1.0], [1.0, 0.8, 0.15, 1.0], [0.15, 0.75, 0.3, 1.0], [0.25, 0.55, 1.0, 1.0]])
+        } else {
+            ([0.85, 0.68, 0.2, 1.0], &[[1.0, 0.84, 0.3, 1.0], [0.93, 0.93, 0.97, 1.0], [1.0, 0.72, 0.15, 1.0]])
+        };
+        let spans = ((x1 - x0) / 150.0).round().max(2.0) as usize;
+        let sw = (x1 - x0) / spans as f32;
+        let sag = 16.0f32;
+        let wy = |t: f32| y0 + sag * (4.0 * t * (1.0 - t));
+        let mut prev = (x0, y0);
+        let steps = 10;
+        for sp in 0..spans {
+            for k in 1..=steps {
+                let t = k as f32 / steps as f32;
+                let p = (x0 + sw * (sp as f32 + t), wy(t));
+                gl.line(prev, p, 3.0, wire);
+                prev = p;
+            }
+        }
+        let nb = spans * 4;
+        for i in 0..nb {
+            let t = (i as f32 + 0.5) / 4.0;
+            let (sp, u) = (t.floor(), t.fract());
+            let bx = x0 + sw * (sp + u);
+            let by = wy(u) + 3.0;
+            let c = bulbs[i % bulbs.len()];
+            gl.rect(bx - 3.0, by - 1.0, 6.0, 5.0, [0.35, 0.35, 0.35, 1.0]);
+            // halo léger, ampoule, reflet
+            gl.circle(bx, by + 11.0, 12.0, [c[0], c[1], c[2], 0.22]);
+            gl.circle(bx, by + 11.0, 7.0, c);
+            gl.circle(bx - 2.0, by + 8.5, 2.2, [1.0, 1.0, 1.0, 0.7]);
+        }
+        if kind == 1 {
+            // sapin en bas à gauche, cadeau en bas à droite
+            gl.text("🎄", x0 - 30.0, y1 + 14.0, 52, 0, WHITE, 120.0);
+            gl.text("🎁", x1 - 26.0, y1 + 12.0, 42, 0, WHITE, 120.0);
+            // sucre d'orge en haut à droite : rayures rouges et blanches, crosse vers la gauche
+            let (cx, top, bot) = (x1 + 4.0, y0 - 14.0, y0 + 54.0);
+            let mut pts: Vec<(f32, f32)> = Vec::new();
+            for k in 0..=8 {
+                pts.push((cx, bot - (bot - top) * k as f32 / 8.0));
+            }
+            for k in 1..=8 {
+                let an = std::f32::consts::PI * k as f32 / 8.0;
+                pts.push((cx - 11.0 + 11.0 * an.cos(), top - 11.0 * an.sin()));
+            }
+            for (i, p) in pts.windows(2).enumerate() {
+                gl.line(p[0], p[1], 8.0, if i % 2 == 0 { [0.9, 0.1, 0.15, 1.0] } else { WHITE });
+                gl.circle(p[1].0, p[1].1, 4.0, if i % 2 == 0 { [0.9, 0.1, 0.15, 1.0] } else { WHITE });
+            }
+        } else {
+            gl.text("🍾", x0 - 28.0, y0 + 30.0, 46, 0, WHITE, 120.0);
+            gl.text("🥂", x1 - 22.0, y0 + 30.0, 42, 0, WHITE, 120.0);
+            gl.text("✨", x1 - 20.0, y1 + 12.0, 36, 0, WHITE, 120.0);
+            // confettis sur le pourtour (positions fixes)
+            const CF: [Rgba; 5] = [[1.0, 0.84, 0.3, 1.0], [1.0, 0.3, 0.5, 1.0], [0.3, 0.75, 1.0, 1.0], [0.6, 0.9, 0.3, 1.0], [0.95, 0.95, 0.95, 1.0]];
+            let per = 2.0 * ((x1 - x0) + (y1 - y0));
+            for i in 0..22 {
+                let mut d = per * ((i as f32 * 0.618_034).fract());
+                let jit = ((i * 37 % 11) as f32 - 5.0) * 1.6;
+                let (px, py) = if d < x1 - x0 {
+                    (x0 + d, y1 + 8.0 + jit)
+                } else {
+                    d -= x1 - x0;
+                    if d < y1 - y0 {
+                        (if i % 2 == 0 { x0 - 10.0 + jit } else { x1 + 10.0 + jit }, y0 + d)
+                    } else {
+                        d -= y1 - y0;
+                        (x0 + (d % (x1 - x0)), y1 + 14.0 + jit)
+                    }
+                };
+                let an = i as f32 * 1.3;
+                let (dx, dy) = (an.cos() * 5.0, an.sin() * 5.0);
+                gl.line((px - dx, py - dy), (px + dx, py + dy), 4.0, CF[i % CF.len()]);
+            }
+        }
+        gl.alpha = a;
+    }
+
     pub(super) fn draw_clock(&self, gl: &mut Gl, xr: f32, y: f32, shadow: bool) {
         let (h, m) = local_hm();
         let t = format!("{h:02}:{m:02}");
@@ -9427,7 +9576,7 @@ impl St {
         }
     }
 
-    fn set_pref(&mut self, k: &str, v: &str) {
+    pub(super) fn set_pref(&mut self, k: &str, v: &str) {
         self.prefs.insert(k.to_owned(), v.to_owned());
         remote_dirty();
         // synchronisation entre les TV du compte (sauf réglages propres à cette TV)
@@ -9706,7 +9855,7 @@ impl St {
         match &SETTINGS[self.set_i] {
             SetE::Choice { opts, .. } => opts.len(),
             SetE::Action { id: 11, .. } => 1 + self.def_accs().len(),
-            SetE::Action { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull => 1,
+            SetE::Action { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull | SetE::Look { .. } => 1,
             _ => 0,
         }
     }
@@ -9890,6 +10039,9 @@ impl St {
         if self.set_in && matches!(SETTINGS[self.set_i], SetE::SbFull) {
             return self.key_sbfull(k);
         }
+        if let (true, SetE::Look { id, .. }) = (self.set_in, &SETTINGS[self.set_i]) {
+            return self.key_look(*id, k);
+        }
         if self.set_in {
             let n = self.set_opts();
             match k {
@@ -10045,6 +10197,7 @@ impl St {
                 if self.set_opts() > 0 {
                     self.set_in = true;
                     self.sec = (0, 0, false);
+                    self.look = Default::default();
                     // focus sur la valeur actuelle
                     self.set_o = match &SETTINGS[self.set_i] {
                         SetE::Choice { key, opts, .. } => opts.iter().position(|o| o.1 == self.pref(key)).unwrap_or(0),
@@ -11162,6 +11315,23 @@ impl St {
                 opts.iter().find(|o| o.1 == cur).map_or(String::new(), |o| opt_label(key, o.0, o.1).into_owned())
             }
             SetE::Sections => "Ordre et sections affichées".into(),
+            SetE::Look { id: 1, .. } => {
+                let k = |p: crate::paint::Paint| match p {
+                    crate::paint::Paint::Solid(_) => "unie",
+                    _ => "dégradé",
+                };
+                if self.bar_mode() == "one" { format!("Couleur unique ({})", k(self.paint("bar_one"))) } else { "Comme YouTube".into() }
+            }
+            SetE::Look { id: 2, .. } => match self.paint("frame") {
+                crate::paint::Paint::Solid(c) => format!("#{}", crate::paint::hex(c).to_uppercase()),
+                crate::paint::Paint::Lin { .. } => "Dégradé".into(),
+                crate::paint::Paint::Sides(_) => "Un par côté".into(),
+            },
+            SetE::Look { .. } => match self.pref("pbtn_off").split(',').filter(|x| !x.is_empty()).count() {
+                0 => "Tous affichés".into(),
+                1 => "1 masqué".into(),
+                n => format!("{n} masqués"),
+            },
             SetE::Sponsor => "Par catégorie".into(),
             SetE::SbFull => {
                 let n = SBV_CATS.iter().filter(|c| !self.sbv(c.0).1.is_empty()).count();
@@ -11256,7 +11426,7 @@ impl St {
                 }
                 let e = &SETTINGS[i];
                 let (title, icon) = match e {
-                    SetE::Choice { title, icon, .. } | SetE::Info { title, icon, .. } | SetE::Action { title, icon, .. } => (*title, *icon),
+                    SetE::Choice { title, icon, .. } | SetE::Info { title, icon, .. } | SetE::Action { title, icon, .. } | SetE::Look { title, icon, .. } => (*title, *icon),
                     SetE::Sponsor => ("Passages", ic::SKIP_NEXT),
                     SetE::Sections => ("Sections du menu", ic::VIEW_LIST),
                     SetE::Admin => ("Administration du serveur", ic::TUNE),
@@ -11423,7 +11593,7 @@ impl St {
             }
             for (j, e) in SETTINGS[a..b].iter().take(n).enumerate() {
                 let title = match e {
-                    SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } => *title,
+                    SetE::Choice { title, .. } | SetE::Info { title, .. } | SetE::Action { title, .. } | SetE::Look { title, .. } => *title,
                     SetE::Sponsor => "Passages",
                     SetE::Sections => "Sections du menu",
                     SetE::Admin => "Administration du serveur",
@@ -11455,9 +11625,12 @@ impl St {
         if let SetE::SbFull = SETTINGS[self.set_i] {
             return self.draw_sbfull(gl, cx);
         }
+        if let SetE::Look { id, .. } = SETTINGS[self.set_i] {
+            return self.draw_look(gl, cx, id);
+        }
         let (title, desc, icon) = match &SETTINGS[self.set_i] {
             SetE::Choice { title, desc, icon, .. } | SetE::Info { title, desc, icon, .. } | SetE::Action { title, desc, icon, .. } => (*title, *desc, *icon),
-            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull => return,
+            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull | SetE::Look { .. } => return,
         };
         gl.circle(cx, 290.0, 96.0, [0.16, 0.16, 0.16, 1.0]);
         gl.icon(icon, cx, 290.0, 110, true, FOC);
@@ -11606,7 +11779,7 @@ impl St {
                 gl.rrect(cx - PILL_W / 2.0, oy, PILL_W, 96.0, 48.0, OPT);
                 gl.text(&v, cx - w / 2.0, oy + 59.0, 32, 2, FOC, PILL_W - 60.0);
             }
-            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull => {}
+            SetE::Cat { .. } | SetE::Sections | SetE::Sponsor | SetE::Admin | SetE::Block | SetE::SbFull | SetE::Look { .. } => {}
         }
         if self.set_confirm {
             let (q, b) = if matches!(SETTINGS[self.set_i], SetE::Action { id: 7, .. }) {
@@ -12644,6 +12817,8 @@ impl St {
             }
             if foc {
                 gl.ring(940.0, y - 8.0, 304.0, 178.0, 20.0, 7.0, FOC);
+                // vidéo sélectionnée : menu de l'appui long
+                *self.foc_card.borrow_mut() = Some((it.id.clone(), 948.0, y, 288.0, 162.0));
             }
             if !it.dur.is_empty() {
                 let bw = gl.measure(&it.dur, 22, 2) + 14.0;
@@ -13043,6 +13218,9 @@ impl St {
         }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
+        self.draw_deco(gl);
+        // menu de l'appui long (il s'ouvre ici aussi : sans ce dessin, il restait invisible et prenait les touches)
+        self.draw_menu(gl);
         gl.present(BGC);
     }
 
@@ -13079,6 +13257,16 @@ pub fn date_str() -> String {
             off.abs() % 60,
             if z.is_empty() { String::new() } else { format!(" ({z})") }
         )
+    }
+}
+
+/// Date locale de la TV : (mois 1-12, jour).
+pub fn local_md() -> (u32, u32) {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        ((tm.tm_mon + 1).max(1) as u32, tm.tm_mday.max(1) as u32)
     }
 }
 
