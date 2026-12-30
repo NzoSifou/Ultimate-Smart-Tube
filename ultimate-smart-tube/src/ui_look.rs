@@ -1,5 +1,5 @@
-//! Paramètres › Affichage : couleurs de la barre de lecture, cadre des cartes (couleur unie, dégradé, une couleur
-//! par côté), boutons du lecteur affichés ; sélecteur de couleur commun (aussi pour SponsorBlock) : couleurs
+//! Paramètres › Affichage : couleurs de la barre de lecture, cadre des cartes (couleur unie, dégradé, ou chaque
+//! côté uni ou en dégradé), boutons du lecteur affichés ; sélecteur de couleur commun (aussi pour SponsorBlock) : couleurs
 //! prêtes, teinte / saturation / luminosité, rouge / vert / bleu et code hexadécimal.
 
 use super::yt::BTN_KEYS;
@@ -67,9 +67,24 @@ pub struct Look {
     /// limite sélectionnée dans la répartition d'un dégradé
     pub handle: usize,
     pub pick: Option<Pick>,
+    /// galerie des dégradés prêts ouverte : peinture à changer, dégradé visé
+    pub gal: Option<(&'static str, usize)>,
+    /// peinture quittée pour chaque type (unie, dégradé, par côté) : retrouvée en revenant dessus
+    pub keep: [Option<Paint>; 3],
     /// réglages modifiés sur place, envoyés (synchronisation) en quittant la page
     pub dirty: Vec<&'static str>,
 }
+
+/// Côtés du cadre des cartes, modifiés comme des peintures à part entière (morceaux du réglage « frame »).
+const SIDES: [&str; 4] = ["frame#0", "frame#1", "frame#2", "frame#3"];
+const SIDE_N: [&str; 4] = ["Haut", "Droite", "Bas", "Gauche"];
+
+fn side_of(k: &str) -> Option<usize> {
+    SIDES.iter().position(|s| *s == k)
+}
+
+/// Galerie des dégradés prêts : par rangée.
+const GAL: usize = 6;
 
 /// Valeur par défaut des couleurs (YouTube : barre blanche, rouge quand elle est sélectionnée ; cadre blanc).
 fn paint_def(k: &str) -> &'static str {
@@ -114,12 +129,18 @@ enum PRow {
     Split,
     Angle,
     Presets,
-    Sides,
+    Side(usize),
 }
 
 impl St {
     /// Peinture d'un réglage (anciens réglages repris tant qu'aucune couleur n'a été choisie).
     pub(super) fn paint(&self, k: &str) -> Paint {
+        if let Some(i) = side_of(k) {
+            return match self.paint("frame") {
+                Paint::Sides(s) => s[i].clone(),
+                p => Paint::Solid(p.first()),
+            };
+        }
         if let Some(p) = Paint::parse(self.pref(k)) {
             return p;
         }
@@ -170,6 +191,15 @@ impl St {
     }
 
     fn put_paint(&mut self, k: &'static str, p: &Paint) {
+        if let Some(i) = side_of(k) {
+            let old = self.paint("frame");
+            let np = Paint::sides(|j| match &old {
+                _ if j == i => p.clone(),
+                Paint::Sides(s) => s[j].clone(),
+                o => Paint::Solid(o.first()),
+            });
+            return self.put("frame", np.to_str());
+        }
         self.put(k, p.to_str());
     }
 
@@ -188,19 +218,23 @@ impl St {
         if self.look.pick.is_some() {
             return self.key_pick(k);
         }
+        if self.look.gal.is_some() {
+            return self.key_gal(k);
+        }
         let back = matches!(k, 4 | 111);
+        // éditeur d'une couleur de la barre ou d'un côté du cadre
+        if let Some(pk) = self.look.sub {
+            if back {
+                self.look.sub = None;
+                return true;
+            }
+            let (mut r, mut c) = (self.look.srow, self.look.scol);
+            self.key_ped(k, pk, false, &mut r, &mut c);
+            (self.look.srow, self.look.scol) = (r, c);
+            return true;
+        }
         match id {
             1 => {
-                if let Some(pk) = self.look.sub {
-                    if back {
-                        self.look.sub = None;
-                        return true;
-                    }
-                    let (mut r, mut c) = (self.look.srow, self.look.scol);
-                    self.key_ped(k, pk, false, &mut r, &mut c);
-                    (self.look.srow, self.look.scol) = (r, c);
-                    return true;
-                }
                 if back {
                     self.look_commit();
                     self.set_in = false;
@@ -268,10 +302,7 @@ impl St {
             (21 | 22, BarRow::Mode) => self.put("bar_mode", if k == 21 { "yt" } else { "one" }.into()),
             (21 | 22, BarRow::Span) => self.put("bar_span", if k == 21 { "full" } else { "played" }.into()),
             (_, BarRow::Paint(pk)) if ok || k == 22 => {
-                self.look.sub = Some(pk);
-                self.look.srow = 0;
-                self.look.scol = 0;
-                self.look.handle = 0;
+                self.look_sub(pk);
             }
             (_, BarRow::Reset) if ok => {
                 self.put("bar_mode", "yt".into());
@@ -285,18 +316,29 @@ impl St {
         }
     }
 
-    fn ped_rows(p: &Paint) -> Vec<PRow> {
+    /// Ouvre l'éditeur d'une couleur de la barre ou d'un côté du cadre, sur son type actuel.
+    fn look_sub(&mut self, pk: &'static str) {
+        self.look.scol = matches!(self.paint(pk), Paint::Lin { .. }) as usize;
+        self.look.sub = Some(pk);
+        self.look.srow = 0;
+        self.look.handle = 0;
+        self.look.keep = Default::default();
+    }
+
+    /// `side` : côté du cadre (dégradé le long du côté, sans angle à régler).
+    fn ped_rows(p: &Paint, side: bool) -> Vec<PRow> {
         match p {
+            Paint::Lin { .. } if side => vec![PRow::Kind, PRow::Cols, PRow::Split, PRow::Presets],
             Paint::Solid(_) => vec![PRow::Kind, PRow::Solid, PRow::Presets],
             Paint::Lin { .. } => vec![PRow::Kind, PRow::Cols, PRow::Split, PRow::Angle, PRow::Presets],
-            Paint::Sides(_) => vec![PRow::Kind, PRow::Sides],
+            Paint::Sides(_) => vec![PRow::Kind, PRow::Side(0), PRow::Side(1), PRow::Side(2), PRow::Side(3)],
         }
     }
 
     /// Éditeur d'une peinture `pk` : type (unie, dégradé, côtés), couleurs, répartition, angle, dégradés prêts.
     fn key_ped(&mut self, k: i32, pk: &'static str, sides: bool, r: &mut usize, c: &mut usize) {
         let mut p = self.paint(pk);
-        let rows = Self::ped_rows(&p);
+        let rows = Self::ped_rows(&p, side_of(pk).is_some());
         *r = (*r).min(rows.len() - 1);
         let ok = matches!(k, 23 | 66 | 96);
         let kinds = if sides { 3 } else { 2 };
@@ -328,23 +370,23 @@ impl St {
                 };
                 if to != cur {
                     let a = p.first();
+                    let old = p.clone();
                     p = match to {
+                        _ if self.look.keep[to].is_some() => self.look.keep[to].take().unwrap(),
                         0 => Paint::Solid(a),
                         1 => {
                             let b = if paint::hex(a) == "3ea6ff" { [0.61, 0.35, 1.0, 1.0] } else { [0.24, 0.65, 1.0, 1.0] };
                             let cols = match &p {
-                                Paint::Sides(s) => s.to_vec(),
+                                Paint::Sides(_) => p.cols(),
                                 _ => vec![a, b],
                             };
                             let n = cols.len();
                             Paint::Lin { cols, lims: paint::even_lims(n), angle: 90.0 }
                         }
-                        _ => {
-                            let cs = p.cols();
-                            let g = |i: usize| cs[i % cs.len()];
-                            Paint::Sides([g(0), g(1), g(2), g(3)])
-                        }
+                        // quatre côtés de la couleur actuelle, à changer un par un
+                        _ => Paint::sides(|_| Paint::Solid(a)),
                     };
+                    self.look.keep[cur] = Some(old);
                     *c = to;
                     self.look.handle = 0;
                     self.put_paint(pk, &p);
@@ -405,39 +447,56 @@ impl St {
                     self.put_paint(pk, &p);
                 }
             }
-            PRow::Presets => {
-                let n = if matches!(p, Paint::Solid(_)) { paint::PRESETS.len() } else { paint::GRAD_PRESETS.len() };
-                match k {
-                    21 => *c = c.saturating_sub(1),
-                    22 => *c = (*c + 1).min(n - 1),
-                    _ if ok => {
-                        let np = if matches!(p, Paint::Solid(_)) {
-                            Paint::Solid(paint::PRESETS[(*c).min(n - 1)])
-                        } else {
-                            let mut g = Paint::parse(paint::GRAD_PRESETS[(*c).min(n - 1)].1).unwrap_or(p.clone());
-                            // l'angle choisi est gardé
-                            if let (Paint::Lin { angle: a, .. }, Paint::Lin { angle: old, .. }) = (&mut g, &p) {
-                                *a = *old;
-                            }
-                            g
-                        };
-                        self.look.handle = 0;
-                        self.put_paint(pk, &np);
+            PRow::Presets => match p {
+                Paint::Solid(_) => {
+                    let n = paint::PRESETS.len();
+                    match k {
+                        21 => *c = c.saturating_sub(1),
+                        22 => *c = (*c + 1).min(n - 1),
+                        _ if ok => self.put_paint(pk, &Paint::Solid(paint::PRESETS[(*c).min(n - 1)])),
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
-            PRow::Sides => match k {
-                21 => *c = c.saturating_sub(1),
-                22 => *c = (*c + 1).min(3),
-                _ if ok => {
-                    let col = p.cols()[(*c).min(3)];
-                    self.look.pick = Some(Pick::new(Target::Paint(pk, (*c).min(3)), col, false));
+                _ if ok || k == 22 => {
+                    // galerie ouverte sur le dégradé en cours s'il en vient
+                    let cur = p.cols();
+                    let i = (0..paint::GRAD_PRESETS.len()).find(|i| paint::grad_preset(*i, 90.0).cols() == cur).unwrap_or(0);
+                    self.look.gal = Some((pk, i));
                 }
                 _ => {}
             },
+            PRow::Side(i) if ok || k == 22 => self.look_sub(SIDES[i]),
             _ => {}
         }
+    }
+
+    /// Galerie des dégradés prêts : OK applique (l'angle choisi est gardé), Retour ferme.
+    fn key_gal(&mut self, k: i32) -> bool {
+        let Some((pk, i)) = self.look.gal else { return true };
+        let n = paint::GRAD_PRESETS.len();
+        let to = match k {
+            4 | 111 => {
+                self.look.gal = None;
+                return true;
+            }
+            19 if i >= GAL => i - GAL,
+            20 if i + GAL < n => i + GAL,
+            21 if i % GAL > 0 => i - 1,
+            22 if i % GAL + 1 < GAL && i + 1 < n => i + 1,
+            23 | 66 | 96 => {
+                let a = match self.paint(pk) {
+                    Paint::Lin { angle, .. } => angle,
+                    _ => 90.0,
+                };
+                self.look.gal = None;
+                self.look.handle = 0;
+                self.put_paint(pk, &paint::grad_preset(i, a));
+                return true;
+            }
+            _ => i,
+        };
+        self.look.gal = Some((pk, to));
+        true
     }
 
     /// Ouvre le sélecteur pour la couleur d'une catégorie SponsorBlock.
@@ -659,12 +718,15 @@ impl St {
                     Self::head(gl, cx, t, "Couleur unie ou dégradé : autant de couleurs que voulu, répartition et angle réglables");
                     let p = self.paint(pk);
                     self.bar_demo(gl, cx - 500.0, 350.0, 1000.0, pk == "bar_act", &p);
-                    self.draw_ped(gl, cx, 400.0, &p, self.look.srow, self.look.scol, false);
+                    self.draw_ped(gl, cx, 400.0, &p, self.look.srow, self.look.scol, false, false);
                 }
                 None => self.draw_bar_page(gl, cx),
             },
             2 => {
-                Self::head(gl, cx, "Cadre des cartes", "Cadre de la vidéo sélectionnée : couleur unie, dégradé ou une couleur par côté");
+                match self.look.sub.and_then(side_of) {
+                    Some(i) => Self::head(gl, cx, &format!("Cadre des cartes : {}", ["côté haut", "côté droit", "côté bas", "côté gauche"][i]), if i % 2 == 0 { "Couleur unie, ou dégradé de gauche à droite" } else { "Couleur unie, ou dégradé de haut en bas" }),
+                    None => Self::head(gl, cx, "Cadre des cartes", "Cadre de la vidéo sélectionnée : couleur unie, dégradé, ou chaque côté à sa façon"),
+                }
                 // carte d'exemple, avec son cadre (et les décorations du moment)
                 let (w, h) = (352.0, 198.0);
                 let (x, y) = (cx - w / 2.0, 330.0);
@@ -673,11 +735,18 @@ impl St {
                 let p = self.paint("frame");
                 let (rx, ry, rw, rh) = (x - 8.5, y - 8.5, w + 17.0, h + 17.0);
                 gl.paint_rrect(rx, ry, rw, rh, 24.5, 9.0, &p, [rx, ry, rw, rh]);
-                self.draw_ped(gl, cx, 580.0, &p, self.look.row, self.look.col, true);
+                self.deco_demo(gl, x, y, w, h);
+                match self.look.sub {
+                    Some(k) => self.draw_ped(gl, cx, 580.0, &self.paint(k), self.look.srow, self.look.scol, false, true),
+                    None => self.draw_ped(gl, cx, 580.0, &p, self.look.row, self.look.col, true, false),
+                }
             }
             // 0 : sélecteur seul (couleurs de SponsorBlock)
             0 => {}
             _ => self.draw_btns_page(gl, cx),
+        }
+        if self.look.gal.is_some() {
+            self.draw_gal(gl, cx);
         }
         if self.look.pick.is_some() {
             self.draw_pick(gl, cx);
@@ -741,10 +810,10 @@ impl St {
     }
 
     /// Éditeur d'une peinture, rangées à partir de `y0`.
-    fn draw_ped(&self, gl: &mut Gl, cx: f32, y0: f32, p: &Paint, r: usize, c: usize, sides: bool) {
-        let rows = Self::ped_rows(p);
+    fn draw_ped(&self, gl: &mut Gl, cx: f32, y0: f32, p: &Paint, r: usize, c: usize, sides: bool, side: bool) {
+        let rows = Self::ped_rows(p, side);
         let r = r.min(rows.len() - 1);
-        let active = self.set_in && self.look.pick.is_none();
+        let active = self.set_in && self.look.pick.is_none() && self.look.gal.is_none();
         for (i, row) in rows.iter().enumerate() {
             let y = y0 + 88.0 * i as f32;
             let foc = active && i == r;
@@ -756,7 +825,7 @@ impl St {
                         Paint::Lin { .. } => 1,
                         Paint::Sides(_) => 2,
                     };
-                    let opts: &[&str] = if sides { &["Couleur unie", "Dégradé", "Un par côté"] } else { &["Couleur unie", "Dégradé"] };
+                    let opts: &[&str] = if sides { &["Couleur unie", "Dégradé", "Par côté"] } else { &["Couleur unie", "Dégradé"] };
                     Self::pills(gl, x, y, opts, cur, foc);
                 }
                 PRow::Solid => {
@@ -787,7 +856,7 @@ impl St {
                         gl.circle(sx, y + 36.0, 22.0, if on { FOC } else { [0.32, 0.32, 0.32, 1.0] });
                         gl.icon(ic::ADD, sx, y + 36.0, 30, false, if on { BLACK } else { FOC });
                     }
-                    gl.text("OK : modifier / ajouter", x + 560.0, y + 46.0, 20, 0, TXT, 180.0);
+                    gl.text("OK : modifier", x + 560.0, y + 46.0, 20, 0, TXT, 180.0);
                 }
                 PRow::Split => {
                     let x = Self::lrow(gl, cx, y, "Répartition", foc);
@@ -818,7 +887,7 @@ impl St {
                     }
                 }
                 PRow::Presets => {
-                    let x = Self::lrow(gl, cx, y, "Prêtes à l'emploi", foc);
+                    let x = Self::lrow(gl, cx, y, if matches!(p, Paint::Solid(_)) { "Couleurs prêtes" } else { "Dégradés prêts" }, foc);
                     if matches!(p, Paint::Solid(_)) {
                         for (k, col) in paint::PRESETS.iter().enumerate() {
                             let sx = x + 20.0 + 40.0 * k as f32;
@@ -829,34 +898,36 @@ impl St {
                             }
                         }
                     } else {
-                        for (k, (_, v)) in paint::GRAD_PRESETS.iter().enumerate() {
-                            let sx = x + 116.0 * k as f32;
-                            if let Some(g) = Paint::parse(v) {
-                                Self::swatch(gl, sx, y + 20.0, 100.0, 32.0, &g);
-                            }
-                            if foc && c == k {
-                                Self::sel_ring(gl, sx, y + 20.0, 100.0, 32.0, 16.0);
-                            }
+                        // quelques exemples ; OK ouvre la galerie
+                        for (k, i) in [0, 4, 8, 20, 28].iter().enumerate() {
+                            let sx = x + 88.0 * k as f32;
+                            Self::swatch(gl, sx, y + 20.0, 76.0, 32.0, &paint::grad_preset(*i, 90.0));
                         }
-                        if foc {
-                            let n = paint::GRAD_PRESETS[c.min(paint::GRAD_PRESETS.len() - 1)].0;
-                            gl.text(n, cx - 524.0, y + 108.0, 22, 0, TXT, 600.0);
-                        }
+                        let ink = if foc { WHITE } else { TXT };
+                        gl.text(&format!("Voir les {}", paint::GRAD_PRESETS.len()), x + 470.0, y + 46.0, 24, 1, ink, 200.0);
+                        gl.icon(ic::CHEVRON_RIGHT, x + 690.0, y + 36.0, 34, false, ink);
                     }
                 }
-                PRow::Sides => {
-                    let x = Self::lrow(gl, cx, y, "Côtés", foc);
-                    for (k, (col, l)) in p.cols().iter().zip(["Haut", "Droite", "Bas", "Gauche"]).enumerate() {
-                        let sx = x + 26.0 + 170.0 * k as f32;
-                        gl.circle(sx, y + 36.0, 24.0, [0.0, 0.0, 0.0, 0.5]);
-                        gl.circle(sx, y + 36.0, 22.0, *col);
-                        if foc && c == k {
-                            Self::sel_ring(gl, sx - 22.0, y + 14.0, 44.0, 44.0, 22.0);
-                        }
-                        gl.text(l, sx + 36.0, y + 45.0, 22, 1, FOC, 120.0);
+                PRow::Side(i) => {
+                    let x = Self::lrow(gl, cx, y, SIDE_N[*i], foc);
+                    let q = match p {
+                        Paint::Sides(s) => s[*i].clone(),
+                        q => q.clone(),
+                    };
+                    Self::swatch(gl, x, y + 20.0, 440.0, 32.0, &q);
+                    let ink = if foc { WHITE } else { TXT };
+                    gl.text(if matches!(q, Paint::Solid(_)) { "Couleur unie" } else { "Dégradé" }, x + 470.0, y + 46.0, 24, 1, ink, 200.0);
+                    gl.icon(ic::CHEVRON_RIGHT, x + 690.0, y + 36.0, 34, false, ink);
+                    if foc {
+                        Self::sel_ring(gl, x, y + 20.0, 440.0, 32.0, 16.0);
                     }
                 }
             }
+        }
+        // aide de la répartition, sous les rangées
+        if let (true, PRow::Split, Paint::Lin { lims, .. }) = (active, rows[r], p) {
+            let t = if lims.len() > 1 { "◀ ▶ : déplacer la limite • OK : limite suivante" } else { "◀ ▶ : déplacer la limite" };
+            gl.text(t, cx - 524.0, y0 + 88.0 * rows.len() as f32 + 18.0, 22, 0, TXT, 1000.0);
         }
     }
 
@@ -890,9 +961,28 @@ impl St {
                 gl.circle(hx, y + h + 14.0, 9.0, WHITE);
             }
         }
-        if foc {
-            let t = if lims.len() > 1 { "◀ ▶ : déplacer la limite • OK : limite suivante" } else { "◀ ▶ : déplacer la limite" };
-            gl.text(t, x, y + h + 46.0, 20, 0, TXT, w);
+    }
+
+    /// Galerie des dégradés prêts : panneau par-dessus la page, 6 par rangée, nom dessous.
+    fn draw_gal(&self, gl: &mut Gl, cx: f32) {
+        let Some((_, sel)) = self.look.gal else { return };
+        let n = paint::GRAD_PRESETS.len();
+        let rows = n.div_ceil(GAL);
+        gl.rect(cx - 640.0, 150.0, 1280.0, 930.0, [0.0, 0.0, 0.0, 0.55]);
+        let (pw, ph) = (1140.0, 120.0 + 100.0 * rows as f32);
+        let (px, py) = (cx - pw / 2.0, 1050.0 - ph);
+        gl.rrect(px, py, pw, ph, 32.0, POP);
+        gl.text("Dégradés prêts à l'emploi", px + 44.0, py + 62.0, 32, 2, FOC, 700.0);
+        for i in 0..n {
+            let (x, y) = (px + 44.0 + 180.0 * (i % GAL) as f32, py + 100.0 + 100.0 * (i / GAL) as f32);
+            let on = i == sel;
+            Self::swatch(gl, x, y, 152.0, 44.0, &paint::grad_preset(i, 90.0));
+            if on {
+                Self::sel_ring(gl, x, y, 152.0, 44.0, 22.0);
+            }
+            let name = paint::GRAD_PRESETS[i].0;
+            let w = gl.measure(name, 20, on as u8).min(172.0);
+            gl.text(name, x + 76.0 - w / 2.0, y + 74.0, 20, on as u8, if on { WHITE } else { TXT }, 174.0);
         }
     }
 

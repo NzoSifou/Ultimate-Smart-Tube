@@ -481,7 +481,8 @@ impl Gl {
                 unsafe { glDeleteTextures(1, &t) };
             }
         }
-        let t = self.tex_rgba(256, 1, &p.bytes());
+        let b = p.bytes();
+        let t = self.tex_rgba((b.len() / 4) as i32, 1, &b);
         self.grads.insert(k, t);
         t
     }
@@ -565,6 +566,11 @@ impl Gl {
     /// Image avec transparence (RVBA prémultipliée : icônes).
     pub fn image_rgba(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, a: f32) {
         self.quad(3, t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, a]);
+    }
+
+    /// Partie `uv` d'une image à fond transparent (planche des décorations).
+    pub fn image_rgba_uv(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], a: f32) {
+        self.quad(3, t, x, y, w, h, uv, [1.0, 1.0, 1.0, a]);
     }
 
     pub fn image(&mut self, t: c_uint, x: f32, y: f32, w: f32, h: f32, a: f32) {

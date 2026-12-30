@@ -1,7 +1,7 @@
 //! Couleurs personnalisées : couleur unie, dégradé (autant de couleurs qu'on veut, répartition et angle réglables)
-//! ou une couleur par côté (cadre des cartes). Gardées en texte dans les réglages (synchronisés entre TV) :
+//! ou une peinture par côté (cadre des cartes : chaque côté uni ou en dégradé). Gardées en texte dans les réglages (synchronisés entre TV) :
 //! « ff0033 » (unie), « g90:3ea6ff,9b59ff;30 » (dégradé : angle, couleurs, limites en %), « s:fff,f00,0f0,00f »
-//! (côtés haut, droite, bas, gauche).
+//! (côtés haut, droite, bas, gauche, tous unis), « S:g90:…|ffffff|…|… » (côtés dont un au moins en dégradé).
 
 use crate::gl::Rgba;
 
@@ -10,8 +10,8 @@ pub enum Paint {
     Solid(Rgba),
     /// couleurs, limites entre deux couleurs voisines (0..1, croissantes, n - 1), angle en degrés (90 : de gauche à droite)
     Lin { cols: Vec<Rgba>, lims: Vec<f32>, angle: f32 },
-    /// haut, droite, bas, gauche
-    Sides([Rgba; 4]),
+    /// haut, droite, bas, gauche : chacun uni ou en dégradé (de gauche à droite, ou de haut en bas)
+    Sides(Box<[Paint; 4]>),
 }
 
 pub fn hex(c: Rgba) -> String {
@@ -35,11 +35,20 @@ pub fn even_lims(n: usize) -> Vec<f32> {
 }
 
 impl Paint {
+    /// Une peinture par côté (0 haut, 1 droite, 2 bas, 3 gauche).
+    pub fn sides(f: impl Fn(usize) -> Paint) -> Paint {
+        Paint::Sides(Box::new([f(0), f(1), f(2), f(3)]))
+    }
+
     pub fn parse(s: &str) -> Option<Paint> {
         let s = s.trim();
         if let Some(r) = s.strip_prefix("s:") {
             let v: Vec<Rgba> = r.split(',').filter_map(parse_hex).collect();
-            return (v.len() == 4).then(|| Paint::Sides([v[0], v[1], v[2], v[3]]));
+            return (v.len() == 4).then(|| Paint::sides(|i| Paint::Solid(v[i])));
+        }
+        if let Some(r) = s.strip_prefix("S:") {
+            let v: Vec<Paint> = r.split('|').filter_map(Paint::parse).filter(|p| !matches!(p, Paint::Sides(_))).collect();
+            return (v.len() == 4).then(|| Paint::sides(|i| v[i].clone()));
         }
         if let Some(r) = s.strip_prefix('g') {
             let (a, rest) = r.split_once(':')?;
@@ -67,7 +76,9 @@ impl Paint {
                 cols.iter().map(|c| hex(*c)).collect::<Vec<_>>().join(","),
                 lims.iter().map(|l| format!("{}", (l * 100.0).round() as i32)).collect::<Vec<_>>().join(",")
             ),
-            Paint::Sides(s) => format!("s:{}", s.iter().map(|c| hex(*c)).collect::<Vec<_>>().join(",")),
+            // tous unis : ancienne écriture (lue aussi par les versions d'avant)
+            Paint::Sides(s) if s.iter().all(|p| matches!(p, Paint::Solid(_))) => format!("s:{}", s.iter().map(|p| hex(p.first())).collect::<Vec<_>>().join(",")),
+            Paint::Sides(s) => format!("S:{}", s.iter().map(|p| p.to_str()).collect::<Vec<_>>().join("|")),
         }
     }
 
@@ -76,7 +87,7 @@ impl Paint {
         match self {
             Paint::Solid(c) => *c,
             Paint::Lin { cols, .. } => cols[0],
-            Paint::Sides(s) => s[0],
+            Paint::Sides(s) => s[0].first(),
         }
     }
 
@@ -85,7 +96,7 @@ impl Paint {
         match self {
             Paint::Solid(c) => vec![*c],
             Paint::Lin { cols, .. } => cols.clone(),
-            Paint::Sides(s) => s.to_vec(),
+            Paint::Sides(s) => s.iter().map(|p| p.first()).collect(),
         }
     }
 
@@ -99,7 +110,7 @@ impl Paint {
             }
             Paint::Sides(s) => {
                 if let Some(x) = s.get_mut(i) {
-                    *x = c;
+                    *x = Paint::Solid(c);
                 }
             }
         }
@@ -111,16 +122,28 @@ impl Paint {
         match self {
             Paint::Solid(c) => *c,
             Paint::Sides(s) => {
-                // pourtour, en partant du haut dans le sens des aiguilles d'une montre ; côtés unis, coins fondus
+                // pourtour, en tours depuis le milieu du haut, dans le sens des aiguilles d'une montre (angle calculé
+                // par le moteur de dessin sur le cadre ramené à un carré) : place le long du côté = tangente
                 let t = t.rem_euclid(1.0);
-                let st = [(0.0, 0), (0.07, 0), (0.18, 1), (0.32, 1), (0.43, 2), (0.57, 2), (0.68, 3), (0.82, 3), (0.93, 0), (1.0, 0)];
-                for w in st.windows(2) {
-                    if t <= w[1].0 {
-                        let u = (t - w[0].0) / (w[1].0 - w[0].0).max(1e-4);
-                        return lerp(s[w[0].1], s[w[1].1], u);
-                    }
+                let side = |i: usize| {
+                    let u = ((t - i as f32 * 0.25 + 0.5).rem_euclid(1.0) - 0.5).clamp(-0.125, 0.125);
+                    let u = (u * std::f32::consts::TAU).tan();
+                    // haut et bas : de gauche à droite ; droite et gauche : de haut en bas
+                    s[i].at(if i < 2 { (1.0 + u) / 2.0 } else { (1.0 - u) / 2.0 })
+                };
+                // coin le plus proche : fondu large entre deux côtés unis, court si l'un est en dégradé
+                let k = (t * 4.0 - 0.5).round();
+                let (a, b) = ((k as i32).rem_euclid(4) as usize, (k as i32 + 1).rem_euclid(4) as usize);
+                let uni = |i: usize| matches!(s[i], Paint::Solid(_));
+                let w = if uni(a) && uni(b) { 0.055 } else { 0.02 };
+                let d = t - (k + 0.5) / 4.0;
+                if d <= -w {
+                    side(a)
+                } else if d >= w {
+                    side(b)
+                } else {
+                    lerp(side(a), side(b), (d + w) / (2.0 * w))
                 }
-                s[0]
             }
             Paint::Lin { cols, lims, .. } => {
                 let n = cols.len();
@@ -151,11 +174,12 @@ impl Paint {
         }
     }
 
-    /// Texture 256×1 (RVBA) du dégradé.
+    /// Texture d'une ligne (RVBA) : 256 points, 1024 pour les quatre côtés.
     pub fn bytes(&self) -> Vec<u8> {
-        let mut v = Vec::with_capacity(256 * 4);
-        for i in 0..256 {
-            let c = self.at(i as f32 / 255.0);
+        let n = if matches!(self, Paint::Sides(_)) { 1024 } else { 256 };
+        let mut v = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            let c = self.at(i as f32 / (n - 1) as f32);
             for k in 0..3 {
                 v.push((c[k].clamp(0.0, 1.0) * 255.0).round() as u8);
             }
@@ -226,12 +250,56 @@ pub const PRESETS: [Rgba; 18] = [
     [0.55, 0.35, 0.2, 1.0],
 ];
 
-/// Dégradés prêts à choisir (nom, réglage).
-pub const GRAD_PRESETS: [(&str, &str); 6] = [
-    ("Violet → bleu", "g90:9b59ff,3ea6ff;50"),
-    ("Coucher de soleil", "g90:ff3d5a,ff9a3c,ffd34e;33,66"),
-    ("Arc-en-ciel", "g90:ff2d55,ff9500,ffcc00,34c759,0a84ff,af52de;17,33,50,67,83"),
-    ("Océan", "g90:00c6ff,0072ff;50"),
-    ("Néon", "g90:f72585,7209b7,4cc9f0;33,66"),
-    ("Or", "g90:b8860b,ffd700,fff3b0;40,75"),
+/// Dégradés prêts à choisir (nom, couleurs), par familles : verts, bleus, violets, roses et rouges, chauds, mélanges.
+/// Parts égales ; galerie de 6 par rangée.
+pub const GRAD_PRESETS: [(&str, &str); 42] = [
+    ("Émeraude", "00b09b,96c93d"),
+    ("Menthe", "11998e,38ef7d"),
+    ("Forêt", "134e5e,71b280"),
+    ("Citron vert", "d4fc79,56ab2f"),
+    ("Jade", "00f5a0,00d9f5"),
+    ("Jungle", "0b6623,2ecc71,d4fc79"),
+    ("Printemps", "43e97b,f9f871"),
+    ("Matcha", "dce9b0,6a994e"),
+    ("Aurore boréale", "00ff87,60efff,9b59ff"),
+    ("Trèfle", "0b8a3e,3cdc6e,0b8a3e"),
+    ("Lagon", "1de9b6,00b0ff"),
+    ("Olive", "3f5c15,b5c334"),
+    ("Océan", "00c6ff,0072ff"),
+    ("Bleu nuit", "0f2027,2c7da0,a9d6e5"),
+    ("Glacier", "e0f7ff,4facfe"),
+    ("Saphir", "0f3bd9,5ad1ff"),
+    ("Violet → bleu", "9b59ff,3ea6ff"),
+    ("Indigo", "4b12a0,7f7fff"),
+    ("Lavande", "e0c3fc,8ec5fc"),
+    ("Améthyste", "6a11cb,c471f5"),
+    ("Galaxie", "0f0c29,7b2ff7,f107a3"),
+    ("Néon", "f72585,7209b7,4cc9f0"),
+    ("Cyberpunk", "ff00cc,00e5ff"),
+    ("Barbe à papa", "ff9a9e,fad0c4,a1c4fd"),
+    ("Bonbon", "ff5fa2,ffc3e1"),
+    ("Rubis", "7f0620,ff2d55"),
+    ("Sakura", "ffd1dc,ff7fa6"),
+    ("Pêche", "ff9a76,ffd3a5"),
+    ("Coucher de soleil", "ff3d5a,ff9a3c,ffd34e"),
+    ("Lave", "8e0e00,ff4e00,ffd000"),
+    ("Orange → jaune", "ff7a00,ffe000"),
+    ("Mangue", "ff512f,f9d423"),
+    ("Or", "b8860b,ffd700,fff3b0"),
+    ("Cuivre", "6b3410,d98c5f,f6d1b0"),
+    ("Argent", "7f8c99,ffffff,9aa7b5"),
+    ("Café", "3e2723,c8a27a"),
+    ("Arc-en-ciel", "ff2d55,ff9500,ffcc00,34c759,0a84ff,af52de"),
+    ("Pastel", "ffadad,ffd6a5,fdffb6,caffbf,9bf6ff,bdb2ff"),
+    ("Tricolore", "2347c5,ffffff,e3202f"),
+    ("Noël", "c4101f,ffffff,1b8a3e"),
+    ("Citrouille", "2a1a3d,ff7a00,ffd21f"),
+    ("Tropical", "ff5e62,ffd34e,2ed8a3"),
 ];
+
+/// Dégradé prêt n° i, à l'angle voulu.
+pub fn grad_preset(i: usize, angle: f32) -> Paint {
+    let cols: Vec<Rgba> = GRAD_PRESETS[i.min(GRAD_PRESETS.len() - 1)].1.split(',').filter_map(parse_hex).collect();
+    let lims = even_lims(cols.len());
+    Paint::Lin { cols, lims, angle }
+}

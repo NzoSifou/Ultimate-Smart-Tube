@@ -1702,3 +1702,16 @@ rangée), vitesse par chaîne, horloge, avance rapide / rangée des chapitres / 
 - [ ] **Packs d'icônes au choix** (YouTube / Material actuel, Fluent, Phosphor, Tabler, Lucide…) : PAS FAIT,
   il faut télécharger les polices d'icônes (permission demandée). Cupertino (SF Symbols) interdit hors appareils
   Apple : remplacé par un pack de style iOS sous licence libre (Ionicons ou Phosphor).
+
+## Décorations et cadres, 2e passe (30 déc., soir) — À VALIDER
+- [ ] **Décorations derrière le menu de gauche** : elles étaient dessinées en tout dernier, donc par-dessus le menu
+  pendant que la carte en sortait. Dessinées maintenant juste après les cartes (sous le menu et le bandeau du haut),
+  dans tous les écrans, et en fondu une fois la carte à sa place. Vérifié image par image sur la Xiaomi (accueil).
+- [ ] **Nouveaux dessins de Noël et du Nouvel An** (illustrations faites pour l'appli, `tools/deco` → `assets/deco`,
+  à la place des emojis).
+- [ ] **Autres fêtes**, selon la date : Épiphanie (du 6 janvier au dimanche de la galette, ou l'inverse), Nouvel An
+  lunaire (veille + 2 jours ; dates connues jusqu'en 2040), carnaval (dimanche au Mardi gras), Saint-Valentin (12-14
+  février), Saint-Patrick (16-17 mars), poisson d'avril, Pâques (dimanche et lundi), 1er mai, Fête de la musique,
+  14 Juillet (13-14), Halloween (31 octobre). Noël 1er-25 déc., Nouvel An 31 déc.-1er janv.
+- [ ] **Cadre par côté** : chaque côté uni ou en dégradé (« Par côté », puis OK sur le côté).
+- [ ] **42 dégradés prêts** dans une galerie, dont 12 verts (barre de lecture et cadre).

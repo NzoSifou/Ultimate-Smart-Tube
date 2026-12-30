@@ -2064,8 +2064,8 @@ const SETTINGS: &[SetE] = &[
     SetE::Choice { key: "c_badge", title: "Badges sur les cartes", desc: "Étiquettes sous le titre (4K, Nouveau, CC…)", icon: ic::HD, opts: &[("Affichés", "1"), ("Masqués", "0")] },
     SetE::Choice { key: "c_meta", title: "Vues et date sur les cartes", desc: "Ligne sous le nom de la chaîne", icon: ic::HISTORY, opts: &[("Vues et date", "all"), ("Vues seulement", "views"), ("Date seulement", "date"), ("Masquées", "none")] },
     SetE::Choice { key: "saver", title: "Économiseur d'écran", desc: "Sans rien toucher (hors lecture) : les vidéos recommandées défilent en grand ; une touche pour revenir", icon: ic::BEDTIME, opts: &[("Désactivé", "0"), ("Après 2 min", "2"), ("Après 5 min", "5"), ("Après 10 min", "10")] },
-    SetE::Look { id: 2, title: "Cadre des cartes", desc: "Cadre de la vidéo sélectionnée : couleur unie, dégradé ou une couleur par côté", icon: ic::PALETTE },
-    SetE::Choice { key: "deco", title: "Décorations festives", desc: "Autour de la vidéo sélectionnée : guirlande, sapin et sucre d'orge du 1er au 25 décembre ; guirlande dorée, champagne et confettis le 31 décembre et le 1er janvier", icon: ic::PALETTE, opts: &[("Selon la date", "auto"), ("Désactivées", "0"), ("Toujours Noël", "xmas"), ("Toujours Nouvel An", "ny")] },
+    SetE::Look { id: 2, title: "Cadre des cartes", desc: "Cadre de la vidéo sélectionnée : couleur unie, dégradé, ou chaque côté à sa façon (uni ou en dégradé)", icon: ic::PALETTE },
+    SetE::Choice { key: "deco", title: "Décorations festives", desc: "Autour de la vidéo sélectionnée, les jours de fête : Noël, Nouvel An, Épiphanie, Saint-Valentin, carnaval, Pâques, Halloween…", icon: ic::PALETTE, opts: super::deco::OPTS },
     SetE::Choice { key: "density", title: "Cartes par rangée", desc: "Taille des cartes de l'accueil et des abonnements", icon: ic::VIEW_LIST, opts: &[("Comme YouTube", "0"), ("2 par rangée", "2"), ("3 par rangée", "3"), ("4 par rangée", "4")] },
     SetE::Choice { key: "card_text", title: "Taille du texte des cartes", desc: "Titre, chaîne et vues sous les miniatures", icon: ic::TUNE, opts: &[("Petite", "s"), ("Normale", "0"), ("Grande", "l")] },
     SetE::Choice { key: "thumb_q", title: "Qualité des miniatures", desc: "Auto : selon le débit de la connexion. Plus nettes (plus lourdes) ou plus légères (plus rapides)", icon: ic::HD, opts: &[("Auto", "0"), ("Légère", "light"), ("Normale", "normal"), ("Nette", "sharp")] },
@@ -4251,6 +4251,7 @@ impl St {
                 }
             }
         }
+        self.draw_deco(gl);
         // colonne de gauche par-dessus le contenu qui défile (repoussée à gauche avec la liste)
         gl.rect(0.0, 0.0, (600.0 + sx + dx).max(0.0), gl.h, BGC);
         gl.rect(0.0, 0.0, gl.w, 166.0, BGC);
@@ -5640,6 +5641,7 @@ impl St {
                 Self::row_title(gl, &rows[r], 156.0, ty, foc_row);
                 self.draw_row_items(gl, r, 156.0, ty, foc_row);
             }
+            self.draw_deco(gl);
             gl.rect(0.0, 0.0, 1920.0, 166.0, BGC);
         }
         // sélection qui glisse sur toute la page (micro, barre, historique et suggestions, clavier, retour),
@@ -5767,7 +5769,6 @@ impl St {
         }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
-        self.draw_deco(gl);
         // menu de l'appui long (il s'ouvre ici aussi : sans ce dessin, il restait invisible et prenait les touches)
         self.draw_menu(gl);
         gl.present(BGC);
@@ -7244,6 +7245,7 @@ impl St {
                 }
             }
         }
+        self.draw_deco(gl);
         if head > 0.0 && (page.b == "FEhistory" || topic) {
             // micro + « Rechercher dans l'historique » (même barre que l'accueil)
             const SB: Rgba = [0.153, 0.153, 0.153, 1.0];
@@ -8992,7 +8994,7 @@ impl St {
 }
 
 /// Texture d'une image PNG incluse (alpha prémultiplié pour le mélange de l'interface) ; 0 si illisible.
-fn png_tex(gl: &mut Gl, bytes: &[u8]) -> u32 {
+pub(super) fn png_tex(gl: &mut Gl, bytes: &[u8]) -> u32 {
     {
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND);
@@ -9390,112 +9392,6 @@ impl St {
     }
 
     /// Heure en haut à droite (calée à droite sur xr) ; ombrée quand elle est posée sur la vidéo.
-    /// Fête du moment pour les décorations du cadre des cartes : 1 Noël (1er au 25 décembre), 2 Nouvel An
-    /// (31 décembre et 1er janvier) ; réglage « Décorations festives » (désactivées, ou une fête forcée pour la voir).
-    pub(super) fn festive(&self) -> u8 {
-        match self.pref("deco") {
-            "0" => 0,
-            "xmas" => 1,
-            "ny" => 2,
-            _ => match local_md() {
-                (12, d) if d <= 25 => 1,
-                (12, 31) | (1, 1) => 2,
-                _ => 0,
-            },
-        }
-    }
-
-    /// Décorations festives autour de la carte sélectionnée (dessinées par-dessus son cadre, sans animation) :
-    /// Noël : guirlande d'ampoules, sapin, sucre d'orge, cadeau ; Nouvel An : guirlande dorée, champagne, confettis.
-    pub(super) fn draw_deco(&self, gl: &mut Gl) {
-        let kind = self.festive();
-        if kind == 0 || self.rail || self.menu.is_some() {
-            return;
-        }
-        let Some((_, x, y, w, h)) = self.foc_card.borrow().clone() else { return };
-        let a = gl.alpha;
-        // cadre : 8 px autour de la miniature
-        let (x0, y0, x1, y1) = (x - 9.0, y - 9.0, x + w + 9.0, y + h + 9.0);
-        // guirlande : fil qui pend entre des crochets le long du bord haut, ampoules accrochées au fil
-        let (wire, bulbs): (Rgba, &[Rgba]) = if kind == 1 {
-            ([0.08, 0.32, 0.12, 1.0], &[[0.95, 0.15, 0.15, 1.0], [1.0, 0.8, 0.15, 1.0], [0.15, 0.75, 0.3, 1.0], [0.25, 0.55, 1.0, 1.0]])
-        } else {
-            ([0.85, 0.68, 0.2, 1.0], &[[1.0, 0.84, 0.3, 1.0], [0.93, 0.93, 0.97, 1.0], [1.0, 0.72, 0.15, 1.0]])
-        };
-        let spans = ((x1 - x0) / 150.0).round().max(2.0) as usize;
-        let sw = (x1 - x0) / spans as f32;
-        let sag = 16.0f32;
-        let wy = |t: f32| y0 + sag * (4.0 * t * (1.0 - t));
-        let mut prev = (x0, y0);
-        let steps = 10;
-        for sp in 0..spans {
-            for k in 1..=steps {
-                let t = k as f32 / steps as f32;
-                let p = (x0 + sw * (sp as f32 + t), wy(t));
-                gl.line(prev, p, 3.0, wire);
-                prev = p;
-            }
-        }
-        let nb = spans * 4;
-        for i in 0..nb {
-            let t = (i as f32 + 0.5) / 4.0;
-            let (sp, u) = (t.floor(), t.fract());
-            let bx = x0 + sw * (sp + u);
-            let by = wy(u) + 3.0;
-            let c = bulbs[i % bulbs.len()];
-            gl.rect(bx - 3.0, by - 1.0, 6.0, 5.0, [0.35, 0.35, 0.35, 1.0]);
-            // halo léger, ampoule, reflet
-            gl.circle(bx, by + 11.0, 12.0, [c[0], c[1], c[2], 0.22]);
-            gl.circle(bx, by + 11.0, 7.0, c);
-            gl.circle(bx - 2.0, by + 8.5, 2.2, [1.0, 1.0, 1.0, 0.7]);
-        }
-        if kind == 1 {
-            // sapin en bas à gauche, cadeau en bas à droite
-            gl.text("🎄", x0 - 30.0, y1 + 14.0, 52, 0, WHITE, 120.0);
-            gl.text("🎁", x1 - 26.0, y1 + 12.0, 42, 0, WHITE, 120.0);
-            // sucre d'orge en haut à droite : rayures rouges et blanches, crosse vers la gauche
-            let (cx, top, bot) = (x1 + 4.0, y0 - 14.0, y0 + 54.0);
-            let mut pts: Vec<(f32, f32)> = Vec::new();
-            for k in 0..=8 {
-                pts.push((cx, bot - (bot - top) * k as f32 / 8.0));
-            }
-            for k in 1..=8 {
-                let an = std::f32::consts::PI * k as f32 / 8.0;
-                pts.push((cx - 11.0 + 11.0 * an.cos(), top - 11.0 * an.sin()));
-            }
-            for (i, p) in pts.windows(2).enumerate() {
-                gl.line(p[0], p[1], 8.0, if i % 2 == 0 { [0.9, 0.1, 0.15, 1.0] } else { WHITE });
-                gl.circle(p[1].0, p[1].1, 4.0, if i % 2 == 0 { [0.9, 0.1, 0.15, 1.0] } else { WHITE });
-            }
-        } else {
-            gl.text("🍾", x0 - 28.0, y0 + 30.0, 46, 0, WHITE, 120.0);
-            gl.text("🥂", x1 - 22.0, y0 + 30.0, 42, 0, WHITE, 120.0);
-            gl.text("✨", x1 - 20.0, y1 + 12.0, 36, 0, WHITE, 120.0);
-            // confettis sur le pourtour (positions fixes)
-            const CF: [Rgba; 5] = [[1.0, 0.84, 0.3, 1.0], [1.0, 0.3, 0.5, 1.0], [0.3, 0.75, 1.0, 1.0], [0.6, 0.9, 0.3, 1.0], [0.95, 0.95, 0.95, 1.0]];
-            let per = 2.0 * ((x1 - x0) + (y1 - y0));
-            for i in 0..22 {
-                let mut d = per * ((i as f32 * 0.618_034).fract());
-                let jit = ((i * 37 % 11) as f32 - 5.0) * 1.6;
-                let (px, py) = if d < x1 - x0 {
-                    (x0 + d, y1 + 8.0 + jit)
-                } else {
-                    d -= x1 - x0;
-                    if d < y1 - y0 {
-                        (if i % 2 == 0 { x0 - 10.0 + jit } else { x1 + 10.0 + jit }, y0 + d)
-                    } else {
-                        d -= y1 - y0;
-                        (x0 + (d % (x1 - x0)), y1 + 14.0 + jit)
-                    }
-                };
-                let an = i as f32 * 1.3;
-                let (dx, dy) = (an.cos() * 5.0, an.sin() * 5.0);
-                gl.line((px - dx, py - dy), (px + dx, py + dy), 4.0, CF[i % CF.len()]);
-            }
-        }
-        gl.alpha = a;
-    }
-
     pub(super) fn draw_clock(&self, gl: &mut Gl, xr: f32, y: f32, shadow: bool) {
         let (h, m) = local_hm();
         let t = format!("{h:02}:{m:02}");
@@ -11325,7 +11221,7 @@ impl St {
             SetE::Look { id: 2, .. } => match self.paint("frame") {
                 crate::paint::Paint::Solid(c) => format!("#{}", crate::paint::hex(c).to_uppercase()),
                 crate::paint::Paint::Lin { .. } => "Dégradé".into(),
-                crate::paint::Paint::Sides(_) => "Un par côté".into(),
+                crate::paint::Paint::Sides(_) => "Par côté".into(),
             },
             SetE::Look { .. } => match self.pref("pbtn_off").split(',').filter(|x| !x.is_empty()).count() {
                 0 => "Tous affichés".into(),
@@ -12836,6 +12732,7 @@ impl St {
             gl.text(&it.ch, 1260.0, my, 24, 0, DIM, 600.0);
             gl.text(&it.meta, 1260.0, my + 38.0, 24, 0, DIM, 600.0);
         }
+        self.draw_deco(gl);
     }
 
     pub(super) fn want_img_sized(&mut self, u: &str, w: u32, h: u32) {
@@ -13027,6 +12924,7 @@ impl St {
             Self::row_title(gl, row, 156.0, ty, foc_row);
             self.draw_row_items(gl, r, 156.0, ty + sub_dy(row), foc_row);
         }
+        self.draw_deco(gl);
         // en-tête (défile avec la page)
         let oy = -scroll;
         self.want_banner(&k.banner);
@@ -13109,6 +13007,7 @@ impl St {
             Self::row_title(gl, row, 96.0, ty, foc_row);
             self.draw_row_items(gl, r, 96.0, ty, foc_row);
         }
+        self.draw_deco(gl);
         // éléments de l'en-tête sélectionnables : (n° hb, rectangle, bouton ?, libellé, icône) ; dessinés après le
         // bandeau du haut et la sélection qui glisse
         let mut hdr_els: Vec<(usize, [f32; 4], Option<()>, String, Option<u32>)> = Vec::new();
@@ -13218,7 +13117,6 @@ impl St {
         }
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
-        self.draw_deco(gl);
         // menu de l'appui long (il s'ouvre ici aussi : sans ce dessin, il restait invisible et prenait les touches)
         self.draw_menu(gl);
         gl.present(BGC);
@@ -13260,13 +13158,13 @@ pub fn date_str() -> String {
     }
 }
 
-/// Date locale de la TV : (mois 1-12, jour).
-pub fn local_md() -> (u32, u32) {
+/// Date locale de la TV : (année, mois 1-12, jour).
+pub fn local_ymd() -> (i32, i32, i32) {
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
-        ((tm.tm_mon + 1).max(1) as u32, tm.tm_mday.max(1) as u32)
+        (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday.max(1))
     }
 }
 

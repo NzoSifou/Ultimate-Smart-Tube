@@ -17,6 +17,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod yt;
 #[path = "ui_look.rs"]
 mod look;
+#[path = "ui_deco.rs"]
+mod deco;
 pub use yt::set_hw;
 use crate::ic;
 
@@ -1204,6 +1206,9 @@ struct St {
     av_for: Option<String>,
     /// carte sélectionnée au dernier dessin : (id, x, y, l, h de la miniature)
     foc_card: std::cell::RefCell<Option<(String, f32, f32, f32, f32)>>,
+    /// décorations festives : planche chargée (fête, texture), et carte décorée depuis quand (fondu d'arrivée)
+    deco_tex: std::cell::Cell<(u8, u32)>,
+    deco_at: std::cell::RefCell<Option<(String, Instant)>>,
     /// cast : un téléphone pilote la TV ; position de départ demandée ; dernier état envoyé ; code affiché
     cast_active: bool,
     seek_hold: Option<Instant>,
@@ -1701,7 +1706,7 @@ impl St {
     }
     /// Un glissement (fond de sélection) est en cours : trames enchaînées.
     fn glides_busy(&self) -> bool {
-        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan, &self.gtop, &self.gtopr, &self.ged, &self.gedr, &self.gpop, &self.gpopr, &self.gsbtn, &self.gsbtnr, &self.gsubl].iter().any(|g| g.busy())
+        [&self.gbtn, &self.gsheet, &self.gsscr, &self.gsrch, &self.gsrad, &self.gsetp, &self.gsets, &self.gmenu, &self.gmscr, &self.gpan, &self.gend, &self.gpick, &self.gpkr, &self.gconf, &self.gprad, &self.gchan, &self.gtop, &self.gtopr, &self.ged, &self.gedr, &self.gpop, &self.gpopr, &self.gsbtn, &self.gsbtnr, &self.gsubl].iter().any(|g| g.busy()) || self.deco_busy()
     }
     /// Diagnostic : ce qui entretient l'animation (glissements en cours, coches, fondus du lecteur).
     fn anim_why(&self) -> String {
@@ -3148,6 +3153,10 @@ impl St {
         for (k, ty, foc_row) in later {
             self.draw_row_items(gl, k, X0 + sx, ty, foc_row);
         }
+        // décorations festives : juste après les cartes, donc sous le bandeau du haut et le menu de gauche
+        if !subs_page {
+            self.draw_deco(gl);
+        }
         if empty && self.tab == 1 && self.subs_none && !subs_page {
             // aucun abonnement : message au lieu du squelette
             self.draw_empty(gl, (X0 + sx + 1920.0) / 2.0 - 40.0, 600.0, ic::SUBSCRIPTIONS, "Aucun abonnement pour l'instant", "Abonnez-vous à des chaînes : leurs nouvelles vidéos s'afficheront ici.");
@@ -3186,7 +3195,6 @@ impl St {
         if !(self.tab == 4 && (self.chan_tab_ret.is_some() || self.lib_sub() || self.lstack.last().is_some_and(|p| p.b.starts_with("VL")))) && !(self.tab == 1 && !self.sub_q.is_empty()) {
             self.draw_rail(gl);
         }
-        self.draw_deco(gl);
         self.draw_toast(gl, 980.0);
         self.draw_confirm(gl);
         self.draw_menu(gl);
@@ -3822,6 +3830,8 @@ fn new_st(c: Cfg) -> St {
         av_manual: false,
         av_for: None,
         foc_card: std::cell::RefCell::new(None),
+        deco_tex: Default::default(),
+        deco_at: Default::default(),
         cast_active: false,
         seek_hold: None,
         cast_wait: None,
@@ -4241,6 +4251,7 @@ fn run(c: Cfg, rx: Receiver<Ev>) {
                     st.logo_s.set(0);
                     st.logo_g.set(0);
                     st.logo_f.set(0);
+                    st.deco_tex.set((0, 0));
                     st.avatar_asked.clear();
                     let _ = ack.send(());
                 }
